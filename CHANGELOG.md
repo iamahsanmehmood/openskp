@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: a definition's attribute dictionaries in the instanced scene
+
+- `InstancedNode.definition_attribute_dictionaries` gives every node of `build_instanced_scene()` the dictionaries of the definition it places, as `InstanceNode.definition_attribute_dictionaries` already does for `build_scene()`: stringified like `properties`, once per definition, and shared by all its placements. The root node's stays empty. `properties` and `attribute_dictionaries` are unchanged.
+
 ### Added — Python example: a parametric staircase written with `create()` (#798)
 
 - `examples/python/staircase.py` writes a straight staircase from a total rise, a step count, a run per step and a width: one `Step` component definition placed once per step, two `Stringer` instances on a `Stringers` tag, and a wood material. `python examples/python/staircase.py --rise 108 --steps 15 --output stairs.skp` gives 15 steps with 7.2 in. risers. Example and test only; no library code changes.
