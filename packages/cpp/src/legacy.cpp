@@ -2213,8 +2213,7 @@ void fill(GeometryBuilder& b,
       b.section_planes.push_back(std::move(sp));
     } else if (v->k == "text") {
       TextEntity te = v->annotation_text ? v->annotation_text->geometry : TextEntity{};
-      if (!te.point && v->annotation_text)
-        te.point = attached_text_point(*v->annotation_text, ar);
+      if (!te.point && v->annotation_text) te.point = attached_text_point(*v->annotation_text, ar);
       if (!te.point && v->annotation_text && v->annotation_text->face_anchor) {
         te.point = resolve_legacy_face_anchor(*v->annotation_text->face_anchor, slots);
       }

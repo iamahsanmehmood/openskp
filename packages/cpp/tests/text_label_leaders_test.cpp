@@ -1,4 +1,6 @@
+#include <cmath>
 #include <gtest/gtest.h>
+#include <optional>
 
 #include <openskp/openskp.hpp>
 
@@ -75,8 +77,7 @@ TEST(TextLabelLeaders, AttachedLabelsAndLeadersMatchSketchUp) {
 
     EXPECT_EQ(label(model, "Free view").leader_type, 1);
     ASSERT_TRUE(label(model, "Free view").leader && label(model, "Attached view").leader);
-    expect_near(on_saved_view(model, *label(model, "Free view").leader),
-                {5.4023, 5.5902, 14.9105});
+    expect_near(on_saved_view(model, *label(model, "Free view").leader), {5.4023, 5.5902, 14.9105});
     expect_near(on_saved_view(model, *label(model, "Attached view").leader),
                 {6.476, 8.0151, 27.257});
   }
