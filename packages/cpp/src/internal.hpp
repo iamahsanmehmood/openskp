@@ -190,6 +190,7 @@ struct RawDimension {
   std::optional<Vec3> normal;
   std::optional<Vec3> offset_vector;
   std::string layer;
+  std::optional<EntityId> material_id;
   bool hidden{};
   std::string text;
   std::uint64_t native_pid{};

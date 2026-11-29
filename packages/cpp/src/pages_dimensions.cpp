@@ -269,6 +269,15 @@ std::uint64_t drawing_pid(const std::vector<FlatTlvItem>& fields) {
   return id && !id->empty() && id->size() <= 8 ? parse_varint(*id, 0, id->size()) : 0;
 }
 
+// The material painted on a drawing element (07D1 of its 07D0 properties), or
+// unset when it has none.
+std::optional<EntityId> drawing_material(const std::vector<FlatTlvItem>& properties) {
+  const auto material = tlv_find_int(properties, 0x07d1);
+  if (!material || material->empty() || material->size() > 8) return std::nullopt;
+  const auto id = parse_varint(*material, 0, material->size());
+  return id ? std::optional<EntityId>(static_cast<EntityId>(id)) : std::nullopt;
+}
+
 std::optional<RawDimension> parse_one_5bcc(const ByteBuffer& model_dat, std::size_t j,
                                            const std::map<std::string, Vec3>& id2pos,
                                            const PathResolverFn& resolve_path) {
@@ -298,6 +307,7 @@ std::optional<RawDimension> parse_one_5bcc(const ByteBuffer& model_dat, std::siz
     if (const auto draw = tlv_find_int(tlv_items_int(*base), 0x07d0)) {
       const auto properties = tlv_items_int(*draw);
       d.native_pid = drawing_pid(properties);
+      d.material_id = drawing_material(properties);
       if (const auto layer = tlv_find_int(properties, 0x07d2); layer && !layer->empty())
         d.layer = std::to_string(parse_varint(*layer, 0, layer->size()));
       if (const auto flags = tlv_find_int(properties, 0x07d3); flags && !flags->empty())
@@ -353,6 +363,7 @@ std::optional<TextEntity> parse_text(const ByteBuffer& model_dat, std::size_t j,
   if (const auto draw = tlv_find_int(fields, 0x07d0)) {
     const auto properties = tlv_items_int(*draw);
     text.persistent_id = drawing_pid(properties);
+    text.material_id = drawing_material(properties);
     if (const auto layer = tlv_find_int(properties, 0x07d2); layer && !layer->empty())
       text.layer = std::to_string(parse_varint(*layer, 0, layer->size()));
     if (const auto flags = tlv_find_int(properties, 0x07d3); flags && !flags->empty())
@@ -371,6 +382,7 @@ Dimension public_dimension(const RawDimension& d) {
   dim.normal = d.normal;
   dim.offset_vector = d.offset_vector;
   dim.layer = d.layer;
+  dim.material_id = d.material_id;
   dim.hidden = d.hidden;
   return dim;
 }

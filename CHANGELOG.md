@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — C++: the material of text labels and dimensions
+
+- New `TextEntity::material_id` and `Dimension::material_id`, for classic and 2021+ files. SketchUp colors a label or a dimension with the material painted on it; the classic reader parsed that material and dropped it for these two kinds, and the 2021+ reader never read tag `07D1` of their drawing properties.
+- New fixtures `annotation_colors_2018.skp` and `annotation_colors_2027.skp`: one model built through SketchUp 2027's Ruby API, saved as SketchUp 2018 and in the current format. No private content.
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: tag line style name on `Layer` (#285)
 
 - `Layer` in Python (`Layer.line_style: str = ""`), TypeScript (`Layer.lineStyle: string`), .NET (`Layer.LineStyle` as `string`), Dart (`Layer.lineStyle` as `String`), and Rust (`Layer::line_style: String`) now exposes the assigned tag line style name (`"Dash"`, `"Dot"`, `"Solid Basic"`, custom copied styles, or `""` when unset) across both 2021+ VFF (`993A > 8C3C > 913C` resolved through `0802 > ... > 7640 > DC05 / 7740`) and classic 2019–2020 (`CCustomLineStyle`) files, matching `SULayerGetLineStyle` + `SULineStyleGetName`.

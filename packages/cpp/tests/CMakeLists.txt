@@ -71,6 +71,7 @@ add_executable(
   ply_export_test.cpp
   scene_test.cpp
   stl_export_test.cpp
+  annotation_materials_test.cpp
   texture_test.cpp
   triangulator_test.cpp
   unpainted_face_colors_test.cpp
