@@ -120,6 +120,23 @@ A second SDK helper (`mktext`) settled the text record. Key findings:
   store-map slot. The entity list's declared count holds such an
   instance even where SketchUp never lists it again (no back-ref), so
   the list keeps it as its own entity.
+- The "label position" above is a LEADER, not a position (SketchUp 2027's
+  `Text#vector` on files it saved as 2018 and in its current format, and a
+  human-drawn SketchUp 2018 model, 2026-11-29). A pushpin leader (type 2)
+  stores the vector from the anchor to the label. A view-based leader
+  (type 1) stores it in the camera's frame, x right and y up on screen, z
+  zero: `Text#vector` is `x * right + y * up` for the current camera,
+  whatever its zoom or projection. The modern format's `55F5` holds the same.
+  The readers expose it as `TextEntity.leader`; `label_point` is the same
+  value, kept for files `add_text()` wrote, which hold ``point + leader``
+  there (so SketchUp draws their leaders too long by the anchor's position).
+- A label anchored to a vertex (type 2) stores a zeroed point. Its position
+  is the vertex's, taken out through the instances of the first path
+  (outermost first). The C++ reader resolves it once the archive is read,
+  since both the vertex and the instances can be forward references.
+- The model's own camera is the first `CCamera` of the document prefix, the
+  one that declares the class; its body is the scene cameras'. The C++
+  reader exposes it as `SkpModel.camera`, as it does for modern files.
 
 ## Legacy C++ reader: inline vertices and plane offsets
 

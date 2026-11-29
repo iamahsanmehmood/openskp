@@ -341,6 +341,7 @@ std::optional<TextEntity> parse_text(const ByteBuffer& model_dat, std::size_t j,
   text.text.assign(value->begin(), value->end());
   text.point = dimension_connection_point(connection, id2pos, resolve_path, resolve_face);
   text.label_point = vec3_of(tlv_find_int(fields, 0x55f5));
+  text.leader = text.label_point;
   const auto x = tlv_find_int(fields, 0x55f2), y = tlv_find_int(fields, 0x55f3);
   if (x && y && x->size() == 8 && y->size() == 8)
     text.screen_position = std::array<double, 2>{read_f64(*x, 0), read_f64(*y, 0)};

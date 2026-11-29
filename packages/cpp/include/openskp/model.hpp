@@ -435,9 +435,24 @@ struct TextEntity {
   bool hidden{false};
   /// Explicit tag name, or empty for the default tag.
   std::string layer;
-  /// Anchor and label positions in owner-local inches; unset when unresolved.
+  /// Anchor position in owner-local inches; unset when unresolved. For a label
+  /// attached to a vertex it is that vertex's position, taken out through the
+  /// instances the label reaches it through.
   std::optional<Vec3> point;
+  /// The stored leader value read as the label's position, which it is only in
+  /// files this library's writer made. Files SketchUp writes hold the leader
+  /// there: use `leader` for those.
   std::optional<Vec3> label_point;
+  /// The leader as SketchUp stores it (the same stored value as `label_point`),
+  /// in inches. With a pushpin leader (leader_type 2) it is the vector from
+  /// `point` to the label, in owner-local space. With a view-based leader
+  /// (leader_type 1) it is in the camera's frame, x to the right and y up on
+  /// screen (z has only been seen zero): the label is at
+  /// `point + x * right + y * up` for the camera looking at the model, whatever
+  /// its zoom or projection, so the leader keeps its direction on screen as the
+  /// view turns. Checked against SketchUp 2027's Text#vector on files it saved
+  /// in the 2018 and the current format.
+  std::optional<Vec3> leader;
   /// Normalized screen fractions (used when leader_type is zero).
   std::optional<std::array<double, 2>> screen_position;
   int leader_type{2};
@@ -750,9 +765,10 @@ class OPENSKP_EXPORT SkpModel {
   std::vector<Layer> layers;
   /// The file's saved scenes, from VFF files and from classic pre-2021 files.
   std::vector<Page> pages;
-  /// The view the model was saved with (VFF `FA01` > `34BC`). SketchUp reopens
+  /// The view the model was saved with (VFF `FA01` > `34BC`; in a classic
+  /// pre-2021 file, the document prefix's `CCamera`). SketchUp reopens
   /// the file at this view whichever scene is selected, even when the scene
-  /// was not updated. Unset for classic pre-2021 files.
+  /// was not updated.
   std::optional<ViewCamera> camera;
   /// How many top-level entities of a classic (pre-2021) file the reader
   /// couldn't read. It keeps what it read before the first root record it

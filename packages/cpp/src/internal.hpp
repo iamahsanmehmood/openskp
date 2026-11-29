@@ -335,9 +335,22 @@ struct LegacyFaceAnchor {
   Vec3 params{};
 };
 
+// An instance on the path a classic annotation reaches its anchor through:
+// `walker` when `slot` is already the walker's (an instance the annotation
+// wrote in full), else a FILE store-map index, which can point forward and is
+// translated through the burn bands once the whole archive is read.
+struct LegacyPathEntry {
+  std::uint64_t slot{};
+  bool walker{};
+};
+
+// A classic text label. One attached to a vertex stores no point: `vertex` is
+// the vertex and `vertex_path` the instances it is reached through, outermost
+// first (empty when the vertex is in the label's own entity list).
 struct LegacyText {
   TextEntity geometry;
   std::optional<std::uint64_t> vertex;
+  std::vector<LegacyPathEntry> vertex_path;
   std::optional<LegacyFaceAnchor> face_anchor;
 };
 
