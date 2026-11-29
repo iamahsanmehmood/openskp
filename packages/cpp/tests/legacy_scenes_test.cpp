@@ -1,9 +1,8 @@
 #include <algorithm>
 #include <cstdint>
+#include <gtest/gtest.h>
 #include <string>
 #include <vector>
-
-#include <gtest/gtest.h>
 
 #include <openskp/openskp.hpp>
 

@@ -2726,9 +2726,9 @@ std::optional<std::vector<RawPage>> read_page_list(const ByteBuffer& data, Archi
   }
   if (start < 4) return std::nullopt;
   // the layout the schema and the version stand for, then the others (see the comment above)
-  const std::optional<PageLayout> layouts[] = {
-      std::nullopt, PageLayout{true, true}, PageLayout{true, false}, PageLayout{false, true},
-      PageLayout{false, false}};
+  const std::optional<PageLayout> layouts[] = {std::nullopt, PageLayout{true, true},
+                                               PageLayout{true, false}, PageLayout{false, true},
+                                               PageLayout{false, false}};
   for (const auto& layout : layouts) {
     try {
       uint32_t count = read_u32(data, start - 4);
