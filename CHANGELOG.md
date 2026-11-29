@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — C++: scenes of a file SketchUp 2018 saved, and the selected scene of a classic file
+
+- The classic scene reader (`read_page_list` in `legacy.cpp`) took a record's layout from the `CViewPage` schema and the file version. SketchUp 2018 declares schema 12 but writes each record with a persistent id and in the layout documented as schema 15, so such a file returned no scenes at all. The reader now tries the layout the schema and version stand for first, then the other combinations of "has a pid" and "compact", and takes the first that reads every record, ends on the selected-scene ref and, for a guessed layout, hides only layers.
+- `Page::selected` is now set for classic (pre-2021) files. It was only set for 2021+ files. The selected-scene ref at the end of the list is matched by counting the archive's class and object numbers through the list from the `CViewPage` declaration.
+- **Changed results:** classic files whose scene list failed to read now return their scenes with cameras and hidden layers, and classic files with a selected scene report it.
+- New fixture `classic_scenes_2018.skp`: SketchUp 2027's save, as SketchUp 2018, of a box with three scenes. No private content.
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: tag line style name on `Layer` (#285)
 
 - `Layer` in Python (`Layer.line_style: str = ""`), TypeScript (`Layer.lineStyle: string`), .NET (`Layer.LineStyle` as `string`), Dart (`Layer.lineStyle` as `String`), and Rust (`Layer::line_style: String`) now exposes the assigned tag line style name (`"Dash"`, `"Dot"`, `"Solid Basic"`, custom copied styles, or `""` when unset) across both 2021+ VFF (`993A > 8C3C > 913C` resolved through `0802 > ... > 7640 > DC05 / 7740`) and classic 2019–2020 (`CCustomLineStyle`) files, matching `SULayerGetLineStyle` + `SULineStyleGetName`.

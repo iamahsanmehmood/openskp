@@ -2447,6 +2447,16 @@ std::vector<RawPage> scan_pages_for_layers(const ByteBuffer& data, std::size_t s
 // options have two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes with no
 // PNG after it.
 //
+// The schema doesn't always tell the layout: a file SketchUp 2018 saved has schema 12 records with
+// the pid and the schema 15 layout. So read_page_list tries the layout the schema and the version
+// stand for first and then the other combinations of "has a pid" and "compact", and takes the
+// first that reads every record and ends on the selected-scene ref.
+//
+// The archive numbers every class declaration and every object in one sequence, and a record's
+// class-ref carries the number of the CViewPage declaration, so the numbers of the scene objects
+// follow from counting the declarations and objects in the list. That is how the selected-scene
+// ref is matched to its scene.
+//
 // A record this reader can't fully read, or flags outside 0x1FF, make read_page_list give up (it
 // returns nullopt) and parse_legacy falls back to scan_pages_for_layers, which finds scene names
 // and hidden layers only - the same order as Python.
@@ -2528,6 +2538,10 @@ void skip_page_pid(R& r) { r.raw(size_t(popcount8(r.u8()))); }
 // seen, the slot its class-refs use - every class-ref to one class must carry the same slot, which
 // catches a record read from the wrong offset early.
 struct PageClasses {
+  // How many archive numbers the list has used so far: one per class declaration and one per
+  // object.
+  uint64_t used{};
+
   // CCamera and CDib are declared in the document prefix; the scene records only refer to them, at
   // the schemas every v6+ file uses.
   std::map<std::string, int> schema{{"CCamera", 5}, {"CDib", 3}};
@@ -2536,6 +2550,7 @@ struct PageClasses {
   // After a decl or class tag: the declaration's header (if any); returns the schema the object
   // was written with.
   int object(R& r, PageTag kind, uint64_t s, const std::string& name) {
+    used += kind == PageTag::decl ? 2 : 1;
     if (kind == PageTag::decl) {
       int sch = r.u16();
       size_t n = r.u16();
@@ -2609,13 +2624,23 @@ std::vector<EntityId> read_page_refs(R& r, uint32_t n) {
   return refs;
 }
 
-RawPage read_page_record(Archive& ar, R& r, PageClasses& classes) {
+// How a scene record is laid out: whether it has a pid, and whether it is the compact kind
+// (documented above as schema 15).
+struct PageLayout {
+  bool pid{};
+  bool compact{};
+};
+
+RawPage read_page_record(Archive& ar, R& r, PageClasses& classes,
+                         const std::optional<PageLayout>& forced) {
   auto [kind, slot] = read_page_tag(r);
   if (kind != PageTag::decl && kind != PageTag::class_ref)
     throw PageError("expected a CViewPage record");
   int schema = classes.object(r, kind, slot, "CViewPage");
   if (r.u16() != 0) throw PageError("scene with attributes");
-  const bool has_pid = schema >= 13 && ar.ver >= 17;
+  const PageLayout layout =
+      forced ? *forced : PageLayout{schema >= 13 && ar.ver >= 17, schema >= 15};
+  const bool has_pid = layout.pid;
   if (has_pid) skip_page_pid(r);
   RawPage page;
   page.name = r.utf16();
@@ -2623,7 +2648,7 @@ RawPage read_page_record(Archive& ar, R& r, PageClasses& classes) {
   uint32_t flags = r.u32();
   page.capture_flags = flags;
   if (flags & ~kPageKnownFlags) throw PageError("scene capture flags");
-  if (schema >= 15) {
+  if (layout.compact) {
     // saved through SketchUp's C API: the camera is there when its flag is, and there is no
     // thumbnail
     if (flags & 0x01) {
@@ -2648,7 +2673,7 @@ RawPage read_page_record(Archive& ar, R& r, PageClasses& classes) {
   if (flags & 0x02) {
     int base = rendering_options_len(ar.ver);
     if (base < 0) throw PageError("rendering options of an unknown version");
-    r.raw(size_t(base + (schema >= 15 ? (has_pid ? 3 : 2) : 0)));
+    r.raw(size_t(base + (layout.compact ? (has_pid ? 3 : 2) : 0)));
     std::tie(kind, slot) = read_page_tag(r);
     if (kind == PageTag::decl || kind == PageTag::class_ref)
       skip_page_style(r, classes.object(r, kind, slot, "CSkpStyle"), has_pid);
@@ -2665,7 +2690,7 @@ RawPage read_page_record(Archive& ar, R& r, PageClasses& classes) {
   if (flags & 0x10) page.hidden_entity_ids = read_page_refs(r, r.u32());
   if (flags & 0x20) page.hidden_layer_ids = read_page_refs(r, r.u32());
   if (flags & 0x40) read_page_refs(r, r.u32());
-  if (schema >= 15) {
+  if (layout.compact) {
     r.raw(kPageTrailerLen - 1);
     return page;
   }
@@ -2699,43 +2724,66 @@ std::optional<std::vector<RawPage>> read_page_list(const ByteBuffer& data, Archi
     if (it != data.end()) return std::nullopt;
     return std::vector<RawPage>{};
   }
-  try {
-    if (start < 4) return std::nullopt;
-    uint32_t count = read_u32(data, start - 4);
-    if (count < 1 || count > 10000) throw PageError("implausible scene count");
-    R r{data, start};
-    PageClasses classes;
-    std::vector<RawPage> pages;
-    for (uint32_t i = 0; i < count; ++i) pages.push_back(read_page_record(ar, r, classes));
-    // the list ends with a ref to the selected scene (or a null ref)
-    auto [kind, v] = read_page_tag(r);
-    (void)v;
-    if (kind != PageTag::obj && kind != PageTag::null_tag) throw PageError("no selected-scene ref");
-    for (auto& page : pages) {
-      std::vector<EntityId> kept;
-      for (auto id : page.hidden_layer_ids) {
-        auto it = ar.slots.find(id);
-        if (it != ar.slots.end() && !it->second.cls && it->second.name == "CLayer")
-          kept.push_back(id);
+  if (start < 4) return std::nullopt;
+  // the layout the schema and the version stand for, then the others (see the comment above)
+  const std::optional<PageLayout> layouts[] = {
+      std::nullopt, PageLayout{true, true}, PageLayout{true, false}, PageLayout{false, true},
+      PageLayout{false, false}};
+  for (const auto& layout : layouts) {
+    try {
+      uint32_t count = read_u32(data, start - 4);
+      if (count < 1 || count > 10000) throw PageError("implausible scene count");
+      R r{data, start};
+      PageClasses classes;
+      std::vector<RawPage> pages;
+      // each scene object's number, counted from the CViewPage declaration's
+      std::vector<uint64_t> numbers;
+      for (uint32_t i = 0; i < count; ++i) {
+        // a record's own tag comes first: a declaration takes one number before the object's
+        numbers.push_back(classes.used + (i == 0 ? 1 : 0));
+        pages.push_back(read_page_record(ar, r, classes, layout));
       }
-      page.hidden_layer_ids = std::move(kept);
-      // hidden entities: archive slots to the persistent ids the entities carry (2017+ files);
-      // a ref to a slot with no entity or no persistent id is dropped
-      std::vector<EntityId> pids;
-      for (auto id : page.hidden_entity_ids) {
-        std::optional<uint64_t> walker = id;
-        if (!ar.burns.empty() && id >= ar.burns[0].first) walker = ar.translate_ref(id);
-        if (!walker) continue;
-        auto it = ar.slots.find(*walker);
-        if (it == ar.slots.end() || it->second.cls || !it->second.v) continue;
-        if (it->second.v->native_pid) pids.push_back(EntityId(it->second.v->native_pid));
+      // the list ends with a ref to the selected scene (or a null ref)
+      auto [kind, v] = read_page_tag(r);
+      if (kind != PageTag::obj && kind != PageTag::null_tag)
+        throw PageError("no selected-scene ref");
+      for (auto& page : pages) {
+        std::vector<EntityId> kept;
+        for (auto id : page.hidden_layer_ids) {
+          auto it = ar.slots.find(id);
+          if (it != ar.slots.end() && !it->second.cls && it->second.name == "CLayer")
+            kept.push_back(id);
+        }
+        // a layout that was guessed has to make sense throughout
+        if (layout && kept.size() != page.hidden_layer_ids.size())
+          throw PageError("hidden layer that is no layer");
+        page.hidden_layer_ids = std::move(kept);
+        // hidden entities: archive slots to the persistent ids the entities carry (2017+ files);
+        // a ref to a slot with no entity or no persistent id is dropped
+        std::vector<EntityId> pids;
+        for (auto id : page.hidden_entity_ids) {
+          std::optional<uint64_t> walker = id;
+          if (!ar.burns.empty() && id >= ar.burns[0].first) walker = ar.translate_ref(id);
+          if (!walker) continue;
+          auto it = ar.slots.find(*walker);
+          if (it == ar.slots.end() || it->second.cls || !it->second.v) continue;
+          if (it->second.v->native_pid) pids.push_back(EntityId(it->second.v->native_pid));
+        }
+        page.hidden_entity_ids = std::move(pids);
       }
-      page.hidden_entity_ids = std::move(pids);
+      if (kind == PageTag::obj) {
+        if (count == 1) {
+          pages[0].selected = true;
+        } else if (auto declared = classes.slot.find("CViewPage"); declared != classes.slot.end()) {
+          for (uint32_t i = 0; i < count; ++i)
+            pages[i].selected = declared->second + numbers[i] == v;
+        }
+      }
+      return pages;
+    } catch (const std::exception&) {
     }
-    return pages;
-  } catch (const std::exception&) {
-    return std::nullopt;
   }
+  return std::nullopt;
 }
 
 int face_colors_distance_after_camera(int ver) {
