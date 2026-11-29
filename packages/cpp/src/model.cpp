@@ -237,6 +237,7 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
   SkpModel m;
   m.version = std::move(p.version);
   m.units = std::move(p.units);
+  m.units_options = p.units_options;
   m.attribute_dictionaries = std::move(p.model_attribute_dicts);
   auto resolve_layer = [&](std::string& layer) {
     if (!layer.empty()) try {

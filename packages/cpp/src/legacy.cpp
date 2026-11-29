@@ -3211,6 +3211,42 @@ std::optional<RawStyle> read_model_style(const ByteBuffer& data, size_t at, size
   }
 }
 
+// Model Info > Units. A classic file stores it as the options provider "UnitsOptions": the name,
+// then each option as its key and a value, a variant type byte (4 for an int32) and the data.
+// Names and keys are MFC wide strings: FF FE FF, a length byte and UTF-16LE text. The provider
+// sits among the model's other option providers, which no reader walks, so it is found by name.
+std::optional<UnitsOptions> read_units_options(const ByteBuffer& data) {
+  auto wide = [](const char* text) {
+    ByteBuffer out{0xFF, 0xFE, 0xFF, static_cast<std::uint8_t>(std::strlen(text))};
+    for (const char* c = text; *c; ++c) {
+      out.push_back(static_cast<std::uint8_t>(*c));
+      out.push_back(0);
+    }
+    return out;
+  };
+  // The fifteen options SketchUp 2020 writes take about 500 bytes.
+  constexpr size_t kProviderSpan = 2048;
+  const auto name = wide("UnitsOptions");
+  auto provider = std::search(data.begin(), data.end(), name.begin(), name.end());
+  if (provider == data.end()) return std::nullopt;
+  provider += static_cast<std::ptrdiff_t>(name.size());
+  const auto end = provider + static_cast<std::ptrdiff_t>(std::min<size_t>(
+                                  kProviderSpan, static_cast<size_t>(data.end() - provider)));
+  auto option = [&](const char* key_text) -> std::optional<int> {
+    const auto key = wide(key_text);
+    auto at = std::search(provider, end, key.begin(), key.end());
+    if (at == end) return std::nullopt;
+    at += static_cast<std::ptrdiff_t>(key.size());
+    if (end - at < 5 || *at != 4) return std::nullopt;
+    return read_i32(data, static_cast<size_t>(at - data.begin()) + 1);
+  };
+  const auto unit = option("LengthUnit");
+  const auto format = option("LengthFormat");
+  const auto precision = option("LengthPrecision");
+  if (!unit || !format || !precision) return std::nullopt;
+  return UnitsOptions{*unit, *format, *precision};
+}
+
 // Every style of the file tail, in file order, with the working copy and the style it belongs to
 // marked.
 std::vector<RawStyle> read_model_styles(const ByteBuffer& data, size_t tail) {
@@ -3485,6 +3521,7 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
       out.pages.clear();
     }
     out.styles = read_model_styles(data, ar.r.p);
+    out.units_options = read_units_options(data);
     emit_progress(o, ParseStage::legacy_defs, out.definitions.size(), out.definitions.size());
     emit_log(o, LogLevel::information,
              "Parse complete: " + std::to_string(out.definitions.size()) + " defs");

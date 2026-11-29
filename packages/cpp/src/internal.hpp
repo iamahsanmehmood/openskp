@@ -201,6 +201,7 @@ struct RawParsed {
   // The model's unit-system string (e.g. "Millimeter"), read from
   // meta/meta.dat. Unset for legacy files or when the tag isn't found.
   std::optional<std::string> units;
+  std::optional<UnitsOptions> units_options;
   std::map<std::string, Color3> layer_colors;
   // Layer names in the order they were first encountered in the source
   // file (material.xml archive-entry order for VFF, slot-scan order for

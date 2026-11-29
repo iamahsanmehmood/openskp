@@ -77,6 +77,7 @@ add_executable(
   texture_test.cpp
   triangulator_test.cpp
   unpainted_face_colors_test.cpp
+  units_options_test.cpp
   vff_layer_hidden_test.cpp
   vff_layer_materials_test.cpp
   xml_entities_test.cpp

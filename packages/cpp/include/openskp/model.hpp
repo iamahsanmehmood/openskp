@@ -756,6 +756,21 @@ struct Definition {
 /// Free-function form of Definition::loose_edge_runs().
 OPENSKP_EXPORT std::vector<LooseEdgeRun> loose_edge_runs(const Definition& definition);
 
+/// How the model shows lengths: SketchUp's Model Info > Units, stored as the "UnitsOptions"
+/// options provider. The values are SketchUp's own numbers, unchecked.
+struct UnitsOptions {
+  /// 0 inches, 1 feet, 2 millimeters, 3 centimeters, 4 meters, 5 yards.
+  int length_unit{};
+  /// 0 decimal, 1 architectural (feet and fractional inches), 2 engineering (decimal feet),
+  /// 3 fractional (fractional inches). Architectural, engineering and fractional models keep
+  /// length_unit 0.
+  int length_format{};
+  /// The digits after the decimal point for the decimal and engineering formats. For the
+  /// architectural and fractional formats the smallest fraction of an inch shown is
+  /// 1 / 2^length_precision, so 4 is 1/16".
+  int length_precision{};
+};
+
 /// Top-level model container holding all definitions, layers, materials, and styles.
 class OPENSKP_EXPORT SkpModel {
  public:
@@ -766,6 +781,9 @@ class OPENSKP_EXPORT SkpModel {
   /// files, which carry no equivalent container, or when the tag isn't
   /// found.
   std::optional<std::string> units;
+  /// The length unit, format and precision of Model Info > Units, from files of either format.
+  /// Unset when the file doesn't hold all three.
+  std::optional<UnitsOptions> units_options;
   /// Geometry definitions map keyed by numeric entity ID.
   std::map<EntityId, Definition> definitions;
   /// Model layers.
