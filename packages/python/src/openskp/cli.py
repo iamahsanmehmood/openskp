@@ -17,6 +17,8 @@ SUPPORTED_FORMATS: tuple[str, ...] = (
     ".dxf",
     ".ifc",
     ".json",
+    ".dae",
+    ".kmz",
 )
 
 
@@ -78,8 +80,30 @@ def _cmd_convert(args: argparse.Namespace) -> int:
             )
         return 1
 
+    geo_args = (args.latitude, args.longitude)
+    if ext != ".kmz" and (any(v is not None for v in geo_args) or args.heading is not None):
+        print("Error: --latitude/--longitude/--heading only apply to .kmz output", file=sys.stderr)
+        return 1
+    if (args.latitude is None) != (args.longitude is None):
+        print("Error: pass both --latitude and --longitude", file=sys.stderr)
+        return 1
+
     try:
-        if ext == ".glb":
+        if ext == ".kmz":
+            from .export import kmz
+
+            location = None
+            if args.latitude is not None:
+                location = kmz.GeoLocation(args.latitude, args.longitude, args.heading or 0.0)
+            elif args.heading is not None:
+                print("Error: --heading needs --latitude and --longitude", file=sys.stderr)
+                return 1
+            kmz.export(SkpFile.open(src), dst, location=location)
+        elif ext == ".dae":
+            from .export import dae
+
+            dae.export(SkpFile.open(src).build_scene(), dst)
+        elif ext == ".glb":
             from .export import glb
 
             skp = SkpFile.open(src)
@@ -149,6 +173,17 @@ def build_parser() -> argparse.ArgumentParser:
             "Path to the output file (format inferred from extension: "
             f"{', '.join(SUPPORTED_FORMATS)})"
         ),
+    )
+    geo = convert_parser.add_argument_group(
+        ".kmz placement",
+        "Where to place a model that is not geo-located in SketchUp "
+        "(a geo-located model is placed from its own location).",
+    )
+    geo.add_argument("--latitude", type=float, help="Latitude of the model origin, degrees")
+    geo.add_argument("--longitude", type=float, help="Longitude of the model origin, degrees")
+    geo.add_argument(
+        "--heading", type=float,
+        help="Degrees clockwise from true north that the model's green (+Y) axis points to (default 0)",
     )
     convert_parser.set_defaults(func=_cmd_convert)
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: COLLADA (`.dae`) and Google Earth KMZ export
+
+- `openskp.export.dae` writes a baked `Scene` as COLLADA 1.4.1: one geometry per material, Z-up metres, per-vertex normals, texture coordinates and the texture images (written to `textures/` next to the document). Double-sided materials carry Google Earth's `GOOGLEEARTH/double_sided` extra. An optional `include(primitive, mesh_metadata)` filter picks what is written.
+- `openskp.export.kmz` wraps it as a KMZ placed on the globe from the model's SketchUp geo-location (`GeoReference`: latitude/longitude of the origin, and the heading derived from `GeoReferenceNorthAngle`). A model that is not geo-located raises `ValueError` unless a `GeoLocation` is passed. By default it leaves out SketchUp's imported location ground (`Location Terrain` / `Location Snapshot`, formerly `Google Earth Terrain` / `Google Earth Snapshot`) and anything on a hidden tag.
+- `openskp convert` accepts `.dae` and `.kmz`, with `--latitude` / `--longitude` / `--heading` for models that are not geo-located.
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: tag line style name on `Layer` (#285)
 
 - `Layer` in Python (`Layer.line_style: str = ""`), TypeScript (`Layer.lineStyle: string`), .NET (`Layer.LineStyle` as `string`), Dart (`Layer.lineStyle` as `String`), and Rust (`Layer::line_style: String`) now exposes the assigned tag line style name (`"Dash"`, `"Dot"`, `"Solid Basic"`, custom copied styles, or `""` when unset) across both 2021+ VFF (`993A > 8C3C > 913C` resolved through `0802 > ... > 7640 > DC05 / 7740`) and classic 2019–2020 (`CCustomLineStyle`) files, matching `SULayerGetLineStyle` + `SULineStyleGetName`.

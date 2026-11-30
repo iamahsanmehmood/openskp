@@ -47,7 +47,8 @@ and C++ (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob
   PLY, AutoCAD DXF (3DFACE and Polyface Mesh), IFC4 (BIM/ISO 10303-21 STEP),
   and JSON — all written from scratch, no third-party CAD/BIM SDK involved.
   The DXF writer is verified against real desktop AutoCAD, not just lenient
-  DXF readers.
+  DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ, placed on
+  the globe from the model's own SketchUp geo-location.
 - **Streaming / low-memory parsing** — peak memory is bounded by the
   largest single definition, not the whole file.
 - **Structured observability** — opt-in progress reporting and
@@ -122,6 +123,17 @@ dxf.export(scene, "output.dxf")
 # Export to IFC4 / BIM (ISO 10303-21 STEP ASCII format)
 ifc.export(scene, "output.ifc")
 
+# Export to COLLADA 1.4.1 (Z-up metres; textures go to textures/ next to it)
+from openskp.export import dae, kmz
+dae.export(scene, "output.dae")
+
+# Export to a Google Earth KMZ - takes the SkpFile. A model geo-located in
+# SketchUp is placed from its own location (heading included); location
+# ground tags and hidden tags are left out.
+kmz.export(skp, "output.kmz")
+# Not geo-located? Say where its origin goes:
+kmz.export(skp, "output.kmz", location=kmz.GeoLocation(latitude=48.8584, longitude=2.2945))
+
 # Export metadata as JSON - pass scene= to include the resolved hierarchy
 meta = json_export.to_dict(model, scene=scene)
 json_export.export(model, "output.json", scene=scene)
@@ -151,10 +163,12 @@ Installing `openskp` also provides an `openskp` command-line tool:
 # Inspect version, units, counts, tags, and materials
 openskp info model.skp
 
-# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, or .json (inferred from extension)
+# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, or .kmz (inferred from extension)
 openskp convert model.skp output.glb
 openskp convert model.skp output.obj
 openskp convert model.skp output.ifc
+openskp convert model.skp output.kmz            # geo-located model
+openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
 ```
 
 ## Writing
@@ -343,7 +357,7 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.materials` | Material and layer XML parsing |
 | `openskp.metadata` | Dynamic properties and scene hierarchy |
 | `openskp.transforms` | 3D matrix transforms and coordinate conversion |
-| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, and JSON exporters |
+| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, JSON, COLLADA, and KMZ exporters |
 | `openskp.create` | Writer — build new `.skp` files from scratch |
 | `openskp.create_vff` | Writer — build new VFF (SketchUp 2021+) files from a template |
 | `openskp.edit` | Load an existing legacy `.skp` file and rebuild it as a new writer |
