@@ -459,6 +459,9 @@ struct TextEntity {
   int leader_type{2};
   int arrow_type{3};
   bool display_leader{true};
+  /// ID of the material painted on the label (`Material::id`), which colors its
+  /// text and leader; unset when it has SketchUp's default color.
+  std::optional<EntityId> material_id;
   /// Native persistent ID; zero when absent. Legacy archive slots are not persistent IDs.
   std::uint64_t persistent_id{};
 };
@@ -490,6 +493,9 @@ struct Dimension {
   std::optional<Vec3> offset_vector;
   /// Explicit tag name, or empty for the default tag.
   std::string layer;
+  /// ID of the material painted on the dimension (`Material::id`), which colors
+  /// its text and lines; unset when it has SketchUp's default color.
+  std::optional<EntityId> material_id;
   /// Native persistent ID; zero when absent. Legacy archive slots are not persistent IDs.
   std::uint64_t persistent_id{};
 };

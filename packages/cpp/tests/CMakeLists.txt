@@ -2,6 +2,7 @@ include(GoogleTest)
 
 add_executable(
   openskp_tests
+  annotation_materials_test.cpp
   blank_document_test.cpp
   classic_instance_attrs_test.cpp
   classic_instance_paint_test.cpp

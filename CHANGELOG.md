@@ -130,6 +130,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flat and instanced GLB exports across all six languages (`openskp.export.glb` / `instanced_glb`, `toGLB` / `toInstancedGLB`, `GlbExport.ToGlb` / `InstancedGlbExport.ToInstancedGlb`, `toGlb` / `toInstancedGlb`, `openskp::to_glb` / `to_instanced_glb`, and Rust `to_glb` / `to_instanced_glb`) now write each named material's `name` into glTF `materials[]` and keep differently named materials of the same colour separate in Python's `trimesh`-backed GLB exports as well.
 - **Changed results:** differently named SketchUp materials that share the same colour, opacity, and texture now stay separate primitives and materials in TypeScript, .NET, Dart, C++, and Rust scenes and GLB files (and in Python GLB files) instead of merging into one unnamed material, and OBJ/MTL exports in those five ports emit sanitized SketchUp material names on `.skp`-built scenes rather than `Material_0`, `Material_1`, …
 
+### Added — C++: the material of text labels and dimensions
+
+- New `TextEntity::material_id` and `Dimension::material_id`, for classic and 2021+ files. SketchUp colors a label or a dimension with the material painted on it; the classic reader parsed that material and dropped it for these two kinds, and the 2021+ reader never read tag `07D1` of their drawing properties.
+- New fixtures `annotation_colors_2018.skp` and `annotation_colors_2027.skp`: one model built through SketchUp 2027's Ruby API, saved as SketchUp 2018 and in the current format. No private content.
+
 ### Fixed — C++ and Rust: leading empty array elements in stringified attributes (#642)
 
 - `ParsedAttribute::to_string` in C++ and `Display for ParsedAttribute` in Rust now emit a comma before every element after index `0` instead of checking whether the output string is non-empty, so arrays starting with `null`, `""`, or `[]` (such as `[null, "x"]` -> `",x"` and `[null, null]` -> `","`) match Python, TypeScript, .NET, and Dart in `properties` and scene `attribute_dictionaries`.
