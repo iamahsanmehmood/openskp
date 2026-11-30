@@ -1998,11 +1998,7 @@ function prepareText(
     throw new SkpWriteError('string too long to encode');
   }
   const p = finitePoint3(point, 'addText');
-  const ld = finitePoint3(leader, 'addText');
-  const lb: Point3 = [p[0] + ld[0], p[1] + ld[1], p[2] + ld[2]];
-  if (!Number.isFinite(lb[0]) || !Number.isFinite(lb[1]) || !Number.isFinite(lb[2])) {
-    throw new SkpWriteError('addText coordinates must be finite');
-  }
+  const lb = finitePoint3(leader, 'addText');
   const rawLeaderType = options.leaderType ?? 2;
   const arrowType = options.arrowType ?? 3;
   if (

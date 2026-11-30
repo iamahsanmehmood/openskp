@@ -779,17 +779,7 @@ impl ArchiveWriter {
         leader: Point3,
         options: &TextOptions,
     ) -> Result<Point3, SkpWriteError> {
-        let label = [
-            point[0] + leader[0],
-            point[1] + leader[1],
-            point[2] + leader[2],
-        ];
-        if point
-            .iter()
-            .chain(&leader)
-            .chain(&label)
-            .any(|v| !v.is_finite())
-        {
+        if point.iter().chain(&leader).any(|v| !v.is_finite()) {
             return Err(SkpWriteError::new("add_text coordinates must be finite"));
         }
         if !(0..=2).contains(&options.leader_type) || !(0..=4).contains(&options.arrow_type) {
@@ -807,7 +797,7 @@ impl ArchiveWriter {
         if text.encode_utf16().count() >= 0xFFFF_FFFF {
             return Err(SkpWriteError::new("string too long to encode"));
         }
-        Ok(label)
+        Ok(leader)
     }
 
     /// A leader or screen text anchored at `point`, label at `point + leader`. Mirrors human-drawn

@@ -85,9 +85,22 @@ export interface TextEntity {
   hidden: boolean;
   /** Explicit tag name, or empty string for the default tag (Layer0). */
   layer?: string;
-  /** Anchor and label positions in owner-local inches; null when unresolved. */
+  /** Anchor position in owner-local inches; null when unresolved. */
   point?: [number, number, number] | null;
+  /**
+   * Same stored 3-vector as `leader` in inches, or null when unresolved; kept
+   * for compatibility (earlier OpenSKP writers stored `point + leader` here).
+   */
   labelPoint?: [number, number, number] | null;
+  /**
+   * The leader as SketchUp stores it (the same stored value as `labelPoint`),
+   * in inches, or null when unresolved. With a pushpin leader (`leaderType` 2)
+   * it is the vector from `point` to the label, in owner-local space. With a
+   * view-based leader (`leaderType` 1) it is in the saved camera's frame, `x`
+   * to the right and `y` up on screen (`z` zero): the label is at
+   * `point + x * right + y * up` independent of zoom or projection.
+   */
+  leader?: [number, number, number] | null;
   /** Normalized screen fractions (used when leaderType is 0). */
   screenPosition?: [number, number] | null;
   leaderType?: number;
@@ -1006,6 +1019,7 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     layer: resolveAnnotationLayer(txt.layer, txt.layerId, layerIdToName),
     point: txt.point ?? null,
     labelPoint: txt.labelPoint ?? null,
+    leader: txt.leader ?? txt.labelPoint ?? null,
     screenPosition: txt.screenPosition ?? null,
     leaderType: txt.leaderType ?? 2,
     arrowType: txt.arrowType ?? 3,

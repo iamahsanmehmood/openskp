@@ -105,9 +105,10 @@ A second SDK helper (`mktext`) settled the text record. Key findings:
   [f64 1.0][u32 LEADER TYPE (0 none / 2 pushpin)][delimiter]` — the
   leader line joins the label position to the anchor.
 - `add_text()` therefore writes the HUMAN shape, not the SDK's:
-  screen slot zeroed, free connection with the anchor, label position
-  at ``point + leader``, leader type 2, closed arrow (3). The reader
-  extracts both points (``TextEntity.point`` / ``label_point``).
+  screen slot zeroed, free connection with the anchor, the leader vector
+  itself in the label slot (OpenSKP up to 1.7.0 wrote ``point + leader``
+  there, see below), leader type 2, closed arrow (3). The reader extracts
+  both (``TextEntity.point`` / ``leader``).
 - Every connection type is followed, as in a dimension, by the
   anchored entity's ref and its instance paths: `[entity ref][entity
   ref][u32 n][n path refs][u32 n][n refs]` — the placement tail's 12
@@ -128,8 +129,9 @@ A second SDK helper (`mktext`) settled the text record. Key findings:
   zero: `Text#vector` is `x * right + y * up` for the current camera,
   whatever its zoom or projection. The modern format's `55F5` holds the same.
   The readers expose it as `TextEntity.leader`; `label_point` is the same
-  value, kept for files `add_text()` wrote, which hold ``point + leader``
-  there (so SketchUp draws their leaders too long by the anchor's position).
+  value, kept for compatibility. Files written by OpenSKP's `add_text()` up
+  to 1.7.0 hold ``point + leader`` there (so SketchUp draws their leaders
+  too long by the anchor's position); later writers store the vector.
 - A label anchored to a vertex (type 2) stores a zeroed point. Its position
   is the vertex's, taken out through the instances of the first path
   (outermost first). The C++ reader resolves it once the archive is read,

@@ -3700,10 +3700,7 @@ class SkpBuilder:
         if len(encoded) // 2 >= 0xFFFFFFFF:
             raise SkpWriteError("string too long to encode")
         p = _finite_point3(point, "add_text")
-        ld = _finite_point3(leader, "add_text")
-        lb = (p[0] + ld[0], p[1] + ld[1], p[2] + ld[2])
-        if not all(math.isfinite(c) for c in lb):
-            raise SkpWriteError("add_text coordinates must be finite")
+        lb = _finite_point3(leader, "add_text")
         if (
             isinstance(leader_type, bool)
             or not isinstance(leader_type, int)

@@ -509,6 +509,7 @@ TextEntity? _parseVffText(
     layer: layer,
     point: point,
     labelPoint: labelPoint,
+    leader: labelPoint,
     screenPosition: screenPos,
     leaderType: leaderType,
     arrowType: arrowType,

@@ -84,6 +84,7 @@ export class GeometryBuilder {
     layerId?: number | null;
     point?: [number, number, number] | null;
     labelPoint?: [number, number, number] | null;
+    leader?: [number, number, number] | null;
     screenPosition?: [number, number] | null;
     leaderType?: number;
     arrowType?: number;
@@ -141,6 +142,7 @@ export interface ParsedDefinition {
     layerId?: number | null;
     point?: [number, number, number] | null;
     labelPoint?: [number, number, number] | null;
+    leader?: [number, number, number] | null;
     screenPosition?: [number, number] | null;
     leaderType?: number;
     arrowType?: number;

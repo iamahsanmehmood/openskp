@@ -3043,6 +3043,7 @@ namespace OpenSkp
                         Layer = trRec.Db.Layer != 0 ? trRec.Db.Layer.ToString() : "",
                         Point = pt,
                         LabelPoint = trRec.LabelPoint,
+                        Leader = trRec.LabelPoint,
                         ScreenPosition = trRec.ScreenPosition,
                         LeaderType = trRec.LeaderType,
                         ArrowType = trRec.ArrowType,

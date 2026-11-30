@@ -513,6 +513,7 @@ namespace OpenSkp
                 Layer = layer,
                 Point = point,
                 LabelPoint = labelPoint,
+                Leader = labelPoint,
                 ScreenPosition = screenPos,
                 LeaderType = leaderType,
                 ArrowType = arrowType,

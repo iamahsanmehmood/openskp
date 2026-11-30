@@ -5,6 +5,14 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Text label `leader` vector in writer and reader:** `SkpBuilder.addText()`
+  and `ComponentDefinitionBuilder.addText()` now write `leader` directly into
+  the `CText` leader slot instead of `point + leader` (matching
+  `SUTextGetLeaderVector` in `SketchUpAPI`), and `TextEntity.leader` exposes the
+  stored 3-vector across classic (pre-2021) and 2021+ VFF files (`labelPoint`
+  retains the same stored value for compatibility; files written by earlier
+  versions of OpenSKP keep their stored `point + leader` value and cannot be
+  told apart) (#285).
 - **Scene instance paint, tag, and inherited texture ground-truth tests:**
   added `SketchUpAPI` 2017, 2020, 2021+ (`sdk_scene_instance_paint_{2017,2020,2021}.skp`)
   and `create()` ground-truth verification across `parse()`, `buildScene()`, and
