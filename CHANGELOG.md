@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: a texture on both sides of a face keeps the back side's own placement
+
+- When a face carries the same textured material on both sides but the back was positioned differently (`Face.uv_transform_back` differs from `Face.uv_transform`), `build_scene` / `build_instanced_scene` used to emit it once as a double-sided set with the front UVs only, so the back showed the front's placement (a sign mirrored, a photo shifted). Such a face is now emitted as two single-sided sets, front and back, each with its own UVs, the same way faces with different paint per side already were. A face whose two placements are identical is still emitted once, double-sided, so its output is unchanged.
+- **Changed results:** only faces textured on both sides with differing placements; all existing fixtures bake identically.
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: tag line style name on `Layer` (#285)
 
 - `Layer` in Python (`Layer.line_style: str = ""`), TypeScript (`Layer.lineStyle: string`), .NET (`Layer.LineStyle` as `string`), Dart (`Layer.lineStyle` as `String`), and Rust (`Layer::line_style: String`) now exposes the assigned tag line style name (`"Dash"`, `"Dot"`, `"Solid Basic"`, custom copied styles, or `""` when unset) across both 2021+ VFF (`993A > 8C3C > 913C` resolved through `0802 > ... > 7640 > DC05 / 7740`) and classic 2019–2020 (`CCustomLineStyle`) files, matching `SULayerGetLineStyle` + `SULineStyleGetName`.
