@@ -454,7 +454,7 @@ struct Archive {
   // Maps a FILE store-map index to the walker's numbering through the
   // burn bands. Returns the walker slot, or nullopt when the reference
   // points INTO a band (a phantom, never-serialized connection point).
-  std::optional<uint64_t> translate_ref(uint64_t slot) {
+  std::optional<uint64_t> translate_ref(uint64_t slot) const {
     uint64_t offset = 0;
     for (auto& band : burns) {
       if (slot < band.first) break;
@@ -1277,6 +1277,7 @@ struct Archive {
       const bool anchored = anchored_text_connection(r.d, font_end);
       std::optional<std::array<double, 2>> anchored_screen;
       std::optional<std::uint64_t> anchored_vertex;
+      std::vector<LegacyPathEntry> anchored_vertex_path;
       std::optional<LegacyFaceAnchor> anchored_face;
       if (anchored) {
         // An anchored connection block is followed, as a dimension's is, by
@@ -1297,6 +1298,17 @@ struct Archive {
         const bool empty_paths = !paths.extra && paths.first.empty() && paths.second.empty();
         if (conn_kind == 2 && empty_paths) {
           anchored_vertex = connect;
+        } else if (conn_kind == 2 && connect && !paths.extra && paths.second.empty()) {
+          // A vertex inside components: it is reached through the instances of
+          // the first path, and a path with a null entry can't be followed.
+          bool followable = true;
+          for (const auto& entry : paths.first)
+            if (!entry) followable = false;
+          if (followable) {
+            anchored_vertex = connect;
+            for (std::size_t i = 0; i < paths.first.size(); ++i)
+              anchored_vertex_path.push_back({*paths.first[i], paths.first_new[i]});
+          }
         } else if (conn_kind == 7 && connect && !paths.extra && paths.second.empty()) {
           LegacyFaceAnchor fa;
           fa.face = *connect;
@@ -1324,6 +1336,7 @@ struct Archive {
       if (found == std::string::npos) throw std::runtime_error("text delimiter not found");
       v->annotation_text = std::make_shared<LegacyText>();
       v->annotation_text->vertex = anchored_vertex;
+      v->annotation_text->vertex_path = std::move(anchored_vertex_path);
       v->annotation_text->face_anchor = std::move(anchored_face);
       TextEntity annotation;
       annotation.display_leader = r.d[found - 1] != 0;
@@ -1331,8 +1344,11 @@ struct Archive {
       if (found >= r.p + 63) {
         annotation.leader_type = static_cast<int>(read_u32(r.d, found - 15));
         annotation.arrow_type = static_cast<int>(read_u32(r.d, found - 5));
+        // The leader, a vector whose frame depends on the leader type (see
+        // TextEntity::leader); label_point keeps exposing it as a position.
         annotation.label_point =
             Vec3{read_f64(r.d, found - 63), read_f64(r.d, found - 55), read_f64(r.d, found - 47)};
+        annotation.leader = annotation.label_point;
         // Same free/vertex connection header used by linear dimensions. Font
         // schema tails vary, so locate the validated connection before the label.
         if (!anchored) {
@@ -2056,9 +2072,36 @@ std::optional<Vec3> resolve_legacy_face_anchor(const LegacyFaceAnchor& anchor,
   return pt;
 }
 
+// The point of the vertex a classic text label is attached to, in the space of
+// the entity list the label is in: the vertex's own point, taken out through
+// the instances of the label's path. nullopt when the label is attached to no
+// vertex, or the path can't be followed.
+std::optional<Vec3> attached_text_point(const LegacyText& text, const Archive& ar) {
+  if (!text.vertex) return std::nullopt;
+  const auto find = [&](std::optional<uint64_t> slot, const char* kind) -> const V* {
+    if (!slot) return nullptr;
+    const auto it = ar.slots.find(*slot);
+    if (it == ar.slots.end() || it->second.cls || !it->second.v || it->second.v->k != kind)
+      return nullptr;
+    return it->second.v.get();
+  };
+  const V* vertex = find(text.vertex, "vertex");
+  if (!vertex) return std::nullopt;
+  Vec3 point = vertex->xyz;
+  for (auto entry = text.vertex_path.rbegin(); entry != text.vertex_path.rend(); ++entry) {
+    const V* instance =
+        find(entry->walker ? std::optional<uint64_t>(entry->slot) : ar.translate_ref(entry->slot),
+             "instance");
+    if (!instance || instance->xf.size() < 12) return std::nullopt;
+    point = transform_point(instance->xf, point);
+  }
+  return point;
+}
+
 void fill(GeometryBuilder& b,
           const std::vector<std::tuple<uint64_t, std::string, std::shared_ptr<V>>>& ents,
-          const std::unordered_map<uint64_t, Entry>& slots) {
+          const Archive& ar) {
+  const auto& slots = ar.slots;
   for (auto& x : ents) {
     auto s = std::get<0>(x);
     auto v = std::get<2>(x);
@@ -2170,11 +2213,7 @@ void fill(GeometryBuilder& b,
       b.section_planes.push_back(std::move(sp));
     } else if (v->k == "text") {
       TextEntity te = v->annotation_text ? v->annotation_text->geometry : TextEntity{};
-      if (!te.point && v->annotation_text && v->annotation_text->vertex) {
-        const auto it = slots.find(*v->annotation_text->vertex);
-        if (it != slots.end() && it->second.v && it->second.v->k == "vertex")
-          te.point = it->second.v->xyz;
-      }
+      if (!te.point && v->annotation_text) te.point = attached_text_point(*v->annotation_text, ar);
       if (!te.point && v->annotation_text && v->annotation_text->face_anchor) {
         te.point = resolve_legacy_face_anchor(*v->annotation_text->face_anchor, slots);
       }
@@ -2825,6 +2864,48 @@ std::optional<std::size_t> find_bytes_range(const ByteBuffer& hay, const std::ui
   return std::nullopt;
 }
 
+// The view the model was saved on. The document prefix, ahead of the materials at `end`, holds the
+// model's own camera, and it is the file's first CCamera, so it declares the class: the tag, the
+// schema and the name, then the body scenes use (see read_page_camera). Ground truth: a SketchUp
+// 2018 model whose first camera is the eye, target and parallel projection SketchUp 2027 opens it
+// on. nullopt when there is none or it is no usable view.
+std::optional<ViewCamera> read_model_camera(const ByteBuffer& data, size_t end) {
+  static const std::string kClass = "CCamera";
+  constexpr size_t kBody = 105;  // up to the orthographic height
+  end = std::min(end, data.size());
+  for (size_t i = 0; i + 6 + kClass.size() + kBody <= end; ++i) {
+    if (data[i] != 0xFF || data[i + 1] != 0xFF || data[i + 3] != 0 || data[i + 4] != 7 ||
+        data[i + 5] != 0 || !std::equal(kClass.begin(), kClass.end(), data.begin() + i + 6))
+      continue;
+    const size_t at = i + 6 + kClass.size();
+    const auto vec = [&](size_t offset) {
+      return Vec3{read_f64(data, at + offset), read_f64(data, at + offset + 8),
+                  read_f64(data, at + offset + 16)};
+    };
+    ViewCamera camera;
+    camera.eye = vec(0);
+    camera.target = vec(24);
+    camera.up = vec(48);
+    camera.parallel = data[at + 88] == 0;
+    camera.fov = read_f64(data, at + 89);
+    camera.ortho_height = read_f64(data, at + 97);
+    double sight = 0.0;
+    double up = 0.0;
+    bool finite = std::isfinite(camera.fov) && std::isfinite(camera.ortho_height);
+    for (int axis = 0; axis < 3; ++axis) {
+      finite = finite && std::isfinite(camera.eye[axis]) && std::isfinite(camera.target[axis]) &&
+               std::isfinite(camera.up[axis]);
+      sight += (camera.target[axis] - camera.eye[axis]) * (camera.target[axis] - camera.eye[axis]);
+      up += camera.up[axis] * camera.up[axis];
+    }
+    if (!finite || !(sight > 0.0) || !(up > 0.0) || !(camera.fov > 0.0) || !(camera.fov < 180.0) ||
+        (camera.parallel && !(camera.ortho_height > 0.0)))
+      return std::nullopt;
+    return camera;
+  }
+  return std::nullopt;
+}
+
 // The MODEL's own attribute dictionaries of a classic file (Python's
 // `_premodel_attribute_dictionaries`, #532). They sit in the model header
 // region before the material manager, layer list, and definitions.
@@ -3028,6 +3109,8 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
       start = lh - hdr_len;
     }
 
+    out.camera = read_model_camera(data, start);
+
     std::vector<uint64_t> bases;
     if (mc >= 2) {
       bases.push_back(bootstrap_two_materials(data, ver, start));
@@ -3130,10 +3213,10 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
         d.is_image = image_def_ids.count(s.first) != 0;
         d.is_group = s.second.v->is_group;
         d.type_known = s.second.v->type_known;
-        fill(d.builder, s.second.v->ents, ar.slots);
+        fill(d.builder, s.second.v->ents, ar);
         out.definitions[s.first] = std::move(d);
       }
-    fill(out.root.builder, root, ar.slots);
+    fill(out.root.builder, root, ar);
     try {
       out.face_colors = model_face_colors(data, ar.ver);
     } catch (const std::bad_alloc&) {
