@@ -130,6 +130,9 @@ struct DimensionOptions {
   /// Layer slot (from add_layer); unset = Layer0.
   std::optional<int> layer;
   bool hidden = false;
+  /// Text shown instead of the measured length (SketchUp's Dimension#text); empty = the
+  /// auto-computed measurement.
+  std::string text;
 };
 
 /// Text placement and drawing properties; point/leader are in owner-local inches.

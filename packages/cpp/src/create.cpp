@@ -1009,7 +1009,7 @@ class ArchiveWriter {
     new_of_known_class("CDimensionLinear", kDimensionLinearSchema);
     preamble();
     drawbase(0, options.layer.value_or(0), options.hidden);
-    write_str("");  // auto-computed measurement text
+    write_str(options.text);  // empty = auto-computed measurement text
     write_dim_font_ref();
     // connection 1: [u8 0][u32 0][u32 type=1][u32 4][point A], null ref
     append_zeros(buf, 5);

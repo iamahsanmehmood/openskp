@@ -1143,6 +1143,20 @@ TEST(Create, SectionPlaneTextDimensionRoundTrip) {
   EXPECT_EQ(model.root().dimensions.size(), 1u);
 }
 
+TEST(Create, DimensionTextOverrideRoundTrips) {
+  auto builder = create();
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  DimensionOptions custom;
+  custom.text = "Wall A";
+  builder->add_dimension({0, 0, 0}, {10, 0, 0}, Point3{0, -5, 0}, custom);
+  builder->add_dimension({0, 0, 0}, {0, 10, 0}, Point3{-5, 0, 0}, DimensionOptions{});
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().dimensions.size(), 2u);
+  EXPECT_EQ(model.root().dimensions[0].text, "Wall A");
+  EXPECT_TRUE(model.root().dimensions[1].text.empty());
+}
+
 TEST(Create, SectionPlaneNormalizesANonUnitNormal) {
   auto builder = create();
   builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
