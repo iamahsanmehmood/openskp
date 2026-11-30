@@ -67,6 +67,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `InstancedNode` in Python (`InstancedNode.hidden: Optional[bool] = None`), .NET (`InstancedNode.Hidden` as `bool?`), Dart (`InstancedNode.hidden` as `bool?`), and C++ (`InstancedNode::hidden` as `std::optional<bool>`) now carries each placed component instance's and group's own SketchUp *Hide* flag in `build_instanced_scene` (`BuildInstancedScene` / `buildInstancedScene`), matching TypeScript (`instanced.ts`) and Rust (`instanced_scene.rs`): `False` / `false` on the `ROOT` node, each placement's own `hidden` boolean on child nodes across classic (pre-2021) and 2021+ VFF files, and `None` / `null` / `std::nullopt` when unset or read back from `.frag` (`from_fragments` / `FromFragments` / `fromFragments`).
 
+### Fixed — C++: scenes of a file SketchUp 2018 saved, and the selected scene of a classic file
+
+- The classic scene reader (`read_page_list` in `legacy.cpp`) took a record's layout from the `CViewPage` schema and the file version. SketchUp 2018 declares schema 12 but writes each record with a persistent id and in the layout documented as schema 15, so such a file returned no scenes at all. The reader now tries the layout the schema and version stand for first, then the other combinations of "has a pid" and "compact", and takes the first that reads every record, ends on the selected-scene ref and, for a guessed layout, hides only layers.
+- `Page::selected` is now set for classic (pre-2021) files. It was only set for 2021+ files. The selected-scene ref at the end of the list is matched by counting the archive's class and object numbers through the list from the `CViewPage` declaration.
+- **Changed results:** classic files whose scene list failed to read now return their scenes with cameras and hidden layers, and classic files with a selected scene report it.
+- New fixture `classic_scenes_2018.skp`: SketchUp 2027's save, as SketchUp 2018, of a box with three scenes. No private content.
+
 ### Added — TypeScript, .NET and Dart: classic `CViewPage` narrow-scan scene fallback (#285)
 
 - When the full classic (pre-2021) scene reader (`readPageList` / `LegacyPages.ReadPageList`) gives up on a `CViewPage` list with an unrecognized schema, layout, or capture-flags word, TypeScript (`scanPages` in `legacy.ts`), .NET (`LegacyPages.ScanPages` in `LegacyPages.cs`), and Dart (`scanPages` in `legacy_pages.dart`) now fall back to the same narrow tail scan as Python (`legacy._scan_pages`), C++ (`scan_pages_for_layers`), and Rust (`scan_pages_for_layers`), recovering scene `name` and `hidden_layers` (`hiddenLayers` / `HiddenLayers`) for baseline (`0x0c00`) and hidden-layers (`0x0c20`) records while leaving `capture_flags` unset.

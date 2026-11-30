@@ -1,4 +1,8 @@
+#include <algorithm>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <string>
+#include <vector>
 
 #include <openskp/openskp.hpp>
 
@@ -55,6 +59,46 @@ TEST(LegacyScenes, SdkSavedScenesAreReadWithTheirCamerasAndHiddenLayers) {
     EXPECT_FALSE(model.pages[2].eye.has_value());
     EXPECT_TRUE(model.pages[2].hidden_layers.empty());
   }
+}
+
+// classic_scenes_2018.skp: SketchUp 2027's save, as SketchUp 2018, of a box with three scenes that
+// capture the camera and the hidden layers: "Side" (parallel, hides "Notes" and "Plans"), "Top"
+// (parallel, selected) and "Corner" (perspective, hides "Plans"). No private content.
+void ExpectTheThreeClassicScenes(const SkpModel& model) {
+  ASSERT_EQ(model.pages.size(), 3u);
+  EXPECT_EQ(model.pages[0].name, "Side");
+  EXPECT_EQ(model.pages[1].name, "Top");
+  EXPECT_EQ(model.pages[2].name, "Corner");
+  ASSERT_TRUE(model.pages[0].eye.has_value());
+  EXPECT_EQ(*model.pages[0].eye, (Vec3{50.0, -300.0, 20.0}));
+  EXPECT_TRUE(model.pages[0].parallel);
+  EXPECT_NEAR(model.pages[0].ortho_height, 120.0, 1e-9);
+  ASSERT_TRUE(model.pages[2].eye.has_value());
+  EXPECT_EQ(*model.pages[2].eye, (Vec3{300.0, -250.0, 200.0}));
+  EXPECT_FALSE(model.pages[2].parallel);
+  EXPECT_EQ(model.pages[0].hidden_layers, (std::vector<std::string>{"Notes", "Plans"}));
+  EXPECT_TRUE(model.pages[1].hidden_layers.empty());
+  EXPECT_EQ(model.pages[2].hidden_layers, (std::vector<std::string>{"Plans"}));
+  EXPECT_FALSE(model.pages[0].selected);
+  EXPECT_TRUE(model.pages[1].selected);
+  EXPECT_FALSE(model.pages[2].selected);
+}
+
+TEST(LegacyScenes, TheSelectedSceneIsMarked) {
+  ExpectTheThreeClassicScenes(SkpFile::open(test::fixture("classic_scenes_2018.skp")).parse());
+}
+
+// SketchUp 2018 itself declares the scene class with schema 12 and writes the records as
+// SketchUp 2027 does for that format, where the schema is 15: seen in a user's file that can't be
+// shared. So the fixture's declaration is changed to schema 12 here.
+TEST(LegacyScenes, ASchema12ListInTheCompactLayoutIsRead) {
+  auto bytes = test::read_fixture("classic_scenes_2018.skp");
+  const std::string declaration = std::string("\xFF\xFF\x0F\x00\x09\x00", 6) + "CViewPage";
+  const auto found = std::search(bytes.begin(), bytes.end(), declaration.begin(), declaration.end(),
+                                 [](std::uint8_t byte, char c) { return byte == std::uint8_t(c); });
+  ASSERT_NE(found, bytes.end());
+  found[2] = 0x0C;
+  ExpectTheThreeClassicScenes(SkpFile::from_buffer(std::move(bytes)).parse());
 }
 
 TEST(LegacyScenes, ASceneCapturingEveryPropertyIsReadToItsLastByte) {
