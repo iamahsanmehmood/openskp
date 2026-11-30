@@ -196,7 +196,8 @@ def test_annotation_drawing_properties_round_trip(tmp_path):
     assert text.layer == "Annotations"
     assert text.hidden is True
     assert text.point == pytest.approx((2.0, 3.0, 4.0))
-    assert text.label_point == pytest.approx((2.0, 3.0, 9.0))
+    assert text.label_point == pytest.approx((0.0, 0.0, 5.0))
+    assert text.leader == pytest.approx((0.0, 0.0, 5.0))
     assert model.root.texts[1].layer == ""
     assert model.root.texts[1].hidden is False
 
@@ -243,7 +244,8 @@ def test_leaderless_model_text_retains_both_points_and_visibility(tmp_path):
         for i in range(6):
             txt = owner.texts[i]
             assert txt.point == pytest.approx((5.0, 6.0, 7.0))
-            assert txt.label_point == pytest.approx((7.0, 9.0, 11.0))
+            assert txt.label_point == pytest.approx((2.0, 3.0, 4.0))
+            assert txt.leader == pytest.approx((2.0, 3.0, 4.0))
             assert txt.leader_type != 0
             assert txt.display_leader is (i in (3, 5))
         assert owner.texts[6].leader_type == 0

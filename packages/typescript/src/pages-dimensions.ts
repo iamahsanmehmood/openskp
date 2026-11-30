@@ -511,6 +511,7 @@ function parseVffText(
     layer,
     point,
     labelPoint,
+    leader: labelPoint ? [labelPoint[0], labelPoint[1], labelPoint[2]] : null,
     screenPosition,
     leaderType,
     arrowType,

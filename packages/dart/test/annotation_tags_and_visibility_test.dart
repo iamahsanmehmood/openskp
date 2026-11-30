@@ -274,7 +274,8 @@ void main() {
       expect(model.root.texts[0].layer, equals('Annotations'));
       expect(model.root.texts[0].hidden, isTrue);
       expect(model.root.texts[0].point, equals((2.0, 3.0, 4.0)));
-      expect(model.root.texts[0].labelPoint, equals((2.0, 3.0, 9.0)));
+      expect(model.root.texts[0].labelPoint, equals((0.0, 0.0, 5.0)));
+      expect(model.root.texts[0].leader, equals((0.0, 0.0, 5.0)));
       expect(model.root.texts[1].layer, isEmpty);
       expect(model.root.texts[1].hidden, isFalse);
 
@@ -334,7 +335,8 @@ void main() {
         for (int i = 0; i < 6; i++) {
           final txt = owner.texts[i];
           expect(txt.point, equals((5.0, 6.0, 7.0)));
-          expect(txt.labelPoint, equals((7.0, 9.0, 11.0)));
+          expect(txt.labelPoint, equals((2.0, 3.0, 4.0)));
+          expect(txt.leader, equals((2.0, 3.0, 4.0)));
           expect(txt.leaderType, isNot(equals(0)));
           expect(txt.displayLeader, equals(i == 3 || i == 5));
         }

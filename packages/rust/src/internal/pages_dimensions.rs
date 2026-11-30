@@ -368,10 +368,12 @@ fn parse_text(
     let fields = tlv_items_int(&model_dat[j + 6..j + 6 + size]);
     let value = tlv_find_int(&fields, 0x55f1)?;
     let connection = tlv_find_int(&fields, 0x55f4)?;
+    let stored_leader = vec3_of(tlv_find_int(&fields, 0x55f5));
     let mut out = TextEntity {
         text: text(value),
         point: text_connection_point(Some(connection), id2pos, resolver, root, definitions, owner),
-        label_point: vec3_of(tlv_find_int(&fields, 0x55f5)),
+        label_point: stored_leader,
+        leader: stored_leader,
         ..Default::default()
     };
     if let (Some(x), Some(y)) = (tlv_find_int(&fields, 0x55f2), tlv_find_int(&fields, 0x55f3)) {

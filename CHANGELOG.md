@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — all six writers and five readers: text label `leader` vector (#285)
+
+- All six classic `.skp` writers (`create()` in Python, TypeScript, .NET, Dart, C++, and Rust) and Python's 2021+ VFF writer (`create_vff()`) now write `add_text()`'s `leader` vector directly into the `CText` / `0x55F5` leader slot instead of `point + leader`, so `SUTextGetLeaderVector` in `SketchUpAPI` returns the exact `leader` argument.
+- Added `TextEntity.leader` (`leader` in Python, TypeScript, Dart, and Rust; `Leader` in .NET) across classic (pre-2021) and 2021+ VFF readers, holding the stored 3-vector in inches (the vector from `point` to the label in owner-local space when `leader_type == 2`, or a camera-frame vector `x * right + y * up` with `z == 0` when `leader_type == 1`), while keeping `label_point` / `labelPoint` / `LabelPoint` unchanged with the same stored value for compatibility.
+- Added `SketchUpAPI`-authored classic (`sdk_text_leaders_2017.skp`) and 2021+ (`sdk_text_leaders_2021.skp`) ground-truth fixtures covering free and vertex-attached pushpin and view-based leaders, a hidden leader (`SUTextLeaderType_None`), and screen text.
+- **Changed results:** new files written with `add_text()` / `addText()` / `AddText()` now store `leader` rather than `point + leader`; files written by earlier versions of OpenSKP keep the old `point + leader` value in that slot and cannot be told apart from SketchUp-written files.
+
 ### Added — all six languages: SDK 2017, 2020, 2021+ and writer ground-truth verification for scene instance paint, tag, and inherited textures (#559)
 
 - Added `SketchUpAPI`-authored ground-truth fixtures (`sdk_scene_instance_paint_2017.skp`, `sdk_scene_instance_paint_2020.skp`, `sdk_scene_instance_paint_2021.skp`) and matching writer-built (`create()` / `create_vff()`) regression tests across Python, TypeScript, .NET, Dart, C++, and Rust verifying per-instance and per-group plain and textured paint, non-default tag resolution, unpainted-face whole-material texture and UV inheritance, own-material face preservation, and two-level nested unpainted instance inheritance in `parse`, `build_scene`, and `build_instanced_scene` against `SUDrawingElementGetMaterial`, `SUDrawingElementGetLayer`, `SUFaceGetFrontMaterial`, and `SUFaceGetBackMaterial`.

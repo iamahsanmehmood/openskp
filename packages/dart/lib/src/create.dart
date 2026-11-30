@@ -753,16 +753,13 @@ List<(String, Map<String, Object>)> _attrDicts(
       throw SkpWriteError('addText text contains an unpaired UTF-16 surrogate');
     }
   }
-  final lb = (point.$1 + leader.$1, point.$2 + leader.$2, point.$3 + leader.$3);
+  final lb = leader;
   if (!point.$1.isFinite ||
       !point.$2.isFinite ||
       !point.$3.isFinite ||
       !leader.$1.isFinite ||
       !leader.$2.isFinite ||
-      !leader.$3.isFinite ||
-      !lb.$1.isFinite ||
-      !lb.$2.isFinite ||
-      !lb.$3.isFinite) {
+      !leader.$3.isFinite) {
     throw SkpWriteError('addText coordinates must be finite');
   }
   if (leaderType < 0 || leaderType > 2 || arrowType < 0 || arrowType > 4) {

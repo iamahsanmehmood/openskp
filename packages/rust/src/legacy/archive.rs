@@ -1325,6 +1325,7 @@ impl<'a> Archive<'a> {
                 read_f64(d, found - 55)?,
                 read_f64(d, found - 47)?,
             ]);
+            annotation.leader = annotation.label_point;
             // Same free/vertex connection header used by linear dimensions.
             // Font schema tails vary, so locate the validated connection before
             // the label.

@@ -3473,10 +3473,9 @@ namespace OpenSkp
                 }
             }
             bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
-            var lb = (X: point.X + leader.X, Y: point.Y + leader.Y, Z: point.Z + leader.Z);
+            var lb = leader;
             if (!IsFinite(point.X) || !IsFinite(point.Y) || !IsFinite(point.Z) ||
-                !IsFinite(leader.X) || !IsFinite(leader.Y) || !IsFinite(leader.Z) ||
-                !IsFinite(lb.X) || !IsFinite(lb.Y) || !IsFinite(lb.Z))
+                !IsFinite(leader.X) || !IsFinite(leader.Y) || !IsFinite(leader.Z))
             {
                 throw new SkpWriteException("AddText coordinates must be finite");
             }

@@ -1801,7 +1801,8 @@ fn annotation_drawing_properties_round_trip() {
     assert_eq!(text.layer, "Annotations");
     assert!(text.hidden);
     assert_eq!(text.point, Some([2.0, 3.0, 4.0]));
-    assert_eq!(text.label_point, Some([2.0, 3.0, 9.0]));
+    assert_eq!(text.label_point, Some([0.0, 0.0, 5.0]));
+    assert_eq!(text.leader, Some([0.0, 0.0, 5.0]));
     let def = model
         .definitions
         .values()
@@ -1865,7 +1866,8 @@ fn leaderless_model_text_retains_both_points_and_visibility() {
         assert_eq!(owner.texts.len(), 7);
         for (i, text) in owner.texts.iter().take(6).enumerate() {
             assert_eq!(text.point, Some([5.0, 6.0, 7.0]));
-            assert_eq!(text.label_point, Some([7.0, 9.0, 11.0]));
+            assert_eq!(text.label_point, Some([2.0, 3.0, 4.0]));
+            assert_eq!(text.leader, Some([2.0, 3.0, 4.0]));
             assert_ne!(text.leader_type, 0);
             assert_eq!(text.display_leader, i == 3 || i == 5);
         }

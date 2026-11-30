@@ -591,10 +591,20 @@ pub struct TextEntity {
     pub hidden: bool,
     /// Explicit tag name, or empty for the default tag.
     pub layer: String,
-    /// Anchor and label positions in owner-local inches; `None` when
-    /// unresolved.
+    /// Anchor position in owner-local inches; `None` when unresolved.
     pub point: Option<Vec3>,
+    /// Same stored 3-vector as [`Self::leader`] in inches, or `None` when
+    /// unresolved; kept for compatibility (earlier OpenSKP writers stored
+    /// `point + leader` here).
     pub label_point: Option<Vec3>,
+    /// The leader as SketchUp stores it (the same stored value as
+    /// [`Self::label_point`]), in inches, or `None` when unresolved. With a
+    /// pushpin leader (`leader_type == 2`) it is the vector from [`Self::point`]
+    /// to the label, in owner-local space. With a view-based leader
+    /// (`leader_type == 1`) it is in the saved camera's frame, `x` to the right
+    /// and `y` up on screen (`z` zero): the label is at
+    /// `point + x * right + y * up` independent of zoom or projection.
+    pub leader: Option<Vec3>,
     /// Normalized screen fractions (used when `leader_type` is zero).
     pub screen_position: Option<[f64; 2]>,
     pub leader_type: i32,
@@ -610,6 +620,7 @@ impl Default for TextEntity {
             layer: String::new(),
             point: None,
             label_point: None,
+            leader: None,
             screen_position: None,
             leader_type: 2,
             arrow_type: 3,

@@ -196,7 +196,7 @@ def test_same_annotation_and_scene_code_writes_both_formats(tmp_path):
     def annotations(model):
         root = model.root
         return {
-            "texts": [(t.text, t.layer, t.hidden, t.point, t.label_point) for t in root.texts],
+            "texts": [(t.text, t.layer, t.hidden, t.point, t.label_point, t.leader) for t in root.texts],
             "dimensions": [(d.a, d.b, round(d.offset, 6), d.layer) for d in root.dimensions],
             "lines": [
                 (line.start, line.end, line.direction, line.layer, line.hidden)

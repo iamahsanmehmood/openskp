@@ -1168,7 +1168,7 @@ TEST(Create, AnnotationDrawingPropertiesRoundTrip) {
   EXPECT_TRUE(text.hidden);
   ASSERT_TRUE(text.point && text.label_point);
   EXPECT_EQ(*text.point, (Vec3{2, 3, 4}));
-  EXPECT_EQ(*text.label_point, (Vec3{2, 3, 9}));
+  EXPECT_EQ(*text.label_point, (Vec3{0, 0, 5}));
   const Definition* definition = nullptr;
   for (const auto& pair : model.definitions)
     if (pair.second.name == "TextOnly") definition = &pair.second;
@@ -1209,7 +1209,7 @@ TEST(Create, LeaderlessModelTextRetainsBothPointsAndVisibility) {
       const auto& text = owner.texts[i];
       ASSERT_TRUE(text.point && text.label_point);
       EXPECT_EQ(*text.point, (Vec3{5, 6, 7}));
-      EXPECT_EQ(*text.label_point, (Vec3{7, 9, 11}));
+      EXPECT_EQ(*text.label_point, (Vec3{2, 3, 4}));
       EXPECT_NE(text.leader_type, 0);  // zero would turn it into screen text in SketchUp
       EXPECT_EQ(text.display_leader, i == 3 || i == 5);
     }
@@ -1819,6 +1819,118 @@ TEST(Create, CurvesOverExistingAndRetracingEdgesOmitSharedEdges) {
   const SkpModel m3 = round_trip(*b3);
   EXPECT_EQ(m3.root().edges.size(), 8u);
   EXPECT_EQ(m3.root().arcs.size(), 1u);
+}
+
+TEST(Create, TextLeadersMatchSketchUpFixturesAndWriterStoresLeaderVector) {
+  for (const auto& [fixture_name, is_vff] : std::array<std::pair<const char*, bool>, 2>{
+           {{"sdk_text_leaders_2017.skp", false}, {"sdk_text_leaders_2021.skp", true}}}) {
+    SCOPED_TRACE(fixture_name);
+    const SkpModel model = SkpFile::open(test::fixture(fixture_name)).parse();
+    ASSERT_EQ(model.root().texts.size(), 6u);
+    const auto find_text = [&](const std::string& s) -> const TextEntity& {
+      for (const auto& t : model.root().texts)
+        if (t.text == s) return t;
+      ADD_FAILURE() << "missing text: " << s;
+      return model.root().texts.front();
+    };
+
+    const auto& fp = find_text("Free pushpin");
+    EXPECT_EQ(fp.point, (std::optional<Vec3>{Vec3{100.0, 50.0, 20.0}}));
+    EXPECT_EQ(fp.label_point, (std::optional<Vec3>{Vec3{130.0, 60.0, 45.0}}));
+    EXPECT_EQ(fp.leader_type, 2);
+    EXPECT_EQ(fp.arrow_type, 3);
+
+    const auto& fv = find_text("Free view");
+    EXPECT_EQ(fv.point, (std::optional<Vec3>{Vec3{30.0, -10.0, 5.0}}));
+    EXPECT_EQ(fv.label_point, (std::optional<Vec3>{Vec3{25.0, 18.0, 0.0}}));
+    EXPECT_EQ(fv.leader_type, 1);
+    EXPECT_EQ(fv.arrow_type, 1);
+
+    const auto& vp = find_text("Vertex pushpin");
+    EXPECT_EQ(vp.point, (std::optional<Vec3>{Vec3{20.0, 30.0, 0.0}}));
+    EXPECT_EQ(vp.label_point, (std::optional<Vec3>{Vec3{-12.0, 15.0, 22.0}}));
+    EXPECT_EQ(vp.leader_type, 2);
+    EXPECT_EQ(vp.arrow_type, 4);
+
+    const auto& vv = find_text("Vertex view");
+    EXPECT_EQ(vv.point, (std::optional<Vec3>{Vec3{20.0, 0.0, 0.0}}));
+    EXPECT_EQ(vv.label_point, (std::optional<Vec3>{Vec3{16.0, -9.0, 0.0}}));
+    EXPECT_EQ(vv.leader_type, 1);
+    EXPECT_EQ(vv.arrow_type, 2);
+
+    const auto& hid = find_text("Hidden leader");
+    EXPECT_EQ(hid.point, (std::optional<Vec3>{Vec3{40.0, 15.0, 8.0}}));
+    EXPECT_EQ(hid.label_point, (std::optional<Vec3>{Vec3{10.0, 20.0, 30.0}}));
+    EXPECT_EQ(hid.leader_type, 0);
+    EXPECT_EQ(hid.arrow_type, 3);
+
+    const auto& scr = find_text("Screen note");
+    if (is_vff) {
+      EXPECT_FALSE(scr.point.has_value());
+    } else {
+      EXPECT_EQ(scr.point, (std::optional<Vec3>{Vec3{0.0, 0.0, 0.0}}));
+    }
+    EXPECT_EQ(scr.label_point, (std::optional<Vec3>{Vec3{0.0, 0.0, 0.0}}));
+    EXPECT_EQ(scr.screen_position,
+              (std::optional<std::array<double, 2>>{std::array<double, 2>{0.25, 0.75}}));
+    EXPECT_EQ(scr.leader_type, 0);
+    EXPECT_EQ(scr.arrow_type, 0);
+  }
+
+  auto builder = create();
+  auto& sub = builder->add_component_definition("Sub");
+  sub.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  sub.add_text("comp_pin", {5, 6, 7}, {-3, 4, 9});
+  sub.close();
+  InstanceOptions inst_opts;
+  inst_opts.translation = {50, 0, 0};
+  builder->add_instance(sub, inst_opts);
+  builder->add_face({{0, 0, 0}, {20, 0, 0}, {20, 20, 0}, {0, 20, 0}});
+  builder->add_text("pin", {100, 50, 20}, {130, 60, 45});
+  TextOptions view_opts;
+  view_opts.leader_type = 1;
+  view_opts.arrow_type = 1;
+  builder->add_text("view", {30, -10, 5}, {25, 18, 0}, view_opts);
+  TextOptions hid_opts;
+  hid_opts.display_leader = false;
+  builder->add_text("hidden_disp", {40, 15, 8}, {10, 20, 30}, hid_opts);
+
+  const SkpModel written = round_trip(*builder);
+  ASSERT_EQ(written.root().texts.size(), 3u);
+  EXPECT_EQ(written.root().texts[0].point, (std::optional<Vec3>{Vec3{100, 50, 20}}));
+  EXPECT_EQ(written.root().texts[0].label_point, (std::optional<Vec3>{Vec3{130, 60, 45}}));
+  EXPECT_EQ(written.root().texts[1].label_point, (std::optional<Vec3>{Vec3{25, 18, 0}}));
+  EXPECT_EQ(written.root().texts[1].leader_type, 1);
+  EXPECT_EQ(written.root().texts[2].label_point, (std::optional<Vec3>{Vec3{10, 20, 30}}));
+  EXPECT_FALSE(written.root().texts[2].display_leader);
+
+  const Definition* sub_def = nullptr;
+  for (const auto& [id, def] : written.definitions) {
+    (void)id;
+    if (def.name == "Sub") sub_def = &def;
+  }
+  ASSERT_NE(sub_def, nullptr);
+  ASSERT_EQ(sub_def->texts.size(), 1u);
+  EXPECT_EQ(sub_def->texts[0].point, (std::optional<Vec3>{Vec3{5, 6, 7}}));
+  EXPECT_EQ(sub_def->texts[0].label_point, (std::optional<Vec3>{Vec3{-3, 4, 9}}));
+
+  const auto tmp_path = std::filesystem::temp_directory_path() / "openskp_cpp_leader_test.skp";
+  builder->save(tmp_path);
+  try {
+    auto edited = open_existing(tmp_path);
+    edited.builder->add_text("after_edit", {100, 50, 20}, {130, 60, 45});
+    const SkpModel edited_model = round_trip(*edited.builder);
+    ASSERT_EQ(edited_model.root().texts.size(), 1u);
+    EXPECT_EQ(edited_model.root().texts[0].text, "after_edit");
+    EXPECT_EQ(edited_model.root().texts[0].point, (std::optional<Vec3>{Vec3{100, 50, 20}}));
+    EXPECT_EQ(edited_model.root().texts[0].label_point, (std::optional<Vec3>{Vec3{130, 60, 45}}));
+    EXPECT_EQ(to_cpp_code(edited_model).find("add_text"), std::string::npos);
+    std::filesystem::remove(tmp_path);
+  } catch (...) {
+    std::error_code ec;
+    std::filesystem::remove(tmp_path, ec);
+    throw;
+  }
 }
 
 }  // namespace
