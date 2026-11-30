@@ -81,6 +81,25 @@ namespace OpenSkp
             /// <summary>Identifies the definition in a triangulation
             /// failure.</summary>
             public long? DefinitionId;
+
+            /// <summary>Whether faces carrying SketchUp's own "Hide" flag are
+            /// emitted (off by default).</summary>
+            public bool IncludeHidden;
+        }
+
+        private static readonly double[] IdentityUvTransform = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+
+        private static bool UvTransformsEqual(double[]? a, double[]? b)
+        {
+            if (a == null && b == null) return true;
+            var va = a ?? IdentityUvTransform;
+            var vb = b ?? IdentityUvTransform;
+            if (va.Length != vb.Length) return false;
+            for (int i = 0; i < va.Length; i++)
+            {
+                if (va[i] != vb[i]) return false;
+            }
+            return true;
         }
 
         public static ((int R, int G, int B) Front, (int R, int G, int B) Back)? UnpaintedStyleColors(
@@ -481,6 +500,7 @@ namespace OpenSkp
             foreach (var faceKv in builder.Faces)
             {
                 var fData = faceKv.Value;
+                if (!ctx.IncludeHidden && fData.Hidden) continue;
 
                 var (frontMat, frontMatColor) = ctx.ResolveMaterial(fData.MaterialId);
                 var (backMat, backMatColor) = ctx.ResolveMaterial(fData.BackMaterialId);
@@ -518,6 +538,10 @@ namespace OpenSkp
                 bool sameSide = (frontMat == null && backMat == null)
                     ? (frontColor.R == backColor.R && frontColor.G == backColor.G && frontColor.B == backColor.B)
                     : ReferenceEquals(frontMat, backMat);
+                if (sameSide && frontMat?.Texture != null && !UvTransformsEqual(uvTransform, uvTransformBack))
+                {
+                    sameSide = false;
+                }
                 if (sameSide)
                 {
                     AddSide(triangles, fn, frontColor, true, false, frontMat, uvTransform, xr, yr);

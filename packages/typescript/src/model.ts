@@ -718,16 +718,25 @@ export interface SceneOptions {
    */
   includeCurveSets?: boolean;
   /**
-   * Skip geometry SketchUp itself would not draw: faces carrying SketchUp's
-   * "Hide" flag and non-drawable loose edges (`hidden`, `soft`, or `smooth`,
-   * matching {@link isDrawableEdge}) in {@link SkpScene.curveSets} and
+   * Skip non-drawable loose edges (`hidden`, `soft`, or `smooth`, matching
+   * {@link isDrawableEdge}) in {@link SkpScene.curveSets} and
    * {@link InstancedScene.curveResources}. Face-bounding edges are already
    * represented by face triangles and are not emitted as curves regardless.
    *
-   * Off by default: what SketchUp draws is a display policy, not a parsing
-   * fact, and some consumers legitimately want every face and loose edge.
+   * Off by default. Hidden faces and hidden placements are omitted by default
+   * regardless of this flag; see {@link includeHidden}.
    */
   respectEdgeVisibility?: boolean;
+  /**
+   * Also emit faces and (in {@link buildScene}) group/component placements
+   * carrying SketchUp's own "Hide" flag. Off by default: SketchUp does not
+   * draw them. In {@link buildInstancedScene}, hidden placements always stay
+   * in {@link InstancedScene.sceneHierarchy} with `hidden: true`, while
+   * hidden faces inside mesh resources are omitted unless `includeHidden` is
+   * `true`. Tag (layer) visibility is separate and unchanged
+   * ({@link SkpScene.layerHidden}).
+   */
+  includeHidden?: boolean;
   /**
    * Emit every face once, double-sided with its FRONT material, instead of
    * adding a reversed back-side copy when the face's two sides resolve to
@@ -1173,6 +1182,7 @@ export function buildSceneFromParsed(
   const curveSeq = new Map<string, number>();
   const includeCurveSets = options?.includeCurveSets !== false;
   const respectEdgeVis = options?.respectEdgeVisibility === true;
+  const includeHidden = options?.includeHidden === true;
   const preparedCurvesCache = new Map<number | string, PreparedDefCurves>();
 
   // Instance path -> (properties, name) updates, recorded in O(1) per
@@ -1363,7 +1373,7 @@ export function buildSceneFromParsed(
         fallbackBackColor,
         faceTagColor: !inheritedMaterial && !styleColors ? resolveFaceTagColor : undefined,
         definitionId: defId,
-        respectVisibility: options?.respectEdgeVisibility,
+        includeHidden,
         frontSideOnly: options?.frontSideOnly,
       });
 
@@ -1554,6 +1564,7 @@ export function buildSceneFromParsed(
     const childInstancesInfo: InstanceNode[] = [];
 
     for (const inst of builder.instances) {
+      if (!includeHidden && inst.hidden) continue;
       const refIdx = inst.refIdx;
       const instMatrix = inst.matrix;
       const newMatrix = multiplyMatrices(currentMatrix, instMatrix);

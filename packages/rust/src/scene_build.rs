@@ -174,15 +174,19 @@ pub(crate) const MAX_EXPANDED_INSTANCES: u64 = 50_000_000;
 /// Validates component hierarchy depth, cycles, and expanded instance bounds
 /// before initiating expensive scene allocation. Uses memoization so DAGs with
 /// exponential expansions are detected in linear time O(V + E) without allocating.
-pub(crate) fn validate_hierarchy(p: &RawParsed) -> Result<(), SkpParseError> {
+pub(crate) fn validate_hierarchy(p: &RawParsed, include_hidden: bool) -> Result<(), SkpParseError> {
     fn check_def(
         builder: &crate::internal::GeometryBuilder,
         p: &RawParsed,
+        include_hidden: bool,
         active: &mut Vec<EntityId>,
         memo: &mut HashMap<EntityId, u64>,
     ) -> Result<u64, SkpParseError> {
         let mut total = 0u64;
         for i in &builder.instances {
+            if !include_hidden && i.hidden {
+                continue;
+            }
             let Some(child_r) = i.ref_idx else { continue };
             if child_r != 0 {
                 if active.contains(&child_r) {
@@ -195,7 +199,7 @@ pub(crate) fn validate_hierarchy(p: &RawParsed) -> Result<(), SkpParseError> {
                     cached
                 } else if let Some(d) = p.definitions.get(&child_r) {
                     active.push(child_r);
-                    let res = check_def(&d.builder, p, active, memo);
+                    let res = check_def(&d.builder, p, include_hidden, active, memo);
                     active.pop();
                     let count = res?;
                     memo.insert(child_r, count);
@@ -224,7 +228,7 @@ pub(crate) fn validate_hierarchy(p: &RawParsed) -> Result<(), SkpParseError> {
 
     let mut active = Vec::new();
     let mut memo = HashMap::new();
-    check_def(&p.root.builder, p, &mut active, &mut memo)?;
+    check_def(&p.root.builder, p, include_hidden, &mut active, &mut memo)?;
     Ok(())
 }
 
@@ -383,6 +387,7 @@ impl<'a> Baker<'a> {
                 fallback_back_color: Some(fallback_back),
                 fallback_material: inherited_material,
                 use_face_tag_colors,
+                include_hidden: self.o.include_hidden,
             };
             build_local_face_groups(p, b, &mut ctx).map_err(build_error)?
         };
@@ -498,6 +503,9 @@ impl<'a> Baker<'a> {
 
         let mut children = Vec::new();
         for i in &b.instances {
+            if !self.o.include_hidden && i.hidden {
+                continue;
+            }
             let child_layer = instance_layer(p, self.o, i, layer);
             let child_material = find_material(p, i.material_id).or(inherited_material);
 
@@ -668,7 +676,7 @@ pub fn build_scene_raw(mut p: RawParsed, o: &ParseOptions) -> Result<Scene, SkpP
             p.definitions.len()
         ),
     );
-    validate_hierarchy(&p)?;
+    validate_hierarchy(&p, o.include_hidden)?;
     let mut baker = Baker {
         p: &p,
         o,

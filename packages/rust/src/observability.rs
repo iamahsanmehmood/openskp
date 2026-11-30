@@ -78,6 +78,14 @@ pub struct ParseOptions {
     /// Bake loose edges (edges no face uses) into `Scene::curve_sets` and
     /// `InstancedScene::curve_resources`. Defaults to `true`.
     pub include_curve_sets: bool,
+    /// Also emit faces and (in `build_scene`) group/component placements
+    /// carrying SketchUp's own "Hide" flag. Off by default: SketchUp does not
+    /// draw them. In `build_instanced_scene`, hidden placements always remain
+    /// in `InstancedScene::scene_hierarchy` with `InstancedNode::hidden` set to
+    /// `Some(true)`, while hidden faces inside mesh resources are omitted
+    /// unless `include_hidden` is `true`. Tag (layer) visibility is separate
+    /// and unchanged (`Scene::layer_hidden`).
+    pub include_hidden: bool,
 }
 
 impl Default for ParseOptions {
@@ -88,6 +96,7 @@ impl Default for ParseOptions {
             unpainted_faces: "style".to_owned(),
             original_textures: false,
             include_curve_sets: true,
+            include_hidden: false,
         }
     }
 }
@@ -128,6 +137,13 @@ impl ParseOptions {
         self.include_curve_sets = include;
         self
     }
+
+    /// Sets whether hidden faces (and hidden placements in `build_scene`) are
+    /// included.
+    pub fn with_include_hidden(mut self, include: bool) -> Self {
+        self.include_hidden = include;
+        self
+    }
 }
 
 impl fmt::Debug for ParseOptions {
@@ -138,6 +154,7 @@ impl fmt::Debug for ParseOptions {
             .field("unpainted_faces", &self.unpainted_faces)
             .field("original_textures", &self.original_textures)
             .field("include_curve_sets", &self.include_curve_sets)
+            .field("include_hidden", &self.include_hidden)
             .finish()
     }
 }

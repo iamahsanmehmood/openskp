@@ -231,6 +231,13 @@ std::string describe_image_format(const ByteBuffer& data, const std::string& fil
   return "an unrecognized format";
 }
 
+bool uv_transforms_equal(const std::optional<std::array<double, 9>>& a,
+                         const std::optional<std::array<double, 9>>& b) {
+  static constexpr std::array<double, 9> kIdentity{1, 0, 0, 0, 1, 0, 0, 0, 1};
+  if (!a && !b) return true;
+  return a.value_or(kIdentity) == b.value_or(kIdentity);
+}
+
 }  // namespace
 
 std::optional<std::string> original_image_mime(const ByteBuffer& data) {
@@ -366,6 +373,7 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
 
   for (auto& fv : b.faces) {
     auto& f = fv.second;
+    if (!ctx.options.include_hidden && f.hidden) continue;
     auto front_mat = find_material(parsed, f.material_id);
     if (!front_mat) front_mat = ctx.fallback_material;
     auto back_mat = find_material(parsed, f.back_material_id);
@@ -423,14 +431,19 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
         group.tris.push_back(indices);
       }
     };
-    const bool same_side = (!front_mat && !back_mat) ? (front == back) : (front_mat == back_mat);
+    const auto& front_uv = f.uv_transform;
+    const auto& back_uv = f.uv_transform_back;
+    bool same_side = (!front_mat && !back_mat) ? (front == back) : (front_mat == back_mat);
+    if (same_side && front_mat && front_mat->texture && !uv_transforms_equal(front_uv, back_uv)) {
+      same_side = false;
+    }
     if (same_side) {
       const auto [tw, th] = tile_size(front_mat);
       const auto tex = ctx.texture_index_for(front_mat);
       const bool col = front_mat && tex.has_value() && front_mat->colorized;
       const int ctype = col ? front_mat->colorize_type : 0;
       add_side({front, true, tex, false, col, ctype, front_mat ? front_mat->name : std::string{}},
-               false, f.uv_transform, tw, th);
+               false, front_uv, tw, th);
     } else {
       const auto [ftw, fth] = tile_size(front_mat);
       const auto ftex = ctx.texture_index_for(front_mat);
@@ -438,14 +451,14 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
       const int fctype = fcol ? front_mat->colorize_type : 0;
       add_side(
           {front, false, ftex, false, fcol, fctype, front_mat ? front_mat->name : std::string{}},
-          false, f.uv_transform, ftw, fth);
+          false, front_uv, ftw, fth);
       const auto [btw, bth] = tile_size(back_mat);
       const auto btex = ctx.texture_index_for(back_mat);
       const bool bcol = back_mat && btex.has_value() && back_mat->colorized;
       const int bctype = bcol ? back_mat->colorize_type : 0;
       add_side({back, false, btex, !front_mat && !back_mat, bcol, bctype,
                 back_mat ? back_mat->name : std::string{}},
-               true, f.uv_transform_back, btw, bth);
+               true, back_uv, btw, bth);
     }
   }
 

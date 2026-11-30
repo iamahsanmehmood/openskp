@@ -303,6 +303,7 @@ impl<'a> Instancer<'a> {
                 fallback_back_color: Some(fallback_back),
                 fallback_material: inherited_material,
                 use_face_tag_colors,
+                include_hidden: self.o.include_hidden,
             };
             build_local_face_groups(p, builder, &mut ctx).map_err(build_error)?
         };
@@ -580,7 +581,7 @@ pub fn build_instanced_scene_raw(
             p.definitions.len()
         ),
     );
-    crate::scene_build::validate_hierarchy(&p)?;
+    crate::scene_build::validate_hierarchy(&p, true)?;
     let mut inst = Instancer {
         p: &p,
         o,

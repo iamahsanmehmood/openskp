@@ -193,9 +193,12 @@ TEST(LooseEdgeCurves, BuildSceneBakesLooseEdgeCurveSetsOnFixtures) {
     EXPECT_NEAR(arc_cs.arc->points[2][k], arc_cs.points_m[12][k], 1e-5);
   }
 
-  const auto coedge_sc =
-      SkpFile::open(test::fixture("coedge_orientation_regression.skp")).build_scene();
-  EXPECT_EQ(coedge_sc.curve_sets.size(), 1200u);
+  const auto coedge_skp = SkpFile::open(test::fixture("coedge_orientation_regression.skp"));
+  const auto coedge_sc = coedge_skp.build_scene();
+  EXPECT_EQ(coedge_sc.curve_sets.size(), 1199u);
+  ParseOptions coedge_inc_hidden;
+  coedge_inc_hidden.include_hidden = true;
+  EXPECT_EQ(coedge_skp.build_scene(coedge_inc_hidden).curve_sets.size(), 1200u);
   std::vector<const CurveSetMetadata*> recovered_arcs;
   for (const auto& cs : coedge_sc.curve_sets) {
     if (cs.arc.has_value()) recovered_arcs.push_back(&cs);

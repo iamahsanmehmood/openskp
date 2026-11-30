@@ -1339,6 +1339,7 @@ class SkpFile:
         original_textures: bool = False,
         unpainted_faces: str = "style",
         include_curve_sets: bool = True,
+        include_hidden: bool = False,
     ) -> "instanced_scene.InstancedScene":
         """Build the placed scene graph with SketchUp's component/group
         INSTANCING PRESERVED, instead of baked into world-space vertex data.
@@ -1362,6 +1363,11 @@ class SkpFile:
                 :meth:`build_scene`.
             unpainted_faces: ``"style"`` (the default) or ``"tag"``; see
                 :meth:`build_scene`.
+            include_hidden: Also emit faces inside each mesh resource that
+                carry SketchUp's own *Hide* flag (off by default). Hidden
+                group/component placements always remain in
+                :attr:`InstancedScene.scene_hierarchy` with
+                :attr:`InstancedNode.hidden` set to ``True``.
 
         Returns:
             A populated :class:`openskp.instanced_scene.InstancedScene`.
@@ -1379,6 +1385,7 @@ class SkpFile:
                 original_textures=original_textures,
                 unpainted_faces=unpainted_faces,
                 include_curve_sets=include_curve_sets,
+                include_hidden=include_hidden,
             )
         except (SkpParseError, RecursionError, MemoryError):
             raise

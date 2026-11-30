@@ -449,7 +449,12 @@ fn a_vff_root_arc_is_recovered() {
 #[test]
 fn a_vff_closed_circle_becomes_two_half_turns() {
     let sc = build_scene("coedge_orientation_regression.skp");
-    assert_eq!(sc.curve_sets.len(), 1200);
+    assert_eq!(sc.curve_sets.len(), 1199);
+    let sc_all = SkpFile::open(fixture("coedge_orientation_regression.skp"))
+        .expect("open")
+        .build_scene(&ParseOptions::new().with_include_hidden(true))
+        .expect("build_scene");
+    assert_eq!(sc_all.curve_sets.len(), 1200);
     let arcs: Vec<_> = sc.curve_sets.iter().filter(|cs| cs.arc.is_some()).collect();
     assert_eq!(arcs.len(), 7);
     let circle = arcs.iter().find(|cs| cs.closed).expect("closed arc");
