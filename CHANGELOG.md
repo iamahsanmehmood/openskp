@@ -195,6 +195,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With `unpainted_faces="tag"` (and in SketchUp 3 files that carry no face colours), `build_scene` and `build_instanced_scene` give each unpainted face side its own tag's colour (`Face.layer`), falling back to the enclosing placement's tag colour only when the face itself is untagged (`Layer0`), matching SketchUp's *Color by Tag* view. Previously one fallback tag colour was chosen per component definition.
 
+### Added — Python: COLLADA (`.dae`) and Google Earth KMZ export
+
+- `openskp.export.dae` writes a baked `Scene` as COLLADA 1.4.1: one geometry per material, Z-up metres, per-vertex normals, texture coordinates and the texture images (written to `textures/` next to the document). Double-sided materials carry Google Earth's `GOOGLEEARTH/double_sided` extra. An optional `include(primitive, mesh_metadata)` filter picks what is written.
+- `openskp.export.kmz` wraps it as a KMZ placed on the globe from the model's SketchUp geo-location (`GeoReference`: latitude/longitude of the origin, and the heading derived from `GeoReferenceNorthAngle`). A model that is not geo-located raises `ValueError` unless a `GeoLocation` is passed. By default it leaves out SketchUp's imported location ground (`Location Terrain` / `Location Snapshot`, formerly `Google Earth Terrain` / `Google Earth Snapshot`) and anything on a hidden tag.
+- `openskp convert` accepts `.dae` and `.kmz`, with `--latitude` / `--longitude` / `--heading` for models that are not geo-located.
+
 ### Added — Python: `openskp info` and `openskp convert` on the command line (#570)
 
 - `openskp info FILE` prints the SketchUp version, units, counts of definitions, instances, faces, tags and materials, and the tag and material names; `openskp convert FILE OUTPUT` writes GLB, OBJ, STL, PLY, DXF, IFC or JSON, picked from the extension. `openskp FILE` still works and runs `info` (by @isyanpcr, #689).

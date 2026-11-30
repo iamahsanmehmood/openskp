@@ -6,6 +6,8 @@ into various output formats:
 * :mod:`openskp.export.glb` — GLB / glTF 2.0 binary.
 * :mod:`openskp.export.obj` — Wavefront OBJ text.
 * :mod:`openskp.export.json_export` — Full metadata JSON.
+* :mod:`openskp.export.dae` — COLLADA 1.4.1 (``.dae``) plus texture images.
+* :mod:`openskp.export.kmz` — Google Earth KMZ placed by the model's geo-location.
 
 Example::
 
@@ -23,6 +25,6 @@ Example::
 
 from __future__ import annotations
 
-from . import dxf, glb, ifc, json_export, obj, ply, stl
+from . import dae, dxf, glb, ifc, json_export, kmz, obj, ply, stl
 
-__all__ = ["dxf", "glb", "ifc", "json_export", "obj", "ply", "stl"]
+__all__ = ["dae", "dxf", "glb", "ifc", "json_export", "kmz", "obj", "ply", "stl"]

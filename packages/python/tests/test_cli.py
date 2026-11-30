@@ -110,7 +110,9 @@ def test_convert_all_supported_formats(
     ext: str,
 ) -> None:
     out_file = tmp_path / f"chair_and_table{ext}"
-    rc = openskp.main(["convert", str(CHAIR_AND_TABLE), str(out_file)])
+    # The sample is not geo-located, so a .kmz needs to be told where it goes.
+    placement = ["--latitude", "40.0", "--longitude", "-105.2"] if ext == ".kmz" else []
+    rc = openskp.main(["convert", str(CHAIR_AND_TABLE), str(out_file), *placement])
     assert rc == 0
     out, err = capsys.readouterr()
     assert err == ""
@@ -127,6 +129,10 @@ def test_convert_all_supported_formats(
         assert out_file.read_bytes()[:4] == b"glTF"
     elif ext == ".obj":
         assert (tmp_path / "chair_and_table.mtl").is_file()
+    elif ext == ".dae":
+        assert b"<COLLADA" in out_file.read_bytes()[:200]
+    elif ext == ".kmz":
+        assert out_file.read_bytes()[:2] == b"PK"
 
 
 def test_convert_uppercase_extension(tmp_path: pathlib.Path) -> None:
