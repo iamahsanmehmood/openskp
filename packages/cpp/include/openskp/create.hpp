@@ -571,6 +571,11 @@ class OPENSKP_EXPORT SkpBuilder {
                            std::optional<std::string> filename = std::nullopt);
   int add_texture_material(const std::string& name, const std::filesystem::path& image_path,
                            const TextureMaterialOptions& options);
+  /// Same as `add_texture_material`, but from PNG or JPEG bytes already in memory (an image
+  /// taken from another file, generated, or downloaded) instead of a file on disk. An empty
+  /// `options.filename` stores `name` plus ".png" or ".jpg", from the bytes' own format.
+  int add_texture_material_bytes(const std::string& name, const ByteBuffer& image_bytes,
+                                 const TextureMaterialOptions& options = {});
 
   /// Register a layer and return a handle to pass as `FaceOptions::layer`. Calling this again
   /// with a name already registered returns the same handle (`options` are ignored on a repeat

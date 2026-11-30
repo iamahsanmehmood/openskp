@@ -232,6 +232,36 @@ TEST(Create, TexturedMaterialRoundTrips) {
   EXPECT_EQ(*mat.texture->data, fake_png_bytes());
 }
 
+TEST(Create, TexturedMaterialFromBytesRoundTrips) {
+  auto builder = create();
+  TextureMaterialOptions topts;
+  topts.width = 24.0;
+  topts.height = 12.0;
+  int brick = builder->add_texture_material_bytes("Brick", fake_png_bytes(), topts);
+  EXPECT_EQ(builder->add_texture_material_bytes("Brick", fake_png_bytes()), brick);
+  FaceOptions opts;
+  opts.material = brick;
+  builder->add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, opts);
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.materials.size(), 1u);
+  const Material& mat = model.materials[0];
+  EXPECT_EQ(mat.name, "Brick");
+  ASSERT_TRUE(mat.texture.has_value());
+  ASSERT_TRUE(mat.texture->data.has_value());
+  EXPECT_EQ(*mat.texture->data, fake_png_bytes());
+  EXPECT_EQ(mat.texture->filename, "Brick.png");
+  EXPECT_DOUBLE_EQ(mat.texture->width, 24.0);
+  EXPECT_DOUBLE_EQ(mat.texture->height, 12.0);
+}
+
+TEST(Create, TexturedMaterialFromBytesRejectsEmptyAndUnknownBytes) {
+  auto builder = create();
+  EXPECT_THROW(builder->add_texture_material_bytes("Empty", ByteBuffer{}), SkpWriteError);
+  EXPECT_THROW(builder->add_texture_material_bytes("Gif", ByteBuffer{'G', 'I', 'F', '8', '9', 'a'}),
+               SkpWriteError);
+}
+
 TEST(Create, TexturedMaterialDefaultAppliedHeightIsOneNotCorrupted) {
   // Regression test for a real bug: until 2026-08-28, an omitted
   // applied_height wrote a corrupted internal sentinel byte pattern

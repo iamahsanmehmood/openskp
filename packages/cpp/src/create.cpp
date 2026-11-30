@@ -2597,6 +2597,32 @@ int SkpBuilder::add_texture_material(const std::string& name,
   return slot;
 }
 
+int SkpBuilder::add_texture_material_bytes(const std::string& name, const ByteBuffer& image_bytes,
+                                           const TextureMaterialOptions& options) {
+  if (impl_->geometry_writer)
+    throw SkpWriteError("add_texture_material_bytes must be called before any add_face calls");
+  if (impl_->layer_writer)
+    throw SkpWriteError("add_texture_material_bytes must be called before any add_layer calls");
+  if (impl_->definition_writer) {
+    throw SkpWriteError(
+        "add_texture_material_bytes must be called before any add_component_definition calls");
+  }
+  auto it = materials_by_name.find(name);
+  if (it != materials_by_name.end()) return it->second;
+  if (image_bytes.empty()) throw SkpWriteError("empty texture image bytes for material: " + name);
+  int subtype = detail::detect_image_subtype(image_bytes);
+  const std::string stored =
+      options.filename.empty() ? name + (subtype == 1 ? ".jpg" : ".png") : options.filename;
+  int slot =
+      impl_->material_writer.write_textured_material(name, image_bytes, stored, subtype, options);
+  materials_by_name[name] = slot;
+  const double applied_w = options.width > 0.0 ? options.width : 1.0;
+  const double applied_h = options.height.value_or(1.0);
+  impl_->applied_sizes[slot] = {applied_w, applied_h};
+  impl_->material_count += 1;
+  return slot;
+}
+
 int SkpBuilder::add_layer(const std::string& name, const LayerOptions& options) {
   if (impl_->geometry_writer)
     throw SkpWriteError("add_layer must be called before any add_face calls");
