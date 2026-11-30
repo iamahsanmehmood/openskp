@@ -309,6 +309,7 @@ class SkpFile {
         layer: _resolveAnnotationLayer(txt.layer, layerIdToName),
         point: txt.point,
         labelPoint: txt.labelPoint,
+        leader: txt.leader ?? txt.labelPoint,
         screenPosition: txt.screenPosition,
         leaderType: txt.leaderType,
         arrowType: txt.arrowType,

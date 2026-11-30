@@ -291,7 +291,8 @@ describe('annotation tags and visibility (#488)', () => {
     expect(model.root.texts[0].layer).toBe('Annotations');
     expect(model.root.texts[0].hidden).toBe(true);
     expect(model.root.texts[0].point).toEqual([2, 3, 4]);
-    expect(model.root.texts[0].labelPoint).toEqual([2, 3, 9]);
+    expect(model.root.texts[0].labelPoint).toEqual([0, 0, 5]);
+    expect(model.root.texts[0].leader).toEqual([0, 0, 5]);
     expect(model.root.texts[1].layer).toBe('');
     expect(model.root.texts[1].hidden).toBe(false);
 
@@ -328,7 +329,8 @@ describe('annotation tags and visibility (#488)', () => {
       for (let i = 0; i < 6; i++) {
         const txt = owner.texts[i];
         expect(txt.point).toEqual([5, 6, 7]);
-        expect(txt.labelPoint).toEqual([7, 9, 11]);
+        expect(txt.labelPoint).toEqual([2, 3, 4]);
+        expect(txt.leader).toEqual([2, 3, 4]);
         expect(txt.leaderType).not.toBe(0);
         expect(txt.displayLeader).toBe(i === 3 || i === 5);
       }

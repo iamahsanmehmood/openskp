@@ -288,6 +288,7 @@ namespace OpenSkp
                     Layer = ResolveAnnotationLayer(txt.Layer, layerIdToName),
                     Point = txt.Point,
                     LabelPoint = txt.LabelPoint,
+                    Leader = txt.Leader ?? txt.LabelPoint,
                     ScreenPosition = txt.ScreenPosition,
                     LeaderType = txt.LeaderType,
                     ArrowType = txt.ArrowType,

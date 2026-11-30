@@ -2865,6 +2865,7 @@ class Legacy {
           layer: v.db.layer != 0 ? v.db.layer.toString() : '',
           point: pt,
           labelPoint: v.labelPoint,
+          leader: v.labelPoint,
           screenPosition: v.screenPosition,
           leaderType: v.leaderType,
           arrowType: v.arrowType,

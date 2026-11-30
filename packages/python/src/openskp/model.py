@@ -423,8 +423,17 @@ class TextEntity:
         hidden: Whether the label is hidden.
         point: Anchor point ``(x, y, z)`` in owner-local inches (world space
             for model-root texts), or ``None`` when unresolved.
-        label_point: Where the label text floats in owner-local inches, or
-            ``None`` when unresolved.
+        label_point: Same stored 3-vector as ``leader`` in inches, or ``None``
+            when unresolved; kept for compatibility (earlier OpenSKP writers
+            stored ``point + leader`` here).
+        leader: The leader as SketchUp stores it (the same stored value as
+            ``label_point``), in inches, or ``None`` when unresolved. With a
+            pushpin leader (``leader_type == 2``) it is the vector from
+            ``point`` to the label, in owner-local space. With a view-based
+            leader (``leader_type == 1``) it is in the saved camera's frame,
+            ``x`` to the right and ``y`` up on screen (``z`` zero): the label
+            is at ``point + x * right + y * up`` independent of zoom or
+            projection.
         layer: Explicit tag name, or ``""`` for the default tag (Layer0).
         screen_position: Normalized screen fractions ``(x, y)`` (used when
             ``leader_type == 0``), or ``None``.
@@ -437,6 +446,7 @@ class TextEntity:
     hidden: bool = False
     point: Optional[Tuple[float, float, float]] = None
     label_point: Optional[Tuple[float, float, float]] = None
+    leader: Optional[Tuple[float, float, float]] = None
     layer: str = ""
     screen_position: Optional[Tuple[float, float]] = None
     leader_type: int = 2
@@ -1087,12 +1097,14 @@ class SkpFile:
                 ))
             # Populate texts
             for txt in getattr(builder, "texts", []):
+                stored_leader = tuple(txt["lp"]) if txt.get("lp") is not None else None
                 defn.texts.append(TextEntity(
                     text=txt.get("text", ""),
                     hidden=bool(txt.get("hidden", False)),
                     layer=_resolve_annotation_layer(txt.get("layer"), txt.get("layer_id")),
                     point=tuple(txt["p"]) if txt.get("p") is not None else None,
-                    label_point=tuple(txt["lp"]) if txt.get("lp") is not None else None,
+                    label_point=stored_leader,
+                    leader=stored_leader,
                     screen_position=(
                         tuple(txt["screen_position"])
                         if txt.get("screen_position") is not None else None

@@ -272,7 +272,18 @@ class TextEntity {
   final bool hidden;
   final String layer;
   final (double, double, double)? point;
+  /// Same stored 3-vector as [leader] in inches, or `null` when unresolved;
+  /// kept for compatibility (earlier OpenSKP writers stored `point + leader`
+  /// here).
   final (double, double, double)? labelPoint;
+  /// The leader as SketchUp stores it (the same stored value as [labelPoint]),
+  /// in inches, or `null` when unresolved. With a pushpin leader
+  /// (`leaderType == 2`) it is the vector from [point] to the label, in
+  /// owner-local space. With a view-based leader (`leaderType == 1`) it is in
+  /// the saved camera's frame, `x` to the right and `y` up on screen (`z`
+  /// zero): the label is at `point + x * right + y * up` independent of zoom
+  /// or projection.
+  final (double, double, double)? leader;
   final (double, double)? screenPosition;
   final int leaderType;
   final int arrowType;
@@ -284,6 +295,7 @@ class TextEntity {
     this.layer = '',
     this.point,
     this.labelPoint,
+    this.leader,
     this.screenPosition,
     this.leaderType = 2,
     this.arrowType = 3,

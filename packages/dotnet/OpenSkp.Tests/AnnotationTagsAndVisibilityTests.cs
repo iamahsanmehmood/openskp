@@ -270,7 +270,8 @@ namespace OpenSkp.Tests
             Assert.Equal("Annotations", model.Root.Texts[0].Layer);
             Assert.True(model.Root.Texts[0].Hidden);
             Assert.Equal((2.0, 3.0, 4.0), model.Root.Texts[0].Point);
-            Assert.Equal((2.0, 3.0, 9.0), model.Root.Texts[0].LabelPoint);
+            Assert.Equal((0.0, 0.0, 5.0), model.Root.Texts[0].LabelPoint);
+            Assert.Equal((0.0, 0.0, 5.0), model.Root.Texts[0].Leader);
             Assert.Equal("", model.Root.Texts[1].Layer);
             Assert.False(model.Root.Texts[1].Hidden);
 
@@ -321,7 +322,8 @@ namespace OpenSkp.Tests
                 {
                     var txt = owner.Texts[i];
                     Assert.Equal((5.0, 6.0, 7.0), txt.Point);
-                    Assert.Equal((7.0, 9.0, 11.0), txt.LabelPoint);
+                    Assert.Equal((2.0, 3.0, 4.0), txt.LabelPoint);
+                    Assert.Equal((2.0, 3.0, 4.0), txt.Leader);
                     Assert.NotEqual(0, txt.LeaderType);
                     Assert.Equal(i == 3 || i == 5, txt.DisplayLeader);
                 }

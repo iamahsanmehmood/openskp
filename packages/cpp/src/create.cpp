@@ -1050,10 +1050,8 @@ class ArchiveWriter {
                              const TextOptions& options) {
     const std::u16string encoded = utf8_to_utf16(text);
     if (encoded.size() >= 0xFFFFFFFFu) throw SkpWriteError("string too long to encode");
-    Point3 label{};
     for (int i = 0; i < 3; ++i) {
-      label[i] = point[i] + leader[i];
-      if (!std::isfinite(point[i]) || !std::isfinite(leader[i]) || !std::isfinite(label[i]))
+      if (!std::isfinite(point[i]) || !std::isfinite(leader[i]))
         throw SkpWriteError("add_text coordinates must be finite");
     }
     if (options.leader_type < 0 || options.leader_type > 2 || options.arrow_type < 0 ||
@@ -1063,7 +1061,7 @@ class ArchiveWriter {
       for (double value : *options.screen_position)
         if (!std::isfinite(value) || value < 0 || value > 1)
           throw SkpWriteError("add_text screen position must be between zero and one");
-    return label;
+    return leader;
   }
 
   void write_text(const std::string& text, Point3 point, Point3 leader,

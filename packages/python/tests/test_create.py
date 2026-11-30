@@ -667,7 +667,8 @@ class TestComponentDefinitionTextAndConstructionPoints:
         text = cab_def.texts[0]
         assert text.text == "Inside the group!"
         assert text.point == pytest.approx((5.0, 5.0, 2.0))
-        assert text.label_point == pytest.approx((15.0, 15.0, 12.0))
+        assert text.label_point == pytest.approx((10.0, 10.0, 10.0))
+        assert text.leader == pytest.approx((10.0, 10.0, 10.0))
         # Never leaks onto the root model.
         assert len(model.root.texts) == 0
 

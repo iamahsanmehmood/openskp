@@ -263,8 +263,10 @@ namespace OpenSkp
         public string Layer { get; set; } = "";
         /// <summary>Anchor position in owner-local inches; null when unresolved or screen-pinned.</summary>
         public (double X, double Y, double Z)? Point { get; set; }
-        /// <summary>Label tip position in owner-local inches, or <c>null</c> for screen-pinned text.</summary>
+        /// <summary>Same stored 3-vector as <see cref="Leader"/> in inches, or <c>null</c> when unresolved; kept for compatibility (earlier OpenSKP writers stored <c>Point + Leader</c> here).</summary>
         public (double X, double Y, double Z)? LabelPoint { get; set; }
+        /// <summary>The leader as SketchUp stores it (the same stored value as <see cref="LabelPoint"/>), in inches, or <c>null</c> when unresolved. With a pushpin leader (<c>LeaderType == 2</c>) it is the vector from <see cref="Point"/> to the label, in owner-local space. With a view-based leader (<c>LeaderType == 1</c>) it is in the saved camera's frame, <c>X</c> to the right and <c>Y</c> up on screen (<c>Z</c> zero): the label is at <c>Point + X * right + Y * up</c> independent of zoom or projection.</summary>
+        public (double X, double Y, double Z)? Leader { get; set; }
         /// <summary>Normalized screen fractions (used when LeaderType is zero).</summary>
         public (double X, double Y)? ScreenPosition { get; set; }
         /// <summary>SketchUp leader mode (<c>0</c> = none/screen, <c>1</c> = view-based, <c>2</c> = pushpin).</summary>

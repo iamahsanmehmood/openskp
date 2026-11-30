@@ -3239,6 +3239,7 @@ function fillBuilder(
         layerId: v.db && v.db.layer ? v.db.layer : null,
         point: pt,
         labelPoint: v.labelPoint ?? null,
+        leader: v.labelPoint ? [v.labelPoint[0], v.labelPoint[1], v.labelPoint[2]] : null,
         screenPosition: v.screenPosition ?? null,
         leaderType: v.leaderType ?? 2,
         arrowType: v.arrowType ?? 3,
