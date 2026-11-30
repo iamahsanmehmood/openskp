@@ -1845,6 +1845,151 @@ def test_huge_finite_camera_values_are_rejected_or_written_finite(tmp_path):
                 assert all(math.isfinite(value) for value in direction)
 
 
+def test_written_definitions_carry_valid_1585_thumbnail_records(tmp_path):
+    from openskp._vff_writer.template import (
+        T_CAMERA,
+        T_DEFINITION,
+        T_DEFINITION_LIST,
+        T_DEFINITION_NAME,
+        T_DEFINITION_SECTION,
+        T_DEFINITION_THUMBNAIL,
+        T_DEFINITIONS,
+        T_THUMBNAIL,
+        T_THUMBNAIL_CAMERA,
+    )
+    from openskp._vff_writer.tlv import parse_records
+    from openskp.vff import extract_skp_contents
+
+    def extract_def_thumbs(skp_bytes: bytes) -> dict[str, bytes]:
+        model_data = extract_skp_contents(skp_bytes)["model_data"]
+        doc = parse_records(
+            model_data,
+            {0x01F4, T_DEFINITIONS, T_DEFINITION_SECTION, T_DEFINITION_LIST, T_DEFINITION},
+        )[0]
+        f901 = next(c for c in doc.children if c.tag == T_DEFINITIONS)
+        sec = next(c for c in f901.children if c.tag == T_DEFINITION_SECTION)
+        lst = next(c for c in sec.children if c.tag == T_DEFINITION_LIST)
+        out: dict[str, bytes] = {}
+        for d in lst.children:
+            if d.tag != T_DEFINITION:
+                continue
+            name = next(c.payload.decode("utf-8") for c in d.children if c.tag == T_DEFINITION_NAME)
+            thumb = next((c for c in d.children if c.tag == T_DEFINITION_THUMBNAIL), None)
+            assert thumb is not None, f"definition {name!r} is missing 0x1585 thumbnail"
+            assert d.children[-1].tag == T_DEFINITION_THUMBNAIL
+            # Verify inner 0x251C -> 0x251D -> 0x34BC structure and 275-byte payload.
+            assert len(thumb.payload) == 275
+            parsed_thumb = parse_records(
+                thumb.payload, {T_THUMBNAIL, T_THUMBNAIL_CAMERA, T_CAMERA}
+            )
+            assert len(parsed_thumb) == 1 and parsed_thumb[0].tag == T_THUMBNAIL
+            assert [c.tag for c in parsed_thumb[0].children] == [T_THUMBNAIL_CAMERA]
+            cam = parsed_thumb[0].children[0].children[0]
+            assert cam.tag == T_CAMERA and len(cam.children) == 18
+            out[name] = thumb.payload
+        return out
+
+    # Reference ground truth from a genuine SketchUp 2025 save in tests/fixtures/vff_writer/.
+    ref_thumbs = extract_def_thumbs(
+        (WRITER_FIXTURES / "genuine_annotations_2025.skp").read_bytes()
+    )
+    expected_payload = next(iter(ref_thumbs.values()))
+
+    # Build a model with 3 nested component definitions + nested group + root group.
+    builder = create_vff()
+    with builder.add_component_definition("LeafComp") as leaf:
+        leaf.add_face(SQUARE)
+    with builder.add_component_definition("MidComp") as mid:
+        mid.add_face(SQUARE)
+        mid.add_instance(leaf, translation=(15.0, 0.0, 0.0))
+        with mid.add_group("NestedGroup", translation=(0.0, 15.0, 0.0)) as ngrp:
+            ngrp.add_face(SQUARE)
+    with builder.add_component_definition("TopComp") as top:
+        top.add_instance(mid, translation=(30.0, 0.0, 0.0))
+    builder.add_instance(top, translation=(0.0, 0.0, 0.0))
+    with builder.add_group("RootGroup", translation=(0.0, 40.0, 0.0)) as rgrp:
+        rgrp.add_face(SQUARE)
+
+    written = builder.to_bytes()
+    got_thumbs = extract_def_thumbs(written)
+    assert set(got_thumbs) == {
+        "LeafComp",
+        "MidComp",
+        "NestedGroup",
+        "TopComp",
+        "RootGroup",
+    }
+    for name, payload in got_thumbs.items():
+        assert payload == expected_payload, name
+    model = parse_bytes(tmp_path, written)
+    assert len(model.definitions) == 5
+
+
+def test_user_template_existing_definition_thumbnails_are_preserved(tmp_path):
+    from openskp._vff_writer.archive import read_zip
+    from openskp._vff_writer.template import (
+        T_DEFINITION,
+        T_DEFINITION_LIST,
+        T_DEFINITION_NAME,
+        T_DEFINITION_SECTION,
+        T_DEFINITION_THUMBNAIL,
+        T_DEFINITIONS,
+    )
+    from openskp._vff_writer.tlv import parse_records
+    from openskp.vff import extract_skp_contents
+
+    def def_thumb_map(skp_bytes: bytes) -> dict[str, bytes]:
+        model_data = extract_skp_contents(skp_bytes)["model_data"]
+        doc = parse_records(
+            model_data,
+            {0x01F4, T_DEFINITIONS, T_DEFINITION_SECTION, T_DEFINITION_LIST, T_DEFINITION},
+        )[0]
+        f901 = next(c for c in doc.children if c.tag == T_DEFINITIONS)
+        sec = next(c for c in f901.children if c.tag == T_DEFINITION_SECTION)
+        lst = next(c for c in sec.children if c.tag == T_DEFINITION_LIST)
+        return {
+            next(c.payload.decode("utf-8") for c in d.children if c.tag == T_DEFINITION_NAME): next(
+                c.payload for c in d.children if c.tag == T_DEFINITION_THUMBNAIL
+            )
+            for d in lst.children
+            if d.tag == T_DEFINITION
+        }
+
+    # Template with a rendered JPEG definition thumbnail (0x251D + 0x251E + thumbnails/*.jpg).
+    tmpl_path = FIXTURES / "definition_attribute_dictionaries_2026.skp"
+    tmpl_bytes = tmpl_path.read_bytes()
+    orig_thumbs = def_thumb_map(tmpl_bytes)
+    assert "dc_fixture_box" in orig_thumbs
+    assert len(orig_thumbs["dc_fixture_box"]) == 342
+    orig_jpg = {
+        e.name: e.data for e in read_zip(tmpl_bytes, tmpl_bytes.find(b"PK\x03\x04"))
+    }["thumbnails/dc_fixture_box.jpg"]
+
+    builder = create_vff(template=tmpl_path)
+    with builder.add_component_definition("AddedComp") as added:
+        added.add_face(SQUARE)
+    builder.add_instance(added, translation=(25.0, 0.0, 0.0))
+    with builder.add_group("AddedGroup", translation=(0.0, 25.0, 0.0)) as agrp:
+        agrp.add_face(SQUARE)
+
+    out_bytes = builder.to_bytes()
+    assert check_integrity(out_bytes)
+    out_thumbs = def_thumb_map(out_bytes)
+    assert out_thumbs["dc_fixture_box"] == orig_thumbs["dc_fixture_box"]
+    assert len(out_thumbs["AddedComp"]) == 275
+    assert len(out_thumbs["AddedGroup"]) == 275
+    out_entries = {
+        e.name: e.data for e in read_zip(out_bytes, out_bytes.find(b"PK\x03\x04"))
+    }
+    assert out_entries["thumbnails/dc_fixture_box.jpg"] == orig_jpg
+    model = parse_bytes(tmp_path, out_bytes)
+    assert {d.name for d in model.definitions.values()} >= {
+        "dc_fixture_box",
+        "AddedComp",
+        "AddedGroup",
+    }
+
+
 def test_binary_format_section7_tags_are_in_file_byte_order():
     root = Path(__file__).resolve().parents[3]
     source = (

@@ -152,7 +152,9 @@ and `1` → `-1`.
 | `7F15` | Def Description | UTF-8 | Definition description (`SUComponentDefinitionGetDescription`) |
 | `8015` | Def Path | UTF-8 | Source `.skp` or image file path on disk (`SUComponentDefinitionGetPath`) |
 | `8115` | Def Load Time | 4B: `uint32` LE | Unix timestamp (`time_t`) when loaded/created (`SUComponentDefinitionGetLoadTime`) |
-| `8315` | Def Kind | var_int | `0` = component, `1` = group, `2` = imported `Image` definition |
+| `8215` | Def Internal Flag | 1B: `uint8` | `0` = external/created definition, `1` = internal (`SUComponentDefinitionIsInternal`) |
+| `8315` | Def Kind | 4B: `uint32` LE | `0` = component, `1` = group, `2` = imported `Image` definition |
+| `8515` | Def Thumbnail | Container | Wraps `1C25` (`CThumbnail`): required `1D25` (`BC34` default thumbnail camera) plus optional `1E25` (`2823` archive image reference to `thumbnails/<name>.jpg` or `.png`) |
 | `6419` | **Instance** | Container | Component instance (placement) |
 | `6519` | Instance Name | UTF-8 | Instance label (`SUComponentInstanceGetName`) |
 | `6619` | Transform | 104B: 13×`float64` | 3×4 affine matrix + scale |
@@ -504,13 +506,25 @@ writer advances.
 | Face | `AC0D` with plane `AD0D` (normal + distance, 4 × `f64`), loops `AE0D` (a loop `9411` contains edge uses `A00F`, each an edge id `A10F` plus forward bit `A20F`), optional back material `AF0D` |
 | Material | `C832` with name `CC32`; the color/opacity lives in `materials/<folder>/material.xml`, and tags own their `Layer_<name>` material |
 | Tag/layer | `8C3C` with name `8D3C`, hidden byte `8E3C`, owned material `8F3C` and tail `903C` |
-| Definition | `7C15` inside the definitions list (`7017` → `7117`) with GUID `7D15`, name `7E15`, kind `8315` (0 component, 1 group), timestamp and behaviour `581B` (`5D1B` always-faces-camera, `5E1B` shadows-face-sun) |
+| Definition | `7C15` inside the definitions list (`7017` → `7117`) with GUID `7D15`, name `7E15`, kind `8315` (0 component, 1 group, 2 image), timestamp `8115`, behaviour `581B` (`5D1B` always-faces-camera, `5E1B` shadows-face-sun), and thumbnail `8515` (`1C25` → `1D25` → `BC34`) |
 | Instance/group placement | `6419` with name `6519`, 13 × `f64` transform `6619`, definition reference `6719` and GUID `6819`; a group is the same instance wrapped in `4C1D` in the groups pool |
 
 Faces are deduplicated by exact vertex coordinate and edges by endpoint
 pair, so adjacent faces share (and never duplicate) vertices and edges.
 Non-coplanar input is rejected unless `auto_triangulate=True`, which
 fan-splits it into planar triangles, matching `create.py`'s behavior.
+
+### 7.3 Definition Thumbnail Record (`8515` / `CThumbnail`)
+
+Desktop SketchUp's validity check (*Model Info → Statistics → Fix Problems*) requires every `7C15` `CComponentDefinition` (components, groups, and images) to carry a trailing `8515` thumbnail container (`m_pThumbnail`). Omitting `8515` passes `SUModelFixErrors` in `SketchUpAPI.dll` (`0` errors) because `SketchUpAPI.dll` exposes no `SUComponentDefinitionGetThumbnail` check, but triggers `"The thumbnail for CComponentDefinition (...) is not valid - fixed"` in the SketchUp desktop application.
+
+When SketchUp's *Fix Problems* repairs a definition (and when `SUModelSaveToFileWithVersion` saves an unrendered definition), it writes a `281`-byte (`6`-byte header + `275`-byte payload) camera-only `CThumbnail` with **no** pixel bitmap and no `thumbnails/*` archive entry — the VFF counterpart of classic MFC `CThumbnail` (`CCamera` + null `CDib`):
+
+- `8515` (`0x1585`, payload `275` B): definition thumbnail slot on `7C15`
+  - `1C25` (`0x251C`, payload `269` B): `CThumbnail` container
+    - `1D25` (`0x251D`, payload `263` B): `CThumbnail` camera wrapper
+      - `BC34` (`0x34BC`, payload `257` B): `CCamera` with `18` child records matching classic `CThumbnail` defaults: `BD34` `eye = (0.0, 0.0, 1.0)`, `BE34` `target = (0.0, 0.0, 2.0)`, `BF34` `up = (0.0, 1.0, 0.0)`, `C034` `clip_near = 0.0`, `C134` `clip_far = 0.0`, `C234` `perspective = 1`, `C434` `fov = 30.0`, `C334` `ortho_height = 1.0`, `C534` `aspect_ratio = 0.0`, `C634` `fov_is_height = 1`, `C734` `window_flag = 0`, `C834` `description = ""`, `C934` `image_width = 0.0`, `CA34` `is_2d = 0`, `CB34` `scale_2d = 1.0`, `CC34` `center_2d_x = 0.0`, `CD34` `center_2d_y = 0.0`, `CE34` `tail_flag = 0`.
+    - `1E25` (`0x251E`, optional; omitted when unrendered): archive image reference wrapping `2823` (`0x2328`) with `2923` (`u32` format: `1` = JPEG, `4` = PNG), `2A23` (UTF-8 path `"thumbnails/<name>.jpg"` or `.png`), and optional `2C23` (`u32 = 90` JPEG quality). Existing `7C15` definitions in user-supplied templates remain opaque in `openskp.create_vff`, preserving both `1D25` and any `1E25` + `thumbnails/*` archive entry untouched.
 
 ---
 
