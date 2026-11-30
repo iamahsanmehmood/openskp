@@ -39,6 +39,24 @@ from . import _core
 from .errors import SkpParseError
 
 
+_IDENTITY_UV_TRANSFORM: Tuple[float, ...] = (
+    1.0, 0.0, 0.0,
+    0.0, 1.0, 0.0,
+    0.0, 0.0, 1.0,
+)
+
+
+def _uv_transforms_equal(
+    a: Optional[Tuple[float, ...]],
+    b: Optional[Tuple[float, ...]],
+) -> bool:
+    if a is None and b is None:
+        return True
+    va = a if a is not None else _IDENTITY_UV_TRANSFORM
+    vb = b if b is not None else _IDENTITY_UV_TRANSFORM
+    return len(va) == len(vb) and all(x == y for x, y in zip(va, vb))
+
+
 def _invert_3x3(m: Tuple[float, ...]) -> Tuple[float, ...]:
     """Inverse of a row-major 3x3 matrix, via the cofactor/adjugate method."""
     a, b, c, d, e, f, g, h, i = m
@@ -203,9 +221,10 @@ class FaceGroupContext:
     # colours) and no material is inherited from an enclosing instance (#697).
     face_tag_color: Optional[Callable[[Any], Optional[Tuple[int, int, int]]]] = None
     # Whether faces carrying SketchUp's own *Hide* flag are emitted. SketchUp
-    # does not draw them, so :func:`openskp.scene.build_scene` turns this off
+    # does not draw them, so :func:`openskp.scene.build_scene` and
+    # :func:`openskp.instanced_scene.build_instanced_scene` turn this off
     # unless asked to keep them.
-    include_hidden: bool = True
+    include_hidden: bool = False
 
 
 def unpainted_style_colors(
@@ -357,35 +376,34 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
 
         fn = f_data["normal"]
         xr, yr = face_uv_basis(fn)
+        front_uv = f_data.get("uv_transform")
+        back_uv = f_data.get("uv_transform_back")
 
         same_side = (
             front_color == back_color
             if front_mat is None and back_mat is None
             else front_mat is back_mat
         )
-        # SketchUp positions a texture separately on each side of a face. A
-        # double-sided set carries only the front UVs, so when the back's
-        # placement differs it would be silently replaced by the front's.
-        # Emit the two sides separately then, as for differing paint.
+        # SketchUp positions a texture separately on each side of a face, and a
+        # side that inherits its material from an enclosing instance uses that
+        # material's unpositioned tile projection. A double-sided set carries
+        # only the front UVs, so emit the two sides separately whenever their
+        # effective placements differ.
         if (
             same_side
             and front_mat is not None
             and front_mat.get("texture")
-            # only when the back carries the material itself: a back side that
-            # merely inherits it from the enclosing instance has no placement
-            and f_data.get("back_material_id") is not None
-            and f_data.get("uv_transform_back") is not None
-            and f_data.get("uv_transform_back") != f_data.get("uv_transform")
+            and not _uv_transforms_equal(front_uv, back_uv)
         ):
             same_side = False
         if same_side:
             _add_face_side(face_groups, builder, triangles, fn, front_color, True, False, front_mat,
-                           f_data.get("uv_transform"), xr, yr, ctx.texture_index_for)
+                           front_uv, xr, yr, ctx.texture_index_for)
         else:
             _add_face_side(face_groups, builder, triangles, fn, front_color, False, False, front_mat,
-                           f_data.get("uv_transform"), xr, yr, ctx.texture_index_for)
+                           front_uv, xr, yr, ctx.texture_index_for)
             _add_face_side(face_groups, builder, triangles, fn, back_color, False, True, back_mat,
-                           f_data.get("uv_transform_back"), xr, yr, ctx.texture_index_for,
+                           back_uv, xr, yr, ctx.texture_index_for,
                            unpainted_back=front_mat is None and back_mat is None)
 
     return face_groups

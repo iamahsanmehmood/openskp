@@ -58,12 +58,22 @@ class ParseOptions {
   /// warning. Off by default because glTF carries only PNG and JPEG.
   final bool originalTextures;
 
+  /// Also emit faces and (in `SkpFile.buildScene`) group/component placements
+  /// carrying SketchUp's own "Hide" flag. Off by default: SketchUp does not
+  /// draw them. In `SkpFile.buildInstancedScene`, hidden placements always
+  /// remain in `InstancedScene.sceneHierarchy` with `InstancedNode.hidden` set
+  /// to `true`, while hidden faces inside mesh resources are omitted unless
+  /// [includeHidden] is `true`. Tag (layer) visibility is separate and
+  /// unchanged (`Scene.layerHidden`).
+  final bool includeHidden;
+
   const ParseOptions({
     this.onProgress,
     this.onLog,
     this.unpaintedFaces = 'style',
     this.includeCurveSets = true,
     this.originalTextures = false,
+    this.includeHidden = false,
   });
 }
 

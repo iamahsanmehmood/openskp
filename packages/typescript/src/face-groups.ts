@@ -64,13 +64,28 @@ export interface FaceGroupContext {
   faceTagColor?: (layerId: number | null | undefined) => { r: number; g: number; b: number } | null;
   /** Identifies the definition in a triangulation failure. */
   definitionId: number | string;
-  /** Skip faces SketchUp itself would not draw (see
-   * {@link SceneOptions.respectEdgeVisibility}). Off by default, matching
-   * the behaviour every existing consumer already relies on. */
-  respectVisibility?: boolean;
+  /** Also emit faces carrying SketchUp's "Hide" flag (see
+   * {@link SceneOptions.includeHidden}). Off by default. */
+  includeHidden?: boolean;
   /** Emit each face once with its front material (see
    * {@link SceneOptions.frontSideOnly}). */
   frontSideOnly?: boolean;
+}
+
+const IDENTITY_UV_TRANSFORM: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+function uvTransformsEqual(
+  a: number[] | null | undefined,
+  b: number[] | null | undefined
+): boolean {
+  if (!a && !b) return true;
+  const va = a ?? IDENTITY_UV_TRANSFORM;
+  const vb = b ?? IDENTITY_UV_TRANSFORM;
+  if (va.length !== vb.length) return false;
+  for (let i = 0; i < va.length; i++) {
+    if (va[i] !== vb[i]) return false;
+  }
+  return true;
 }
 
 export type UnpaintedFacesMode = 'style' | 'tag';
@@ -118,9 +133,10 @@ function smoothCornerNormals(
   builder: GeometryBuilder,
   ctx: FaceGroupContext
 ): ((vId: number, fId: number) => SmoothCorner | null) | null {
+  const includeHidden = ctx.includeHidden === true;
   const edgeFaces = new Map<number, number[]>();
   for (const [fId, face] of builder.faces.entries()) {
-    if (ctx.respectVisibility && face.hidden) continue;
+    if (!includeHidden && face.hidden) continue;
     for (const loop of face.loops) {
       for (const { edgeId } of loop) {
         if (((builder.edgeFlags.get(edgeId) ?? 0) & SMOOTH_EDGE) === 0) continue;
@@ -318,11 +334,9 @@ export function buildLocalFaceGroups(
     }
   };
 
+  const includeHidden = ctx.includeHidden === true;
   for (const [fId, fData] of builder.faces.entries()) {
-    // A face explicitly hidden in SketchUp. Skipped only on request: the
-    // baked output every existing consumer reads includes these, so
-    // filtering by default would silently change what they render.
-    if (ctx.respectVisibility && fData.hidden) continue;
+    if (!includeHidden && fData.hidden) continue;
 
     const fallbackColor = ctx.inheritedMaterial?.color ?? ctx.fallbackLayerColor;
     const fallbackBackColor =
@@ -368,12 +382,15 @@ export function buildLocalFaceGroups(
     const uvTransform = (fData as any).uvTransform as number[] | null | undefined;
     const uvTransformBack = (fData as any).uvTransformBack as number[] | null | undefined;
 
-    const sameSide =
+    let sameSide =
       !frontMat && !backMat
         ? frontColor.r === backColor.r &&
           frontColor.g === backColor.g &&
           frontColor.b === backColor.b
         : frontMat === backMat;
+    if (sameSide && frontMat?.texture && !uvTransformsEqual(uvTransform, uvTransformBack)) {
+      sameSide = false;
+    }
     if (sameSide || ctx.frontSideOnly) {
       addSide(triangles, fn, frontColor, true, false, frontMat, uvTransform, xr, yr, fId);
     } else {

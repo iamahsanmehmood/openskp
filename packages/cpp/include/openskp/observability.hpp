@@ -49,6 +49,13 @@ struct ParseOptions {
   /// Bake loose edges (edges no face uses) into Scene::curve_sets and
   /// InstancedScene::curve_resources. Defaults to true.
   bool include_curve_sets{true};
+  /// Also emit faces and (in build_scene) group/component placements carrying
+  /// SketchUp's own "Hide" flag. Off by default: SketchUp does not draw them.
+  /// In build_instanced_scene, hidden placements always remain in
+  /// InstancedScene::scene_hierarchy with InstancedNode::hidden = true, while
+  /// hidden faces inside mesh resources are omitted unless include_hidden is
+  /// true. Tag (layer) visibility is separate and unchanged (Scene::layer_hidden).
+  bool include_hidden{false};
 };
 
 inline constexpr std::uint64_t progress_interval = 500;

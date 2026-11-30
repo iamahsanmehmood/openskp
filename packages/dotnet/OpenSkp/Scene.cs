@@ -464,6 +464,7 @@ namespace OpenSkp
                         FallbackBackColor = fallbackBackColor,
                         FaceTagColor = faceTagColor,
                         DefinitionId = defId,
+                        IncludeHidden = options?.IncludeHidden == true,
                     });
 
                     bool isRootPath = pathName == "ROOT";
@@ -655,6 +656,7 @@ namespace OpenSkp
                 var childInstancesInfo = new List<InstanceNode>();
                 foreach (var inst in builder.Instances)
                 {
+                    if (options?.IncludeHidden != true && inst.Hidden) continue;
                     long? refIdx = inst.RefIdx;
                     var newMatrix = Transforms.MultiplyMatrices(currentMatrix, inst.Matrix);
 

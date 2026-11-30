@@ -5,6 +5,19 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Hidden entities and back-side texture placement in scenes:** `buildScene()`
+  now omits faces (`Face.hidden`) and group/component placements carrying
+  SketchUp's *Hide* flag (and everything nested inside a hidden placement) by
+  default, `buildInstancedScene()` omits hidden faces from
+  `InstancedMeshResource` primitives while keeping hidden placements as
+  `InstancedNode` entries with `hidden == true`, and
+  `ParseOptions(includeHidden: true)` restores hidden geometry in both. Faces
+  sharing one textured material on front and back with differing UV placement —
+  whether painted on both sides or inheriting that texture on an unpainted side
+  from a painted enclosing instance or group — are now emitted as two
+  single-sided triangle sets with each side's own UVs, verified against
+  `SketchUpAPI` (`sdk_scene_hidden_back_uv_{2017,2020,2021}.skp`) and `create()`
+  (#754).
 - **Scene instance paint, tag, and inherited texture ground-truth tests:**
   added `SketchUpAPI` 2017, 2020, 2021+ (`sdk_scene_instance_paint_{2017,2020,2021}.skp`)
   and `create()` ground-truth verification across `parse()`, `buildScene()`, and

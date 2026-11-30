@@ -574,6 +574,7 @@ namespace OpenSkp
                     FallbackBackColor = fallbackBackColor,
                     FaceTagColor = faceTagColor,
                     DefinitionId = defId,
+                    IncludeHidden = options?.IncludeHidden == true,
                 });
 
                 var primitives = new List<LocalPrimitive>();

@@ -505,6 +505,7 @@ class InstancedSceneBuilder {
           fallbackBackColor: fallbackBackColor,
           faceTagColor: faceTagColor,
           definitionId: defId,
+          includeHidden: options?.includeHidden ?? false,
         ),
       );
 
