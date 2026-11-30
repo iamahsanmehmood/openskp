@@ -2864,6 +2864,48 @@ std::optional<std::size_t> find_bytes_range(const ByteBuffer& hay, const std::ui
   return std::nullopt;
 }
 
+// The view the model was saved on. The document prefix, ahead of the materials at `end`, holds the
+// model's own camera, and it is the file's first CCamera, so it declares the class: the tag, the
+// schema and the name, then the body scenes use (see read_page_camera). Ground truth: a SketchUp
+// 2018 model whose first camera is the eye, target and parallel projection SketchUp 2027 opens it
+// on. nullopt when there is none or it is no usable view.
+std::optional<ViewCamera> read_model_camera(const ByteBuffer& data, size_t end) {
+  static const std::string kClass = "CCamera";
+  constexpr size_t kBody = 105;  // up to the orthographic height
+  end = std::min(end, data.size());
+  for (size_t i = 0; i + 6 + kClass.size() + kBody <= end; ++i) {
+    if (data[i] != 0xFF || data[i + 1] != 0xFF || data[i + 3] != 0 || data[i + 4] != 7 ||
+        data[i + 5] != 0 || !std::equal(kClass.begin(), kClass.end(), data.begin() + i + 6))
+      continue;
+    const size_t at = i + 6 + kClass.size();
+    const auto vec = [&](size_t offset) {
+      return Vec3{read_f64(data, at + offset), read_f64(data, at + offset + 8),
+                  read_f64(data, at + offset + 16)};
+    };
+    ViewCamera camera;
+    camera.eye = vec(0);
+    camera.target = vec(24);
+    camera.up = vec(48);
+    camera.parallel = data[at + 88] == 0;
+    camera.fov = read_f64(data, at + 89);
+    camera.ortho_height = read_f64(data, at + 97);
+    double sight = 0.0;
+    double up = 0.0;
+    bool finite = std::isfinite(camera.fov) && std::isfinite(camera.ortho_height);
+    for (int axis = 0; axis < 3; ++axis) {
+      finite = finite && std::isfinite(camera.eye[axis]) && std::isfinite(camera.target[axis]) &&
+               std::isfinite(camera.up[axis]);
+      sight += (camera.target[axis] - camera.eye[axis]) * (camera.target[axis] - camera.eye[axis]);
+      up += camera.up[axis] * camera.up[axis];
+    }
+    if (!finite || !(sight > 0.0) || !(up > 0.0) || !(camera.fov > 0.0) || !(camera.fov < 180.0) ||
+        (camera.parallel && !(camera.ortho_height > 0.0)))
+      return std::nullopt;
+    return camera;
+  }
+  return std::nullopt;
+}
+
 // The MODEL's own attribute dictionaries of a classic file (Python's
 // `_premodel_attribute_dictionaries`, #532). They sit in the model header
 // region before the material manager, layer list, and definitions.
@@ -2979,48 +3021,6 @@ ParsedAttrDictionaries premodel_attribute_dictionaries(const ByteBuffer& data, i
   // model-info record, not listed by `Sketchup::Model#attribute_dictionaries`.
   out.erase("ModelProperties");
   return out;
-}
-
-// The view the model was saved on. The document prefix, ahead of the materials at `end`, holds the
-// model's own camera, and it is the file's first CCamera, so it declares the class: the tag, the
-// schema and the name, then the body scenes use (see read_page_camera). Ground truth: a SketchUp
-// 2018 model whose first camera is the eye, target and parallel projection SketchUp 2027 opens it
-// on. nullopt when there is none or it is no usable view.
-std::optional<ViewCamera> read_model_camera(const ByteBuffer& data, size_t end) {
-  static const std::string kClass = "CCamera";
-  constexpr size_t kBody = 105;  // up to the orthographic height
-  end = std::min(end, data.size());
-  for (size_t i = 0; i + 6 + kClass.size() + kBody <= end; ++i) {
-    if (data[i] != 0xFF || data[i + 1] != 0xFF || data[i + 3] != 0 || data[i + 4] != 7 ||
-        data[i + 5] != 0 || !std::equal(kClass.begin(), kClass.end(), data.begin() + i + 6))
-      continue;
-    const size_t at = i + 6 + kClass.size();
-    const auto vec = [&](size_t offset) {
-      return Vec3{read_f64(data, at + offset), read_f64(data, at + offset + 8),
-                  read_f64(data, at + offset + 16)};
-    };
-    ViewCamera camera;
-    camera.eye = vec(0);
-    camera.target = vec(24);
-    camera.up = vec(48);
-    camera.parallel = data[at + 88] == 0;
-    camera.fov = read_f64(data, at + 89);
-    camera.ortho_height = read_f64(data, at + 97);
-    double sight = 0.0;
-    double up = 0.0;
-    bool finite = std::isfinite(camera.fov) && std::isfinite(camera.ortho_height);
-    for (int axis = 0; axis < 3; ++axis) {
-      finite = finite && std::isfinite(camera.eye[axis]) && std::isfinite(camera.target[axis]) &&
-               std::isfinite(camera.up[axis]);
-      sight += (camera.target[axis] - camera.eye[axis]) * (camera.target[axis] - camera.eye[axis]);
-      up += camera.up[axis] * camera.up[axis];
-    }
-    if (!finite || !(sight > 0.0) || !(up > 0.0) || !(camera.fov > 0.0) || !(camera.fov < 180.0) ||
-        (camera.parallel && !(camera.ortho_height > 0.0)))
-      return std::nullopt;
-    return camera;
-  }
-  return std::nullopt;
 }
 
 }  // namespace
