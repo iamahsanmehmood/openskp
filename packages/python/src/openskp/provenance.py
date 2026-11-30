@@ -1020,6 +1020,614 @@ def _parse_b336_dicts_from_b136(payload: bytes) -> Dict[str, Dict[str, Any]]:
     return dictionaries
 
 
+def _is_scrubbed_shadow_info(sh: Dict[str, Any], is_georef: bool) -> bool:
+    """True when ShadowInfo has been cleared to all-empty/zero values."""
+    return (
+        not is_georef
+        and sh.get("city", "") == ""
+        and sh.get("country", "") == ""
+        and sh.get("latitude", 0.0) == 0.0
+        and sh.get("longitude", 0.0) == 0.0
+        and sh.get("tz_offset", 0.0) == 0.0
+    )
+
+
+def _read_vff_meta_dat(zf: zipfile.ZipFile) -> Dict[str, Any]:
+    """Parse ``meta/meta.dat`` header fields and chronological save history."""
+    _validate_zip_entry_size(zf, "meta/meta.dat")
+    meta_bytes = zf.read("meta/meta.dat")
+    out: Dict[str, Any] = {
+        "file_guid": "",
+        "meta_name": None,
+        "meta_desc": None,
+        "meta_path": None,
+        "meta_version": None,
+        "save_clients": [],
+        "save_times": [],
+    }
+    outer = list(_iter_flat_tlv(meta_bytes))
+    if not outer or outer[0][0] != "6400":
+        return out
+    for tag, pl in _iter_flat_tlv(outer[0][1]):
+        if tag == "7500" and pl:
+            out["meta_version"] = pl.decode("utf-8", errors="replace")
+        elif tag == "6600" and len(pl) == 16:
+            out["file_guid"] = _win16_to_uuid_str(pl)
+        elif tag == "6A00":
+            out["meta_name"] = pl.decode("utf-8", errors="replace")
+        elif tag == "6B00":
+            out["meta_desc"] = pl.decode("utf-8", errors="replace")
+        elif tag == "6F00" and pl:
+            out["meta_path"] = pl.decode("utf-8", errors="replace")
+        elif tag == "7800":
+            for t1, p1 in _iter_flat_tlv(pl):
+                if t1 != "C800":
+                    continue
+                for t2, p2 in _iter_flat_tlv(p1):
+                    if t2 != "C900":
+                        continue
+                    ca_idx = 0
+                    for t3, p3 in _iter_flat_tlv(p2):
+                        if t3 != "CA00":
+                            continue
+                        for t4, p4 in _iter_flat_tlv(p3):
+                            if t4 == "CB00" and p4:
+                                out["save_clients"].append(
+                                    (ca_idx, p4.decode("utf-8", errors="replace"))
+                                )
+                            elif t4 == "CC00" and len(p4) == 4:
+                                ts = read_u32(p4, 0)
+                                if ts > 0:
+                                    out["save_times"].append((ca_idx, ts))
+                        ca_idx += 1
+    return out
+
+
+def _read_vff_xml_entries(
+    zf: zipfile.ZipFile, names: Sequence[str]
+) -> Tuple[Dict[str, Dict[str, Any]], List[Tuple[str, str, str]]]:
+    """Read ``materials/*/material.xml`` and ``styles/*/style.xml`` archive entries."""
+    mat_xml_info: Dict[str, Dict[str, Any]] = {}
+    style_xml_texts: List[Tuple[str, str, str]] = []
+    mat_ns = {"mat": "http://sketchup.google.com/schemas/sketchup/1.0/material"}
+    sty_ns = "{http://sketchup.google.com/schemas/sketchup/1.0/style}"
+    for entry_name in names:
+        if entry_name.startswith("materials/") and entry_name.endswith("/material.xml"):
+            _validate_zip_entry_size(zf, entry_name)
+            xml_bytes = zf.read(entry_name)
+            parts = entry_name.split("/")
+            folder = parts[1] if len(parts) > 2 else ""
+            try:
+                root = ET.fromstring(xml_bytes)
+            except (ET.ParseError, DefusedXmlException):
+                continue
+            mat_el = root.find(".//mat:material", mat_ns)
+            if mat_el is None:
+                continue
+            raw_name = _extract_raw_material_xml_name(xml_bytes)
+            mat_name = (
+                raw_name if raw_name is not None else (mat_el.get("name") or "unknown")
+            )
+            tex_el = mat_el.find("mat:texture", mat_ns)
+            tex_fn = (tex_el.get("textureFilename") or "") if tex_el is not None else ""
+            mat_xml_info[folder] = {
+                "entry": entry_name,
+                "name": mat_name,
+                "texture_filename": tex_fn,
+                "has_texture": mat_el.get("hasTexture") == "1" or tex_el is not None,
+            }
+        elif entry_name.startswith("styles/") and entry_name.endswith("/style.xml"):
+            _validate_zip_entry_size(zf, entry_name)
+            try:
+                sroot = ET.fromstring(zf.read(entry_name))
+            except (ET.ParseError, DefusedXmlException):
+                continue
+            sel = sroot.find(f"{sty_ns}style")
+            if sel is not None:
+                style_xml_texts.append(
+                    (entry_name, sel.get("name") or "", sel.get("desc") or "")
+                )
+    return mat_xml_info, style_xml_texts
+
+
+def _scan_vff_container_entities(
+    model_dat: bytes,
+    container_children: Sequence[Any],
+    owner_prefix: str,
+    owner_type: str,
+    items: List[ProvenanceItem],
+    contacts: List[ProvenanceItem],
+    seen_contacts: set,
+    placed_images: List[Tuple[str, int]],
+) -> Optional[int]:
+    """Scan an ``8813`` entity container's pools for dictionaries and annotation strings."""
+    first_face_mat: Optional[int] = None
+    for ch in container_children:
+        ctag = ch.tag
+        if ctag == "8B13" and ch.size > 0:
+            start = ch._payload_start
+            end = ch._payload_end
+            has_dict_bytes = (
+                model_dat.find(b"\xb3\x36", start, end) >= 0
+                and model_dat.find(b"\xb4\x36", start, end) >= 0
+            )
+            if owner_type == "image_definition" or has_dict_bytes:
+                pos = start
+                while pos + 6 <= end:
+                    ftag = model_dat[pos : pos + 2]
+                    fsz = read_u32(model_dat, pos + 2)
+                    f_body = pos + 6
+                    f_end = f_body + fsz
+                    if f_end > end:
+                        break
+                    if ftag == b"\xac\x0d":
+                        need_mat = (
+                            owner_type == "image_definition" and first_face_mat is None
+                        )
+                        need_dict = (
+                            owner_type != "image_definition"
+                            and has_dict_bytes
+                            and model_dat.find(b"\xb3\x36", f_body, f_end) >= 0
+                            and model_dat.find(b"\xb4\x36", f_body, f_end) >= 0
+                        )
+                        if need_mat or need_dict:
+                            fn_children = parse_tlv_recursive(
+                                model_dat, f_body, f_end, {"D007"}
+                            )
+                            d007 = _find_tag(fn_children, "D007")
+                            if d007 is not None:
+                                if need_mat:
+                                    d107 = _find_tag(d007.children, "D107")
+                                    if d107 is not None and d107.payload:
+                                        first_face_mat = parse_var_int(
+                                            d107.payload, 0, len(d107.payload)
+                                        )
+                                if need_dict:
+                                    fdicts = _extract_d007_dicts_fast(d007)
+                                    if fdicts:
+                                        _record_attribute_dictionaries(
+                                            fdicts,
+                                            f"{owner_prefix} > 8B13 > AC0D > D007 > DC05 > DD05 > B336({{name!r}})",
+                                            "face",
+                                            "",
+                                            items,
+                                            contacts,
+                                            seen_contacts,
+                                        )
+                            if (
+                                owner_type == "image_definition"
+                                and first_face_mat is not None
+                                and not need_dict
+                            ):
+                                break
+                    pos = f_end
+        elif ctag == "8A13" and ch.size > 0:
+            start = ch._payload_start
+            end = ch._payload_end
+            if (
+                model_dat.find(b"\xb3\x36", start, end) >= 0
+                and model_dat.find(b"\xb4\x36", start, end) >= 0
+            ):
+                pos = start
+                while pos + 6 <= end:
+                    etag = model_dat[pos : pos + 2]
+                    esz = read_u32(model_dat, pos + 2)
+                    e_body = pos + 6
+                    e_end = e_body + esz
+                    if e_end > end:
+                        break
+                    if (
+                        etag == b"\xb8\x0b"
+                        and model_dat.find(b"\xb3\x36", e_body, e_end) >= 0
+                        and model_dat.find(b"\xb4\x36", e_body, e_end) >= 0
+                    ):
+                        en_children = parse_tlv_recursive(
+                            model_dat, e_body, e_end, {"D007"}
+                        )
+                        d007 = _find_tag(en_children, "D007")
+                        if d007 is not None:
+                            edicts = _extract_d007_dicts_fast(d007)
+                            if edicts:
+                                _record_attribute_dictionaries(
+                                    edicts,
+                                    f"{owner_prefix} > 8A13 > B80B > D007 > DC05 > DD05 > B336({{name!r}})",
+                                    "edge",
+                                    "",
+                                    items,
+                                    contacts,
+                                    seen_contacts,
+                                )
+                    pos = e_end
+        elif ctag in ("8C13", "8D13", "9013"):
+            for item_node in ch.children:
+                inst_node = item_node
+                inst_etype = "instance"
+                rec_mid = "8C13 > 6419"
+                if item_node.tag == "4C1D":
+                    inst_node = _find_tag(item_node.children, "6419")
+                    inst_etype = "group"
+                    rec_mid = "8D13 > 4C1D > 6419"
+                elif item_node.tag == "401F":
+                    inst_node = _find_tag(item_node.children, "6419")
+                    inst_etype = "image"
+                    rec_mid = "9013 > 401F > 6419"
+                if inst_node is None or inst_node.tag != "6419":
+                    continue
+                n6519 = _find_tag(inst_node.children, "6519")
+                iname = (
+                    n6519.payload.decode("utf-8", errors="replace")
+                    if n6519 is not None and n6519.payload
+                    else ""
+                )
+                if iname:
+                    _scan_string_for_contacts(
+                        iname,
+                        ProvenanceSource(
+                            f"{owner_prefix} > {rec_mid} > 6519", inst_etype, iname
+                        ),
+                        contacts,
+                        seen_contacts,
+                    )
+                if inst_etype == "image":
+                    n6719 = _find_tag(inst_node.children, "6719")
+                    if n6719 is not None and n6719.payload:
+                        ref_def = parse_var_int(n6719.payload, 0, len(n6719.payload))
+                        placed_images.append((iname, ref_def))
+                d007 = _find_tag(inst_node.children, "D007")
+                if d007 is not None:
+                    idicts = _extract_d007_dicts_fast(d007)
+                    if idicts:
+                        _record_attribute_dictionaries(
+                            idicts,
+                            f"{owner_prefix} > {rec_mid} > D007 > DC05 > DD05 > B336({{name!r}})",
+                            inst_etype,
+                            iname,
+                            items,
+                            contacts,
+                            seen_contacts,
+                        )
+        elif ctag == "9813":
+            for tn in ch.children:
+                if tn.tag != "F055":
+                    continue
+                f155 = _find_tag(tn.children, "F155")
+                if f155 is not None and f155.payload:
+                    tstr = f155.payload.decode("utf-8", errors="replace")
+                    _scan_string_for_contacts(
+                        tstr,
+                        ProvenanceSource(f"{owner_prefix} > 9813 > F055 > F155", "text"),
+                        contacts,
+                        seen_contacts,
+                    )
+                d007 = _find_tag(tn.children, "D007")
+                if d007 is not None:
+                    tdicts = _extract_d007_dicts_fast(d007)
+                    if tdicts:
+                        _record_attribute_dictionaries(
+                            tdicts,
+                            f"{owner_prefix} > 9813 > F055 > D007 > DC05 > DD05 > B336({{name!r}})",
+                            "text",
+                            "",
+                            items,
+                            contacts,
+                            seen_contacts,
+                        )
+        elif ctag == "9913":
+            for dn in ch.children:
+                if dn.tag != "CC5B":
+                    continue
+                d859 = _find_tag(dn.children, "D859")
+                if d859 is not None:
+                    d959 = _find_tag(d859.children, "D959")
+                    if d959 is not None and d959.payload:
+                        dstr = d959.payload.decode("utf-8", errors="replace")
+                        _scan_string_for_contacts(
+                            dstr,
+                            ProvenanceSource(
+                                f"{owner_prefix} > 9913 > CC5B > D859 > D959",
+                                "dimension",
+                            ),
+                            contacts,
+                            seen_contacts,
+                        )
+                    d007 = _find_tag(d859.children, "D007")
+                    if d007 is not None:
+                        ddicts = _extract_d007_dicts_fast(d007)
+                        if ddicts:
+                            _record_attribute_dictionaries(
+                                ddicts,
+                                f"{owner_prefix} > 9913 > CC5B > D859 > D007 > DC05 > DD05 > B336({{name!r}})",
+                                "dimension",
+                                "",
+                                items,
+                                contacts,
+                                seen_contacts,
+                            )
+        elif ctag == "9313":
+            for sp in ch.children:
+                if sp.tag != "5C44":
+                    continue
+                n5e = _find_tag(sp.children, "5E44")
+                n5f = _find_tag(sp.children, "5F44")
+                sp_name = (
+                    n5e.payload.decode("utf-8", errors="replace")
+                    if n5e is not None and n5e.payload
+                    else ""
+                )
+                if sp_name:
+                    _scan_string_for_contacts(
+                        sp_name,
+                        ProvenanceSource(
+                            f"{owner_prefix} > 9313 > 5C44 > 5E44",
+                            "section_plane",
+                            sp_name,
+                        ),
+                        contacts,
+                        seen_contacts,
+                    )
+                if n5f is not None and n5f.payload:
+                    _scan_string_for_contacts(
+                        n5f.payload.decode("utf-8", errors="replace"),
+                        ProvenanceSource(
+                            f"{owner_prefix} > 9313 > 5C44 > 5F44",
+                            "section_plane",
+                            sp_name,
+                        ),
+                        contacts,
+                        seen_contacts,
+                    )
+                d007 = _find_tag(sp.children, "D007")
+                if d007 is not None:
+                    sdicts = _extract_d007_dicts_fast(d007)
+                    if sdicts:
+                        _record_attribute_dictionaries(
+                            sdicts,
+                            f"{owner_prefix} > 9313 > 5C44 > D007 > DC05 > DD05 > B336({{name!r}})",
+                            "section_plane",
+                            sp_name,
+                            items,
+                            contacts,
+                            seen_contacts,
+                        )
+    return first_face_mat
+
+
+def _read_vff_shadow_section(el: Any) -> Optional[Dict[str, Any]]:
+    """Parse ``0402 > 9065`` shadow and solar-location record."""
+    n9065 = _find_tag(el.children, "9065")
+    if n9065 is None:
+        return None
+    city = ""
+    country = ""
+    lon = 0.0
+    lat = 0.0
+    tz = 0.0
+    for sub in n9065.children:
+        if sub.tag == "9365":
+            city = sub.payload.decode("utf-8", errors="replace")
+        elif sub.tag == "9465":
+            country = sub.payload.decode("utf-8", errors="replace")
+        elif sub.tag == "9565" and len(sub.payload) == 8:
+            lon = struct.unpack_from("<d", sub.payload, 0)[0]
+        elif sub.tag == "9665" and len(sub.payload) == 8:
+            lat = struct.unpack_from("<d", sub.payload, 0)[0]
+        elif sub.tag == "9765" and len(sub.payload) == 8:
+            tz = struct.unpack_from("<d", sub.payload, 0)[0]
+    return {
+        "city": city,
+        "country": country,
+        "latitude": lat,
+        "longitude": lon,
+        "tz_offset": tz,
+    }
+
+
+def _read_vff_styles_section(el: Any) -> List[Tuple[str, str, str, str]]:
+    """Parse ``0602 > 7869 > 7969|7B69 > 6C6B`` style records."""
+    out: List[Tuple[str, str, str, str]] = []
+    n7869 = _find_tag(el.children, "7869")
+    if n7869 is None:
+        return out
+    for pool in n7869.children:
+        if pool.tag not in ("7969", "7B69"):
+            continue
+        for st_node in pool.children:
+            if st_node.tag != "6C6B":
+                continue
+            p_node = _find_tag(st_node.children, "6E6B")
+            n_node = _find_tag(st_node.children, "6F6B")
+            d_node = _find_tag(st_node.children, "706B")
+            st_path = (
+                p_node.payload.decode("utf-8", errors="replace")
+                if p_node is not None and p_node.payload
+                else ""
+            )
+            st_name = (
+                n_node.payload.decode("utf-8", errors="replace")
+                if n_node is not None and n_node.payload
+                else ""
+            )
+            st_desc = (
+                d_node.payload.decode("utf-8", errors="replace")
+                if d_node is not None and d_node.payload
+                else ""
+            )
+            out.append((pool.tag, st_name, st_desc, st_path))
+    return out
+
+
+def _read_vff_scenes_section(el: Any) -> List[Tuple[str, str, Dict[str, Any]]]:
+    """Parse ``0702 > 606D > 616D > 4871`` scene records."""
+    out: List[Tuple[str, str, Dict[str, Any]]] = []
+    n606d = _find_tag(el.children, "606D")
+    n616d = _find_tag(n606d.children, "616D") if n606d is not None else None
+    if n616d is None:
+        return out
+    for pg in n616d.children:
+        if pg.tag != "4871":
+            continue
+        b546f = _find_tag(pg.children, "546F")
+        n556f = _find_tag(b546f.children, "556F") if b546f is not None else None
+        n5371 = _find_tag(pg.children, "5371")
+        pg_name = (
+            n556f.payload.decode("utf-8", errors="replace")
+            if n556f is not None and n556f.payload
+            else ""
+        )
+        pg_disp = (
+            n5371.payload.decode("utf-8", errors="replace")
+            if n5371 is not None and n5371.payload
+            else ""
+        )
+        pg_dicts: Dict[str, Any] = {}
+        if b546f is not None:
+            pg_dicts = _extract_d007_dicts_fast(b546f)
+        out.append((pg_name, pg_disp, pg_dicts))
+    return out
+
+
+def _read_vff_materials_section(
+    el: Any, mat_id_to_folder: Dict[int, Tuple[str, int, Dict[str, Any]]]
+) -> None:
+    """Parse ``F701 > D430 > D530 > C832`` material records."""
+    d430 = _find_tag(el.children, "D430")
+    d530 = _find_tag(d430.children, "D530") if d430 is not None else None
+    if d530 is None:
+        return
+    for c832 in d530.children:
+        if c832.tag != "C832":
+            continue
+        dc05 = _find_tag(c832.children, "DC05")
+        cc32 = _find_tag(c832.children, "CC32")
+        ca32 = _find_tag(c832.children, "CA32")
+        if dc05 is not None and cc32 is not None:
+            mid = _entity_id_from_dc05(dc05.payload)
+            folder = cc32.payload.decode("utf-8", errors="replace")
+            owner_b = ca32.payload[0] if ca32 is not None and ca32.payload else 0
+            mdicts = _extract_d007_dicts_fast(c832)
+            if mid is not None:
+                mat_id_to_folder[mid] = (folder, owner_b, mdicts)
+
+
+def _read_vff_layers_section(
+    el: Any,
+    layer_folder_to_name: Dict[str, str],
+    layer_records: List[Tuple[str, Dict[str, Any]]],
+) -> None:
+    """Parse ``F801 > 983A > 993A > 8C3C`` layer/tag records."""
+    n983a = _find_tag(el.children, "983A")
+    n993a = _find_tag(n983a.children, "993A") if n983a is not None else None
+    if n993a is None:
+        return
+    for lyr in n993a.children:
+        if lyr.tag != "8C3C":
+            continue
+        n8d = _find_tag(lyr.children, "8D3C")
+        lname = (
+            n8d.payload.decode("utf-8", errors="replace")
+            if n8d is not None
+            else ""
+        )
+        n8f = _find_tag(lyr.children, "8F3C")
+        if n8f is not None and len(n8f.payload) >= 6:
+            for st, sp in _iter_flat_tlv(n8f.payload):
+                if st == "C832":
+                    for it, ip in _iter_flat_tlv(sp):
+                        if it == "CC32":
+                            layer_folder_to_name[
+                                ip.decode("utf-8", errors="replace")
+                            ] = lname
+        ldicts = _extract_d007_dicts_fast(lyr)
+        layer_records.append((lname, ldicts))
+
+
+def _read_vff_definitions_section(
+    model_dat: bytes,
+    el: Any,
+    def_records: List[Dict[str, Any]],
+    items: List[ProvenanceItem],
+    contacts: List[ProvenanceItem],
+    seen_contacts: set,
+    placed_images: List[Tuple[str, int]],
+) -> None:
+    """Parse ``F901 > 7017 > 7117 > 7C15`` (or top-level ``7C15``) definition records."""
+    def_nodes = (
+        [el]
+        if el.tag == "7C15"
+        else [
+            n
+            for n70 in el.children
+            if n70.tag == "7017"
+            for n71 in n70.children
+            if n71.tag == "7117"
+            for n in n71.children
+            if n.tag == "7C15"
+        ]
+    )
+    for def_el in def_nodes:
+        d_guid = ""
+        d_name = ""
+        d_desc = ""
+        d_path = ""
+        d_time = 0
+        d_kind = 0
+        c8813 = None
+        for ch in def_el.children:
+            ct = ch.tag
+            if ct == "7D15" and len(ch.payload) == 16:
+                d_guid = _win16_to_ifc_guid(ch.payload)
+            elif ct == "7E15":
+                d_name = ch.payload.decode("utf-8", errors="replace")
+            elif ct == "7F15":
+                d_desc = ch.payload.decode("utf-8", errors="replace")
+            elif ct == "8015":
+                d_path = ch.payload.decode("utf-8", errors="replace")
+            elif ct == "8115" and len(ch.payload) == 4:
+                d_time = read_u32(ch.payload, 0)
+            elif ct == "8315" and ch.payload:
+                d_kind = parse_var_int(ch.payload, 0, len(ch.payload))
+            elif ct == "8813":
+                c8813 = ch
+        d_etype = (
+            "image_definition"
+            if d_kind == 2
+            else ("group_definition" if d_kind == 1 else "definition")
+        )
+        def_id = None
+        ddicts: Dict[str, Any] = {}
+        face_mat_id: Optional[int] = None
+        if c8813 is not None:
+            d007 = _find_tag(c8813.children, "D007")
+            if d007 is not None:
+                dc05 = _find_tag(d007.children, "DC05")
+                if dc05 is not None:
+                    def_id = _entity_id_from_dc05(dc05.payload)
+                ddicts = _extract_d007_dicts_fast(d007)
+            face_mat_id = _scan_vff_container_entities(
+                model_dat,
+                c8813.children,
+                "model.dat > F901 > 7017 > 7117 > 7C15 > 8813",
+                d_etype,
+                items,
+                contacts,
+                seen_contacts,
+                placed_images,
+            )
+        def_records.append(
+            {
+                "id": def_id,
+                "etype": d_etype,
+                "name": d_name,
+                "desc": d_desc,
+                "path": d_path,
+                "load_time": d_time,
+                "guid": d_guid,
+                "dicts": ddicts,
+                "face_mat_id": face_mat_id,
+            }
+        )
+
+
 def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
     version = "unknown"
     second_marker = header.find(b"\xff\xfe\xff", 4)
@@ -1046,103 +1654,46 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
     if version != "unknown":
         items.append(ProvenanceItem("sketchup_version", version, hdr_src))
 
-    file_guid = ""
-    meta_name: Optional[str] = None
-    meta_desc: Optional[str] = None
-    meta_path: Optional[str] = None
-    meta_version: Optional[str] = None
-    save_clients: List[Tuple[int, str]] = []
-    save_times_meta: List[Tuple[int, int]] = []
-
-    mat_xml_info: Dict[str, Dict[str, Any]] = {}
-    style_xml_texts: List[Tuple[str, str, str]] = []
-
+    meta_info: Dict[str, Any] = {
+        "file_guid": "",
+        "meta_name": None,
+        "meta_desc": None,
+        "meta_path": None,
+        "meta_version": None,
+        "save_clients": [],
+        "save_times": [],
+    }
     try:
         with zipfile.ZipFile(skp_path, "r") as zf:
             names = zf.namelist()
             if "meta/meta.dat" in names:
-                _validate_zip_entry_size(zf, "meta/meta.dat")
-                meta_bytes = zf.read("meta/meta.dat")
-                outer = list(_iter_flat_tlv(meta_bytes))
-                if outer and outer[0][0] == "6400":
-                    for tag, pl in _iter_flat_tlv(outer[0][1]):
-                        if tag == "7500" and pl:
-                            meta_version = pl.decode("utf-8", errors="replace")
-                        elif tag == "6600" and len(pl) == 16:
-                            file_guid = _win16_to_uuid_str(pl)
-                        elif tag == "6A00":
-                            meta_name = pl.decode("utf-8", errors="replace")
-                        elif tag == "6B00":
-                            meta_desc = pl.decode("utf-8", errors="replace")
-                        elif tag == "6F00" and pl:
-                            meta_path = pl.decode("utf-8", errors="replace")
-                        elif tag == "7800":
-                            for t1, p1 in _iter_flat_tlv(pl):
-                                if t1 != "C800":
-                                    continue
-                                for t2, p2 in _iter_flat_tlv(p1):
-                                    if t2 != "C900":
-                                        continue
-                                    ca_idx = 0
-                                    for t3, p3 in _iter_flat_tlv(p2):
-                                        if t3 != "CA00":
-                                            continue
-                                        for t4, p4 in _iter_flat_tlv(p3):
-                                            if t4 == "CB00" and p4:
-                                                save_clients.append(
-                                                    (ca_idx, p4.decode("utf-8", errors="replace"))
-                                                )
-                                            elif t4 == "CC00" and len(p4) == 4:
-                                                ts = read_u32(p4, 0)
-                                                if ts > 0:
-                                                    save_times_meta.append((ca_idx, ts))
-                                        ca_idx += 1
-
-            mat_ns = {"mat": "http://sketchup.google.com/schemas/sketchup/1.0/material"}
-            sty_ns = "{http://sketchup.google.com/schemas/sketchup/1.0/style}"
-            for entry_name in names:
-                if entry_name.startswith("materials/") and entry_name.endswith("/material.xml"):
-                    _validate_zip_entry_size(zf, entry_name)
-                    xml_bytes = zf.read(entry_name)
-                    parts = entry_name.split("/")
-                    folder = parts[1] if len(parts) > 2 else ""
-                    try:
-                        root = ET.fromstring(xml_bytes)
-                    except (ET.ParseError, DefusedXmlException):
-                        continue
-                    mat_el = root.find(".//mat:material", mat_ns)
-                    if mat_el is None:
-                        continue
-                    raw_name = _extract_raw_material_xml_name(xml_bytes)
-                    mat_name = raw_name if raw_name is not None else (mat_el.get("name") or "unknown")
-                    tex_el = mat_el.find("mat:texture", mat_ns)
-                    tex_fn = (tex_el.get("textureFilename") or "") if tex_el is not None else ""
-                    mat_xml_info[folder] = {
-                        "entry": entry_name,
-                        "name": mat_name,
-                        "texture_filename": tex_fn,
-                        "has_texture": mat_el.get("hasTexture") == "1" or tex_el is not None,
-                    }
-                elif entry_name.startswith("styles/") and entry_name.endswith("/style.xml"):
-                    _validate_zip_entry_size(zf, entry_name)
-                    try:
-                        sroot = ET.fromstring(zf.read(entry_name))
-                    except (ET.ParseError, DefusedXmlException):
-                        continue
-                    sel = sroot.find(f"{sty_ns}style")
-                    if sel is not None:
-                        style_xml_texts.append(
-                            (entry_name, sel.get("name") or "", sel.get("desc") or "")
-                        )
-
+                meta_info = _read_vff_meta_dat(zf)
+            mat_xml_info, style_xml_texts = _read_vff_xml_entries(zf, names)
             if "model.dat" not in names:
-                raise SkpParseError("Invalid ZIP container: missing model.dat", stage="zip_extract")
+                raise SkpParseError(
+                    "Invalid ZIP container: missing model.dat", stage="zip_extract"
+                )
             _validate_zip_entry_size(zf, "model.dat")
             model_dat = zf.read("model.dat")
-    except (SkpParseError, FileNotFoundError, PermissionError, IsADirectoryError, RecursionError, MemoryError):
+    except (
+        SkpParseError,
+        FileNotFoundError,
+        PermissionError,
+        IsADirectoryError,
+        RecursionError,
+        MemoryError,
+    ):
         raise
     except Exception as exc:
-        raise SkpParseError(f"Invalid or damaged ZIP container: {exc}", stage="zip_extract") from exc
+        raise SkpParseError(
+            f"Invalid or damaged ZIP container: {exc}", stage="zip_extract"
+        ) from exc
+
+    file_guid = meta_info["file_guid"]
+    meta_name = meta_info["meta_name"]
+    meta_desc = meta_info["meta_desc"]
+    meta_path = meta_info["meta_path"]
+    meta_version = meta_info["meta_version"]
 
     if version == "unknown" and meta_version:
         version = meta_version
@@ -1171,7 +1722,7 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
             )
         )
 
-    for ca_idx, client in save_clients:
+    for ca_idx, client in meta_info["save_clients"]:
         src = ProvenanceSource(
             f"meta/meta.dat > 6400 > 7800 > C800 > C900 > CA00[{ca_idx}] > CB00",
             "file",
@@ -1179,7 +1730,7 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
         items.append(ProvenanceItem("save_client", client, src))
         _scan_string_for_contacts(client, src, contacts, seen_contacts)
 
-    for ca_idx, ts in save_times_meta:
+    for ca_idx, ts in meta_info["save_times"]:
         items.append(
             ProvenanceItem(
                 "save_time",
@@ -1202,272 +1753,14 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
 
     model_props_0902: Dict[str, Any] = {}
     shadow_info: Optional[Dict[str, Any]] = None
-    style_records: List[Tuple[str, str, str, str]] = []  # (pool_tag, name, desc, path)
-    scene_records: List[Tuple[str, str, Dict[str, Dict[str, Any]]]] = []
-    mat_id_to_folder: Dict[int, Tuple[str, int, Dict[str, Dict[str, Any]]]] = {}
+    style_records: List[Tuple[str, str, str, str]] = []
+    scene_records: List[Tuple[str, str, Dict[str, Any]]] = []
+    mat_id_to_folder: Dict[int, Tuple[str, int, Dict[str, Any]]] = {}
     layer_folder_to_name: Dict[str, str] = {}
-    layer_records: List[Tuple[str, Dict[str, Dict[str, Any]]]] = []
+    layer_records: List[Tuple[str, Dict[str, Any]]] = []
     def_records: List[Dict[str, Any]] = []
-    root_dicts: Dict[str, Dict[str, Any]] = {}
-    placed_images: List[Tuple[str, int]] = []  # (inst_name, def_id)
-
-    def scan_container_entities(
-        container_children,
-        owner_prefix: str,
-        owner_type: str,
-        owner_name: str,
-    ) -> Optional[int]:
-        first_face_mat: Optional[int] = None
-        for ch in container_children:
-            ctag = ch.tag
-            if ctag == "8B13" and ch.size > 0:
-                start = ch._payload_start
-                end = ch._payload_end
-                has_dict_bytes = (
-                    model_dat.find(b"\xb3\x36", start, end) >= 0
-                    and model_dat.find(b"\xb4\x36", start, end) >= 0
-                )
-                if owner_type == "image_definition" or has_dict_bytes:
-                    pos = start
-                    while pos + 6 <= end:
-                        ftag = model_dat[pos : pos + 2]
-                        fsz = read_u32(model_dat, pos + 2)
-                        f_body = pos + 6
-                        f_end = f_body + fsz
-                        if f_end > end:
-                            break
-                        if ftag == b"\xac\x0d":
-                            need_mat = (
-                                owner_type == "image_definition" and first_face_mat is None
-                            )
-                            need_dict = (
-                                owner_type != "image_definition"
-                                and has_dict_bytes
-                                and model_dat.find(b"\xb3\x36", f_body, f_end) >= 0
-                                and model_dat.find(b"\xb4\x36", f_body, f_end) >= 0
-                            )
-                            if need_mat or need_dict:
-                                fn_children = parse_tlv_recursive(
-                                    model_dat, f_body, f_end, {"D007"}
-                                )
-                                d007 = _find_tag(fn_children, "D007")
-                                if d007 is not None:
-                                    if need_mat:
-                                        d107 = _find_tag(d007.children, "D107")
-                                        if d107 is not None and d107.payload:
-                                            first_face_mat = parse_var_int(
-                                                d107.payload, 0, len(d107.payload)
-                                            )
-                                    if need_dict:
-                                        fdicts = _extract_d007_dicts_fast(d007)
-                                        if fdicts:
-                                            _record_attribute_dictionaries(
-                                                fdicts,
-                                                f"{owner_prefix} > 8B13 > AC0D > D007 > DC05 > DD05 > B336({{name!r}})",
-                                                "face",
-                                                "",
-                                                items,
-                                                contacts,
-                                                seen_contacts,
-                                            )
-                                if (
-                                    owner_type == "image_definition"
-                                    and first_face_mat is not None
-                                    and not need_dict
-                                ):
-                                    break
-                        pos = f_end
-            elif ctag == "8A13" and ch.size > 0:
-                start = ch._payload_start
-                end = ch._payload_end
-                if (
-                    model_dat.find(b"\xb3\x36", start, end) >= 0
-                    and model_dat.find(b"\xb4\x36", start, end) >= 0
-                ):
-                    pos = start
-                    while pos + 6 <= end:
-                        etag = model_dat[pos : pos + 2]
-                        esz = read_u32(model_dat, pos + 2)
-                        e_body = pos + 6
-                        e_end = e_body + esz
-                        if e_end > end:
-                            break
-                        if (
-                            etag == b"\xb8\x0b"
-                            and model_dat.find(b"\xb3\x36", e_body, e_end) >= 0
-                            and model_dat.find(b"\xb4\x36", e_body, e_end) >= 0
-                        ):
-                            en_children = parse_tlv_recursive(
-                                model_dat, e_body, e_end, {"D007"}
-                            )
-                            d007 = _find_tag(en_children, "D007")
-                            if d007 is not None:
-                                edicts = _extract_d007_dicts_fast(d007)
-                                if edicts:
-                                    _record_attribute_dictionaries(
-                                        edicts,
-                                        f"{owner_prefix} > 8A13 > B80B > D007 > DC05 > DD05 > B336({{name!r}})",
-                                        "edge",
-                                        "",
-                                        items,
-                                        contacts,
-                                        seen_contacts,
-                                    )
-                        pos = e_end
-            elif ctag in ("8C13", "8D13", "9013"):
-                for item_node in ch.children:
-                    inst_node = item_node
-                    inst_etype = "instance"
-                    rec_mid = "8C13 > 6419"
-                    if item_node.tag == "4C1D":
-                        inst_node = _find_tag(item_node.children, "6419")
-                        inst_etype = "group"
-                        rec_mid = "8D13 > 4C1D > 6419"
-                    elif item_node.tag == "401F":
-                        inst_node = _find_tag(item_node.children, "6419")
-                        inst_etype = "image"
-                        rec_mid = "9013 > 401F > 6419"
-                    if inst_node is None or inst_node.tag != "6419":
-                        continue
-                    n6519 = _find_tag(inst_node.children, "6519")
-                    iname = (
-                        n6519.payload.decode("utf-8", errors="replace")
-                        if n6519 is not None and n6519.payload
-                        else ""
-                    )
-                    if iname:
-                        _scan_string_for_contacts(
-                            iname,
-                            ProvenanceSource(
-                                f"{owner_prefix} > {rec_mid} > 6519",
-                                inst_etype,
-                                iname,
-                            ),
-                            contacts,
-                            seen_contacts,
-                        )
-                    if inst_etype == "image":
-                        n6719 = _find_tag(inst_node.children, "6719")
-                        if n6719 is not None and n6719.payload:
-                            ref_def = parse_var_int(n6719.payload, 0, len(n6719.payload))
-                            placed_images.append((iname, ref_def))
-                    d007 = _find_tag(inst_node.children, "D007")
-                    if d007 is not None:
-                        idicts = _extract_d007_dicts_fast(d007)
-                        if idicts:
-                            _record_attribute_dictionaries(
-                                idicts,
-                                f"{owner_prefix} > {rec_mid} > D007 > DC05 > DD05 > B336({{name!r}})",
-                                inst_etype,
-                                iname,
-                                items,
-                                contacts,
-                                seen_contacts,
-                            )
-            elif ctag == "9813":
-                for tn in ch.children:
-                    if tn.tag != "F055":
-                        continue
-                    f155 = _find_tag(tn.children, "F155")
-                    if f155 is not None and f155.payload:
-                        tstr = f155.payload.decode("utf-8", errors="replace")
-                        _scan_string_for_contacts(
-                            tstr,
-                            ProvenanceSource(f"{owner_prefix} > 9813 > F055 > F155", "text"),
-                            contacts,
-                            seen_contacts,
-                        )
-                    d007 = _find_tag(tn.children, "D007")
-                    if d007 is not None:
-                        tdicts = _extract_d007_dicts_fast(d007)
-                        if tdicts:
-                            _record_attribute_dictionaries(
-                                tdicts,
-                                f"{owner_prefix} > 9813 > F055 > D007 > DC05 > DD05 > B336({{name!r}})",
-                                "text",
-                                "",
-                                items,
-                                contacts,
-                                seen_contacts,
-                            )
-            elif ctag == "9913":
-                for dn in ch.children:
-                    if dn.tag != "CC5B":
-                        continue
-                    d859 = _find_tag(dn.children, "D859")
-                    if d859 is not None:
-                        d959 = _find_tag(d859.children, "D959")
-                        if d959 is not None and d959.payload:
-                            dstr = d959.payload.decode("utf-8", errors="replace")
-                            _scan_string_for_contacts(
-                                dstr,
-                                ProvenanceSource(
-                                    f"{owner_prefix} > 9913 > CC5B > D859 > D959",
-                                    "dimension",
-                                ),
-                                contacts,
-                                seen_contacts,
-                            )
-                        d007 = _find_tag(d859.children, "D007")
-                        if d007 is not None:
-                            ddicts = _extract_d007_dicts_fast(d007)
-                            if ddicts:
-                                _record_attribute_dictionaries(
-                                    ddicts,
-                                    f"{owner_prefix} > 9913 > CC5B > D859 > D007 > DC05 > DD05 > B336({{name!r}})",
-                                    "dimension",
-                                    "",
-                                    items,
-                                    contacts,
-                                    seen_contacts,
-                                )
-            elif ctag == "9313":
-                for sp in ch.children:
-                    if sp.tag != "5C44":
-                        continue
-                    n5e = _find_tag(sp.children, "5E44")
-                    n5f = _find_tag(sp.children, "5F44")
-                    sp_name = (
-                        n5e.payload.decode("utf-8", errors="replace")
-                        if n5e is not None and n5e.payload
-                        else ""
-                    )
-                    if sp_name:
-                        _scan_string_for_contacts(
-                            sp_name,
-                            ProvenanceSource(
-                                f"{owner_prefix} > 9313 > 5C44 > 5E44",
-                                "section_plane",
-                                sp_name,
-                            ),
-                            contacts,
-                            seen_contacts,
-                        )
-                    if n5f is not None and n5f.payload:
-                        _scan_string_for_contacts(
-                            n5f.payload.decode("utf-8", errors="replace"),
-                            ProvenanceSource(
-                                f"{owner_prefix} > 9313 > 5C44 > 5F44",
-                                "section_plane",
-                                sp_name,
-                            ),
-                            contacts,
-                            seen_contacts,
-                        )
-                    d007 = _find_tag(sp.children, "D007")
-                    if d007 is not None:
-                        sdicts = _extract_d007_dicts_fast(d007)
-                        if sdicts:
-                            _record_attribute_dictionaries(
-                                sdicts,
-                                f"{owner_prefix} > 9313 > 5C44 > D007 > DC05 > DD05 > B336({{name!r}})",
-                                "section_plane",
-                                sp_name,
-                                items,
-                                contacts,
-                                seen_contacts,
-                            )
-        return first_face_mat
+    root_dicts: Dict[str, Any] = {}
+    placed_images: List[Tuple[str, int]] = []
 
     for index, total, el in iter_top_level_lazy(
         model_dat, 0, len(model_dat), _VFF_PROV_CONTAINERS
@@ -1478,210 +1771,40 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
                 dicts = _parse_b336_dicts_from_b136(el.payload)
                 model_props_0902.update(dicts.get("ModelProperties", {}))
             elif tag == "0402":
-                n9065 = _find_tag(el.children, "9065")
-                if n9065 is not None:
-                    city = ""
-                    country = ""
-                    lon = 0.0
-                    lat = 0.0
-                    tz = 0.0
-                    for sub in n9065.children:
-                        if sub.tag == "9365":
-                            city = sub.payload.decode("utf-8", errors="replace")
-                        elif sub.tag == "9465":
-                            country = sub.payload.decode("utf-8", errors="replace")
-                        elif sub.tag == "9565" and len(sub.payload) == 8:
-                            lon = struct.unpack_from("<d", sub.payload, 0)[0]
-                        elif sub.tag == "9665" and len(sub.payload) == 8:
-                            lat = struct.unpack_from("<d", sub.payload, 0)[0]
-                        elif sub.tag == "9765" and len(sub.payload) == 8:
-                            tz = struct.unpack_from("<d", sub.payload, 0)[0]
-                    shadow_info = {
-                        "city": city,
-                        "country": country,
-                        "latitude": lat,
-                        "longitude": lon,
-                        "tz_offset": tz,
-                    }
+                shadow_info = _read_vff_shadow_section(el)
             elif tag == "0602":
-                n7869 = _find_tag(el.children, "7869")
-                if n7869 is not None:
-                    for pool in n7869.children:
-                        if pool.tag not in ("7969", "7B69"):
-                            continue
-                        for st_node in pool.children:
-                            if st_node.tag != "6C6B":
-                                continue
-                            p_node = _find_tag(st_node.children, "6E6B")
-                            n_node = _find_tag(st_node.children, "6F6B")
-                            d_node = _find_tag(st_node.children, "706B")
-                            st_path = (
-                                p_node.payload.decode("utf-8", errors="replace")
-                                if p_node is not None and p_node.payload
-                                else ""
-                            )
-                            st_name = (
-                                n_node.payload.decode("utf-8", errors="replace")
-                                if n_node is not None and n_node.payload
-                                else ""
-                            )
-                            st_desc = (
-                                d_node.payload.decode("utf-8", errors="replace")
-                                if d_node is not None and d_node.payload
-                                else ""
-                            )
-                            style_records.append((pool.tag, st_name, st_desc, st_path))
+                style_records.extend(_read_vff_styles_section(el))
             elif tag == "0702":
-                n606d = _find_tag(el.children, "606D")
-                n616d = _find_tag(n606d.children, "616D") if n606d is not None else None
-                if n616d is not None:
-                    for pg in n616d.children:
-                        if pg.tag != "4871":
-                            continue
-                        b546f = _find_tag(pg.children, "546F")
-                        n556f = _find_tag(b546f.children, "556F") if b546f is not None else None
-                        n5371 = _find_tag(pg.children, "5371")
-                        pg_name = (
-                            n556f.payload.decode("utf-8", errors="replace")
-                            if n556f is not None and n556f.payload
-                            else ""
-                        )
-                        pg_disp = (
-                            n5371.payload.decode("utf-8", errors="replace")
-                            if n5371 is not None and n5371.payload
-                            else ""
-                        )
-                        pg_dicts: Dict[str, Dict[str, Any]] = {}
-                        if b546f is not None:
-                            dc05 = _find_tag(b546f.children, "DC05")
-                            if dc05 is not None and b"\xb4\x36" in dc05.payload:
-                                pg_dicts = extract_attribute_dictionaries(
-                                    {"children": [{"tag": "DC05", "payload": dc05.payload}]}
-                                )
-                        scene_records.append((pg_name, pg_disp, pg_dicts))
+                scene_records.extend(_read_vff_scenes_section(el))
             elif tag == "F701":
-                d430 = _find_tag(el.children, "D430")
-                d530 = _find_tag(d430.children, "D530") if d430 is not None else None
-                if d530 is not None:
-                    for c832 in d530.children:
-                        if c832.tag != "C832":
-                            continue
-                        dc05 = _find_tag(c832.children, "DC05")
-                        cc32 = _find_tag(c832.children, "CC32")
-                        ca32 = _find_tag(c832.children, "CA32")
-                        if dc05 is not None and cc32 is not None:
-                            mid = _entity_id_from_dc05(dc05.payload)
-                            folder = cc32.payload.decode("utf-8", errors="replace")
-                            owner_b = ca32.payload[0] if ca32 is not None and ca32.payload else 0
-                            mdicts: Dict[str, Dict[str, Any]] = {}
-                            if b"\xb4\x36" in dc05.payload:
-                                mdicts = extract_attribute_dictionaries(
-                                    {"children": [{"tag": "DC05", "payload": dc05.payload}]}
-                                )
-                            if mid is not None:
-                                mat_id_to_folder[mid] = (folder, owner_b, mdicts)
+                _read_vff_materials_section(el, mat_id_to_folder)
             elif tag == "F801":
-                n983a = _find_tag(el.children, "983A")
-                n993a = _find_tag(n983a.children, "993A") if n983a is not None else None
-                if n993a is not None:
-                    for lyr in n993a.children:
-                        if lyr.tag != "8C3C":
-                            continue
-                        n8d = _find_tag(lyr.children, "8D3C")
-                        dc05 = _find_tag(lyr.children, "DC05")
-                        lname = (
-                            n8d.payload.decode("utf-8", errors="replace")
-                            if n8d is not None
-                            else ""
-                        )
-                        n8f = _find_tag(lyr.children, "8F3C")
-                        if n8f is not None and len(n8f.payload) >= 6:
-                            for st, sp in _iter_flat_tlv(n8f.payload):
-                                if st == "C832":
-                                    for it, ip in _iter_flat_tlv(sp):
-                                        if it == "CC32":
-                                            layer_folder_to_name[
-                                                ip.decode("utf-8", errors="replace")
-                                            ] = lname
-                        ldicts: Dict[str, Dict[str, Any]] = {}
-                        if dc05 is not None and b"\xb4\x36" in dc05.payload:
-                            ldicts = extract_attribute_dictionaries(
-                                {"children": [{"tag": "DC05", "payload": dc05.payload}]}
-                            )
-                        layer_records.append((lname, ldicts))
+                _read_vff_layers_section(el, layer_folder_to_name, layer_records)
             elif tag in ("7C15", "F901"):
-                def_nodes = [el] if tag == "7C15" else [
-                    n
-                    for n70 in el.children if n70.tag == "7017"
-                    for n71 in n70.children if n71.tag == "7117"
-                    for n in n71.children if n.tag == "7C15"
-                ]
-                for def_el in def_nodes:
-                    d_guid = ""
-                    d_name = ""
-                    d_desc = ""
-                    d_path = ""
-                    d_time = 0
-                    d_kind = 0
-                    c8813 = None
-                    for ch in def_el.children:
-                        ct = ch.tag
-                        if ct == "7D15" and len(ch.payload) == 16:
-                            d_guid = _win16_to_ifc_guid(ch.payload)
-                        elif ct == "7E15":
-                            d_name = ch.payload.decode("utf-8", errors="replace")
-                        elif ct == "7F15":
-                            d_desc = ch.payload.decode("utf-8", errors="replace")
-                        elif ct == "8015":
-                            d_path = ch.payload.decode("utf-8", errors="replace")
-                        elif ct == "8115" and len(ch.payload) == 4:
-                            d_time = read_u32(ch.payload, 0)
-                        elif ct == "8315" and ch.payload:
-                            d_kind = parse_var_int(ch.payload, 0, len(ch.payload))
-                        elif ct == "8813":
-                            c8813 = ch
-                    d_etype = (
-                        "image_definition"
-                        if d_kind == 2
-                        else ("group_definition" if d_kind == 1 else "definition")
-                    )
-                    def_id = None
-                    ddicts: Dict[str, Dict[str, Any]] = {}
-                    face_mat_id: Optional[int] = None
-                    if c8813 is not None:
-                        d007 = _find_tag(c8813.children, "D007")
-                        if d007 is not None:
-                            dc05 = _find_tag(d007.children, "DC05")
-                            if dc05 is not None:
-                                def_id = _entity_id_from_dc05(dc05.payload)
-                            ddicts = _extract_d007_dicts_fast(d007)
-                        face_mat_id = scan_container_entities(
-                            c8813.children,
-                            "model.dat > F901 > 7017 > 7117 > 7C15 > 8813",
-                            d_etype,
-                            d_name,
-                        )
-                    def_records.append(
-                        {
-                            "id": def_id,
-                            "etype": d_etype,
-                            "name": d_name,
-                            "desc": d_desc,
-                            "path": d_path,
-                            "load_time": d_time,
-                            "guid": d_guid,
-                            "dicts": ddicts,
-                            "face_mat_id": face_mat_id,
-                        }
-                    )
+                _read_vff_definitions_section(
+                    model_dat,
+                    el,
+                    def_records,
+                    items,
+                    contacts,
+                    seen_contacts,
+                    placed_images,
+                )
             elif tag == "F601":
                 c8813 = _find_tag(el.children, "8813")
                 if c8813 is not None:
                     d007 = _find_tag(c8813.children, "D007")
                     if d007 is not None:
                         root_dicts = _extract_d007_dicts_fast(d007)
-                    scan_container_entities(
-                        c8813.children, "model.dat > F601 > 8813", "model", ""
+                    _scan_vff_container_entities(
+                        model_dat,
+                        c8813.children,
+                        "model.dat > F601 > 8813",
+                        "model",
+                        items,
+                        contacts,
+                        seen_contacts,
+                        placed_images,
                     )
         except (SkpParseError, RecursionError, MemoryError):
             raise
@@ -2000,7 +2123,7 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
     # ShadowInfo + root model dictionaries (GeoReference, GSU_ContributorsInfo, 3DWarehouse, plugins)
     georef_dict = root_dicts.get("GeoReference")
     is_georef = bool(georef_dict.get("UsesGeoReferencing")) if isinstance(georef_dict, dict) else False
-    if shadow_info is not None:
+    if shadow_info is not None and not _is_scrubbed_shadow_info(shadow_info, is_georef):
         sh_val = dict(shadow_info)
         sh_val["is_georeferenced"] = is_georef
         sh_src = ProvenanceSource("model.dat > 0402 > 9065", "model")
@@ -2321,8 +2444,13 @@ def _read_classic_scene_texts(data: bytes, ar: _Archive) -> List[Tuple[str, str]
         return []
 
 
-def _provenance_classic(skp_path: pathlib.Path) -> ProvenanceReport:
-    data = skp_path.read_bytes()
+def _provenance_classic(
+    skp_path: pathlib.Path,
+    *,
+    data_override: Optional[bytes] = None,
+    walked: Optional[Tuple[_Archive, list, list, list]] = None,
+) -> ProvenanceReport:
+    data = data_override if data_override is not None else skp_path.read_bytes()
     if not data.startswith(b"\xff\xfe\xff\x0e"):
         raise SkpParseError("Not a valid SketchUp file (bad header magic)", stage="header")
 
@@ -2384,12 +2512,15 @@ def _provenance_classic(skp_path: pathlib.Path) -> ProvenanceReport:
             )
         )
 
-    try:
-        ar, root_ents, layers, materials = _walk(data)
-    except (SkpParseError, RecursionError, MemoryError):
-        raise
-    except Exception as exc:
-        raise SkpParseError(f"legacy .skp parse failed: {exc}", stage="legacy_walk") from exc
+    if walked is not None:
+        ar, root_ents, layers, materials = walked
+    else:
+        try:
+            ar, root_ents, layers, materials = _walk(data)
+        except (SkpParseError, RecursionError, MemoryError):
+            raise
+        except Exception as exc:
+            raise SkpParseError(f"legacy .skp parse failed: {exc}", stage="legacy_walk") from exc
 
     premodel_dicts = _read_classic_premodel_dicts_with_props(data)
     model_props = premodel_dicts.pop("ModelProperties", {})
@@ -2754,7 +2885,7 @@ def _provenance_classic(skp_path: pathlib.Path) -> ProvenanceReport:
     georef_dict = premodel_dicts.get("GeoReference")
     is_georef = bool(georef_dict.get("UsesGeoReferencing")) if isinstance(georef_dict, dict) else False
     sh_info = _read_classic_shadow_info(data, ar)
-    if sh_info is not None:
+    if sh_info is not None and not _is_scrubbed_shadow_info(sh_info, is_georef):
         sh_off = sh_info["offset"]
         sh_src = ProvenanceSource(f"CShadowInfo @{sh_off:#06x}", "model")
         items.append(

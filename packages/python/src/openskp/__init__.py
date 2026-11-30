@@ -44,6 +44,15 @@ from .provenance import (
     provenance_report,
 )
 from .scene import Scene, InstanceNode, MeshMetadata, GlbPrimitive, SceneTexture
+from .scrub import (
+    ALL_SCRUB_CATEGORIES,
+    DEFAULT_SCRUB_CATEGORIES,
+    OPTIONAL_SCRUB_CATEGORIES,
+    ArchiveEntryDiff,
+    ScrubActionItem,
+    ScrubResult,
+    scrub,
+)
 
 logging.getLogger("openskp").addHandler(logging.NullHandler())
 
@@ -84,6 +93,13 @@ __all__: list[str] = [
     "ProvenanceItem",
     "ProvenanceSource",
     "DerivedPathSummary",
+    "scrub",
+    "ScrubResult",
+    "ScrubActionItem",
+    "ArchiveEntryDiff",
+    "DEFAULT_SCRUB_CATEGORIES",
+    "OPTIONAL_SCRUB_CATEGORIES",
+    "ALL_SCRUB_CATEGORIES",
     "__version__",
 ]
 

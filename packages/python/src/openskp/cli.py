@@ -1,4 +1,4 @@
-"""Command-line interface for OpenSKP (``openskp info`` and ``openskp convert``)."""
+"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, and ``openskp scrub``)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
-from . import SkpFile, SkpParseError, __version__, provenance_report
+from . import SkpFile, SkpParseError, __version__, provenance_report, scrub
+from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
 SUPPORTED_FORMATS: tuple[str, ...] = (
     ".glb",
@@ -172,6 +173,34 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_scrub(args: argparse.Namespace) -> int:
+    """Write a copy of a ``.skp`` file with selected provenance traces removed."""
+    remove_tokens: list[str] = []
+    for grp in getattr(args, "remove", None) or ():
+        remove_tokens.extend(grp)
+    keep_tokens: list[str] = []
+    for grp in getattr(args, "keep", None) or ():
+        keep_tokens.extend(grp)
+
+    try:
+        result = scrub(
+            args.input,
+            args.output,
+            remove=remove_tokens or None,
+            keep=keep_tokens or None,
+            dry_run=bool(getattr(args, "dry_run", False)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(result.format_text())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create and configure the top-level ``openskp`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -231,6 +260,48 @@ def build_parser() -> argparse.ArgumentParser:
     )
     convert_parser.set_defaults(func=_cmd_convert)
 
+    scrub_parser = subparsers.add_parser(
+        "scrub",
+        help=(
+            "Write a copy of a .skp file with provenance traces removed in place "
+            f"(default: {', '.join(DEFAULT_SCRUB_CATEGORIES)})"
+        ),
+    )
+    scrub_parser.add_argument("input", help="Path to the input .skp file")
+    scrub_parser.add_argument("output", help="Path to write the scrubbed .skp copy")
+    scrub_parser.add_argument(
+        "--remove",
+        action="append",
+        nargs="+",
+        metavar="CATEGORY",
+        help=(
+            "Additional provenance categories to remove: "
+            f"{', '.join(OPTIONAL_SCRUB_CATEGORIES)}, or all "
+            f"(also accepts {', '.join(DEFAULT_SCRUB_CATEGORIES)})"
+        ),
+    )
+    scrub_parser.add_argument(
+        "--keep",
+        action="append",
+        nargs="+",
+        metavar="CATEGORY",
+        help=(
+            "Categories to keep untouched: "
+            f"{', '.join(ALL_SCRUB_CATEGORIES)}, or all"
+        ),
+    )
+    scrub_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Inspect and report what would be removed and kept without writing the output file",
+    )
+    scrub_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON",
+    )
+    scrub_parser.set_defaults(func=_cmd_scrub)
+
     return parser
 
 
@@ -243,7 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         len(args_list) == 1
         and not args_list[0].startswith("-")
-        and args_list[0] not in ("info", "convert")
+        and args_list[0] not in ("info", "convert", "scrub")
     ):
         args_list = ["info", args_list[0]]
 

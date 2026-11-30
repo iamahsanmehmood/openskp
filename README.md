@@ -221,7 +221,7 @@ for anything specific to FreeCAD/Blender behavior.
 
 All five languages are on **1.7.0** as of the 2026-11-25 synchronized
 release. The version number is the same, the capability nearly so: Python alone
-writes scenes (`add_scene`) — and, on `main`, 2021+ VFF files (`create_vff`) and a CLI (`openskp info` / `convert`) — and a few smaller differences are listed below. All five parse both the modern VFF (2021+)
+writes scenes (`add_scene`) — and, on `main`, 2021+ VFF files (`create_vff`) and a CLI (`openskp info` / `convert` / `scrub`) — and a few smaller differences are listed below. All five parse both the modern VFF (2021+)
 and classic MFC (SketchUp 4–2020) `.skp` containers, and support the same
 opt-in scene-baking (`buildScene()`) and observability APIs. Full detail
 on what differs between languages, and which real SketchUp file versions
@@ -743,13 +743,25 @@ print(report.derived.distinct_user_folder_count, report.derived.user_folders)
 ```bash
 openskp info --provenance my_model.skp
 openskp info --provenance --json my_model.skp
+
+# Write a clean copy in place (default: contributor, folder prefixes on paths, definition load times)
+openskp scrub my_model.skp my_model_clean.skp
+openskp scrub my_model.skp my_model_clean.skp --remove location history guids plugin-dictionaries warehouse
 ```
+
+`openskp.scrub(src, dst, *, remove=..., keep=..., dry_run=False)` edits only the
+selected records in place — without rebuilding the model via `create()` or
+`open_existing()` — and **does not remove** user-typed names, descriptions,
+leader/dimension text, kept attribute values (even when they contain email or web
+addresses), bare texture/component filenames, or embedded thumbnail pixels; those
+remain listed in `result.kept` so the user can decide.
 
 The report states only what is stored in the file and never guesses: it does not
 say `"created on 3 computers"` or `"written by X"`, it says `"3 different user
 folders appear in stored paths"` and lists where — a user-folder name in a
 texture or component path is not proof of authorship. See
-**[docs/PROVENANCE.md](docs/PROVENANCE.md)** for all item kinds and sources.
+**[docs/PROVENANCE.md](docs/PROVENANCE.md)** for all item kinds, sources, and
+clean-up guarantees.
 
 ---
 
@@ -768,7 +780,7 @@ The full source for each topic also lives here as plain Markdown:
 | [Roadmap](ROADMAP.md) | What's next, what's known-broken, and where to start if you want to contribute |
 | [AI-Generated Models](docs/AI_MODELING.md) | Why OpenSKP's writer works well as an AI coding-agent target, real generated examples, and open directions for contributors |
 | [Observability Guide](docs/OBSERVABILITY.md) | Progress reporting + structured errors, in depth |
-| [File Provenance](docs/PROVENANCE.md) | Everything a `.skp` file records about where it came from (`provenance_report`, `openskp info --provenance`) |
+| [File Provenance](docs/PROVENANCE.md) | Inspect and clean up `.skp` provenance traces in place (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

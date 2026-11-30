@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: file provenance clean-up (`openskp.scrub` and `openskp scrub`) (#731)
+
+- Added `openskp.scrub(src, dst, *, remove=None, keep=None, dry_run=False)` (`ScrubResult`, `ScrubActionItem`, `ArchiveEntryDiff`, `DEFAULT_SCRUB_CATEGORIES`, `OPTIONAL_SCRUB_CATEGORIES`, `ALL_SCRUB_CATEGORIES`) and the `openskp scrub in.skp out.skp [--remove ...] [--keep ...] [--dry-run] [--json]` CLI subcommand to write a copy of a 2021+ VFF or classic SketchUp 3–2020 MFC `.skp` file with selected provenance traces removed in place (without rebuilding the model through `create()`, `create_vff()`, or `open_existing()`): re-encoding only modified TLV/XML records and recomputing the 4-byte VFF header integrity word while preserving untouched ZIP entries verbatim in 2021+ files, and patching strings, timestamps, GUIDs, `CShadowInfo`, and slot-preserving `CAttributeContainer` chains in place in classic files.
+- Removes `contributor` (`GSU_ContributorsInfo`), directory/drive/share prefixes on `paths` (`texture_path`, `definition_path`, `image_path`, `style_path` reduced to bare filenames matching `SUTextureGetFileName`, plus `model_path` emptied), and `definition-load-times` by default, with opt-in `--remove` categories `location`, `history`, `guids`, `plugin-dictionaries`, and `warehouse` (plus `--keep` overrides, `--dry-run`, input-overwrite refusal, and `not_removed` reporting when a record cannot be changed safely), while never touching user-typed names, descriptions, text/dimension labels, or kept attribute values.
+- Refactored `openskp.provenance._provenance_vff` into per-record-kind readers (`_read_vff_meta_dat`, `_read_vff_xml_entries`, `_scan_vff_container_entities`, `_read_vff_shadow_section`, `_read_vff_styles_section`, `_read_vff_scenes_section`, `_read_vff_materials_section`, `_read_vff_layers_section`, `_read_vff_definitions_section`).
+
 ### Fixed — all six writers and five readers: text label `leader` vector (#285)
 
 - All six classic `.skp` writers (`create()` in Python, TypeScript, .NET, Dart, C++, and Rust) and Python's 2021+ VFF writer (`create_vff()`) now write `add_text()`'s `leader` vector directly into the `CText` / `0x55F5` leader slot instead of `point + leader`, so `SUTextGetLeaderVector` in `SketchUpAPI` returns the exact `leader` argument.

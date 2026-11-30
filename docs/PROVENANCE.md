@@ -1,6 +1,9 @@
-# File Provenance Report
+# File Provenance Report & Clean-Up
 
-`openskp.provenance_report(path)` (Python, on `main`) inspects a `.skp` file — modern 2021+ VFF or classic SketchUp 3–2020 MFC — and returns everything the file records about where it came from, paired with the exact binary record, TLV tag path, or ZIP entry each item was read from and the entity it belongs to.
+`openskp.provenance_report(path)` and `openskp.scrub(src, dst, ...)` (Python, on `main`) inspect and clean up provenance traces in `.skp` files — modern 2021+ VFF and classic SketchUp 3–2020 MFC — without rebuilding the model.
+
+- **`provenance_report`** returns everything the file records about where it came from, paired with the exact binary record, TLV tag path, or ZIP entry each item was read from and the entity it belongs to.
+- **`scrub`** writes a copy of the `.skp` file with selected traces edited in place (preserving every untouched record, geometry stream, material, texture byte stream, tag, scene, style, and attribute dictionary).
 
 ## What It Reports — and Never Guesses
 
@@ -79,3 +82,75 @@ From `model_path`, `texture_path`, `definition_path`, `image_path`, and `style_p
 - **`drive_letters`** (`distinct_drive_letter_count`, item kind `derived_drive_letter`) — uppercase Windows drive roots (`"C:"`, `"D:"`, …);
 - **`network_shares`** (`distinct_network_share_count`, item kind `derived_network_share`) — UNC server/share roots normalized as `\\server\share`;
 - **`operating_systems`** (`distinct_operating_system_count`, item kind `derived_operating_system`) — `"Windows"`, `"macOS"`, `"Linux"`, or `"POSIX"` implied by each path's syntax or root prefix.
+
+---
+
+## Clean-Up Before Sharing (`openskp.scrub` / `openskp scrub`)
+
+`openskp.scrub(src, dst, *, remove=None, keep=None, dry_run=False)` writes a copy of `src` to `dst` with chosen provenance traces removed **in place**:
+
+- **2021+ VFF files**: re-encodes only the modified records inside `meta/meta.dat`, `model.dat`, and affected `materials/*/material.xml` entries, preserves the raw compressed stream, compression method, flags, and extra fields of every untouched ZIP entry verbatim, and recomputes the 4-byte VFF header integrity word.
+- **Classic (SketchUp 3–2020 MFC) files**: replaces stored path strings, load timestamps, GUIDs, and shadow location fields at their exact byte spans, and replaces removed `CAttributeNamed` dictionaries inside their owning `CAttributeContainer` with an equal-slot empty preamble chain so zero MFC store-map indices shift anywhere in the file.
+- **Input safety**: `src` is never modified; passing an output path that resolves to or refers to the same file as `src` raises `ValueError`. If an individual record cannot be modified safely in place (for example, a classic container whose sole `CAttributeNamed` holds the file's `0xFFFF` class declaration while a later container keeps a dictionary referencing that class slot), it is left untouched and reported in `result.not_removed` with the exact reason.
+
+### Python API
+
+```python
+import openskp
+
+# Default clean-up: contributor record, folder prefixes on paths, definition load times
+result = openskp.scrub("model.skp", "model_clean.skp")
+print(len(result.removed), len(result.kept), len(result.not_removed))
+
+# Opt in to additional categories, or preview without writing dst
+result = openskp.scrub(
+    "model.skp",
+    "model_clean.skp",
+    remove=["location", "history", "guids", "plugin-dictionaries", "warehouse"],
+    keep=["definition-load-times"],
+    dry_run=True,
+)
+```
+
+`ScrubResult` provides:
+- `removed`, `kept`, `not_removed` — tuples of `ScrubActionItem(kind, value, source, after, reason)`, using the exact same `kind` and `ProvenanceSource` as `provenance_report`;
+- `changed_archive_entries` — `ArchiveEntryDiff(name, before_bytes, after_bytes, delta_bytes)` for modified 2021+ ZIP entries (`()` for classic files);
+- `changed_byte_ranges` — count of contiguous modified byte ranges in classic files (`0` for VFF files);
+- `to_dict()` and `format_text()`.
+
+### CLI
+
+```bash
+# Default clean-up (contributor, paths, definition-load-times)
+openskp scrub input.skp output.skp
+
+# Opt-in categories (--remove accepts one or more names, comma lists, or 'all')
+openskp scrub input.skp output.skp --remove location history guids plugin-dictionaries warehouse
+
+# Retain specific default categories, preview without writing, or emit JSON
+openskp scrub input.skp output.skp --remove all --keep guids --dry-run --json
+```
+
+### Categories
+
+| Category | Default? | What is changed in the copy |
+|:---|:---:|:---|
+| `contributor` | **Removed by default** | Removes `GSU_ContributorsInfo` attribute dictionaries (`LastModifiedByKey`, `NicknamesKey`, `UserIdsKey`, …). |
+| `paths` | **Removed by default** | Strips directory, drive, and UNC share prefixes from `texture_path`, `definition_path`, `image_path`, and `style_path` so only the bare filename remains (matching `SUTextureGetFileName`), and empties `model_path` to `""`. |
+| `definition-load-times` | **Removed by default** | Sets component, group, and image `definition_load_time` (`8115` / `CComponentDefinition.load_time`) to `0`. |
+| `location` | `--remove location` | Removes `GeoReference` (and `TempShadowInfo`) dictionaries, sets VFF `meta/meta.dat > 6400 > 7100` to `0`, and clears `ShadowInfo` (`City=""`, `Country=""`, `Latitude=0`, `Longitude=0`, `TZOffset=0`, `North=(0, 0, 1)`). |
+| `history` | `--remove history` | Empties VFF `meta/meta.dat > 6400 > 7800 > C800 > C900` save-history entries (`save_client` and `save_time`) and sets classic header `save_time` to `0`. |
+| `guids` | `--remove guids` | Replaces `file_guid` and every `definition_guid` with fresh random version-4 UUIDs. |
+| `plugin-dictionaries` | `--remove plugin-dictionaries` | Removes non-built-in `AttributeDictionary` records across model, definitions, instances, groups, faces, edges, materials, layers, scenes, and annotations. |
+| `warehouse` | `--remove warehouse` | Removes `3DWarehouse` attribute dictionaries. |
+
+### What `openskp scrub` Does Not Remove
+
+`openskp scrub` **never edits content typed or drawn by the modeller**, even when that content contains an email address, web address, personal name, or project identifier:
+
+1. **Model, component, group, material, tag/layer, scene, style, and section-plane names and descriptions** (`model_name`, `model_description`, definition descriptions, instance names, scene descriptions, style descriptions) are never modified.
+2. **3D text, leader-text (`CText` / `F055`), and dimension labels (`CDimensionLinear` / `CC5B`)** are never modified.
+3. **Values inside kept attribute dictionaries** (such as `ModelProperties`, `dynamic_attributes`, or plugin/3D Warehouse dictionaries when `plugin-dictionaries` / `warehouse` are not passed to `--remove`) are never altered; any email or web addresses inside kept strings remain listed in `result.kept` (and in `openskp info --provenance`) so the user can inspect and decide on them explicitly.
+4. **Bare filenames on textures, definitions, images, and styles** (for example `brick.png` or `client_logo.png`) are preserved so SketchUp's material and image filename references stay intact.
+5. **Embedded preview thumbnails and texture pixel data** (`meta/model_thumbnail.png`, `meta/preview_thumbnail.png`, `CThumbnail`, and material image streams) are copied byte-for-byte so the model and its textures remain identical.
+6. **File format and SketchUp version headers** (`format`, `sketchup_version`) are preserved so SketchUp opens the copy under its original format version.
