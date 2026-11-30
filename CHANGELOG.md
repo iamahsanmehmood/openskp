@@ -37,6 +37,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 2021+ VFF layer/tag resolution across all six ports now maps each `8C3C` layer record's `8F3C > C832 > CC32` material folder back to its exact `8D3C` name (falling back to `material.name[6:]` when `8F3C` is absent), so `SkpModel.layers` preserves `\r\n` and tabs identically to `SULayerGetName`, `layer_id_to_name`, and `layer_hidden`.
 - **Changed results:** 2021+ VFF attribute string values, keys, dictionary names, definition names, layer names, and instance names with leading or trailing spaces, tabs, or line breaks (such as render-plugin XML values ending in `\n`) are now returned verbatim in TypeScript instead of trimmed; empty (`""`) VFF attribute keys in TypeScript/C++/Rust and empty (`""`) classic dictionary names in all six ports are preserved instead of dropped; 2021+ material names in `material.xml` keep literal tabs and `\n` (with `\r\n` normalized to `\n` and `name=""` kept as `""`); and 2021+ layer names in `SkpModel.layers` keep exact `8D3C` bytes (including `\r\n`). Outputs on all 145 existing parseable test files in the repository are unchanged.
 
+### Added — C++: the styles of a classic file
+
+- `SkpModel::styles` is now filled for classic (SketchUp 2020 and older) files, which returned no
+  styles: name, description, every option as a style.xml item (same ids, variant types and values),
+  front and back face colors, and the `active`, `working_copy` and `modified` flags. A caller can
+  now tell that a style has Material Transparency (item 2005) off, in which case SketchUp draws
+  every material opaque whatever its opacity. Watermarks are not read from classic files. The other
+  language packages are unchanged.
+
 ### Changed — TypeScript, .NET, Dart, C++, and Rust: build the classic v17 blank document in code (#559)
 
 - `create` in TypeScript (`src/blank-document.ts`), .NET (`BlankDocument.cs`), Dart (`lib/src/blank_document.dart`), C++ (`src/blank_document.hpp`), and Rust (`src/create/blank_document.rs`) now constructs the empty SketchUp 2017 (`{17.0.1}`, `5,796` bytes) document field by field in code and takes every splice position, option offset, length, store-map slot, and Iso camera / style patch from that builder, matching Python (`openskp._blank_document.build_blank_v17()`).
