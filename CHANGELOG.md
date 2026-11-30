@@ -134,6 +134,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Flat and instanced GLB exports across all six languages (`openskp.export.glb` / `instanced_glb`, `toGLB` / `toInstancedGLB`, `GlbExport.ToGlb` / `InstancedGlbExport.ToInstancedGlb`, `toGlb` / `toInstancedGlb`, `openskp::to_glb` / `to_instanced_glb`, and Rust `to_glb` / `to_instanced_glb`) now write each named material's `name` into glTF `materials[]` and keep differently named materials of the same colour separate in Python's `trimesh`-backed GLB exports as well.
 - **Changed results:** differently named SketchUp materials that share the same colour, opacity, and texture now stay separate primitives and materials in TypeScript, .NET, Dart, C++, and Rust scenes and GLB files (and in Python GLB files) instead of merging into one unnamed material, and OBJ/MTL exports in those five ports emit sanitized SketchUp material names on `.skp`-built scenes rather than `Material_0`, `Material_1`, …
 
+### Added — C++: the length unit, format and precision of Model Info > Units
+
+- New `SkpModel::units_options` (`UnitsOptions`: `length_unit`, `length_format`, `length_precision`), for classic and 2021+ files, with SketchUp's own `LengthUnit`, `LengthFormat` and `LengthPrecision` values. `SkpModel::units` gave a current file's unit and nothing for a classic one, and neither told how lengths are shown: a model set to Architectural, 1/16" reads the same as one in decimal inches.
+- Classic files store the `UnitsOptions` provider as wide-string keys, each followed by a variant type byte and the value; 2021+ files store it in `model.dat` under `0002 > A861 > A961 > AA61`, each option an `AD61` key and an `A438` value.
+- The tests use fixtures already in the repository. The other language packages are unchanged.
+
 ### Added — C++: the material of text labels and dimensions
 
 - New `TextEntity::material_id` and `Dimension::material_id`, for classic and 2021+ files. SketchUp colors a label or a dimension with the material painted on it; the classic reader parsed that material and dropped it for these two kinds, and the 2021+ reader never read tag `07D1` of their drawing properties.

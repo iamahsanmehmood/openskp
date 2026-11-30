@@ -366,6 +366,48 @@ struct CurrentStyle {
   bool modified{};
 };
 
+// Model Info > Units (model.dat record 0002 > A861 > A961). Each AA61 is an options provider:
+// AB61 its name, AC61 its options, each an AD61 key followed by an A438 value whose only record
+// tells the type: A738 an int32, A938 a double, AA38 a bool.
+std::optional<UnitsOptions> units_options(const ByteBuffer& manager) {
+  auto options_of = [](const ByteBuffer& provider) -> std::optional<ByteBuffer> {
+    bool units = false;
+    std::optional<ByteBuffer> options;
+    for (auto& [tag, value] : parse_flat(provider)) {
+      if (tag == "AB61") units = str(value) == "UnitsOptions";
+      if (tag == "AC61") options = value;
+    }
+    return units ? options : std::nullopt;
+  };
+  for (auto& [t1, providers] : parse_flat(manager)) {
+    if (t1 != "A861") continue;
+    for (auto& [t2, list] : parse_flat(providers)) {
+      if (t2 != "A961") continue;
+      for (auto& [t3, provider] : parse_flat(list)) {
+        if (t3 != "AA61") continue;
+        auto options = options_of(provider);
+        if (!options) continue;
+        std::optional<int> unit, format, precision;
+        std::string key;
+        for (auto& [tag, value] : parse_flat(*options)) {
+          if (tag == "AD61") key = str(value);
+          if (tag != "A438") continue;
+          for (auto& [type, number] : parse_flat(value)) {
+            if (type != "A738" || number.size() != 4) continue;
+            if (key == "LengthUnit") unit = read_i32(number, 0);
+            if (key == "LengthFormat") format = read_i32(number, 0);
+            if (key == "LengthPrecision") precision = read_i32(number, 0);
+          }
+          key.clear();
+        }
+        if (unit && format && precision) return UnitsOptions{*unit, *format, *precision};
+        return std::nullopt;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 CurrentStyle current_style(const ByteBuffer& catalog) {
   auto field = [](const ByteBuffer& entry, const char* tag) -> std::optional<ByteBuffer> {
     for (auto& [t, v] : parse_flat(entry))
@@ -597,6 +639,7 @@ RawParsed full_parse(const ByteBuffer& data, const ParseOptions& o) {
       if (tag == "FA01")
         for (auto& [t, record] : parse_flat(one[0].payload))
           if (t == "BC34") p.camera = view_camera(record);
+      if (tag == "0002" && !p.units_options) p.units_options = units_options(one[0].payload);
       if (tag == "0E02")
         for (const auto& [t, behavior] : parse_flat(one[0].payload))
           if (t == "581B")
