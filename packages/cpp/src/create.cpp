@@ -1458,7 +1458,7 @@ class ArchiveWriter {
                                    bool smooth_edges, std::optional<ArcCurveParams> curve_params,
                                    std::optional<int> polyline_num_edges, bool locked = false,
                                    bool casts_shadows = true, bool receives_shadows = true,
-                                   const AttributeDictList& attribute_dicts = {}) {
+                                   const AttributeDictList& attribute_dicts = {}, int layer = 0) {
     auto points = input_points;
     int n = static_cast<int>(points.size());
     int pair_count = closed ? n : n - 1;
@@ -1581,7 +1581,7 @@ class ArchiveWriter {
       } else {
         preamble();
       }
-      drawbase(0, 0, hidden_edges, soft_edges, smooth_edges, locked, casts_shadows,
+      drawbase(0, layer, hidden_edges, soft_edges, smooth_edges, locked, casts_shadows,
                receives_shadows);
       for (const Point3* pt : {&p1, &p2}) {
         auto vit = vertex_slots.find(*pt);
@@ -1634,7 +1634,8 @@ class ArchiveWriter {
   int write_polyline(const std::vector<Point3>& points, std::map<Point3, int>& vertex_slots,
                      EdgeRegistry& edge_registry, bool closed, bool hidden_edges, bool soft_edges,
                      bool smooth_edges, bool locked = false, bool casts_shadows = true,
-                     bool receives_shadows = true, const AttributeDictList& attribute_dicts = {}) {
+                     bool receives_shadows = true, const AttributeDictList& attribute_dicts = {},
+                     int layer = 0) {
     int n = static_cast<int>(points.size());
     int pair_count = closed ? n : n - 1;
     // A 2-point open polyline is a lone CEdge. Passing pair_count as CCurve length
@@ -1643,7 +1644,7 @@ class ArchiveWriter {
     if (closed || pair_count > 1) curve_edges = pair_count;
     auto res = write_edge_chain(points, vertex_slots, edge_registry, closed, hidden_edges,
                                 soft_edges, smooth_edges, std::nullopt, curve_edges, locked,
-                                casts_shadows, receives_shadows, attribute_dicts);
+                                casts_shadows, receives_shadows, attribute_dicts, layer);
     return res.new_entities;
   }
 
@@ -1948,7 +1949,8 @@ int do_add_polyline(ArchiveWriter& writer, std::map<Point3, int>& vertex_slots,
                                options.hidden_edges, options.soft_edges, options.smooth_edges,
                                options.locked, options.casts_shadows, options.receives_shadows,
                                named_dicts(options.dictionaries, options.attributes,
-                                           options.attribute_dict_name, options.attribute_dicts));
+                                           options.attribute_dict_name, options.attribute_dicts),
+                               options.layer.value_or(0));
 }
 
 // A caller's front_uv/back_uv pins are in TILES of the image ((1, 0) = one full repeat
@@ -2385,6 +2387,7 @@ void ComponentDefinitionBuilder::add_arc(Point3 center, Point3 normal, double ra
 void ComponentDefinitionBuilder::add_polyline(const std::vector<Point3>& points,
                                               const PolylineOptions& options) {
   check_writable("polylines");
+  detail::check_layer_handle(*impl_->skp, options.layer);
   impl_->new_entity_count += detail::do_add_polyline(*impl_->writer, impl_->vertex_slots,
                                                      impl_->edge_registry, points, options);
 }
@@ -2832,6 +2835,7 @@ void SkpBuilder::add_arc(Point3 center, Point3 normal, double radius, double sta
 }
 
 void SkpBuilder::add_polyline(const std::vector<Point3>& points, const PolylineOptions& options) {
+  detail::check_layer_handle(*this, options.layer);
   impl_->ensure_geometry_writer();
   impl_->new_entity_count += detail::do_add_polyline(*impl_->geometry_writer, impl_->vertex_slots,
                                                      impl_->edge_registry, points, options);

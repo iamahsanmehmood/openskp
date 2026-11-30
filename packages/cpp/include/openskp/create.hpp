@@ -242,6 +242,8 @@ struct ArcOptions {
 struct PolylineOptions {
   /// Also connects the last point back to the first.
   bool closed = false;
+  /// Layer slot (from add_layer) for every edge of the polyline; unset = Layer0.
+  std::optional<int> layer;
   bool hidden_edges = false;
   bool soft_edges = false;
   bool smooth_edges = false;

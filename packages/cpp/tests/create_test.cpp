@@ -855,6 +855,33 @@ TEST(Create, ClosedPolylineConnectsLastPointToFirst) {
   EXPECT_EQ(model.root().edges.size(), 4u);
 }
 
+TEST(Create, PolylineLayerRoundTripsOnEveryEdge) {
+  auto builder = create();
+  const int walls = builder->add_layer("Walls");
+  PolylineOptions opts;
+  opts.layer = walls;
+  builder->add_polyline({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}}, opts);
+  builder->add_polyline({{0, 20, 0}, {10, 20, 0}});
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().edges.size(), 3u);
+  int on_walls = 0;
+  int untagged = 0;
+  for (const auto& [id, edge] : model.root().edges) {
+    if (edge.layer == "Walls") ++on_walls;
+    if (edge.layer.empty() || edge.layer == "Layer0") ++untagged;
+  }
+  EXPECT_EQ(on_walls, 2);
+  EXPECT_EQ(untagged, 1);
+}
+
+TEST(Create, PolylineRejectsAForeignLayerHandle) {
+  auto builder = create();
+  PolylineOptions opts;
+  opts.layer = 42;
+  EXPECT_THROW(builder->add_polyline({{0, 0, 0}, {10, 0, 0}}, opts), SkpWriteError);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Attributes.
 // ---------------------------------------------------------------------------------------------
