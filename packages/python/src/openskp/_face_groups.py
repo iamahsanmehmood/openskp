@@ -202,6 +202,10 @@ class FaceGroupContext:
     # set when ``unpainted_faces == "tag"`` (or the file carries no style face
     # colours) and no material is inherited from an enclosing instance (#697).
     face_tag_color: Optional[Callable[[Any], Optional[Tuple[int, int, int]]]] = None
+    # Whether faces carrying SketchUp's own *Hide* flag are emitted. SketchUp
+    # does not draw them, so :func:`openskp.scene.build_scene` turns this off
+    # unless asked to keep them.
+    include_hidden: bool = True
 
 
 def unpainted_style_colors(
@@ -319,6 +323,8 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
     fallback_back_color = ctx.fallback_back_color if ctx.fallback_back_color is not None else ctx.fallback_color
 
     for f_id, f_data in builder.faces.items():
+        if not ctx.include_hidden and f_data.get("hidden"):
+            continue
         front_mat = resolve_material(
             f_data.get("material_id"), ctx.material_id_to_name, ctx.materials, ctx.materials_by_folder
         ) or ctx.fallback_material

@@ -1238,6 +1238,7 @@ class SkpFile:
         include_curve_sets: bool = True,
         original_textures: bool = False,
         unpainted_faces: str = "style",
+        include_hidden: bool = False,
     ) -> "scene.Scene":
         """Bake every instance actually placed in the model into
         world-space, triangulated mesh data - SketchUp's component/group
@@ -1288,6 +1289,12 @@ class SkpFile:
                 the colour of the face's tag, in one double-sided set, as
                 openskp did up to 1.6.0. A file whose face colours can't be
                 read (SketchUp 3) always uses the tag colour.
+            include_hidden: Also bake faces and group/component placements
+                that carry SketchUp's own *Hide* flag. Off by default:
+                SketchUp does not draw them, so a hidden reference plane or
+                a hidden copy of a group would otherwise show up in every
+                export. Tag (layer) visibility is separate and unchanged:
+                see :attr:`Scene.layer_hidden`.
 
         Returns:
             A populated :class:`openskp.scene.Scene`.
@@ -1305,6 +1312,7 @@ class SkpFile:
                 include_curve_sets=include_curve_sets,
                 original_textures=original_textures,
                 unpainted_faces=unpainted_faces,
+                include_hidden=include_hidden,
             )
         except (SkpParseError, RecursionError, MemoryError):
             raise

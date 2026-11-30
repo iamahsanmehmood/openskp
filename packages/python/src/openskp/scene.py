@@ -375,6 +375,7 @@ def build_scene(
     include_curve_sets: bool = True,
     original_textures: bool = False,
     unpainted_faces: str = "style",
+    include_hidden: bool = False,
 ) -> Scene:
     """Bake every instance actually placed in ``parsed`` (the output of
     :func:`openskp._core.full_parse` / ``full_parse_legacy``) into
@@ -405,6 +406,7 @@ def build_scene(
             leaves a spatial skeleton with nothing in it.
         original_textures: See :meth:`SkpFile.build_scene`.
         unpainted_faces: See :meth:`SkpFile.build_scene`.
+        include_hidden: See :meth:`SkpFile.build_scene`.
 
     Returns:
         A populated :class:`Scene`.
@@ -660,6 +662,7 @@ def build_scene(
                     fallback_material=inherited_material,
                     fallback_back_color=fallback_back_color,
                     face_tag_color=face_tag_color_fn,
+                    include_hidden=include_hidden,
                 ),
             )
 
@@ -814,6 +817,10 @@ def build_scene(
 
         child_instances_info: List[InstanceNode] = []
         for inst in builder.instances:
+            if not include_hidden and inst.get("hidden"):
+                # SketchUp's own *Hide* on a group or component placement
+                # hides everything under it.
+                continue
             ref_idx = inst["ref_idx"]
             inst_matrix = inst["matrix"]
             new_matrix = _core.multiply_matrices(current_matrix, inst_matrix)

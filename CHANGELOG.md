@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `create` in TypeScript (`src/blank-document.ts`), .NET (`BlankDocument.cs`), Dart (`lib/src/blank_document.dart`), C++ (`src/blank_document.hpp`), and Rust (`src/create/blank_document.rs`) now constructs the empty SketchUp 2017 (`{17.0.1}`, `5,796` bytes) document field by field in code and takes every splice position, option offset, length, store-map slot, and Iso camera / style patch from that builder, matching Python (`openskp._blank_document.build_blank_v17()`).
 - Removed all embedded classic `.skp` template files and byte/base64 arrays from package sources (`packages/typescript/src/scaffold.ts`, `packages/dotnet/OpenSkp/_scaffold/blank_v17.skp` and its `EmbeddedResource` entry, `packages/dart/lib/src/scaffold_data.dart` and `packages/dart/lib/src/scaffold/blank_v17.skp`, `packages/cpp/src/scaffold_blank_v17.hpp`, and `packages/rust/src/create/scaffold_blank_v17.{rs,skp}`), so built packages ship no SDK-written bytes while keeping all written `.skp` output byte-identical.
 
+### Fixed — Python: `build_scene` no longer bakes hidden faces and hidden groups/components
+
+- `SkpFile.build_scene` / `openskp.scene.build_scene` now leave out faces and group/component placements that carry SketchUp's own *Hide* flag (`Face.hidden`, the instance's `D307` display flag), so they no longer appear in GLB, OBJ, STL, PLY, DXF, IFC or JSON exports. SketchUp does not draw them; a typical case is a large hidden reference plane the author used to line up a photo texture, which was being exported as a stray wall.
+- New `include_hidden: bool = False` parameter keeps the previous behaviour when set to `True`. Tag (layer) visibility is unchanged and still reported through `Scene.layer_hidden`. `build_instanced_scene` is unchanged: it already reports `InstancedNode.hidden`.
+- **Changed results:** files with hidden faces or hidden placements bake fewer triangles by default. The other ports still bake hidden entities and can follow the same rule.
+
 ### Fixed — Python: the IFC attribute-count table was missing from installed packages
 
 - `export/ifc_attr_counts.json` is now part of the wheel and the source distribution. It was never listed as package data, so a pip-installed openskp (1.3.0 to 1.7.0) silently fell back to nine attributes for every IFC entity, and `IfcDoor` and `IfcWindow` (13 attributes in IFC4) were written malformed. A source checkout was not affected.
