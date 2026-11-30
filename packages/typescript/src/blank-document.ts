@@ -1557,10 +1557,10 @@ function parseSkFontBodyAt(
 
 export interface ClassicParsedModelHint {
   layers?: ReadonlyArray<{ name: string; color: { r: number; g: number; b: number }; hidden: boolean }>;
-  faceFrontColor?: readonly [number, number, number];
-  faceBackColor?: readonly [number, number, number];
+  faceFrontColor?: readonly [number, number, number] | null;
+  faceBackColor?: readonly [number, number, number] | null;
   colorByTag?: boolean;
-  root?: { noScaleMask?: number };
+  root?: { readonly name?: string; readonly noScaleMask?: number };
 }
 
 /**

@@ -560,7 +560,7 @@ Pre-2021 `.skp` files (SketchUp 3 through SketchUp 2020) are not ZIP/TLV contain
 | 14, 15 | `class`, `obj` | `CSkpStyle` (schema 2, saved `'OpenSKP Default'`) | 3981 (`0x0f8d`) | 1 |
 | 16 | `obj` | `CSkpStyle` (`0x8000 \| 14`, working `'OpenSKP Default'` copy) | 5024 (`0x13a0`) | 0 |
 
-The model's `next_persistent_id` counter at offset `1987` (`0x07c3`) starts at `6` immediately after the five built-in entities (`1` saved style, `2` dimension font, `3` text font, `4` `Layer0`, `5` `Layer_Layer0`); `openskp.create` allocates new entity persistent IDs sequentially from `6` upward across materials, layers, component definitions, root geometry, and scenes, then writes the final next-unused ID back to `1987`. When C++ `DocumentOptions::next_persistent_id` overrides the starting counter (`1 <= start <= 250`), the writer also renumbers those five built-in single-byte persistent IDs recorded by `build_blank_v17()` before handing out user entity IDs.
+The model's `next_persistent_id` counter at offset 1987 (`0x07c3`) starts at `6` immediately after the five built-in entities (`1` saved style, `2` dimension font, `3` text font, `4` `Layer0`, `5` `Layer_Layer0`); `openskp.create` allocates new entity persistent IDs sequentially from `6` upward across materials, layers, component definitions, root geometry, and scenes, then writes the final next-unused ID back to 1987. When C++ `DocumentOptions::next_persistent_id` overrides the starting counter (`1 <= start <= 250`), the writer also renumbers those five built-in single-byte persistent IDs recorded by `build_blank_v17()` before handing out user entity IDs.
 
 When `openskp.create` inserts new store-map slots before the document tail (`tail_pos = 3515`), six 2-byte references inside the tail shift (widening via `0x7FFF` if a slot reaches `32,767`):
 - Tail `+383` (`@3898`): `0x8000 | 11` (`CSkFont` class-ref for `CTextStyle`'s `'Verdana'` font)
@@ -660,7 +660,7 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 | 1931 (`0x078b`) | 40 | format | `CVersionMap` closing sentinel UTF-16LE string `'End-Of-Version-Map'` | Changing the sentinel prevents `CVersionMap::Serialize` from terminating and overruns into `CSketchUpModel` (`SU_ERROR_MODEL_INVALID (12)`). |
 | 1971 (`0x07b3`) | 4 | format | `CSketchUpModel` header word 0 (`u32 = 0`) | Fixed 4-byte `CSketchUpModel` header slot; omitting or resizing shifts every subsequent field (`SU_ERROR_MODEL_INVALID`). |
 | 1975 (`0x07b7`) | 4 | format | `CSketchUpModel` header format version/flag (`u32 = 1` in v17–v20) | Fixed 4-byte v17–v20 model header slot; omitting or resizing desynchronizes the archive stream (`SU_ERROR_MODEL_INVALID`). |
-| 1979 (`0x07bb`) | 4 | format | String code page (`u32 = 1200` / `0x04B0`, Windows UTF-16LE) | Declares UTF-16LE (`1200`) for legacy ANSI `CString` fallback; omitting its 4 bytes shifts the header (`SU_ERROR_MODEL_INVALID`). |
+| 1979 (`0x07bb`) | 4 | format | String code page (`u32 = 1200` / `0x04B0`, Windows UTF-16LE) | Declares UTF-16LE (1200) for legacy ANSI `CString` fallback; omitting its 4 bytes shifts the header (`SU_ERROR_MODEL_INVALID`). |
 | 1983 (`0x07bf`) | 4 | format | Model preview thumbnail status (`u32 = 0` when no preview `CDib` is stored) | Fixed 4-byte status word paired with the null `CDib` ref at `@1995`; omitting shifts `next_persistent_id` (`SU_ERROR_MODEL_INVALID`). |
 | 1987 (`0x07c3`) | 8 | default | `next_persistent_id` counter (`u64 = 6`, immediately following built-in PIDs `1..5`; updated by writer) | Starts at `6` because the empty document uses persistent IDs `1..5` (saved style, two fonts, `Layer0`, `Layer_Layer0`). |
 | 1995 (`0x07cb`) | 2 | format | Model preview thumbnail `CDib` pointer (`u16 = 0`, null MFC object ref) | Non-null tag without a serialized `CDib` object corrupts the MFC store map (`SU_ERROR_MODEL_INVALID (12)`). |
@@ -712,7 +712,7 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 | 2987 (`0x0bab`) | 24 | default | Model `CCamera.eye` (`3 x f64 = (90.0, -120.0, 80.0)` in) | Front-right-top `(90, -120, 80)` in from integer `3-4-5` (`150` in plan) and `8-15-17` (`170` in range) right triangles. |
 | 3011 (`0x0bc3`) | 24 | default | Model `CCamera.target` (`3 x f64 = (0.0, 0.0, 0.0)` in) | Looks directly at the world origin `(0, 0, 0)`. |
 | 3035 (`0x0bdb`) | 24 | default | Model `CCamera.up` (`3 x f64 = (-24/85, 32/85, 15/17)`) | Exact rational unit vector keeping world `+Z` vertical relative to view direction `(-9/17, 12/17, -8/17)`. |
-| 3059 (`0x0bf3`) | 16 | default | Model `CCamera` near/far clip distances (`2 x f64 = (1.0, 2000.0)` in) | `1` in to `2000` in initial frustum comfortably brackets architectural and mechanical models. |
+| 3059 (`0x0bf3`) | 16 | default | Model `CCamera` near/far clip distances (`2 x f64 = (1.0, 2000.0)` in) | `1` in to 2000 in initial frustum comfortably brackets architectural and mechanical models. |
 | 3075 (`0x0c03`) | 1 | default | Model `CCamera.perspective` (`u8 = 1`, perspective projection) | 3D perspective start view rather than orthographic plan projection. |
 | 3076 (`0x0c04`) | 8 | default | Model `CCamera.fov` (`f64 = 35.0` deg) | Natural 35° vertical field of view (~50 mm lens equivalent) with minimal edge distortion. |
 | 3084 (`0x0c0c`) | 8 | default | Model `CCamera.ortho_height` (`f64 = 150.0` in) | Matches the `150` in horizontal camera radius when toggling parallel projection. |
@@ -866,62 +866,62 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 | 4024 (`0x0fb8`) | 34 | default | Saved `CSkpStyle` name `'OpenSKP Default'` | Identifies OpenSKP's built-in plain style clearly in SketchUp's Styles tray. |
 | 4058 (`0x0fda`) | 132 | default | Saved `CSkpStyle` description `'Plain white background with neutral front and back face shading.'` | States the style's visual behaviour plainly in the Styles browser. |
 | 4190 (`0x105e`) | 4 | format | Saved `CSkpStyle` property count (`u32 = 56`) | Changing count without matching `(id, valid, kind, val)` records overruns `CSkpStyle` (`SU_ERROR_MODEL_INVALID`). |
-| 4194 (`0x1062`) | 16 | default | Saved `CSkpStyle` property `1000`: EdgeDisplayMode (`u32 = 1`, show edges) | Visible edges keep unpainted geometry legible in shaded views. |
-| 4210 (`0x1072`) | 16 | default | Saved `CSkpStyle` property `1001`: EdgeType (`u32 = 0`, standard strokes) | Standard crisp vector strokes without sketchy NPR distortion. |
-| 4226 (`0x1082`) | 16 | default | Saved `CSkpStyle` property `1002`: EdgeColorMode (`u32 = 1`, all same) | Uniform black edge strokes independent of material or tag paint. |
-| 4242 (`0x1092`) | 13 | default | Saved `CSkpStyle` property `1004`: ExtendLines (`bool = False`) | No architectural overshoot strokes past vertices by default. |
-| 4255 (`0x109f`) | 16 | default | Saved `CSkpStyle` property `1005`: LineExtension (`u32 = 4` px) | Even 4 px overshoot length when line extensions are toggled on. |
-| 4271 (`0x10af`) | 13 | default | Saved `CSkpStyle` property `1006`: DrawSilhouettes (`bool = True`) | Silhouette profiles distinguish outer contours from coplanar interior edges. |
-| 4284 (`0x10bc`) | 16 | default | Saved `CSkpStyle` property `1007`: SilhouetteWidth (`u32 = 2` px) | Light 2 px profile weight without heavy cartoon outlines. |
-| 4300 (`0x10cc`) | 13 | default | Saved `CSkpStyle` property `1008`: DrawDepthQue (`bool = False`) | Uniform stroke weight regardless of camera distance. |
-| 4313 (`0x10d9`) | 16 | default | Saved `CSkpStyle` property `1009`: DepthQueWidth (`u32 = 3` px) | Moderate 3 px maximum width when depth cueing is toggled on. |
-| 4329 (`0x10e9`) | 13 | default | Saved `CSkpStyle` property `1010`: DrawLineEnds (`bool = False`) | No thickened endpoint ticks on clean technical geometry. |
-| 4342 (`0x10f6`) | 16 | default | Saved `CSkpStyle` property `1011`: LineEndWidth (`u32 = 4` px) | Balanced 4 px endpoint length when endpoints are toggled on. |
-| 4358 (`0x1106`) | 13 | default | Saved `CSkpStyle` property `1012`: JitterEdges (`bool = False`) | Exact vertex-to-vertex edge rendering without lateral jitter. |
-| 4371 (`0x1113`) | 16 | default | Saved `CSkpStyle` property `1014`: ForegroundColor (`0xff000000`, RGBA `(0, 0, 0, 255)`) | Pure black strokes give maximum contrast on the white background. |
-| 4387 (`0x1123`) | 13 | default | Saved `CSkpStyle` property `1015`: DrawBackEdges (`bool = False`) | Occluded back edges stay hidden unless dashed back-edges mode is enabled. |
-| 4400 (`0x1130`) | 13 | default | Saved `CSkpStyle` property `1016`: EdgeHaloFlag (`bool = True`) | Standard depth-buffer bias prevents edge z-fighting on faces. |
-| 4413 (`0x113d`) | 16 | default | Saved `CSkpStyle` property `2001`: RenderMode (`u32 = 2`, ShadedWithTextures) | Displays material colours and UV-mapped textures out of the box. |
-| 4429 (`0x114d`) | 16 | default | Saved `CSkpStyle` property `2002`: FaceFrontColor (`0xfff2f2f2`, RGBA `(242, 242, 242, 255)`) | Neutral light grey (`#F2F2F2`) shades unpainted fronts cleanly against pure white. |
-| 4445 (`0x115d`) | 16 | default | Saved `CSkpStyle` property `2003`: FaceBackColor (`0xffb8a694`, RGBA `(148, 166, 184, 255)`) | Muted slate blue-grey (`#94A6B8`) clearly flags reversed face normals. |
-| 4461 (`0x116d`) | 13 | default | Saved `CSkpStyle` property `2004`: ModelTransparency (`bool = False`) | Opaque shading by default rather than global X-ray mode. |
-| 4474 (`0x117a`) | 13 | default | Saved `CSkpStyle` property `2005`: MaterialTransparency (`bool = True`) | Translucent materials (`opacity < 1`) render semi-transparently. |
-| 4487 (`0x1187`) | 16 | default | Saved `CSkpStyle` property `2006`: TransparencySort (`u32 = 0`, faster) | Single-pass alpha sorting avoids multi-pass overhead on large scenes. |
-| 4503 (`0x1197`) | 13 | default | Saved `CSkpStyle` property `2007`: Texture (`bool = True`) | Textured materials sample their image rather than flat average colour. |
-| 4516 (`0x11a4`) | 20 | default | Saved `CSkpStyle` property `2008`: TransparencyFactor (`f64 = 0.5`) | Even 50% midpoint opacity factor for X-ray / transparency blending. |
-| 4536 (`0x11b8`) | 16 | default | Saved `CSkpStyle` property `4000`: BackgroundColor (`0xffffffff`, RGBA `(255, 255, 255, 255)`) | Plain pure-white viewport background (`#FFFFFF`) with no colour cast. |
-| 4552 (`0x11c8`) | 16 | default | Saved `CSkpStyle` property `4001`: SkyColor (`0xfff4e8dc`, RGBA `(220, 232, 244, 255)`) | Soft pale sky tint ready if a user turns horizon/sky display on. |
-| 4568 (`0x11d8`) | 13 | default | Saved `CSkpStyle` property `4002`: DrawHorizon (`bool = False`) | Sky disabled so the viewport stays a clean plain white backdrop. |
-| 4581 (`0x11e5`) | 16 | default | Saved `CSkpStyle` property `4003`: GroundColor (`0xffcad0d2`, RGBA `(210, 208, 202, 255)`) | Neutral warm grey ground tint ready if ground display is turned on. |
-| 4597 (`0x11f5`) | 13 | default | Saved `CSkpStyle` property `4004`: DrawGround (`bool = False`) | Ground plane disabled for an uncluttered plain white studio view. |
-| 4610 (`0x1202`) | 16 | default | Saved `CSkpStyle` property `4005`: GroundTransparency (`u32 = 50`) | Even 50% transparency when ground plane display is enabled. |
-| 4626 (`0x1212`) | 13 | default | Saved `CSkpStyle` property `4006`: DrawUnderground (`bool = True`) | Geometry below `Z = 0` remains visible from below when ground is shown. |
-| 4639 (`0x121f`) | 16 | default | Saved `CSkpStyle` property `4007`: HorizonColor (`0x00ffffff`, RGBA `(255, 255, 255, 0)`) | Transparent white horizon blend matching the white background. |
-| 4655 (`0x122f`) | 13 | default | Saved `CSkpStyle` property `5000`: DisplayWatermarks (`bool = False`) | No watermark overlay on plain OpenSKP documents. |
-| 4668 (`0x123c`) | 8 | default | Saved `CSkpStyle` property `5001`: WatermarkList (`count = 0`) | Zero embedded watermark images in the blank style. |
-| 4676 (`0x1244`) | 16 | default | Saved `CSkpStyle` property `7000`: HighlightColor (`0xffd77800`, RGBA `(0, 120, 215, 255)`) | Accessible medium blue selection highlight distinct from geometry. |
-| 4692 (`0x1254`) | 16 | default | Saved `CSkpStyle` property `7001`: LockedColor (`0xff2828c8`, RGBA `(200, 40, 40, 255)`) | Muted crimson bounding-box indicator for locked groups/instances. |
-| 4708 (`0x1264`) | 16 | default | Saved `CSkpStyle` property `7002`: ConstructionColor (`0xff707070`, RGBA `(112, 112, 112, 255)`) | Mid-grey construction guides visually subordinate to black model edges. |
-| 4724 (`0x1274`) | 16 | default | Saved `CSkpStyle` property `7003`: SectionActiveColor (`0xffa07850`, RGBA `(80, 120, 160, 255)`) | Steel-blue active section plane frame matching the cool UI palette. |
-| 4740 (`0x1284`) | 16 | default | Saved `CSkpStyle` property `7004`: SectionInactiveColor (`0xffb0b0b0`, RGBA `(176, 176, 176, 255)`) | Light neutral grey for inactive section plane indicators. |
-| 4756 (`0x1294`) | 16 | default | Saved `CSkpStyle` property `7005`: SectionDefaultCutColor (`0xff202020`, RGBA `(32, 32, 32, 255)`) | Dark charcoal section-cut stroke distinct from black model edges. |
-| 4772 (`0x12a4`) | 13 | default | Saved `CSkpStyle` property `7008`: DisplaySketchAxes (`bool = True`) | World RGB axes give immediate scale and orientation reference at the origin. |
-| 4785 (`0x12b1`) | 13 | default | Saved `CSkpStyle` property `7010`: DrawHidden (`bool = False`) | Hidden entities stay invisible during normal viewing. |
-| 4798 (`0x12be`) | 13 | default | Saved `CSkpStyle` property `7011`: DisplayColorByLayer (`bool = False`) | Faces display their own/inherited materials rather than tag colours. |
-| 4811 (`0x12cb`) | 13 | default | Saved `CSkpStyle` property `7012`: HideConstructionGeometry (`bool = False`) | Added construction lines and points are visible when created. |
-| 4824 (`0x12d8`) | 16 | default | Saved `CSkpStyle` property `7013`: SectionDisplayMode (`u32 = 3`, planes `1` \| cuts `2`) | Shows both section plane widgets and active section cuts. |
-| 4840 (`0x12e8`) | 16 | default | Saved `CSkpStyle` property `7014`: SectionCutWidth (`u32 = 3` px) | Clean 3 px section-cut line weight. |
-| 4856 (`0x12f8`) | 13 | default | Saved `CSkpStyle` property `7015`: SectionCutFilled (`bool = False`) | Unfilled section cuts show interior wall/cavity geometry clearly. |
-| 4869 (`0x1305`) | 16 | default | Saved `CSkpStyle` property `7016`: SectionDefaultFillColor (`0xff303030`, RGBA `(48, 48, 48, 255)`) | Dark neutral grey fill ready when section-cut fill is toggled on. |
-| 4885 (`0x1315`) | 13 | default | Saved `CSkpStyle` property `7017`: DrawHiddenGeometry (`bool = False`) | Soft/hidden mesh edges stay hidden in normal shaded mode. |
-| 4898 (`0x1322`) | 13 | default | Saved `CSkpStyle` property `7018`: DrawHiddenObjects (`bool = False`) | Hidden groups and component instances stay hidden in normal mode. |
-| 4911 (`0x132f`) | 13 | default | Saved `CSkpStyle` property `8000`: MatchPhotoBackgroundEnable (`bool = True`) | Allows Match Photo background display if a photo scene is added. |
-| 4924 (`0x133c`) | 20 | default | Saved `CSkpStyle` property `8001`: MatchPhotoBackgroundOpacity (`f64 = 1.0`) | Full opacity for Match Photo background reference images. |
-| 4944 (`0x1350`) | 13 | default | Saved `CSkpStyle` property `8002`: MatchPhotoForegroundEnable (`bool = False`) | Does not wash foreground photo over shaded 3D faces by default. |
-| 4957 (`0x135d`) | 20 | default | Saved `CSkpStyle` property `8003`: MatchPhotoForegroundOpacity (`f64 = 0.5`) | Even 50% blend factor when Match Photo foreground overlay is enabled. |
-| 4977 (`0x1371`) | 13 | default | Saved `CSkpStyle` property `8100`: AmbientOcclusion (`bool = False`) | Flat deterministic face shading without screen-space AO darkening. |
-| 4990 (`0x137e`) | 16 | default | Saved `CSkpStyle` property `8102`: AmbientOcclusionDistance (`f32 = 10.0`) | Clean 10 in fallback radius if ambient occlusion is enabled. |
-| 5006 (`0x138e`) | 16 | default | Saved `CSkpStyle` property `8103`: AmbientOcclusionIntensity (`f32 = 0.0`) | Zero AO strength while ambient occlusion is disabled. |
+| 4194 (`0x1062`) | 16 | default | Saved `CSkpStyle` property 1000: EdgeDisplayMode (`u32 = 1`, show edges) | Visible edges keep unpainted geometry legible in shaded views. |
+| 4210 (`0x1072`) | 16 | default | Saved `CSkpStyle` property 1001: EdgeType (`u32 = 0`, standard strokes) | Standard crisp vector strokes without sketchy NPR distortion. |
+| 4226 (`0x1082`) | 16 | default | Saved `CSkpStyle` property 1002: EdgeColorMode (`u32 = 1`, all same) | Uniform black edge strokes independent of material or tag paint. |
+| 4242 (`0x1092`) | 13 | default | Saved `CSkpStyle` property 1004: ExtendLines (`bool = False`) | No architectural overshoot strokes past vertices by default. |
+| 4255 (`0x109f`) | 16 | default | Saved `CSkpStyle` property 1005: LineExtension (`u32 = 4` px) | Even 4 px overshoot length when line extensions are toggled on. |
+| 4271 (`0x10af`) | 13 | default | Saved `CSkpStyle` property 1006: DrawSilhouettes (`bool = True`) | Silhouette profiles distinguish outer contours from coplanar interior edges. |
+| 4284 (`0x10bc`) | 16 | default | Saved `CSkpStyle` property 1007: SilhouetteWidth (`u32 = 2` px) | Light 2 px profile weight without heavy cartoon outlines. |
+| 4300 (`0x10cc`) | 13 | default | Saved `CSkpStyle` property 1008: DrawDepthQue (`bool = False`) | Uniform stroke weight regardless of camera distance. |
+| 4313 (`0x10d9`) | 16 | default | Saved `CSkpStyle` property 1009: DepthQueWidth (`u32 = 3` px) | Moderate 3 px maximum width when depth cueing is toggled on. |
+| 4329 (`0x10e9`) | 13 | default | Saved `CSkpStyle` property 1010: DrawLineEnds (`bool = False`) | No thickened endpoint ticks on clean technical geometry. |
+| 4342 (`0x10f6`) | 16 | default | Saved `CSkpStyle` property 1011: LineEndWidth (`u32 = 4` px) | Balanced 4 px endpoint length when endpoints are toggled on. |
+| 4358 (`0x1106`) | 13 | default | Saved `CSkpStyle` property 1012: JitterEdges (`bool = False`) | Exact vertex-to-vertex edge rendering without lateral jitter. |
+| 4371 (`0x1113`) | 16 | default | Saved `CSkpStyle` property 1014: ForegroundColor (`0xff000000`, RGBA `(0, 0, 0, 255)`) | Pure black strokes give maximum contrast on the white background. |
+| 4387 (`0x1123`) | 13 | default | Saved `CSkpStyle` property 1015: DrawBackEdges (`bool = False`) | Occluded back edges stay hidden unless dashed back-edges mode is enabled. |
+| 4400 (`0x1130`) | 13 | default | Saved `CSkpStyle` property 1016: EdgeHaloFlag (`bool = True`) | Standard depth-buffer bias prevents edge z-fighting on faces. |
+| 4413 (`0x113d`) | 16 | default | Saved `CSkpStyle` property 2001: RenderMode (`u32 = 2`, ShadedWithTextures) | Displays material colours and UV-mapped textures out of the box. |
+| 4429 (`0x114d`) | 16 | default | Saved `CSkpStyle` property 2002: FaceFrontColor (`0xfff2f2f2`, RGBA `(242, 242, 242, 255)`) | Neutral light grey (`#F2F2F2`) shades unpainted fronts cleanly against pure white. |
+| 4445 (`0x115d`) | 16 | default | Saved `CSkpStyle` property 2003: FaceBackColor (`0xffb8a694`, RGBA `(148, 166, 184, 255)`) | Muted slate blue-grey (`#94A6B8`) clearly flags reversed face normals. |
+| 4461 (`0x116d`) | 13 | default | Saved `CSkpStyle` property 2004: ModelTransparency (`bool = False`) | Opaque shading by default rather than global X-ray mode. |
+| 4474 (`0x117a`) | 13 | default | Saved `CSkpStyle` property 2005: MaterialTransparency (`bool = True`) | Translucent materials (`opacity < 1`) render semi-transparently. |
+| 4487 (`0x1187`) | 16 | default | Saved `CSkpStyle` property 2006: TransparencySort (`u32 = 0`, faster) | Single-pass alpha sorting avoids multi-pass overhead on large scenes. |
+| 4503 (`0x1197`) | 13 | default | Saved `CSkpStyle` property 2007: Texture (`bool = True`) | Textured materials sample their image rather than flat average colour. |
+| 4516 (`0x11a4`) | 20 | default | Saved `CSkpStyle` property 2008: TransparencyFactor (`f64 = 0.5`) | Even 50% midpoint opacity factor for X-ray / transparency blending. |
+| 4536 (`0x11b8`) | 16 | default | Saved `CSkpStyle` property 4000: BackgroundColor (`0xffffffff`, RGBA `(255, 255, 255, 255)`) | Plain pure-white viewport background (`#FFFFFF`) with no colour cast. |
+| 4552 (`0x11c8`) | 16 | default | Saved `CSkpStyle` property 4001: SkyColor (`0xfff4e8dc`, RGBA `(220, 232, 244, 255)`) | Soft pale sky tint ready if a user turns horizon/sky display on. |
+| 4568 (`0x11d8`) | 13 | default | Saved `CSkpStyle` property 4002: DrawHorizon (`bool = False`) | Sky disabled so the viewport stays a clean plain white backdrop. |
+| 4581 (`0x11e5`) | 16 | default | Saved `CSkpStyle` property 4003: GroundColor (`0xffcad0d2`, RGBA `(210, 208, 202, 255)`) | Neutral warm grey ground tint ready if ground display is turned on. |
+| 4597 (`0x11f5`) | 13 | default | Saved `CSkpStyle` property 4004: DrawGround (`bool = False`) | Ground plane disabled for an uncluttered plain white studio view. |
+| 4610 (`0x1202`) | 16 | default | Saved `CSkpStyle` property 4005: GroundTransparency (`u32 = 50`) | Even 50% transparency when ground plane display is enabled. |
+| 4626 (`0x1212`) | 13 | default | Saved `CSkpStyle` property 4006: DrawUnderground (`bool = True`) | Geometry below `Z = 0` remains visible from below when ground is shown. |
+| 4639 (`0x121f`) | 16 | default | Saved `CSkpStyle` property 4007: HorizonColor (`0x00ffffff`, RGBA `(255, 255, 255, 0)`) | Transparent white horizon blend matching the white background. |
+| 4655 (`0x122f`) | 13 | default | Saved `CSkpStyle` property 5000: DisplayWatermarks (`bool = False`) | No watermark overlay on plain OpenSKP documents. |
+| 4668 (`0x123c`) | 8 | default | Saved `CSkpStyle` property 5001: WatermarkList (`count = 0`) | Zero embedded watermark images in the blank style. |
+| 4676 (`0x1244`) | 16 | default | Saved `CSkpStyle` property 7000: HighlightColor (`0xffd77800`, RGBA `(0, 120, 215, 255)`) | Accessible medium blue selection highlight distinct from geometry. |
+| 4692 (`0x1254`) | 16 | default | Saved `CSkpStyle` property 7001: LockedColor (`0xff2828c8`, RGBA `(200, 40, 40, 255)`) | Muted crimson bounding-box indicator for locked groups/instances. |
+| 4708 (`0x1264`) | 16 | default | Saved `CSkpStyle` property 7002: ConstructionColor (`0xff707070`, RGBA `(112, 112, 112, 255)`) | Mid-grey construction guides visually subordinate to black model edges. |
+| 4724 (`0x1274`) | 16 | default | Saved `CSkpStyle` property 7003: SectionActiveColor (`0xffa07850`, RGBA `(80, 120, 160, 255)`) | Steel-blue active section plane frame matching the cool UI palette. |
+| 4740 (`0x1284`) | 16 | default | Saved `CSkpStyle` property 7004: SectionInactiveColor (`0xffb0b0b0`, RGBA `(176, 176, 176, 255)`) | Light neutral grey for inactive section plane indicators. |
+| 4756 (`0x1294`) | 16 | default | Saved `CSkpStyle` property 7005: SectionDefaultCutColor (`0xff202020`, RGBA `(32, 32, 32, 255)`) | Dark charcoal section-cut stroke distinct from black model edges. |
+| 4772 (`0x12a4`) | 13 | default | Saved `CSkpStyle` property 7008: DisplaySketchAxes (`bool = True`) | World RGB axes give immediate scale and orientation reference at the origin. |
+| 4785 (`0x12b1`) | 13 | default | Saved `CSkpStyle` property 7010: DrawHidden (`bool = False`) | Hidden entities stay invisible during normal viewing. |
+| 4798 (`0x12be`) | 13 | default | Saved `CSkpStyle` property 7011: DisplayColorByLayer (`bool = False`) | Faces display their own/inherited materials rather than tag colours. |
+| 4811 (`0x12cb`) | 13 | default | Saved `CSkpStyle` property 7012: HideConstructionGeometry (`bool = False`) | Added construction lines and points are visible when created. |
+| 4824 (`0x12d8`) | 16 | default | Saved `CSkpStyle` property 7013: SectionDisplayMode (`u32 = 3`, planes `1` \| cuts `2`) | Shows both section plane widgets and active section cuts. |
+| 4840 (`0x12e8`) | 16 | default | Saved `CSkpStyle` property 7014: SectionCutWidth (`u32 = 3` px) | Clean 3 px section-cut line weight. |
+| 4856 (`0x12f8`) | 13 | default | Saved `CSkpStyle` property 7015: SectionCutFilled (`bool = False`) | Unfilled section cuts show interior wall/cavity geometry clearly. |
+| 4869 (`0x1305`) | 16 | default | Saved `CSkpStyle` property 7016: SectionDefaultFillColor (`0xff303030`, RGBA `(48, 48, 48, 255)`) | Dark neutral grey fill ready when section-cut fill is toggled on. |
+| 4885 (`0x1315`) | 13 | default | Saved `CSkpStyle` property 7017: DrawHiddenGeometry (`bool = False`) | Soft/hidden mesh edges stay hidden in normal shaded mode. |
+| 4898 (`0x1322`) | 13 | default | Saved `CSkpStyle` property 7018: DrawHiddenObjects (`bool = False`) | Hidden groups and component instances stay hidden in normal mode. |
+| 4911 (`0x132f`) | 13 | default | Saved `CSkpStyle` property 8000: MatchPhotoBackgroundEnable (`bool = True`) | Allows Match Photo background display if a photo scene is added. |
+| 4924 (`0x133c`) | 20 | default | Saved `CSkpStyle` property 8001: MatchPhotoBackgroundOpacity (`f64 = 1.0`) | Full opacity for Match Photo background reference images. |
+| 4944 (`0x1350`) | 13 | default | Saved `CSkpStyle` property 8002: MatchPhotoForegroundEnable (`bool = False`) | Does not wash foreground photo over shaded 3D faces by default. |
+| 4957 (`0x135d`) | 20 | default | Saved `CSkpStyle` property 8003: MatchPhotoForegroundOpacity (`f64 = 0.5`) | Even 50% blend factor when Match Photo foreground overlay is enabled. |
+| 4977 (`0x1371`) | 13 | default | Saved `CSkpStyle` property 8100: AmbientOcclusion (`bool = False`) | Flat deterministic face shading without screen-space AO darkening. |
+| 4990 (`0x137e`) | 16 | default | Saved `CSkpStyle` property 8102: AmbientOcclusionDistance (`f32 = 10.0`) | Clean 10 in fallback radius if ambient occlusion is enabled. |
+| 5006 (`0x138e`) | 16 | default | Saved `CSkpStyle` property 8103: AmbientOcclusionIntensity (`f32 = 0.0`) | Zero AO strength while ambient occlusion is disabled. |
 | 5022 (`0x139e`) | 2 | format | `CSkpStyleManager` selected saved style back-ref (`u16 = 15`) | Pointing away from the saved `CSkpStyle` slot fails active-style binding (`SU_ERROR_MODEL_INVALID (12)`). |
 | 5024 (`0x13a0`) | 2 | format | Working `CSkpStyle` short class-ref (`0x8000 \| 14` -> slot 16) | Corrupting Working `CSkpStyle` class tag breaks style deserialization (`SU_ERROR_MODEL_INVALID (12)`). |
 | 5026 (`0x13a2`) | 3 | format | Working `CSkpStyle` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Working style copy carries no persistent entity ID (`pid = 0`). |
@@ -931,67 +931,67 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 | 5053 (`0x13bd`) | 34 | default | Working `CSkpStyle` name `'OpenSKP Default'` | Identifies OpenSKP's built-in plain style clearly in SketchUp's Styles tray. |
 | 5087 (`0x13df`) | 132 | default | Working `CSkpStyle` description `'Plain white background with neutral front and back face shading.'` | States the style's visual behaviour plainly in the Styles browser. |
 | 5219 (`0x1463`) | 4 | format | Working `CSkpStyle` property count (`u32 = 56`) | Changing count without matching `(id, valid, kind, val)` records overruns `CSkpStyle` (`SU_ERROR_MODEL_INVALID`). |
-| 5223 (`0x1467`) | 16 | default | Working `CSkpStyle` property `1000`: EdgeDisplayMode (`u32 = 1`, show edges) | Visible edges keep unpainted geometry legible in shaded views. |
-| 5239 (`0x1477`) | 16 | default | Working `CSkpStyle` property `1001`: EdgeType (`u32 = 0`, standard strokes) | Standard crisp vector strokes without sketchy NPR distortion. |
-| 5255 (`0x1487`) | 16 | default | Working `CSkpStyle` property `1002`: EdgeColorMode (`u32 = 1`, all same) | Uniform black edge strokes independent of material or tag paint. |
-| 5271 (`0x1497`) | 13 | default | Working `CSkpStyle` property `1004`: ExtendLines (`bool = False`) | No architectural overshoot strokes past vertices by default. |
-| 5284 (`0x14a4`) | 16 | default | Working `CSkpStyle` property `1005`: LineExtension (`u32 = 4` px) | Even 4 px overshoot length when line extensions are toggled on. |
-| 5300 (`0x14b4`) | 13 | default | Working `CSkpStyle` property `1006`: DrawSilhouettes (`bool = True`) | Silhouette profiles distinguish outer contours from coplanar interior edges. |
-| 5313 (`0x14c1`) | 16 | default | Working `CSkpStyle` property `1007`: SilhouetteWidth (`u32 = 2` px) | Light 2 px profile weight without heavy cartoon outlines. |
-| 5329 (`0x14d1`) | 13 | default | Working `CSkpStyle` property `1008`: DrawDepthQue (`bool = False`) | Uniform stroke weight regardless of camera distance. |
-| 5342 (`0x14de`) | 16 | default | Working `CSkpStyle` property `1009`: DepthQueWidth (`u32 = 3` px) | Moderate 3 px maximum width when depth cueing is toggled on. |
-| 5358 (`0x14ee`) | 13 | default | Working `CSkpStyle` property `1010`: DrawLineEnds (`bool = False`) | No thickened endpoint ticks on clean technical geometry. |
-| 5371 (`0x14fb`) | 16 | default | Working `CSkpStyle` property `1011`: LineEndWidth (`u32 = 4` px) | Balanced 4 px endpoint length when endpoints are toggled on. |
-| 5387 (`0x150b`) | 13 | default | Working `CSkpStyle` property `1012`: JitterEdges (`bool = False`) | Exact vertex-to-vertex edge rendering without lateral jitter. |
-| 5400 (`0x1518`) | 16 | default | Working `CSkpStyle` property `1014`: ForegroundColor (`0xff000000`, RGBA `(0, 0, 0, 255)`) | Pure black strokes give maximum contrast on the white background. |
-| 5416 (`0x1528`) | 13 | default | Working `CSkpStyle` property `1015`: DrawBackEdges (`bool = False`) | Occluded back edges stay hidden unless dashed back-edges mode is enabled. |
-| 5429 (`0x1535`) | 13 | default | Working `CSkpStyle` property `1016`: EdgeHaloFlag (`bool = True`) | Standard depth-buffer bias prevents edge z-fighting on faces. |
-| 5442 (`0x1542`) | 16 | default | Working `CSkpStyle` property `2001`: RenderMode (`u32 = 2`, ShadedWithTextures) | Displays material colours and UV-mapped textures out of the box. |
-| 5458 (`0x1552`) | 16 | default | Working `CSkpStyle` property `2002`: FaceFrontColor (`0xfff2f2f2`, RGBA `(242, 242, 242, 255)`) | Neutral light grey (`#F2F2F2`) shades unpainted fronts cleanly against pure white. |
-| 5474 (`0x1562`) | 16 | default | Working `CSkpStyle` property `2003`: FaceBackColor (`0xffb8a694`, RGBA `(148, 166, 184, 255)`) | Muted slate blue-grey (`#94A6B8`) clearly flags reversed face normals. |
-| 5490 (`0x1572`) | 13 | default | Working `CSkpStyle` property `2004`: ModelTransparency (`bool = False`) | Opaque shading by default rather than global X-ray mode. |
-| 5503 (`0x157f`) | 13 | default | Working `CSkpStyle` property `2005`: MaterialTransparency (`bool = True`) | Translucent materials (`opacity < 1`) render semi-transparently. |
-| 5516 (`0x158c`) | 16 | default | Working `CSkpStyle` property `2006`: TransparencySort (`u32 = 0`, faster) | Single-pass alpha sorting avoids multi-pass overhead on large scenes. |
-| 5532 (`0x159c`) | 13 | default | Working `CSkpStyle` property `2007`: Texture (`bool = True`) | Textured materials sample their image rather than flat average colour. |
-| 5545 (`0x15a9`) | 20 | default | Working `CSkpStyle` property `2008`: TransparencyFactor (`f64 = 0.5`) | Even 50% midpoint opacity factor for X-ray / transparency blending. |
-| 5565 (`0x15bd`) | 16 | default | Working `CSkpStyle` property `4000`: BackgroundColor (`0xffffffff`, RGBA `(255, 255, 255, 255)`) | Plain pure-white viewport background (`#FFFFFF`) with no colour cast. |
-| 5581 (`0x15cd`) | 16 | default | Working `CSkpStyle` property `4001`: SkyColor (`0xfff4e8dc`, RGBA `(220, 232, 244, 255)`) | Soft pale sky tint ready if a user turns horizon/sky display on. |
-| 5597 (`0x15dd`) | 13 | default | Working `CSkpStyle` property `4002`: DrawHorizon (`bool = False`) | Sky disabled so the viewport stays a clean plain white backdrop. |
-| 5610 (`0x15ea`) | 16 | default | Working `CSkpStyle` property `4003`: GroundColor (`0xffcad0d2`, RGBA `(210, 208, 202, 255)`) | Neutral warm grey ground tint ready if ground display is turned on. |
-| 5626 (`0x15fa`) | 13 | default | Working `CSkpStyle` property `4004`: DrawGround (`bool = False`) | Ground plane disabled for an uncluttered plain white studio view. |
-| 5639 (`0x1607`) | 16 | default | Working `CSkpStyle` property `4005`: GroundTransparency (`u32 = 50`) | Even 50% transparency when ground plane display is enabled. |
-| 5655 (`0x1617`) | 13 | default | Working `CSkpStyle` property `4006`: DrawUnderground (`bool = True`) | Geometry below `Z = 0` remains visible from below when ground is shown. |
-| 5668 (`0x1624`) | 16 | default | Working `CSkpStyle` property `4007`: HorizonColor (`0x00ffffff`, RGBA `(255, 255, 255, 0)`) | Transparent white horizon blend matching the white background. |
-| 5684 (`0x1634`) | 13 | default | Working `CSkpStyle` property `5000`: DisplayWatermarks (`bool = False`) | No watermark overlay on plain OpenSKP documents. |
-| 5697 (`0x1641`) | 8 | default | Working `CSkpStyle` property `5001`: WatermarkList (`count = 0`) | Zero embedded watermark images in the blank style. |
-| 5705 (`0x1649`) | 16 | default | Working `CSkpStyle` property `7000`: HighlightColor (`0xffd77800`, RGBA `(0, 120, 215, 255)`) | Accessible medium blue selection highlight distinct from geometry. |
-| 5721 (`0x1659`) | 16 | default | Working `CSkpStyle` property `7001`: LockedColor (`0xff2828c8`, RGBA `(200, 40, 40, 255)`) | Muted crimson bounding-box indicator for locked groups/instances. |
-| 5737 (`0x1669`) | 16 | default | Working `CSkpStyle` property `7002`: ConstructionColor (`0xff707070`, RGBA `(112, 112, 112, 255)`) | Mid-grey construction guides visually subordinate to black model edges. |
-| 5753 (`0x1679`) | 16 | default | Working `CSkpStyle` property `7003`: SectionActiveColor (`0xffa07850`, RGBA `(80, 120, 160, 255)`) | Steel-blue active section plane frame matching the cool UI palette. |
-| 5769 (`0x1689`) | 16 | default | Working `CSkpStyle` property `7004`: SectionInactiveColor (`0xffb0b0b0`, RGBA `(176, 176, 176, 255)`) | Light neutral grey for inactive section plane indicators. |
-| 5785 (`0x1699`) | 16 | default | Working `CSkpStyle` property `7005`: SectionDefaultCutColor (`0xff202020`, RGBA `(32, 32, 32, 255)`) | Dark charcoal section-cut stroke distinct from black model edges. |
-| 5801 (`0x16a9`) | 13 | default | Working `CSkpStyle` property `7008`: DisplaySketchAxes (`bool = True`) | World RGB axes give immediate scale and orientation reference at the origin. |
-| 5814 (`0x16b6`) | 13 | default | Working `CSkpStyle` property `7010`: DrawHidden (`bool = False`) | Hidden entities stay invisible during normal viewing. |
-| 5827 (`0x16c3`) | 13 | default | Working `CSkpStyle` property `7011`: DisplayColorByLayer (`bool = False`) | Faces display their own/inherited materials rather than tag colours. |
-| 5840 (`0x16d0`) | 13 | default | Working `CSkpStyle` property `7012`: HideConstructionGeometry (`bool = False`) | Added construction lines and points are visible when created. |
-| 5853 (`0x16dd`) | 16 | default | Working `CSkpStyle` property `7013`: SectionDisplayMode (`u32 = 3`, planes `1` \| cuts `2`) | Shows both section plane widgets and active section cuts. |
-| 5869 (`0x16ed`) | 16 | default | Working `CSkpStyle` property `7014`: SectionCutWidth (`u32 = 3` px) | Clean 3 px section-cut line weight. |
-| 5885 (`0x16fd`) | 13 | default | Working `CSkpStyle` property `7015`: SectionCutFilled (`bool = False`) | Unfilled section cuts show interior wall/cavity geometry clearly. |
-| 5898 (`0x170a`) | 16 | default | Working `CSkpStyle` property `7016`: SectionDefaultFillColor (`0xff303030`, RGBA `(48, 48, 48, 255)`) | Dark neutral grey fill ready when section-cut fill is toggled on. |
-| 5914 (`0x171a`) | 13 | default | Working `CSkpStyle` property `7017`: DrawHiddenGeometry (`bool = False`) | Soft/hidden mesh edges stay hidden in normal shaded mode. |
-| 5927 (`0x1727`) | 13 | default | Working `CSkpStyle` property `7018`: DrawHiddenObjects (`bool = False`) | Hidden groups and component instances stay hidden in normal mode. |
-| 5940 (`0x1734`) | 13 | default | Working `CSkpStyle` property `8000`: MatchPhotoBackgroundEnable (`bool = True`) | Allows Match Photo background display if a photo scene is added. |
-| 5953 (`0x1741`) | 20 | default | Working `CSkpStyle` property `8001`: MatchPhotoBackgroundOpacity (`f64 = 1.0`) | Full opacity for Match Photo background reference images. |
-| 5973 (`0x1755`) | 13 | default | Working `CSkpStyle` property `8002`: MatchPhotoForegroundEnable (`bool = False`) | Does not wash foreground photo over shaded 3D faces by default. |
-| 5986 (`0x1762`) | 20 | default | Working `CSkpStyle` property `8003`: MatchPhotoForegroundOpacity (`f64 = 0.5`) | Even 50% blend factor when Match Photo foreground overlay is enabled. |
-| 6006 (`0x1776`) | 13 | default | Working `CSkpStyle` property `8100`: AmbientOcclusion (`bool = False`) | Flat deterministic face shading without screen-space AO darkening. |
-| 6019 (`0x1783`) | 16 | default | Working `CSkpStyle` property `8102`: AmbientOcclusionDistance (`f32 = 10.0`) | Clean 10 in fallback radius if ambient occlusion is enabled. |
-| 6035 (`0x1793`) | 16 | default | Working `CSkpStyle` property `8103`: AmbientOcclusionIntensity (`f32 = 0.0`) | Zero AO strength while ambient occlusion is disabled. |
+| 5223 (`0x1467`) | 16 | default | Working `CSkpStyle` property 1000: EdgeDisplayMode (`u32 = 1`, show edges) | Visible edges keep unpainted geometry legible in shaded views. |
+| 5239 (`0x1477`) | 16 | default | Working `CSkpStyle` property 1001: EdgeType (`u32 = 0`, standard strokes) | Standard crisp vector strokes without sketchy NPR distortion. |
+| 5255 (`0x1487`) | 16 | default | Working `CSkpStyle` property 1002: EdgeColorMode (`u32 = 1`, all same) | Uniform black edge strokes independent of material or tag paint. |
+| 5271 (`0x1497`) | 13 | default | Working `CSkpStyle` property 1004: ExtendLines (`bool = False`) | No architectural overshoot strokes past vertices by default. |
+| 5284 (`0x14a4`) | 16 | default | Working `CSkpStyle` property 1005: LineExtension (`u32 = 4` px) | Even 4 px overshoot length when line extensions are toggled on. |
+| 5300 (`0x14b4`) | 13 | default | Working `CSkpStyle` property 1006: DrawSilhouettes (`bool = True`) | Silhouette profiles distinguish outer contours from coplanar interior edges. |
+| 5313 (`0x14c1`) | 16 | default | Working `CSkpStyle` property 1007: SilhouetteWidth (`u32 = 2` px) | Light 2 px profile weight without heavy cartoon outlines. |
+| 5329 (`0x14d1`) | 13 | default | Working `CSkpStyle` property 1008: DrawDepthQue (`bool = False`) | Uniform stroke weight regardless of camera distance. |
+| 5342 (`0x14de`) | 16 | default | Working `CSkpStyle` property 1009: DepthQueWidth (`u32 = 3` px) | Moderate 3 px maximum width when depth cueing is toggled on. |
+| 5358 (`0x14ee`) | 13 | default | Working `CSkpStyle` property 1010: DrawLineEnds (`bool = False`) | No thickened endpoint ticks on clean technical geometry. |
+| 5371 (`0x14fb`) | 16 | default | Working `CSkpStyle` property 1011: LineEndWidth (`u32 = 4` px) | Balanced 4 px endpoint length when endpoints are toggled on. |
+| 5387 (`0x150b`) | 13 | default | Working `CSkpStyle` property 1012: JitterEdges (`bool = False`) | Exact vertex-to-vertex edge rendering without lateral jitter. |
+| 5400 (`0x1518`) | 16 | default | Working `CSkpStyle` property 1014: ForegroundColor (`0xff000000`, RGBA `(0, 0, 0, 255)`) | Pure black strokes give maximum contrast on the white background. |
+| 5416 (`0x1528`) | 13 | default | Working `CSkpStyle` property 1015: DrawBackEdges (`bool = False`) | Occluded back edges stay hidden unless dashed back-edges mode is enabled. |
+| 5429 (`0x1535`) | 13 | default | Working `CSkpStyle` property 1016: EdgeHaloFlag (`bool = True`) | Standard depth-buffer bias prevents edge z-fighting on faces. |
+| 5442 (`0x1542`) | 16 | default | Working `CSkpStyle` property 2001: RenderMode (`u32 = 2`, ShadedWithTextures) | Displays material colours and UV-mapped textures out of the box. |
+| 5458 (`0x1552`) | 16 | default | Working `CSkpStyle` property 2002: FaceFrontColor (`0xfff2f2f2`, RGBA `(242, 242, 242, 255)`) | Neutral light grey (`#F2F2F2`) shades unpainted fronts cleanly against pure white. |
+| 5474 (`0x1562`) | 16 | default | Working `CSkpStyle` property 2003: FaceBackColor (`0xffb8a694`, RGBA `(148, 166, 184, 255)`) | Muted slate blue-grey (`#94A6B8`) clearly flags reversed face normals. |
+| 5490 (`0x1572`) | 13 | default | Working `CSkpStyle` property 2004: ModelTransparency (`bool = False`) | Opaque shading by default rather than global X-ray mode. |
+| 5503 (`0x157f`) | 13 | default | Working `CSkpStyle` property 2005: MaterialTransparency (`bool = True`) | Translucent materials (`opacity < 1`) render semi-transparently. |
+| 5516 (`0x158c`) | 16 | default | Working `CSkpStyle` property 2006: TransparencySort (`u32 = 0`, faster) | Single-pass alpha sorting avoids multi-pass overhead on large scenes. |
+| 5532 (`0x159c`) | 13 | default | Working `CSkpStyle` property 2007: Texture (`bool = True`) | Textured materials sample their image rather than flat average colour. |
+| 5545 (`0x15a9`) | 20 | default | Working `CSkpStyle` property 2008: TransparencyFactor (`f64 = 0.5`) | Even 50% midpoint opacity factor for X-ray / transparency blending. |
+| 5565 (`0x15bd`) | 16 | default | Working `CSkpStyle` property 4000: BackgroundColor (`0xffffffff`, RGBA `(255, 255, 255, 255)`) | Plain pure-white viewport background (`#FFFFFF`) with no colour cast. |
+| 5581 (`0x15cd`) | 16 | default | Working `CSkpStyle` property 4001: SkyColor (`0xfff4e8dc`, RGBA `(220, 232, 244, 255)`) | Soft pale sky tint ready if a user turns horizon/sky display on. |
+| 5597 (`0x15dd`) | 13 | default | Working `CSkpStyle` property 4002: DrawHorizon (`bool = False`) | Sky disabled so the viewport stays a clean plain white backdrop. |
+| 5610 (`0x15ea`) | 16 | default | Working `CSkpStyle` property 4003: GroundColor (`0xffcad0d2`, RGBA `(210, 208, 202, 255)`) | Neutral warm grey ground tint ready if ground display is turned on. |
+| 5626 (`0x15fa`) | 13 | default | Working `CSkpStyle` property 4004: DrawGround (`bool = False`) | Ground plane disabled for an uncluttered plain white studio view. |
+| 5639 (`0x1607`) | 16 | default | Working `CSkpStyle` property 4005: GroundTransparency (`u32 = 50`) | Even 50% transparency when ground plane display is enabled. |
+| 5655 (`0x1617`) | 13 | default | Working `CSkpStyle` property 4006: DrawUnderground (`bool = True`) | Geometry below `Z = 0` remains visible from below when ground is shown. |
+| 5668 (`0x1624`) | 16 | default | Working `CSkpStyle` property 4007: HorizonColor (`0x00ffffff`, RGBA `(255, 255, 255, 0)`) | Transparent white horizon blend matching the white background. |
+| 5684 (`0x1634`) | 13 | default | Working `CSkpStyle` property 5000: DisplayWatermarks (`bool = False`) | No watermark overlay on plain OpenSKP documents. |
+| 5697 (`0x1641`) | 8 | default | Working `CSkpStyle` property 5001: WatermarkList (`count = 0`) | Zero embedded watermark images in the blank style. |
+| 5705 (`0x1649`) | 16 | default | Working `CSkpStyle` property 7000: HighlightColor (`0xffd77800`, RGBA `(0, 120, 215, 255)`) | Accessible medium blue selection highlight distinct from geometry. |
+| 5721 (`0x1659`) | 16 | default | Working `CSkpStyle` property 7001: LockedColor (`0xff2828c8`, RGBA `(200, 40, 40, 255)`) | Muted crimson bounding-box indicator for locked groups/instances. |
+| 5737 (`0x1669`) | 16 | default | Working `CSkpStyle` property 7002: ConstructionColor (`0xff707070`, RGBA `(112, 112, 112, 255)`) | Mid-grey construction guides visually subordinate to black model edges. |
+| 5753 (`0x1679`) | 16 | default | Working `CSkpStyle` property 7003: SectionActiveColor (`0xffa07850`, RGBA `(80, 120, 160, 255)`) | Steel-blue active section plane frame matching the cool UI palette. |
+| 5769 (`0x1689`) | 16 | default | Working `CSkpStyle` property 7004: SectionInactiveColor (`0xffb0b0b0`, RGBA `(176, 176, 176, 255)`) | Light neutral grey for inactive section plane indicators. |
+| 5785 (`0x1699`) | 16 | default | Working `CSkpStyle` property 7005: SectionDefaultCutColor (`0xff202020`, RGBA `(32, 32, 32, 255)`) | Dark charcoal section-cut stroke distinct from black model edges. |
+| 5801 (`0x16a9`) | 13 | default | Working `CSkpStyle` property 7008: DisplaySketchAxes (`bool = True`) | World RGB axes give immediate scale and orientation reference at the origin. |
+| 5814 (`0x16b6`) | 13 | default | Working `CSkpStyle` property 7010: DrawHidden (`bool = False`) | Hidden entities stay invisible during normal viewing. |
+| 5827 (`0x16c3`) | 13 | default | Working `CSkpStyle` property 7011: DisplayColorByLayer (`bool = False`) | Faces display their own/inherited materials rather than tag colours. |
+| 5840 (`0x16d0`) | 13 | default | Working `CSkpStyle` property 7012: HideConstructionGeometry (`bool = False`) | Added construction lines and points are visible when created. |
+| 5853 (`0x16dd`) | 16 | default | Working `CSkpStyle` property 7013: SectionDisplayMode (`u32 = 3`, planes `1` \| cuts `2`) | Shows both section plane widgets and active section cuts. |
+| 5869 (`0x16ed`) | 16 | default | Working `CSkpStyle` property 7014: SectionCutWidth (`u32 = 3` px) | Clean 3 px section-cut line weight. |
+| 5885 (`0x16fd`) | 13 | default | Working `CSkpStyle` property 7015: SectionCutFilled (`bool = False`) | Unfilled section cuts show interior wall/cavity geometry clearly. |
+| 5898 (`0x170a`) | 16 | default | Working `CSkpStyle` property 7016: SectionDefaultFillColor (`0xff303030`, RGBA `(48, 48, 48, 255)`) | Dark neutral grey fill ready when section-cut fill is toggled on. |
+| 5914 (`0x171a`) | 13 | default | Working `CSkpStyle` property 7017: DrawHiddenGeometry (`bool = False`) | Soft/hidden mesh edges stay hidden in normal shaded mode. |
+| 5927 (`0x1727`) | 13 | default | Working `CSkpStyle` property 7018: DrawHiddenObjects (`bool = False`) | Hidden groups and component instances stay hidden in normal mode. |
+| 5940 (`0x1734`) | 13 | default | Working `CSkpStyle` property 8000: MatchPhotoBackgroundEnable (`bool = True`) | Allows Match Photo background display if a photo scene is added. |
+| 5953 (`0x1741`) | 20 | default | Working `CSkpStyle` property 8001: MatchPhotoBackgroundOpacity (`f64 = 1.0`) | Full opacity for Match Photo background reference images. |
+| 5973 (`0x1755`) | 13 | default | Working `CSkpStyle` property 8002: MatchPhotoForegroundEnable (`bool = False`) | Does not wash foreground photo over shaded 3D faces by default. |
+| 5986 (`0x1762`) | 20 | default | Working `CSkpStyle` property 8003: MatchPhotoForegroundOpacity (`f64 = 0.5`) | Even 50% blend factor when Match Photo foreground overlay is enabled. |
+| 6006 (`0x1776`) | 13 | default | Working `CSkpStyle` property 8100: AmbientOcclusion (`bool = False`) | Flat deterministic face shading without screen-space AO darkening. |
+| 6019 (`0x1783`) | 16 | default | Working `CSkpStyle` property 8102: AmbientOcclusionDistance (`f32 = 10.0`) | Clean 10 in fallback radius if ambient occlusion is enabled. |
+| 6035 (`0x1793`) | 16 | default | Working `CSkpStyle` property 8103: AmbientOcclusionIntensity (`f32 = 0.0`) | Zero AO strength while ambient occlusion is disabled. |
 | 6051 (`0x17a3`) | 1 | default | `CSkpStyleManager.active_style_changed` (`u8 = 0`) | `False` because the working style matches the saved `'OpenSKP Default'` style with no unsaved edits. |
 | 6052 (`0x17a4`) | 3 | format | `CWatermarkManager` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble shifts `watermark_count` (`SU_ERROR_MODEL_INVALID`). |
 | 6055 (`0x17a7`) | 4 | format | `CWatermarkManager.watermark_count` (`u32 = 0`) | Non-zero count with zero `CWatermark` objects reads EOF as a watermark (`SU_ERROR_MODEL_INVALID (12)`). |
 | 6059 (`0x17ab`) | 4 | format | `CWatermarkManager` selection/flags (`u32 = 0`) | Zero selection index when `watermark_count == 0`. |
-| 6063 (`0x17af`) | 1 | default | `CWatermarkManager.display_watermarks` (`u8 = 0`) | Matches `CRenderingOptions.DisplayWatermarks = False` (style item `5000`). |
+| 6063 (`0x17af`) | 1 | default | `CWatermarkManager.display_watermarks` (`u8 = 0`) | Matches `CRenderingOptions.DisplayWatermarks = False` (style item 5000). |
 | 6064 (`0x17b0`) | 4 | format | Closing `CSketchUpModel` trailer (`u32 = 0`) | Truncating the 4-byte `CSketchUpModel` trailer triggers unexpected-EOF (`SU_ERROR_MODEL_INVALID (12)`). |
 
 
