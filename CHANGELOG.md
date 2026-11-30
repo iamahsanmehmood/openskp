@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: `build_scene` no longer bakes hidden faces and hidden groups/components
+
+- `SkpFile.build_scene` / `openskp.scene.build_scene` now leave out faces and group/component placements that carry SketchUp's own *Hide* flag (`Face.hidden`, the instance's `D307` display flag), so they no longer appear in GLB, OBJ, STL, PLY, DXF, IFC or JSON exports. SketchUp does not draw them; a typical case is a large hidden reference plane the author used to line up a photo texture, which was being exported as a stray wall.
+- New `include_hidden: bool = False` parameter keeps the previous behaviour when set to `True`. Tag (layer) visibility is unchanged and still reported through `Scene.layer_hidden`. `build_instanced_scene` is unchanged: it already reports `InstancedNode.hidden`.
+- **Changed results:** files with hidden faces or hidden placements bake fewer triangles by default. The other ports still bake hidden entities and can follow the same rule.
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: tag line style name on `Layer` (#285)
 
 - `Layer` in Python (`Layer.line_style: str = ""`), TypeScript (`Layer.lineStyle: string`), .NET (`Layer.LineStyle` as `string`), Dart (`Layer.lineStyle` as `String`), and Rust (`Layer::line_style: String`) now exposes the assigned tag line style name (`"Dash"`, `"Dot"`, `"Solid Basic"`, custom copied styles, or `""` when unset) across both 2021+ VFF (`993A > 8C3C > 913C` resolved through `0802 > ... > 7640 > DC05 / 7740`) and classic 2019–2020 (`CCustomLineStyle`) files, matching `SULayerGetLineStyle` + `SULineStyleGetName`.
