@@ -502,7 +502,7 @@ export function buildInstancedSceneFromParsed(
       fallbackBackColor,
       faceTagColor: !inheritedMaterial && !styleColors ? resolveFaceTagColor : undefined,
       definitionId: defId,
-      respectVisibility: options?.respectEdgeVisibility,
+      includeHidden: options?.includeHidden === true,
       frontSideOnly: options?.frontSideOnly,
     });
 

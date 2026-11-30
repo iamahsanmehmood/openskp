@@ -259,6 +259,7 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
 
     std::vector<InstanceNode> children;
     for (auto& i : b.instances) {
+      if (!o.include_hidden && i.hidden) continue;
       std::string child_layer = layer;
       if (!i.layer.empty()) {
         try {

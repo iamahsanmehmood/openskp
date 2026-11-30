@@ -107,36 +107,35 @@ const mixedScene = () =>
     ],
   });
 
-describe('respectEdgeVisibility on the scene builders', () => {
-  it('is OFF by default: hidden faces are still baked', () => {
+describe('includeHidden and respectEdgeVisibility on the scene builders', () => {
+  it('drops hidden faces by default', () => {
     const scene = buildSceneFromParsed(mixedScene());
-    expect(scene.glbPrimitives.length).toBe(2);
-  });
-
-  it('drops hidden faces when enabled', () => {
-    const scene = buildSceneFromParsed(mixedScene(), { respectEdgeVisibility: true });
     expect(scene.glbPrimitives.length).toBe(1);
-    // the surviving primitive is the visible definition's
     expect(scene.glbPrimitives[0].geomName).toContain('visible');
   });
 
-  it('applies identically on the instanced path', () => {
-    const off = buildInstancedSceneFromParsed(mixedScene());
-    const on = buildInstancedSceneFromParsed(mixedScene(), { respectEdgeVisibility: true });
+  it('brings hidden faces back when includeHidden is true', () => {
+    const scene = buildSceneFromParsed(mixedScene(), { includeHidden: true });
+    expect(scene.glbPrimitives.length).toBe(2);
+  });
 
-    expect(off.meshResources.length).toBe(2);
-    expect(on.meshResources.length).toBe(1);
-    expect(on.meshResources[0].definitionName).toBe('Visible');
+  it('applies identically on the instanced path', () => {
+    const shown = buildInstancedSceneFromParsed(mixedScene());
+    const all = buildInstancedSceneFromParsed(mixedScene(), { includeHidden: true });
+
+    expect(shown.meshResources.length).toBe(1);
+    expect(shown.meshResources[0].definitionName).toBe('Visible');
+    expect(all.meshResources.length).toBe(2);
 
     // the hidden definition's NODE survives - only its geometry is gone,
     // so hierarchy and metadata stay intact
-    expect(on.sceneHierarchy.children.length).toBe(2);
-    expect(on.sceneHierarchy.children[1].meshResourceId).toBeUndefined();
+    expect(shown.sceneHierarchy.children.length).toBe(2);
+    expect(shown.sceneHierarchy.children[1].meshResourceId).toBeUndefined();
   });
 
-  it('keeps both scene builders in agreement when enabled', () => {
-    const baked = buildSceneFromParsed(mixedScene(), { respectEdgeVisibility: true });
-    const instanced = buildInstancedSceneFromParsed(mixedScene(), { respectEdgeVisibility: true });
+  it('keeps both scene builders in agreement', () => {
+    const baked = buildSceneFromParsed(mixedScene());
+    const instanced = buildInstancedSceneFromParsed(mixedScene());
 
     let bakedTris = 0;
     for (const p of baked.glbPrimitives) bakedTris += p.indices.length / 3;

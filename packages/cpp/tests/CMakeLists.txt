@@ -38,6 +38,7 @@ add_executable(
   scene_capture_flags_test.cpp
   scene_hidden_entities_test.cpp
   scene_pages_test.cpp
+  scene_hidden_and_back_uv_test.cpp
   instanced_scene_test.cpp
   json_export_test.cpp
   edge_layer_test.cpp

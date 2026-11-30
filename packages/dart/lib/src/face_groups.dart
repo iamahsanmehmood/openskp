@@ -89,6 +89,9 @@ class FaceGroupContext {
   /// Identifies the definition in a triangulation failure.
   final int? definitionId;
 
+  /// Whether faces carrying SketchUp's own "Hide" flag are emitted.
+  final bool includeHidden;
+
   FaceGroupContext({
     required this.resolveMaterial,
     required this.textureIndexFor,
@@ -96,7 +99,21 @@ class FaceGroupContext {
     this.fallbackBackColor,
     this.faceTagColor,
     this.definitionId,
+    this.includeHidden = false,
   });
+}
+
+const List<double> _identityUvTransform = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+bool _uvTransformsEqual(List<double>? a, List<double>? b) {
+  if (a == null && b == null) return true;
+  final va = a ?? _identityUvTransform;
+  final vb = b ?? _identityUvTransform;
+  if (va.length != vb.length) return false;
+  for (var i = 0; i < va.length; i++) {
+    if (va[i] != vb[i]) return false;
+  }
+  return true;
 }
 
 ((int, int, int), (int, int, int))? unpaintedStyleColors(
@@ -290,6 +307,7 @@ Map<FaceGroupKey, LocalFaceGroup> buildLocalFaceGroups(GeometryBuilder builder, 
 
   for (final faceEntry in builder.faces.entries) {
     final fData = faceEntry.value;
+    if (!ctx.includeHidden && fData.hidden) continue;
 
     final frontMat = ctx.resolveMaterial(fData.materialId);
     final backMat = ctx.resolveMaterial(fData.backMaterialId);
@@ -323,9 +341,14 @@ Map<FaceGroupKey, LocalFaceGroup> buildLocalFaceGroups(GeometryBuilder builder, 
     final uvTransform = fData.uvTransform;
     final uvTransformBack = fData.uvTransformBack;
 
-    final sameSide = (frontMat == null && backMat == null)
+    var sameSide = (frontMat == null && backMat == null)
         ? frontColor == backColor
         : identical(frontMat, backMat);
+    if (sameSide &&
+        frontMat?.texture != null &&
+        !_uvTransformsEqual(uvTransform, uvTransformBack)) {
+      sameSide = false;
+    }
     if (sameSide) {
       addSide(triangles, fn, frontColor, true, false, frontMat, uvTransform, xr,
           yr);

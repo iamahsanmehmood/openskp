@@ -718,6 +718,7 @@ class SceneBuilder {
             fallbackBackColor: fallbackBackColor,
             faceTagColor: faceTagColor,
             definitionId: defId,
+            includeHidden: options?.includeHidden ?? false,
           ),
         );
 
@@ -903,6 +904,7 @@ class SceneBuilder {
 
       final childInstancesInfo = <InstanceNode>[];
       for (final inst in builder.instances) {
+        if (!(options?.includeHidden ?? false) && inst.hidden) continue;
         final refIdx = inst.refIdx;
         final newMatrix = Transforms.multiplyMatrices(currentMatrix, inst.matrix);
 

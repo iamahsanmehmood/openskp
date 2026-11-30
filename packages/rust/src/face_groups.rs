@@ -315,6 +315,17 @@ pub struct FaceGroupContext<'a> {
     /// When `true`, an unpainted face side resolves its own tag's colour before
     /// falling back to `fallback_color` / `fallback_back_color` (#697).
     pub use_face_tag_colors: bool,
+    /// Whether faces carrying SketchUp's own "Hide" flag are emitted.
+    pub include_hidden: bool,
+}
+
+const IDENTITY_UV_TRANSFORM: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+
+fn uv_transforms_equal(a: &Option<[f64; 9]>, b: &Option<[f64; 9]>) -> bool {
+    if a.is_none() && b.is_none() {
+        return true;
+    }
+    a.unwrap_or(IDENTITY_UV_TRANSFORM) == b.unwrap_or(IDENTITY_UV_TRANSFORM)
 }
 
 fn tile_size(material: Option<&RawMaterial>) -> (f64, f64) {
@@ -445,6 +456,9 @@ pub fn build_local_face_groups(
     let fallback_back = ctx.fallback_back_color.unwrap_or(ctx.fallback_color);
 
     for f in b.faces.values() {
+        if !ctx.include_hidden && f.hidden {
+            continue;
+        }
         let front_mat = find_material(parsed, f.material_id).or(ctx.fallback_material);
         let back_mat = find_material(parsed, f.back_material_id).or(ctx.fallback_material);
         let face_fallback =
@@ -523,11 +537,19 @@ pub fn build_local_face_groups(
         } else {
             0
         };
-        let same_side = match (front_mat, back_mat) {
+        let front_uv = f.uv_transform;
+        let back_uv = f.uv_transform_back;
+        let mut same_side = match (front_mat, back_mat) {
             (None, None) => front == back,
             (Some(fm), Some(bm)) => std::ptr::eq(fm, bm),
             _ => false,
         };
+        if same_side
+            && front_mat.is_some_and(|m| m.texture.is_some())
+            && !uv_transforms_equal(&front_uv, &back_uv)
+        {
+            same_side = false;
+        }
         if same_side {
             let (tw, th) = tile_size(front_mat);
             let tex = (ctx.texture_index_for)(front_mat);
@@ -541,7 +563,7 @@ pub fn build_local_face_groups(
                 colorize_type: if col { front_raw_ctype } else { 0 },
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
             };
-            add_side(key, false, &f.uv_transform, tw, th)?;
+            add_side(key, false, &front_uv, tw, th)?;
         } else {
             let (ftw, fth) = tile_size(front_mat);
             let ftex = (ctx.texture_index_for)(front_mat);
@@ -555,7 +577,7 @@ pub fn build_local_face_groups(
                 colorize_type: if fcol { front_raw_ctype } else { 0 },
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
             };
-            add_side(key, false, &f.uv_transform, ftw, fth)?;
+            add_side(key, false, &front_uv, ftw, fth)?;
             let back_raw_col = back_mat.is_some_and(|m| m.colorized);
             let back_raw_ctype = if back_raw_col {
                 back_mat.map_or(0, |m| m.colorize_type)
@@ -574,7 +596,7 @@ pub fn build_local_face_groups(
                 colorize_type: if bcol { back_raw_ctype } else { 0 },
                 material_name: back_mat.map(|m| m.name.clone()).unwrap_or_default(),
             };
-            add_side(key, true, &f.uv_transform_back, btw, bth)?;
+            add_side(key, true, &back_uv, btw, bth)?;
         }
     }
 

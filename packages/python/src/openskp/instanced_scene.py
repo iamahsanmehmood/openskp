@@ -292,6 +292,7 @@ def build_instanced_scene(
     original_textures: bool = False,
     unpainted_faces: str = "style",
     include_curve_sets: bool = True,
+    include_hidden: bool = False,
 ) -> InstancedScene:
     """Build an instanced scene from already-parsed raw data.
 
@@ -554,6 +555,7 @@ def build_instanced_scene(
                 fallback_material=inherited_material,
                 fallback_back_color=fallback_back_color,
                 face_tag_color=face_tag_color_fn,
+                include_hidden=include_hidden,
             ),
         )
 
