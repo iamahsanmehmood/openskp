@@ -188,9 +188,21 @@ T_STYLES = 0x0206
 T_CAMERA_EYE = 0x34BD
 T_CAMERA_TARGET = 0x34BE
 T_CAMERA_UP = 0x34BF
+T_CAMERA_CLIP_NEAR = 0x34C0
+T_CAMERA_CLIP_FAR = 0x34C1
 T_CAMERA_PERSPECTIVE = 0x34C2
 T_CAMERA_HEIGHT = 0x34C3
 T_CAMERA_FOV = 0x34C4
+T_CAMERA_ASPECT_RATIO = 0x34C5
+T_CAMERA_FOV_IS_HEIGHT = 0x34C6
+T_CAMERA_WINDOW_FLAG = 0x34C7
+T_CAMERA_DESCRIPTION = 0x34C8
+T_CAMERA_IMAGE_WIDTH = 0x34C9
+T_CAMERA_IS_2D = 0x34CA
+T_CAMERA_SCALE_2D = 0x34CB
+T_CAMERA_CENTER_2D_X = 0x34CC
+T_CAMERA_CENTER_2D_Y = 0x34CD
+T_CAMERA_TAIL_FLAG = 0x34CE
 T_PAGE_SELECTED = 0x6D62
 T_PAGE_NAME = 0x6F55
 T_PAGE_PROPERTIES = 0x7149
@@ -257,11 +269,20 @@ T_DEFINITION_SOURCE = 0x1580
 T_DEFINITION_TIMESTAMP = 0x1581
 T_DEFINITION_FLAG = 0x1582
 T_DEFINITION_KIND = 0x1583
+T_DEFINITION_THUMBNAIL = 0x1585
 T_DEFINITION_BEHAVIOUR = 0x1B58
 T_DEFINITION_ALWAYS_FACE_CAMERA = 0x1B5D
 T_DEFINITION_SHADOWS_FACE_SUN = 0x1B5E
 T_DEFINITION_LIST = 0x1771
 T_DEFINITION_SECTION = 0x1770
+
+T_THUMBNAIL = 0x251C
+T_THUMBNAIL_CAMERA = 0x251D
+T_THUMBNAIL_IMAGE = 0x251E
+T_FILE_REF = 0x2328
+T_FILE_REF_FORMAT = 0x2329
+T_FILE_REF_PATH = 0x232A
+T_FILE_REF_QUALITY = 0x232C
 
 T_INSTANCE = 0x1964
 T_INSTANCE_NAME = 0x1965
@@ -391,6 +412,59 @@ def _material_record(entity_id: int, name: str, owner: int) -> Record:
     return Record(T_MATERIAL, children=children)
 
 
+_THUMBNAIL_CAMERA_EYE: Tuple[float, float, float] = (0.0, 0.0, 1.0)
+_THUMBNAIL_CAMERA_TARGET: Tuple[float, float, float] = (0.0, 0.0, 2.0)
+_THUMBNAIL_CAMERA_UP: Tuple[float, float, float] = (0.0, 1.0, 0.0)
+_THUMBNAIL_CAMERA_FOV = 30.0
+_THUMBNAIL_CAMERA_ORTHO_HEIGHT = 1.0
+_THUMBNAIL_CAMERA_SCALE_2D = 1.0
+
+
+def _definition_thumbnail() -> Record:
+    """Default ``CThumbnail`` (``0x1585 > 0x251C > 0x251D > 0x34BC``) for a definition.
+
+    SketchUp's desktop validity check (Model Info > Statistics > Fix Problems)
+    requires every ``0x157C`` ``CComponentDefinition`` (components, groups, and
+    images) to own a ``0x1585`` ``CThumbnail`` record containing a ``0x251D``
+    ``CCamera``; the rendered bitmap reference (``0x251E``) is optional and
+    omitted when no definition thumbnail has been rendered, matching both
+    classic ``create.py::write_thumbnail()`` and SketchUp's own ``Fix Problems``
+    output.
+    """
+    camera = Record(
+        T_CAMERA,
+        children=[
+            record(T_CAMERA_EYE, f64s(_THUMBNAIL_CAMERA_EYE)),
+            record(T_CAMERA_TARGET, f64s(_THUMBNAIL_CAMERA_TARGET)),
+            record(T_CAMERA_UP, f64s(_THUMBNAIL_CAMERA_UP)),
+            record(T_CAMERA_CLIP_NEAR, f64s([0.0])),
+            record(T_CAMERA_CLIP_FAR, f64s([0.0])),
+            record(T_CAMERA_PERSPECTIVE, u8(1)),
+            record(T_CAMERA_FOV, f64s([_THUMBNAIL_CAMERA_FOV])),
+            record(T_CAMERA_HEIGHT, f64s([_THUMBNAIL_CAMERA_ORTHO_HEIGHT])),
+            record(T_CAMERA_ASPECT_RATIO, f64s([0.0])),
+            record(T_CAMERA_FOV_IS_HEIGHT, u8(1)),
+            record(T_CAMERA_WINDOW_FLAG, u8(0)),
+            record(T_CAMERA_DESCRIPTION, b""),
+            record(T_CAMERA_IMAGE_WIDTH, f64s([0.0])),
+            record(T_CAMERA_IS_2D, u8(0)),
+            record(T_CAMERA_SCALE_2D, f64s([_THUMBNAIL_CAMERA_SCALE_2D])),
+            record(T_CAMERA_CENTER_2D_X, f64s([0.0])),
+            record(T_CAMERA_CENTER_2D_Y, f64s([0.0])),
+            record(T_CAMERA_TAIL_FLAG, u8(0)),
+        ],
+    )
+    return Record(
+        T_DEFINITION_THUMBNAIL,
+        children=[
+            Record(
+                T_THUMBNAIL,
+                children=[Record(T_THUMBNAIL_CAMERA, children=[camera])],
+            )
+        ],
+    )
+
+
 def _definition(
     container: Record,
     name: str,
@@ -423,6 +497,7 @@ def _definition(
             record(T_DEFINITION_KIND, u32(kind)),
             record(T_DEFINITION_TIMESTAMP, u32(timestamp)),
             behaviour,
+            _definition_thumbnail(),
         ],
     )
 
