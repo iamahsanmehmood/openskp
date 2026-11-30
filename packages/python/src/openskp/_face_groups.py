@@ -363,6 +363,21 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
             if front_mat is None and back_mat is None
             else front_mat is back_mat
         )
+        # SketchUp positions a texture separately on each side of a face. A
+        # double-sided set carries only the front UVs, so when the back's
+        # placement differs it would be silently replaced by the front's.
+        # Emit the two sides separately then, as for differing paint.
+        if (
+            same_side
+            and front_mat is not None
+            and front_mat.get("texture")
+            # only when the back carries the material itself: a back side that
+            # merely inherits it from the enclosing instance has no placement
+            and f_data.get("back_material_id") is not None
+            and f_data.get("uv_transform_back") is not None
+            and f_data.get("uv_transform_back") != f_data.get("uv_transform")
+        ):
+            same_side = False
         if same_side:
             _add_face_side(face_groups, builder, triangles, fn, front_color, True, False, front_mat,
                            f_data.get("uv_transform"), xr, yr, ctx.texture_index_for)

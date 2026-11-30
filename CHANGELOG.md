@@ -76,6 +76,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed `packages/python/src/openskp/_scaffold/blank_v17.skp` and the `_scaffold/*.skp` package-data rule from `packages/python/pyproject.toml`, so Python wheels ship no SketchUp-written `.skp` files while keeping written classic `.skp` output byte-identical.
 - Documented the classic MFC wire primitives and the complete 5,796-byte v17 blank document field by field in `docs/BINARY_FORMAT.md`.
 
+### Fixed — Python: a texture on both sides of a face keeps the back side's own placement
+
+- When a face carries the same textured material on both sides but the back was positioned differently (`Face.uv_transform_back` differs from `Face.uv_transform`), `build_scene` / `build_instanced_scene` used to emit it once as a double-sided set with the front UVs only, so the back showed the front's placement (a sign mirrored, a photo shifted). Such a face is now emitted as two single-sided sets, front and back, each with its own UVs, the same way faces with different paint per side already were. A face whose two placements are identical is still emitted once, double-sided, so its output is unchanged.
+- **Changed results:** only faces textured on both sides with differing placements; all existing fixtures bake identically.
+
 ### Fixed — all six languages: unnamed painted materials and instanced inherited-material variant keys (#559)
 
 - TypeScript's `buildScene`, `buildInstancedScene`, and `parseSkp` now resolve painted materials on instances, groups, and faces when the material's name is empty (`""`) instead of treating `""` as absent and dropping the material's colour, opacity, texture, and UV tile scale (Python's `resolve_material` now checks `is not None` explicitly as well).
