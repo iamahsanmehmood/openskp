@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — C++: writer options for in-memory textures, dimension text, polyline tags and section planes
+
+- `SkpBuilder::add_texture_material_bytes(name, image_bytes, options)` registers a PNG or JPEG texture material from bytes in memory, with the same rules as `add_texture_material`. An empty `TextureMaterialOptions::filename` stores the name plus `.png` or `.jpg`, from the image's own magic bytes.
+- `DimensionOptions::text` writes a custom label on a linear dimension; empty keeps the measured length.
+- `PolylineOptions::layer` puts every edge of an `add_polyline` call on a tag (checked like the other layer handles); unset keeps Layer0.
+- `SectionPlaneOptions` (`layer`, `hidden`, `locked`) on `SkpBuilder::add_section_plane`, and the new `ComponentDefinitionBuilder::add_section_plane` for a section plane inside a component. The two-argument `add_section_plane(point, normal)` call is unchanged.
+
+Not included: the Python, TypeScript, .NET, Dart and Rust writers.
+
 ### Fixed — all six writers and five readers: text label `leader` vector (#285)
 
 - All six classic `.skp` writers (`create()` in Python, TypeScript, .NET, Dart, C++, and Rust) and Python's 2021+ VFF writer (`create_vff()`) now write `add_text()`'s `leader` vector directly into the `CText` / `0x55F5` leader slot instead of `point + leader`, so `SUTextGetLeaderVector` in `SketchUpAPI` returns the exact `leader` argument.
