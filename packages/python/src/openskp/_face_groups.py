@@ -365,6 +365,9 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
             same_side
             and front_mat is not None
             and front_mat.get("texture")
+            # only when the back carries the material itself: a back side that
+            # merely inherits it from the enclosing instance has no placement
+            and f_data.get("back_material_id") is not None
             and f_data.get("uv_transform_back") is not None
             and f_data.get("uv_transform_back") != f_data.get("uv_transform")
         ):
