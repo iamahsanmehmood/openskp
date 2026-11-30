@@ -135,6 +135,14 @@ struct DimensionOptions {
   std::string text;
 };
 
+/// Drawing properties for section planes.
+struct SectionPlaneOptions {
+  /// Layer slot (from add_layer); unset = Layer0.
+  std::optional<int> layer;
+  bool hidden = false;
+  bool locked = false;
+};
+
 /// Text placement and drawing properties; point/leader are in owner-local inches.
 struct TextOptions {
   std::optional<int> layer;
@@ -457,6 +465,8 @@ class OPENSKP_EXPORT ComponentDefinitionBuilder {
   /// Raw normalized guide parameters, including half-bounded guides.
   void add_construction_line(Point3 point, Point3 direction, double start_param, double end_param,
                              const GuideOptions& options = {});
+  /// Add a section plane inside this component definition.
+  void add_section_plane(Point3 point, Point3 normal, const SectionPlaneOptions& options = {});
 
   /// Place one instance of another, already-closed component definition inside this one - the
   /// same nesting real SketchUp supports (an assembly definition containing instances of its own
@@ -702,7 +712,7 @@ class OPENSKP_EXPORT SkpBuilder {
 
   /// Add a section plane (SketchUp's Section Plane tool) through `point` with the given `normal`
   /// (need not be unit length), matching `Entities#add_section_plane([point, normal])`.
-  void add_section_plane(Point3 point, Point3 normal);
+  void add_section_plane(Point3 point, Point3 normal, const SectionPlaneOptions& options = {});
 
   /// Return the finished file's bytes.
   ByteBuffer to_bytes();

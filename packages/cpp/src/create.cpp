@@ -1173,14 +1173,14 @@ class ArchiveWriter {
   // name/short-label pair can follow on v18+ saves per the reader (legacy.cpp's
   // read_section_plane) - omitted here since this writer only ever produces v17-tagged files,
   // same scope as write_dimension/write_text/write_construction_line.
-  void write_section_plane(Point3 point, Point3 normal) {
+  void write_section_plane(Point3 point, Point3 normal, const SectionPlaneOptions& options = {}) {
     double nlen = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
     if (nlen == 0.0) throw SkpWriteError("add_section_plane: normal must be nonzero");
     double a = normal[0] / nlen, b = normal[1] / nlen, c = normal[2] / nlen;
     double d = -(a * point[0] + b * point[1] + c * point[2]);
     new_of_known_class("CSectionPlane", kSectionPlaneSchema);
     preamble();
-    drawbase();
+    drawbase(0, options.layer.value_or(0), options.hidden, false, false, options.locked);
     append_f64(buf, a);
     append_f64(buf, b);
     append_f64(buf, c);
@@ -2435,6 +2435,14 @@ void ComponentDefinitionBuilder::add_construction_point(Point3 position,
   impl_->new_entity_count += 1;
 }
 
+void ComponentDefinitionBuilder::add_section_plane(Point3 point, Point3 normal,
+                                                   const SectionPlaneOptions& options) {
+  check_writable("section planes");
+  detail::check_layer_handle(*impl_->skp, options.layer);
+  impl_->writer->write_section_plane(point, normal, options);
+  impl_->new_entity_count += 1;
+}
+
 void ComponentDefinitionBuilder::add_instance(const ComponentDefinitionBuilder& definition,
                                               const InstanceOptions& options) {
   check_writable("instances");
@@ -2898,9 +2906,11 @@ void SkpBuilder::add_construction_point(Point3 position, const GuideOptions& opt
   impl_->face_count += 1;  // reuses the "at least one root entity" check in to_bytes
 }
 
-void SkpBuilder::add_section_plane(Point3 point, Point3 normal) {
+void SkpBuilder::add_section_plane(Point3 point, Point3 normal,
+                                   const SectionPlaneOptions& options) {
+  detail::check_layer_handle(*this, options.layer);
   impl_->ensure_geometry_writer();
-  impl_->geometry_writer->write_section_plane(point, normal);
+  impl_->geometry_writer->write_section_plane(point, normal, options);
   impl_->new_entity_count += 1;
   impl_->face_count += 1;  // reuses the "at least one root entity" check in to_bytes
 }

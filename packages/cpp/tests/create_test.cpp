@@ -1355,6 +1355,50 @@ TEST(Create, GuideOptionsRejectAForeignLayerHandle) {
   EXPECT_THROW(builder->add_construction_point({1, 2, 3}, GuideOptions{42, false}), SkpWriteError);
 }
 
+TEST(Create, SectionPlaneOptionsRoundTripLayerAndHiddenFlag) {
+  auto builder = create();
+  const int cuts = builder->add_layer("Cuts");
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  SectionPlaneOptions opts;
+  opts.layer = cuts;
+  opts.hidden = true;
+  opts.locked = true;
+  builder->add_section_plane({0, 0, 5}, {0, 0, 1}, opts);
+  builder->add_section_plane({0, 5, 0}, {0, 1, 0});
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().section_planes.size(), 2u);
+  EXPECT_EQ(model.root().section_planes[0].layer, "Cuts");
+  EXPECT_TRUE(model.root().section_planes[0].hidden);
+  EXPECT_FALSE(model.root().section_planes[1].hidden);
+  EXPECT_NE(model.root().section_planes[1].layer, "Cuts");
+}
+
+TEST(Create, SectionPlaneInsideAComponentDefinition) {
+  auto builder = create();
+  auto& def = builder->add_component_definition("Room");
+  def.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  def.add_section_plane({0, 0, 3}, {0, 0, -1});
+  def.close();
+  builder->add_instance(def);
+
+  SkpModel model = round_trip(*builder);
+  std::size_t planes = 0;
+  for (const auto& [id, d] : model.definitions) {
+    if (d.name == "Room") planes += d.section_planes.size();
+  }
+  EXPECT_EQ(planes, 1u);
+  EXPECT_TRUE(model.root().section_planes.empty());
+}
+
+TEST(Create, SectionPlaneRejectsAForeignLayerHandle) {
+  auto builder = create();
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  SectionPlaneOptions opts;
+  opts.layer = 42;
+  EXPECT_THROW(builder->add_section_plane({0, 0, 0}, {0, 0, 1}, opts), SkpWriteError);
+}
+
 TEST(Create, AddSectionPlaneRejectsAZeroNormal) {
   auto builder = create();
   builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
