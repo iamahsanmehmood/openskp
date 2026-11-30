@@ -2,6 +2,7 @@
 
 #include <openskp/openskp.hpp>
 
+#include "blank_document.hpp"
 #include "test_helpers.hpp"
 
 namespace openskp {
@@ -16,18 +17,12 @@ namespace {
 // doesn't work for a file with 0 or 1. Every fixture that predates this
 // test (capilla_quiroz_v17.skp, gondola_v20.skp, Untitled.skp) happens to
 // have several materials, so this gap went unnoticed - see openskp#158.
-//
-// Fixtures: blank_v17.skp (0 materials) and single_material_v17.skp (1
-// material named "RedMat") - both saved as legacy v17 directly via the
-// official SketchUp SDK (SUModelSaveToFileWithVersion), so their content is
-// SketchUp's own built-in empty-document boilerplate plus one synthetic
-// material, not user/client data.
 
 TEST(LegacySingleMaterial, ParsesAZeroMaterialLegacyFile) {
   // No CMaterial record anywhere in this file - exercises the CLayer-
   // pattern fallback for locating the walk's start position, not just the
   // bootstrap trick itself.
-  auto file = SkpFile::open(test::fixture("blank_v17.skp"));
+  auto file = SkpFile::from_buffer(detail::build_blank_v17().data);
   auto model = file.parse();
 
   EXPECT_EQ(model.version, "{17.0.1}");

@@ -79,12 +79,12 @@
  *   an instance's own `properties` are).
  */
 import { BinaryInput, toUint8ArrayView } from './binary-input';
+import { buildBlankV17, extractClassicDefaults } from './blank-document';
 import { isLegacy } from './legacy';
 import { reconstructLoopVertices } from './geometry';
 import { faceUvBasis, computeFaceUv, SkpModel, Definition, Face, Instance } from './model';
 import { parseSkp } from './index';
 import {
-  create,
   SkpBuilder,
   ComponentDefinitionBuilder,
   SkpWriteError,
@@ -172,7 +172,8 @@ export function openExisting(
   }
   const model = parseSkp(bytes);
   const warnings: string[] = [];
-  const builder = create();
+  const defaults = extractClassicDefaults(bytes, model);
+  const builder = new SkpBuilder(buildBlankV17(defaults));
 
   const materialSlots = replayMaterials(builder, model, warnings);
   const layerSlots = new Map<string, number>();

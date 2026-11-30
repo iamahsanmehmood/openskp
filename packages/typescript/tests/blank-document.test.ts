@@ -5,6 +5,9 @@ import * as path from 'path';
 import { parseSkp } from '../src/index';
 import { buildBlankV17, SCAFFOLD_SHA256, VERSION_MAP_V17 } from '../src/blank-document';
 
+const EXPECTED_BLANK_V17_SHA256 = '2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5';
+const OLD_TEMPLATE_SHA256 = '809a1ab73a20a192ab13aaff197afb1c67d0e9352f6a353a9cd8030919f8a6c3';
+
 function collectFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -41,24 +44,64 @@ function extractHexByteTokens(text: string): Buffer {
 }
 
 describe('Blank v17 document builder', () => {
-  const fixturePath = path.join(__dirname, 'fixtures', 'blank_v17.skp');
   const srcDir = path.resolve(__dirname, '..', 'src');
 
-  it('matches blank_v17.skp byte-for-byte and has expected SHA-256', () => {
+  it('guards against .skp files or template bytes in src/ and pins canonical SHA-256', () => {
     const doc = buildBlankV17();
-    const expected = fs.readFileSync(fixturePath);
-    expect(doc.data.length).toBe(5796);
+    expect(SCAFFOLD_SHA256).toBe(EXPECTED_BLANK_V17_SHA256);
+    expect(doc.data.length).toBe(6068);
     const digest = crypto.createHash('sha256').update(doc.data).digest('hex');
-    expect(digest).toBe(SCAFFOLD_SHA256);
-    expect(Buffer.from(doc.data).equals(expected)).toBe(true);
-
+    expect(digest).toBe(EXPECTED_BLANK_V17_SHA256);
     expect(doc.modelGuidOffset).toBe(52);
     expect(doc.pidCounterOffset).toBe(1987);
-    expect(doc.nextPid).toBe(18);
+    expect(doc.nextPid).toBe(6);
     expect(doc.noScaleMaskOffset).toBe(2008);
-    expect(doc.tailPos).toBe(3515);
     expect(doc.scaffoldNextSlot).toBe(11);
     expect(VERSION_MAP_V17.length).toBe(58);
+    expect(fs.existsSync(path.join(__dirname, 'fixtures', 'blank_v17.skp'))).toBe(false);
+
+    const classicMagic = Buffer.concat([
+      Buffer.from([0xff, 0xfe, 0xff, 0x0e]),
+      Buffer.from('SketchUp Model', 'utf16le'),
+    ]);
+    const magicHex = classicMagic.toString('hex');
+    const magicB64 = classicMagic.toString('base64').replace(/=+$/, '');
+    const oldGuids = [
+      '3093d39a-aa69-4e29-8d53-15cbfe3d94b0',
+      '94fee66b-2dce-4b79-ada7-4be56f9266a2',
+      '667aac7a-d15a-409d-9d21-24ffa8045e61',
+      '6169a8d0-443c-472d-99a4-667d1adfa836',
+      '44c8534e-0277-4692-bba9-5827bba7e261',
+    ];
+
+    const files = collectFiles(srcDir);
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      expect(path.extname(file).toLowerCase()).not.toBe('.skp');
+      const raw = fs.readFileSync(file);
+      expect(crypto.createHash('sha256').update(raw).digest('hex')).not.toBe(OLD_TEMPLATE_SHA256);
+      expect(raw.indexOf(classicMagic)).toBe(-1);
+
+      const text = raw.toString('utf8');
+      const compact = text.replace(/[\s"']+/g, '');
+      expect(compact.toLowerCase().includes(magicHex)).toBe(false);
+      expect(compact.includes(magicB64)).toBe(false);
+      expect(/[0-9a-fA-F]{128,}/.test(text)).toBe(false);
+      expect(/[A-Za-z0-9+/]{128,}={0,2}/.test(text)).toBe(false);
+      expect(extractHexByteTokens(text).indexOf(classicMagic.subarray(0, 16))).toBe(-1);
+
+      const decRuns = text.match(/(?:\b\d{1,3}\s*,\s*){16,}\b\d{1,3}\b/g) ?? [];
+      for (const run of decRuns) {
+        const nums = run.split(',').map((t) => parseInt(t.trim(), 10) & 0xff);
+        expect(Buffer.from(nums).indexOf(classicMagic.subarray(0, 16))).toBe(-1);
+      }
+
+      for (const g of oldGuids) {
+        expect(text.toLowerCase().includes(g)).toBe(false);
+      }
+      expect(text.includes('Boulder')).toBe(false);
+    }
   });
 
   it('reads back cleanly in the classic reader', () => {
@@ -83,7 +126,8 @@ describe('Blank v17 document builder', () => {
     expect(readUtf16()).toBe('{17.0.1}');
     pos += 16; // model GUID
     expect(readUtf16()).toBe('');
-    pos += 4; // save timestamp
+    expect(view.getUint32(pos, true)).toBe(946684800);
+    pos += 4;
     expect(view.getUint16(pos, true)).toBe(0xffff);
     expect(view.getUint16(pos + 2, true)).toBe(0);
     const vmapNameLen = view.getUint16(pos + 4, true);
@@ -106,7 +150,7 @@ describe('Blank v17 document builder', () => {
     expect(model.version).toBe('{17.0.1}');
     expect(model.layers.map((l) => l.name)).toEqual(['Layer0']);
     expect(model.layers[0].hidden).toBe(false);
-    expect(model.layers[0].color).toEqual({ r: 255, g: 84, b: 84 });
+    expect(model.layers[0].color).toEqual({ r: 120, g: 120, b: 120 });
     expect(model.materials).toEqual([]);
     expect(model.definitions.size).toBe(0);
     expect(model.root.faces).toEqual([]);
@@ -115,30 +159,9 @@ describe('Blank v17 document builder', () => {
     expect(model.root.instances).toEqual([]);
     expect(model.pages).toEqual([]);
     expect(model.unreadRootEntities).toBe(0);
-    expect(model.faceFrontColor).toEqual([225, 225, 200]);
-    expect(model.faceBackColor).toEqual([128, 128, 200]);
+    expect(model.faceFrontColor).toEqual([242, 242, 242]);
+    expect(model.faceBackColor).toEqual([148, 166, 184]);
     expect(model.colorByTag).toBe(false);
     expect(model.attributeDictionaries).toEqual({});
-  });
-
-  it('src/ contains no .skp files and no embedded template bytes', () => {
-    const templateBuf = Buffer.from(buildBlankV17().data);
-    const templateHex = templateBuf.toString('hex');
-    const templateBase64 = templateBuf.toString('base64');
-
-    const files = collectFiles(srcDir);
-    expect(files.length).toBeGreaterThan(0);
-
-    for (const file of files) {
-      expect(path.extname(file).toLowerCase()).not.toBe('.skp');
-      const raw = fs.readFileSync(file);
-      expect(raw.indexOf(templateBuf)).toBe(-1);
-
-      const text = raw.toString('utf8');
-      const compact = text.replace(/[^0-9A-Za-z+/=]/g, '');
-      expect(compact.includes(templateBase64)).toBe(false);
-      expect(compact.toLowerCase().includes(templateHex)).toBe(false);
-      expect(extractHexByteTokens(text).indexOf(templateBuf)).toBe(-1);
-    }
   });
 });

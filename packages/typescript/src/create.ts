@@ -28,7 +28,9 @@
  * into real, always-planar triangles instead of throwing.
  *
  * Coordinates are in **inches** - SketchUp's own native internal unit for
- * this era of the format. Every file opens to the standard "Iso" view.
+ * this era of the format. Every new file opens in OpenSKP's default 3D
+ * perspective start view (`eye = (90, -120, 80)`, `target = (0, 0, 0)`,
+ * `fov = 35°`).
  *
  * **Empty-document construction.** `buildBlankV17()` in `blank-document.ts`
  * synthesizes the entire classic v17 empty document field by field in code
@@ -37,9 +39,10 @@
  * downstream object references.
  */
 import {
+  BlankDocument,
   buildBlankV17,
   packCameraBody,
-  uuidToBytesLe,
+  packSkFontBody,
 } from './blank-document';
 import { nodeFs } from './node-builtins';
 import { faceUvBasis } from './model';
@@ -110,67 +113,10 @@ export class SkpWriteError extends Error {
 // encoding is translated.
 // ---------------------------------------------------------------------
 
-function hexToBytes(hex: string): number[] {
-  const out: number[] = [];
-  for (let i = 0; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
-  return out;
-}
-
 const BLANK_DOC = buildBlankV17();
-
-/** Offsets (relative to the start of the document "tail") of internal
- * references that must be renumbered by the same amount as the number of
- * new archive slots inserted before them. */
-const TAIL_REF_POSITIONS = BLANK_DOC.tailRefPositions;
-
-/** Every file this writer produces opens to the standard "Iso" view (eye
- * along the (1, -1, 1) octant looking at the origin, parallel projection). */
-const ISO_CAMERA_UP: Point3 = [-0.4082482904638631, 0.4082482904638631, 0.8164965809277261];
-const ISO_CAMERA_ORTHO_HEIGHT = 92.82032302755093;
-const ISO_CAMERA_BODY = packCameraBody({
-  eye: [100.0, -100.0, 100.0],
-  target: [0.0, 0.0, 0.0],
-  up: ISO_CAMERA_UP,
-  clipNear: 1.0,
-  clipFar: 1000.0,
-  perspective: false,
-  fov: 30.0,
-  orthoHeight: ISO_CAMERA_ORTHO_HEIGHT,
-});
-const ISO_CAMERA_PREFIX_OFFSET = BLANK_DOC.cameraBodyOffset + 6;
-const ISO_CAMERA_PREFIX_PATCH = Array.from(ISO_CAMERA_BODY.subarray(6, 104));
-const ISO_SAVED_STYLE_GUID = Array.from(uuidToBytesLe('6169a8d0-443c-472d-99a4-667d1adfa836'));
-const ISO_WORKING_STYLE_GUID = Array.from(uuidToBytesLe('44c8534e-0277-4692-bba9-5827bba7e261'));
-const ISO_CAMERA_TAIL_PATCHES: Array<[number, number[]]> = [
-  [BLANK_DOC.savedStyleGuidTailRel, ISO_SAVED_STYLE_GUID],
-  [BLANK_DOC.workingStyleGuidTailRel, ISO_WORKING_STYLE_GUID.slice(0, 15)],
-];
-
-/** Offset (relative to the layer insertion point) of the active-layer
- * anchor - a back-reference to the model's first layer (Layer0). */
-const ACTIVE_LAYER_ANCHOR_REL = BLANK_DOC.activeLayerRefPos - BLANK_DOC.layerInsertPos;
-
-/** Absolute offset of the u64 persistent-id counter that lives before the
- * material insertion point: the next unused pid across every section. */
-const PID_COUNTER_POS = BLANK_DOC.pidCounterOffset;
 
 const MATERIAL_SCHEMA = 12;
 const DIB_SCHEMA = 3;
-
-/** Byte pattern found in one SDK-authored textured-material sample's
- * "applied height" field, decoding to ~1.29e-231 as an f64 - not a
- * meaningful height value. Confirmed 2026-08-27 via real SketchUp
- * screenshots that a material written with this exact value renders as a
- * corrupted, vertically-smeared texture, so it was never a genuine
- * "never scaled" default - almost certainly uninitialized memory in the
- * one sample file this was calibrated against, given `writeTexturedMaterial`'s
- * applied WIDTH is unconditionally 1.0 (a clearly deliberate value) with
- * no equivalent garbage pattern. No longer used as this project's own
- * default (see `writeTexturedMaterial`, which now defaults to 1.0
- * instead) - kept only as a documented historical artifact of what real
- * SketchUp can apparently write here. */
-const _TEXTURE_H_SENTINEL = hexToBytes('f0ffffffffffff0f');
-
 const DEFINITION_SCHEMA = 11;
 const INSTANCE_SCHEMA = 6;
 const GROUP_SCHEMA = 1;
@@ -198,18 +144,8 @@ const TEXT_SCHEMA = 9;
 const CONSTRUCTIONLINE_SCHEMA = 1;
 const CONSTRUCTIONPOINT_SCHEMA = 0;
 
-// Byte-exact templates harvested from a real SketchUp 2017 file (28
-// dimensions, capilla quiroz corpus model); see
-// docs/dimension-record-notes.md for the full layout. Ported verbatim
-// from create.py's own _DIM_FONT_PAYLOAD/_TEXT_DELIM.
-const DIM_FONT_PAYLOAD = hexToBytes(
-  '000000' + // preamble: null attrs + pid mask 0
-    'fffeff065400610068006f006d006100' + // "Tahoma"
-    '0000' +
-    '08000000' +
-    '00' +
-    'ecf57abd5eaf2340' // height f64
-);
+const DEFAULT_DIM_FONT_PAYLOAD = packSkFontBody();
+
 // Sentinel a CConstructionLine's start/end distance-parameter carries when
 // unbounded in that direction - real SketchUp's own value, ground-truth
 // verified against Sketchup::ConstructionLine#start/#end returning nil for
@@ -225,17 +161,17 @@ const ATTR_TYPE_INT32 = 0x04;
 const ATTR_TYPE_DOUBLE = 0x06;
 const ATTR_TYPE_STRING = 0x0a;
 
-/** The 176 bytes (everything after CCamera's 2-byte class-ref tag) real
- * SketchUp writes for a definition's default thumbnail camera - copied
- * verbatim. */
-const CAMERA_TEMPLATE = hexToBytes(
-  '00000000000000000000000000000000000000000000f03f0000000000000000' +
-    '00000000000000000000000000000000004000000000000000000000000000f0' +
-    '3f0000000000000000000000000000000000000000000000000100000000003e' +
-    '40000000000000f03f0000000000000000000000000000000000000000000000' +
-    '0000000000000000000100fffeff00000000000000000000000000000000f03f' +
-    '00000000000000000000000000000000'
-);
+/** Unit camera body serialized inside each CComponentDefinition's CThumbnail. */
+const THUMBNAIL_CAMERA_BODY = packCameraBody({
+  eye: [0.0, 0.0, 1.0],
+  target: [0.0, 0.0, 0.0],
+  up: [0.0, 1.0, 0.0],
+  clipNear: 0.0,
+  clipFar: 0.0,
+  perspective: true,
+  fov: 35.0,
+  orthoHeight: 1.0,
+});
 
 /** The definition record's 22-byte "base block" - all zero except
  * offsets 3-4, matching the same 1,1 padding convention `drawbase`
@@ -604,11 +540,18 @@ class ArchiveWriter {
   // font field (exactly as SketchUp writes it) and re-used by back-ref
   // afterwards - see writeDimension/writeText.
   private dimFontSlot: number | null = null;
+  private dimFontPayload: Uint8Array;
 
-  constructor(nextSlot: number, classSlot: Record<string, number>, nextPid = 1) {
+  constructor(
+    nextSlot: number,
+    classSlot: Record<string, number>,
+    nextPid = 1,
+    dimFontPayload: Uint8Array = DEFAULT_DIM_FONT_PAYLOAD
+  ) {
     this.nextSlot = nextSlot;
     this.classSlot = { ...classSlot };
     this.nextPid = nextPid;
+    this.dimFontPayload = dimFontPayload;
   }
 
   get length(): number {
@@ -894,7 +837,7 @@ class ArchiveWriter {
   private writeDimFontRef(): void {
     if (this.dimFontSlot === null) {
       this.dimFontSlot = this.newOfKnownClass('CSkFont', SKFONT_SCHEMA);
-      this.pushBytes(DIM_FONT_PAYLOAD);
+      this.pushBytes(this.dimFontPayload);
     } else {
       this.writeBackref(this.dimFontSlot);
     }
@@ -1135,11 +1078,7 @@ class ArchiveWriter {
    * 8.0 x 16.0 for a brick) - the reader's own ground-truth-derived UV
    * formula divides a face's final UV by the material's applied
    * width/height, for a default-projected face exactly as much as a
-   * positioned (`frontUv`/`backUv`) one. Until 2026-08-28 this defaulted
-   * to a corrupted sentinel byte pattern instead (see
-   * _TEXTURE_H_SENTINEL's own comment) - confirmed via real SketchUp
-   * screenshots to render as a streaky, vertically-smeared texture
-   * regardless of projection mode.
+   * positioned (`frontUv`/`backUv`) one.
    *
    * `appliedWidth` and `opacity` are appended after `appliedHeight`
    * (rather than sitting next to it, matching Python's ordering) so an
@@ -1218,7 +1157,7 @@ class ArchiveWriter {
     this.preamble(0); // structural container: ground truth carries no pid
     this.pushU16(0x8000 | CCAMERA_SLOT);
     this.alloc();
-    this.pushBytes(CAMERA_TEMPLATE);
+    this.pushBytes(THUMBNAIL_CAMERA_BODY);
     this.writeNull(); // no thumbnail image
   }
 
@@ -1785,14 +1724,18 @@ function styleU32(v: number): number {
   return Math.trunc(v) >>> 0;
 }
 
-function patchDocumentPrefix(prefix: number[], options: NormalizedDocumentOptions): void {
-  const u = BLANK_DOC.unitOptionOffsets;
+function patchDocumentPrefix(
+  prefix: number[],
+  options: NormalizedDocumentOptions,
+  doc: BlankDocument = BLANK_DOC
+): void {
+  const u = doc.unitOptionOffsets;
   writeU32At(prefix, u.LengthPrecision, options.lengthPrecision);
   writeU32At(prefix, u.LengthFormat, 0); // LengthFormat: decimal
   writeU32At(prefix, u.LengthUnit, options.lengthUnit);
   writeU32At(prefix, u.AreaUnit, options.lengthUnit);
   writeU32At(prefix, u.VolumeUnit, options.lengthUnit);
-  for (const [id, offset, isBool] of BLANK_DOC.renderingOptionFields) {
+  for (const [id, offset, isBool] of doc.renderingOptionFields) {
     const v = options.styleItems.get(id);
     if (v === undefined) continue;
     if (isBool) {
@@ -1803,10 +1746,15 @@ function patchDocumentPrefix(prefix: number[], options: NormalizedDocumentOption
   }
 }
 
-function patchStyleItems(tail: number[], startPos: number, options: NormalizedDocumentOptions): void {
+function patchStyleItems(
+  tail: number[],
+  startPos: number,
+  options: NormalizedDocumentOptions,
+  doc: BlankDocument = BLANK_DOC
+): void {
   let pos = startPos;
   const dv = new DataView(new ArrayBuffer(8));
-  for (let i = 0; i < BLANK_DOC.styleItemCount; i++) {
+  for (let i = 0; i < doc.styleItemCount; i++) {
     const id = readU32At(tail, pos) | 0;
     const valid = readU32At(tail, pos + 4) !== 0;
     pos += 8;
@@ -2341,19 +2289,21 @@ export class ComponentDefinitionBuilder {
  * `.skp` file. Construct via `create()`, not directly.
  */
 export class SkpBuilder {
+  private doc: BlankDocument;
   private data: Uint8Array;
-  private materialInsertPos = BLANK_DOC.materialInsertPos;
-  private base = BLANK_DOC.materialBaseSlot;
-  private layerCountPos = BLANK_DOC.layerCountPos;
-  private origLayerCount = BLANK_DOC.origLayerCount;
-  private layerInsertPos = BLANK_DOC.layerInsertPos;
-  private defCountPos = BLANK_DOC.defCountPos;
-  private origDefCount = BLANK_DOC.origDefCount;
-  private rootCountPos = BLANK_DOC.rootCountPos;
-  private origRootCount = BLANK_DOC.origRootCount;
-  private tailPos = BLANK_DOC.tailPos;
-  private scaffoldNextSlot = BLANK_DOC.scaffoldNextSlot;
-  private scaffoldClassSlot: Record<string, number> = { ...BLANK_DOC.scaffoldClassSlot };
+  private materialInsertPos: number;
+  private base: number;
+  private layerCountPos: number;
+  private origLayerCount: number;
+  private layerInsertPos: number;
+  private defCountPos: number;
+  private origDefCount: number;
+  private rootCountPos: number;
+  private origRootCount: number;
+  private tailPos: number;
+  private scaffoldNextSlot: number;
+  private scaffoldClassSlot: Record<string, number>;
+  private dimFontPayload: Uint8Array;
 
   private materialWriter: ArchiveWriter;
   /** Every material registered so far, by name - populated by
@@ -2363,7 +2313,7 @@ export class SkpBuilder {
   readonly _appliedSizes = new Map<number, [number, number]>();
   private materialCount = 0;
 
-  private layerWriterBase = BLANK_DOC.layerWriterBaseSlot;
+  private layerWriterBase: number;
   private layerWriter: ArchiveWriter | null = null;
   private layerWriterStart: number | null = null;
   /** Every layer registered so far, by name - populated by addLayer. */
@@ -2387,16 +2337,31 @@ export class SkpBuilder {
   /** First persistent id this builder hands out: the blank document's initial counter. */
   private pidStart: number;
 
-  constructor() {
-    this.data = BLANK_DOC.data;
-    // Materials always start allocating at `base`, the same slot the
-    // (possibly absent) material section would have occupied.
-    //
-    // Persistent IDs run in ONE sequence across every section of the file,
-    // continuing from the blank document's initial counter (a u64 at
-    // PID_COUNTER_POS).
-    this.pidStart = readU64(this.data, PID_COUNTER_POS);
-    this.materialWriter = new ArchiveWriter(this.base, {}, this.pidStart);
+  constructor(doc: BlankDocument = BLANK_DOC) {
+    this.doc = doc;
+    this.data = doc.data;
+    this.materialInsertPos = doc.materialInsertPos;
+    this.base = doc.materialBaseSlot;
+    this.layerCountPos = doc.layerCountPos;
+    this.origLayerCount = doc.origLayerCount;
+    this.layerInsertPos = doc.layerInsertPos;
+    this.defCountPos = doc.defCountPos;
+    this.origDefCount = doc.origDefCount;
+    this.rootCountPos = doc.rootCountPos;
+    this.origRootCount = doc.origRootCount;
+    this.tailPos = doc.tailPos;
+    this.scaffoldNextSlot = doc.scaffoldNextSlot;
+    this.scaffoldClassSlot = { ...doc.scaffoldClassSlot };
+    this.layerWriterBase = doc.layerWriterBaseSlot;
+    this.dimFontPayload = packSkFontBody(
+      doc.dimFontName,
+      doc.dimFontPointSize,
+      doc.dimFontFlags,
+      doc.dimFontUseWorldSize,
+      doc.dimFontWorldSize
+    );
+    this.pidStart = readU64(this.data, doc.pidCounterOffset);
+    this.materialWriter = new ArchiveWriter(this.base, {}, this.pidStart, this.dimFontPayload);
   }
 
   /** The next free persistent ID: sections are written in order (materials,
@@ -2518,7 +2483,12 @@ export class SkpBuilder {
     if (this.layerWriter === null) {
       const materialShift = this.materialWriter.nextSlot - this.base;
       this.layerWriterStart = this.layerWriterBase + materialShift;
-      this.layerWriter = new ArchiveWriter(this.layerWriterStart, this.materialShiftedClassSlot(), this.materialWriter.nextPid);
+      this.layerWriter = new ArchiveWriter(
+        this.layerWriterStart,
+        this.materialShiftedClassSlot(),
+        this.materialWriter.nextPid,
+        this.dimFontPayload
+      );
     }
     const slot = this.layerWriter.writeLayer(name, true, options.hidden ?? false, rgba);
     this.layersByName.set(name, slot);
@@ -2599,7 +2569,8 @@ export class SkpBuilder {
       this.definitionWriterInstance = new ArchiveWriter(
         this.definitionWriterStart,
         this.postLayerClassSlot(),
-        this.nextPid()
+        this.nextPid(),
+        this.dimFontPayload
       );
     }
     const [slot, countPatchPos] = this.definitionWriterInstance.writeDefinitionHeader(attributeDicts);
@@ -2772,7 +2743,8 @@ export class SkpBuilder {
     this.geometryWriter = new ArchiveWriter(
       this.scaffoldNextSlot + materialShift + this.layerShift() + this.definitionShift(),
       this.postDefinitionClassSlot(),
-      this.nextPid()
+      this.nextPid(),
+      this.dimFontPayload
     );
     // Flush any groups that closed earlier, in the order they were
     // created - deferred until now so closing one group doesn't lock in
@@ -3023,19 +2995,17 @@ export class SkpBuilder {
     // zero-material scaffold, not a gap that needs new bytes inserted.
     // Real SketchUp overwrites them in place rather than growing the
     // file by 4 extra bytes here.
-    const prefix = Array.from(this.data.subarray(0, this.materialInsertPos - 4));
+    const doc = this.doc;
+    const prefix = Array.from(this.data.subarray(0, doc.materialCountPos));
     if (this.modelGuid !== null) {
-      for (let i = 0; i < 16; i++) prefix[BLANK_DOC.modelGuidOffset + i] = this.modelGuid[i];
+      for (let i = 0; i < 16; i++) prefix[doc.modelGuidOffset + i] = this.modelGuid[i];
     }
     if (this.documentOptions !== null) {
-      patchDocumentPrefix(prefix, this.documentOptions);
+      patchDocumentPrefix(prefix, this.documentOptions, doc);
     }
     // The model's 64-bit next-persistent-ID counter: the next unused pid
     // after every section has allocated its entities.
-    writeU64At(prefix, PID_COUNTER_POS, this.nextPid());
-    for (let i = 0; i < ISO_CAMERA_PREFIX_PATCH.length; i++) {
-      prefix[ISO_CAMERA_PREFIX_OFFSET + i] = ISO_CAMERA_PREFIX_PATCH[i];
-    }
+    writeU64At(prefix, doc.pidCounterOffset, this.nextPid());
     out.push(prefix);
     out.push(u32Bytes(this.materialCount));
     out.push(this.materialWriter.bytes.view());
@@ -3053,7 +3023,7 @@ export class SkpBuilder {
     // needs +materialShift (never +layerShift - Layer0 itself never moves
     // just because more layers are appended after it).
     const middle2a = Array.from(this.data.subarray(this.layerInsertPos, this.defCountPos));
-    if (materialShift) shiftRef(middle2a, ACTIVE_LAYER_ANCHOR_REL, materialShift);
+    if (materialShift) shiftRef(middle2a, doc.activeLayerRefPos - doc.layerInsertPos, materialShift);
     out.push(middle2a);
 
     out.push(u32Bytes(this.origDefCount + this.definitionCount));
@@ -3069,29 +3039,14 @@ export class SkpBuilder {
 
     const tail = Array.from(this.data.subarray(this.tailPos));
     if (this.documentOptions !== null) {
-      patchStyleItems(tail, BLANK_DOC.savedStyleItemsTailRel, this.documentOptions);
-      patchStyleItems(tail, BLANK_DOC.workingStyleItemsTailRel, this.documentOptions);
+      patchStyleItems(tail, doc.savedStyleItemsTailRel, this.documentOptions, doc);
+      patchStyleItems(tail, doc.workingStyleItemsTailRel, this.documentOptions, doc);
     }
     const totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
-    // TAIL_REF_POSITIONS and ISO_CAMERA_TAIL_PATCHES's positions both
-    // index into this same tail buffer. A ref-shift that widens to the
-    // 6-byte escape form grows the buffer at that point, pushing every
-    // later position forward - so every action is applied in ascending
-    // original-offset order, tracking that growth.
-    const isoPatches = new Map(ISO_CAMERA_TAIL_PATCHES);
-    const actions: Array<[number, 'ref' | 'patch']> = [
-      ...TAIL_REF_POSITIONS.map((pos): [number, 'ref'] => [pos, 'ref']),
-      ...Array.from(isoPatches.keys()).map((pos): [number, 'patch'] => [pos, 'patch']),
-    ].sort((a, b) => a[0] - b[0]);
+    const tailRefs = [...doc.tailRefPositions].sort((a, b) => a - b);
     let growth = 0;
-    for (const [pos, kind] of actions) {
-      const here = pos + growth;
-      if (kind === 'ref') {
-        growth += shiftRef(tail, here, totalTailShift);
-      } else {
-        const patch = isoPatches.get(pos) as number[];
-        for (let i = 0; i < patch.length; i++) tail[here + i] = patch[i];
-      }
+    for (const pos of tailRefs) {
+      growth += shiftRef(tail, pos + growth, totalTailShift);
     }
     out.push(tail);
     let total = 0;

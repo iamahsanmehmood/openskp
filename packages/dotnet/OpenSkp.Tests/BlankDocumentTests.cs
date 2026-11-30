@@ -10,8 +10,8 @@ namespace OpenSkp.Tests
 {
     public class BlankDocumentTests
     {
-        private static string FixturePath(string name) =>
-            Path.Combine(AppContext.BaseDirectory, "fixtures", name);
+        private const string ExpectedBlankSha256 =
+            "2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5";
 
         private static string FindOpenSkpSourceDir()
         {
@@ -37,28 +37,85 @@ namespace OpenSkp.Tests
         }
 
         [Fact]
-        public void BuildBlankV17MatchesFixtureByteForByte()
+        public void SourceTreeHasNoSkpOrTemplateBytesAndMatchesPinnedSha256()
         {
+            // 1. Pinned SHA-256 and deterministic offsets of the OpenSKP blank v17 document.
+            Assert.Equal(ExpectedBlankSha256, BlankDocumentBuilder.ScaffoldSha256);
             var doc = BlankDocumentBuilder.BuildBlankV17();
-            byte[] expected = File.ReadAllBytes(FixturePath("blank_v17.skp"));
-
-            Assert.Equal(5796, doc.Data.Length);
+            Assert.Equal(6068, doc.Data.Length);
             using var sha = SHA256.Create();
             string digest = BitConverter.ToString(sha.ComputeHash(doc.Data)).Replace("-", "").ToLowerInvariant();
-            Assert.Equal(BlankDocumentBuilder.ScaffoldSha256, digest);
-            Assert.Equal(expected, doc.Data);
+            Assert.Equal(ExpectedBlankSha256, digest);
 
             Assert.Equal(52, doc.ModelGuidOffset);
             Assert.Equal(1987, doc.PidCounterOffset);
-            Assert.Equal(18, doc.NextPid);
+            Assert.Equal(6, doc.NextPid);
             Assert.Equal(2008, doc.NoScaleMaskOffset);
             Assert.Equal(3515, doc.TailPos);
             Assert.Equal(11, doc.ScaffoldNextSlot);
             Assert.Equal(58, BlankDocumentBuilder.VersionMapV17.Length);
+
+            // 2. Guard: no embedded resources, no .skp, no raw/hex/base64/byte-array template bytes,
+            // and no legacy SDK template strings/GUIDs anywhere under OpenSkp source.
+            Assert.Empty(typeof(SkpCreate).Assembly.GetManifestResourceNames());
+
+            byte[] templateBytes = doc.Data;
+            string templateHex = BitConverter.ToString(templateBytes).Replace("-", "").ToLowerInvariant();
+            string templateBase64 = Convert.ToBase64String(templateBytes);
+            string[] forbiddenLegacyLiterals =
+            {
+                "809a1ab73a20a192ab13aaff197afb1c67d0e9352f6a353a9cd8030919f8a6c3",
+                "3093d39a-aa69-4e29-8d53-15cbfe3d94b0",
+                "94fee66b-2dce-4b79-ada7-4be56f9266a2",
+                "667aac7a-d15a-409d-9d21-24ffa8045e61",
+                "Boulder (CO)",
+            };
+
+            string srcDir = FindOpenSkpSourceDir();
+            var files = Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories)
+                .Where(p =>
+                {
+                    string rel = Path.GetRelativePath(srcDir, p);
+                    string[] parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    return !parts.Contains("bin", StringComparer.OrdinalIgnoreCase) &&
+                           !parts.Contains("obj", StringComparer.OrdinalIgnoreCase);
+                })
+                .ToList();
+
+            Assert.NotEmpty(files);
+            foreach (string file in files)
+            {
+                Assert.NotEqual(".skp", Path.GetExtension(file).ToLowerInvariant());
+
+                byte[] raw = File.ReadAllBytes(file);
+                Assert.False(ContainsSubsequence(raw, templateBytes), $"Raw template bytes found in {file}");
+
+                string text = Encoding.UTF8.GetString(raw);
+                foreach (string forbidden in forbiddenLegacyLiterals)
+                {
+                    Assert.DoesNotContain(forbidden, text, StringComparison.OrdinalIgnoreCase);
+                }
+
+                var compact = new StringBuilder(text.Length);
+                foreach (char c in text)
+                {
+                    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+                        (c >= 'a' && c <= 'z') || c == '+' || c == '/' || c == '=')
+                    {
+                        compact.Append(c);
+                    }
+                }
+                string compactStr = compact.ToString();
+                Assert.DoesNotContain(templateBase64, compactStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(templateHex, compactStr.ToLowerInvariant(), StringComparison.Ordinal);
+
+                byte[] hexTokens = ExtractHexByteTokens(text);
+                Assert.False(ContainsSubsequence(hexTokens, templateBytes), $"Hex byte array of template found in {file}");
+            }
         }
 
         [Fact]
-        public void BuiltBlankDocumentReadsBackInClassicReader()
+        public void BuiltBlankDocumentReadsBackOpenSkpDefaults()
         {
             var doc = BlankDocumentBuilder.BuildBlankV17();
 
@@ -102,13 +159,13 @@ namespace OpenSkp.Tests
             }
             Assert.Equal(BlankDocumentBuilder.VersionMapV17, parsedVmap.ToArray());
 
-            // 2. Parse with the classic reader and verify model state.
+            // 2. Parse with the classic reader and verify OpenSKP defaults.
             var model = SkpFile.Parse(doc.Data);
             Assert.Equal("{17.0.1}", model.Version);
             Assert.Single(model.Layers);
             Assert.Equal("Layer0", model.Layers[0].Name);
             Assert.False(model.Layers[0].Hidden);
-            Assert.Equal((255, 84, 84), (model.Layers[0].ColorR, model.Layers[0].ColorG, model.Layers[0].ColorB));
+            Assert.Equal((120, 120, 120), (model.Layers[0].ColorR, model.Layers[0].ColorG, model.Layers[0].ColorB));
             Assert.Empty(model.Materials);
             Assert.Empty(model.Definitions);
             Assert.Empty(model.Root.Faces);
@@ -117,58 +174,31 @@ namespace OpenSkp.Tests
             Assert.Empty(model.Root.Instances);
             Assert.Empty(model.Pages);
             Assert.Equal(0, model.UnreadRootEntities);
-            Assert.Equal((225, 225, 200), model.FaceFrontColor);
-            Assert.Equal((128, 128, 200), model.FaceBackColor);
+            Assert.Equal((242, 242, 242), model.FaceFrontColor);
+            Assert.Equal((148, 166, 184), model.FaceBackColor);
             Assert.False(model.ColorByTag);
             Assert.Empty(model.AttributeDictionaries);
-        }
 
-        [Fact]
-        public void SourceTreeAndAssemblyContainNoTemplateFileOrBytes()
-        {
-            // No embedded resources in OpenSkp.dll.
-            Assert.Empty(typeof(SkpCreate).Assembly.GetManifestResourceNames());
-
-            byte[] templateBytes = BlankDocumentBuilder.BuildBlankV17().Data;
-            string templateHex = BitConverter.ToString(templateBytes).Replace("-", "").ToLowerInvariant();
-            string templateBase64 = Convert.ToBase64String(templateBytes);
-
-            string srcDir = FindOpenSkpSourceDir();
-            var files = Directory.EnumerateFiles(srcDir, "*", SearchOption.AllDirectories)
-                .Where(p =>
-                {
-                    string rel = Path.GetRelativePath(srcDir, p);
-                    string[] parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    return !parts.Contains("bin", StringComparer.OrdinalIgnoreCase) &&
-                           !parts.Contains("obj", StringComparer.OrdinalIgnoreCase);
-                })
-                .ToList();
-
-            Assert.NotEmpty(files);
-            foreach (string file in files)
-            {
-                Assert.NotEqual(".skp", Path.GetExtension(file).ToLowerInvariant());
-
-                byte[] raw = File.ReadAllBytes(file);
-                Assert.False(ContainsSubsequence(raw, templateBytes), $"Raw template bytes found in {file}");
-
-                string text = Encoding.UTF8.GetString(raw);
-                var compact = new StringBuilder(text.Length);
-                foreach (char c in text)
-                {
-                    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
-                        (c >= 'a' && c <= 'z') || c == '+' || c == '/' || c == '=')
-                    {
-                        compact.Append(c);
-                    }
-                }
-                string compactStr = compact.ToString();
-                Assert.DoesNotContain(templateBase64, compactStr, StringComparison.Ordinal);
-                Assert.DoesNotContain(templateHex, compactStr.ToLowerInvariant(), StringComparison.Ordinal);
-
-                byte[] hexTokens = ExtractHexByteTokens(text);
-                Assert.False(ContainsSubsequence(hexTokens, templateBytes), $"Hex byte array of template found in {file}");
-            }
+            var extracted = BlankDocumentBuilder.ExtractClassicDefaults(doc.Data, model);
+            Assert.Equal("", extracted.City);
+            Assert.Equal("", extracted.Country);
+            Assert.Equal(0.0, extracted.Latitude);
+            Assert.Equal(0.0, extracted.Longitude);
+            Assert.Equal(0.0, extracted.TzOffset);
+            Assert.Equal(1742479200u, extracted.ShadowTime);
+            Assert.Equal("Verdana", extracted.DimFontName);
+            Assert.Equal(10u, extracted.DimFontPointSize);
+            Assert.Equal("Verdana", extracted.TextFontName);
+            Assert.Equal(10u, extracted.TextFontPointSize);
+            Assert.Equal("OpenSKP Default", extracted.SavedStyleName);
+            Assert.Equal(
+                "Plain white background with neutral front and back face shading.",
+                extracted.SavedStyleDescription);
+            Assert.Equal((90.0, -120.0, 80.0), extracted.CameraEye);
+            Assert.Equal((0.0, 0.0, 0.0), extracted.CameraTarget);
+            Assert.True(extracted.CameraPerspective);
+            Assert.Equal(35.0, extracted.CameraFov);
+            Assert.Equal(doc.Data, BlankDocumentBuilder.BuildBlankV17(extracted).Data);
         }
 
         private static bool ContainsSubsequence(byte[] haystack, byte[] needle)

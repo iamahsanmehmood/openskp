@@ -32,9 +32,9 @@
 /// Coordinates are in **inches** - SketchUp's own native internal unit for this era of the
 /// format. Converting from another unit is the caller's responsibility.
 ///
-/// Every file opens to the standard "Iso" view (parallel projection, looking at the origin from
-/// the (1, -1, 1) octant) rather than the blank document's default top-down perspective camera.
-/// Not configurable yet.
+/// Every file opens to OpenSKP's default perspective three-quarter start view (`eye = (90, -120,
+/// 80)`, `target = (0, 0, 0)`, `fov = 35` degrees) and the `"OpenSKP Default"` style (plain white
+/// background, neutral front/back face shading, sky and ground disabled).
 ///
 /// This module only ever builds a brand-new file starting from the empty classic v17 document
 /// synthesized in code by `src/blank_document.hpp` - it has no notion of an existing input file at

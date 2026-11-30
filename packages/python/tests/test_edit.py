@@ -373,12 +373,140 @@ class TestOpenExisting:
         assert len(rebuilt.root.faces) == 1
 
     def test_empty_source_can_still_be_saved_after_adding_geometry(self, tmp_path):
-        new_builder, warnings, definitions = edit.open_existing(FIXTURES / "blank_v17.skp")
+        from openskp._blank_document import build_blank_v17
+
+        empty_path = tmp_path / "empty_v17.skp"
+        empty_path.write_bytes(build_blank_v17().data)
+        new_builder, warnings, definitions = edit.open_existing(empty_path)
         with pytest.raises(SkpWriteError, match="no geometry"):
             new_builder.to_bytes()
         new_builder.add_face(SQUARE)
         data = new_builder.to_bytes()
         assert len(data) > 0
+
+    def test_open_existing_preserves_opened_file_defaults(self, tmp_path):
+        from openskp._blank_document import (
+            ClassicDefaults,
+            _pack_abgr,
+            build_blank_v17,
+            extract_classic_defaults,
+        )
+
+        # 1. Real-world SketchUp 2017 file ("Barcelona", "[Urban Planning Style]", Layer0 (255, 84, 84)).
+        capilla = FIXTURES / "capilla_quiroz_v17.skp"
+        if capilla.exists():
+            orig_raw = capilla.read_bytes()
+            orig_model = SkpFile.open(str(capilla)).parse()
+            orig_def = extract_classic_defaults(orig_raw, orig_model)
+            rebuilt_builder, _, _ = edit.open_existing(str(capilla))
+            rebuilt_bytes = rebuilt_builder.to_bytes()
+            rebuilt_path = tmp_path / "capilla_defaults_rebuilt.skp"
+            rebuilt_path.write_bytes(rebuilt_bytes)
+            rebuilt_model = SkpFile.open(str(rebuilt_path)).parse()
+            rebuilt_def = extract_classic_defaults(rebuilt_bytes, rebuilt_model)
+
+            assert rebuilt_model.face_front_color == orig_model.face_front_color
+            assert rebuilt_model.face_back_color == orig_model.face_back_color
+            assert rebuilt_model.color_by_tag == orig_model.color_by_tag
+            assert (
+                rebuilt_model.layers[0].color_r,
+                rebuilt_model.layers[0].color_g,
+                rebuilt_model.layers[0].color_b,
+            ) == (orig_model.layers[0].color_r, orig_model.layers[0].color_g, orig_model.layers[0].color_b)
+            assert rebuilt_def.city == "Barcelona"
+            assert rebuilt_def.country == orig_def.country
+            assert rebuilt_def.latitude == pytest.approx(orig_def.latitude)
+            assert rebuilt_def.longitude == pytest.approx(orig_def.longitude)
+            assert rebuilt_def.tz_offset == pytest.approx(orig_def.tz_offset)
+            assert rebuilt_def.saved_style_name == orig_def.saved_style_name
+            assert rebuilt_def.camera_eye == pytest.approx(orig_def.camera_eye)
+            assert rebuilt_def.camera_target == pytest.approx(orig_def.camera_target)
+            assert rebuilt_def.camera_perspective == orig_def.camera_perspective
+            assert rebuilt_def.length_unit == orig_def.length_unit
+            assert rebuilt_def.length_format == orig_def.length_format
+            assert rebuilt_def.dim_font_name == orig_def.dim_font_name
+            assert rebuilt_def.text_font_name == orig_def.text_font_name
+
+        # 2. Custom non-OpenSKP defaults (metric mm, custom style, custom fonts, color_by_tag=True).
+        custom = ClassicDefaults(
+            model_guid="11223344-5566-4777-8899-aabbccddeeff",
+            has_model_guid=True,
+            length_unit=2,
+            length_precision=1,
+            length_format=0,
+            camera_eye=(12.0, -34.0, 56.0),
+            camera_target=(1.0, 2.0, 3.0),
+            camera_up=(0.0, 0.0, 1.0),
+            camera_perspective=False,
+            camera_fov=42.0,
+            camera_ortho_height=222.0,
+            layer0_color=(10, 20, 30, 255),
+            layer0_hidden=True,
+            city="Zurich",
+            country="Switzerland",
+            longitude=8.5417,
+            latitude=47.3769,
+            tz_offset=1.0,
+            shadow_time=1700000000,
+            shadow_light=62,
+            shadow_dark=28,
+            dim_font_name="Georgia",
+            dim_font_point_size=14,
+            text_font_name="Courier New",
+            text_font_point_size=11,
+            saved_style_guid="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            saved_style_name="Custom Studio",
+            saved_style_description="Opened file style.",
+            saved_style_items={
+                2002: float(_pack_abgr(210, 200, 190, 255)),
+                2003: float(_pack_abgr(90, 100, 110, 255)),
+                4000: float(_pack_abgr(240, 240, 235, 255)),
+                4002: 1.0,
+                4004: 1.0,
+                7011: 1.0,
+            },
+            working_style_guid="bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+            working_style_name="Custom Studio",
+            working_style_description="Opened file style.",
+            working_style_items={
+                2002: float(_pack_abgr(210, 200, 190, 255)),
+                2003: float(_pack_abgr(90, 100, 110, 255)),
+                4000: float(_pack_abgr(240, 240, 235, 255)),
+                4002: 1.0,
+                4004: 1.0,
+                7011: 1.0,
+            },
+        )
+        src_b = edit.SkpBuilder(_doc=build_blank_v17(custom))
+        src_b.add_face(SQUARE)
+        src_custom = tmp_path / "custom_defaults.skp"
+        src_b.save(str(src_custom))
+
+        reopened_b, _, _ = edit.open_existing(str(src_custom))
+        out_custom = tmp_path / "custom_defaults_reopened.skp"
+        reopened_b.save(str(out_custom))
+        parsed_custom = SkpFile.open(str(out_custom)).parse()
+        got = extract_classic_defaults(out_custom.read_bytes(), parsed_custom)
+
+        assert got.model_guid == "11223344-5566-4777-8899-aabbccddeeff"
+        assert got.length_unit == 2 and got.length_precision == 1
+        assert got.camera_eye == pytest.approx((12.0, -34.0, 56.0))
+        assert got.camera_perspective is False
+        assert got.camera_ortho_height == pytest.approx(222.0)
+        assert parsed_custom.face_front_color == (210, 200, 190)
+        assert parsed_custom.face_back_color == (90, 100, 110)
+        assert parsed_custom.color_by_tag is True
+        assert (
+            parsed_custom.layers[0].color_r,
+            parsed_custom.layers[0].color_g,
+            parsed_custom.layers[0].color_b,
+        ) == (10, 20, 30)
+        assert parsed_custom.layers[0].hidden is True
+        assert got.city == "Zurich" and got.country == "Switzerland"
+        assert got.dim_font_name == "Georgia" and got.dim_font_point_size == 14
+        assert got.text_font_name == "Courier New" and got.text_font_point_size == 11
+        assert got.saved_style_name == "Custom Studio"
+        assert got.saved_style_description == "Opened file style."
 
 
 class TestRealWorldFixtures:

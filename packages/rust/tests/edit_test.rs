@@ -291,9 +291,12 @@ fn definitions_map_allows_placing_more_instances_of_an_existing_definition() {
 
 #[test]
 fn empty_blank_scaffold_has_no_geometry_to_replay_but_still_opens() {
-    // blank_v17.skp has 0 materials/layers-beyond-Layer0/definitions/root entities - exercises the
-    // "nothing to replay" path (no crash, an empty-but-valid builder).
-    let mut result = open_existing(fixture("blank_v17.skp")).unwrap();
+    // An empty v17 blank document has 0 materials/layers-beyond-Layer0/definitions/root entities -
+    // exercises the "nothing to replay" path (no crash, an empty-but-valid builder).
+    let path = temp_skp("empty_blank");
+    std::fs::write(&path, openskp::create::build_blank_v17().data).unwrap();
+    let mut result = open_existing(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
     assert!(result.definitions.is_empty());
     // Can't call to_bytes() yet - matches create()'s own "no geometry added" guard - but adding a
     // face and saving should work.
@@ -306,6 +309,48 @@ fn empty_blank_scaffold_has_no_geometry_to_replay_but_still_opens() {
         )
         .unwrap();
     result.builder.to_bytes().unwrap();
+}
+
+#[test]
+fn preserves_opened_file_defaults_instead_of_replacing_with_openskp_defaults() {
+    let src_path = fixture("capilla_quiroz_v17.skp");
+    let src_raw = std::fs::read(&src_path).unwrap();
+    let src_defaults = openskp::create::extract_classic_defaults(&src_raw);
+    let original = SkpFile::open(&src_path)
+        .unwrap()
+        .parse(&ParseOptions::default())
+        .unwrap();
+
+    let mut result = open_existing(&src_path).unwrap();
+    let rebuilt_bytes = result.builder.to_bytes().unwrap();
+    let rebuilt_defaults = openskp::create::extract_classic_defaults(&rebuilt_bytes);
+    let rebuilt = parse(rebuilt_bytes);
+
+    assert_eq!(rebuilt.face_front_color, original.face_front_color);
+    assert_eq!(rebuilt.face_back_color, original.face_back_color);
+    assert_ne!(rebuilt.face_front_color, Some([242, 242, 242]));
+    assert_eq!(rebuilt.layers[0].color, original.layers[0].color);
+    assert_ne!(rebuilt.layers[0].color, [120, 120, 120]);
+    for i in 0..3 {
+        assert!((rebuilt_defaults.camera_eye[i] - src_defaults.camera_eye[i]).abs() < 1e-6);
+        assert!((rebuilt_defaults.camera_target[i] - src_defaults.camera_target[i]).abs() < 1e-6);
+    }
+    assert_eq!(
+        rebuilt_defaults.camera_perspective,
+        src_defaults.camera_perspective
+    );
+    assert_eq!(
+        rebuilt_defaults.saved_style_name,
+        src_defaults.saved_style_name
+    );
+    assert_ne!(rebuilt_defaults.saved_style_name, "OpenSKP Default");
+    assert_eq!(rebuilt_defaults.model_guid, src_defaults.model_guid);
+    assert_eq!(rebuilt_defaults.city, src_defaults.city);
+    assert_eq!(rebuilt_defaults.country, src_defaults.country);
+    assert_eq!(rebuilt_defaults.latitude, src_defaults.latitude);
+    assert_eq!(rebuilt_defaults.longitude, src_defaults.longitude);
+    assert_eq!(rebuilt_defaults.dim_font_name, src_defaults.dim_font_name);
+    assert_eq!(rebuilt_defaults.text_font_name, src_defaults.text_font_name);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -1452,12 +1452,13 @@ void main() {
   });
 
   group('ScaffoldIntegrity', () {
-    test('the built blank document matches the reader fixture byte-for-byte', () {
+    test('the built blank document matches the pinned OpenSKP SHA-256', () {
       final built = buildBlankV17().data;
-      final fromFixture = File('${Directory.current.path}/test/fixtures/blank_v17.skp').readAsBytesSync();
-      expect(built.length, 5796);
-      expect(scaffoldSha256.length, 64);
-      expect(built, equals(fromFixture));
+      expect(built.length, 6068);
+      expect(
+        scaffoldSha256,
+        '2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5',
+      );
     });
   });
 
@@ -1488,25 +1489,25 @@ void main() {
       });
       builder.addInstance(a);
       builder.addInstance(b, translation: (0.0, 0.0, 100.0));
-      expect(counter(builder.toBytes()), 52);
-    });
-
-    test('a file with groups but no materials or layers still raises the header counter', () {
-      // The scaffold's counter is 18; a file of two groups allocates ids 18..39
-      // (nextPid == 40).
-      final builder = create();
-      builder.addGroup((def) => def.addFace(square), name: 'one');
-      builder.addGroup((def) => def.addFace(shifted(60, 0, 0)), name: 'two');
       expect(counter(builder.toBytes()), 40);
     });
 
-    test('opaque textured material uses alpha 255 and single quad face raises counter to 27', () {
+    test('a file with groups but no materials or layers still raises the header counter', () {
+      // The blank document's counter is 6; a file of two groups allocates ids 6..27
+      // (nextPid == 28).
+      final builder = create();
+      builder.addGroup((def) => def.addFace(square), name: 'one');
+      builder.addGroup((def) => def.addFace(shifted(60, 0, 0)), name: 'two');
+      expect(counter(builder.toBytes()), 28);
+    });
+
+    test('opaque textured material uses alpha 255 and single quad face raises counter to 15', () {
       final tmpDir = Directory.systemTemp.createTempSync('openskp_alpha_');
       final pngPath = '${tmpDir.path}${Platform.pathSeparator}tex.png';
       File(pngPath).writeAsBytesSync([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 1, 2, 3]);
       try {
         final single = create()..addFace(square);
-        expect(counter(single.toBytes()), 27);
+        expect(counter(single.toBytes()), 15);
 
         final builder = create();
         final tex = builder.addTextureMaterial('Brick', pngPath);
@@ -1633,7 +1634,7 @@ void main() {
         expect(bd.getUint32(3177, Endian.little), 0xff563412);
         expect(raw[3206], 0);
         expect(bd.getUint32(3207, Endian.little), 5);
-        expect(bd.getUint64(1987, Endian.little), greaterThan(18));
+        expect(bd.getUint64(1987, Endian.little), 13);
 
         var matches = 0;
         for (var i = 0; i <= raw.length - styleSig.length; i++) {

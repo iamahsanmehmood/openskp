@@ -102,13 +102,13 @@ TEST(NativeCompatibility, PersistentIdsAreDocumentWide) {
   definition.close();
   builder->add_instance(definition);
   const auto bytes = builder->to_bytes();
-  // Reserved IDs [0,18), material 18, layer 19/20, definition 21,
-  // vertices/edges/face 22..28 and root instance 29. SDK-native header is uint64.
-  EXPECT_EQ(uint_le(bytes, 1987, 8), 30u);
+  // Reserved IDs [0,6), material 6, layer 7/8, definition 9,
+  // vertices/edges/face 10..16 and root instance 17. SDK-native header is uint64.
+  EXPECT_EQ(uint_le(bytes, 1987, 8), 18u);
   const std::string name = "CComponentInstance";
   const auto pos = locate(bytes, ByteBuffer(name.begin(), name.end())) + name.size() + 7;
   EXPECT_EQ(bytes.at(pos), 1);
-  EXPECT_EQ(bytes.at(pos + 1), 29);
+  EXPECT_EQ(bytes.at(pos + 1), 17);
 }
 
 TEST(NativeCompatibility, PersistentIdCounterDoesNotTruncateAt16Bits) {
@@ -117,7 +117,7 @@ TEST(NativeCompatibility, PersistentIdCounterDoesNotTruncateAt16Bits) {
     const double x = i * 2.0;
     builder->add_face({{x, 0, 0}, {x + 1, 0, 0}, {x, 1, 0}});
   }
-  EXPECT_EQ(uint_le(builder->to_bytes(), 1987, 8), 70018u);
+  EXPECT_EQ(uint_le(builder->to_bytes(), 1987, 8), 70006u);
 }
 
 TEST(NativeCompatibility, WritesNativeUnitsAndBothStylesWithoutScaling) {
