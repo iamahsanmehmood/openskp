@@ -7,6 +7,7 @@
 import { TlvNode, readU32, readF64, parseVarInt } from './parser';
 import { findChildTag, GeometryBuilder, ParsedDefinition } from './geometry';
 import { multiplyMatrices, transformPoint } from './transforms';
+import type { ViewCamera } from './model';
 
 export interface RawPage {
   name: string;
@@ -18,6 +19,7 @@ export interface RawPage {
   orthoHeight: number;
   hiddenLayerIds: number[];
   hiddenEntityIds: number[];
+  selected?: boolean;
   captureFlags: number | null;
 }
 
@@ -1020,6 +1022,42 @@ export function findPageNode(top: TlvNode): TlvNode | null {
   return findChildTag([top], '0702');
 }
 
+/** The model's current view (`FA01` > `34BC`), or `null` without eye and target. */
+export function parseViewCamera(fa01Payload: Uint8Array): ViewCamera | null {
+  let off = 0;
+  while (off + 6 <= fa01Payload.length) {
+    const tag = fa01Payload[off] | (fa01Payload[off + 1] << 8);
+    const ln = readU32(fa01Payload, off + 2);
+    if (ln > fa01Payload.length - off - 6) break;
+    if (tag === 0x34bc) {
+      const cam = tlvItemsInt(fa01Payload.subarray(off + 6, off + 6 + ln));
+      if (cam !== null) {
+        const eyeB = tlvFindInt(cam, 0x34bd);
+        const tgtB = tlvFindInt(cam, 0x34be);
+        if (eyeB !== null && eyeB.length === 24 && tgtB !== null && tgtB.length === 24) {
+          const upB = tlvFindInt(cam, 0x34bf);
+          const fovB = tlvFindInt(cam, 0x34c4);
+          const flagB = tlvFindInt(cam, 0x34c2);
+          const heightB = tlvFindInt(cam, 0x34c3);
+          return {
+            eye: [readF64(eyeB, 0), readF64(eyeB, 8), readF64(eyeB, 16)],
+            target: [readF64(tgtB, 0), readF64(tgtB, 8), readF64(tgtB, 16)],
+            up:
+              upB !== null && upB.length === 24
+                ? [readF64(upB, 0), readF64(upB, 8), readF64(upB, 16)]
+                : [0, 0, 1],
+            fov: fovB !== null && fovB.length === 8 ? readF64(fovB, 0) : 35.0,
+            parallel: flagB !== null && flagB.length > 0 && flagB[0] === 0,
+            orthoHeight: heightB !== null && heightB.length === 8 ? readF64(heightB, 0) : 0.0,
+          };
+        }
+      }
+    }
+    off += 6 + ln;
+  }
+  return null;
+}
+
 /**
  * Scenes ("pages"). The 0702 node's payload nests 6D60 > 6D61 > one 7148
  * record per page:
@@ -1059,6 +1097,7 @@ export function parsePages(node: TlvNode | null): RawPage[] {
     if (it60.tag !== 0x6d60) continue;
     const t61Items = tlvItemsInt(it60.payload);
     if (t61Items === null) continue;
+    const selectedId = tlvFindInt(t61Items, 0x6d62);
     for (const it61 of t61Items) {
       if (it61.tag !== 0x6d61) continue;
       const t48Items = tlvItemsInt(it61.payload);
@@ -1078,6 +1117,7 @@ export function parsePages(node: TlvNode | null): RawPage[] {
           orthoHeight: 0.0,
           hiddenLayerIds: [],
           hiddenEntityIds: [],
+          selected: false,
           captureFlags: null,
         };
 
@@ -1090,6 +1130,14 @@ export function parsePages(node: TlvNode | null): RawPage[] {
         const name = tlvFindInt(head, 0x6f55);
         if (name !== null && name.length > 0) {
           page.name = new TextDecoder('utf-8').decode(name);
+        }
+        if (selectedId !== null) {
+          const ids = tlvFindInt(head, 0x05dc);
+          const idBytes = ids !== null ? tlvFindInt(tlvItemsInt(ids), 0x05de) : null;
+          page.selected =
+            idBytes !== null &&
+            idBytes.length === selectedId.length &&
+            idBytes.every((b, idx) => b === selectedId[idx]);
         }
 
         const camWrap = tlvItemsInt(tlvFindInt(items, 0x714a));

@@ -19,6 +19,7 @@ namespace OpenSkp
         public double OrthoHeight;
         public List<long> HiddenLayerIds = new List<long>();
         public List<long> HiddenEntityIds = new List<long>();
+        public bool Selected;
         public uint? CaptureFlags;
     }
 
@@ -1062,6 +1063,50 @@ namespace OpenSkp
             return Geometry.FindChildTag(new List<TlvNode> { top }, "0702");
         }
 
+        /// <summary>The model's current view (<c>FA01</c> &gt; <c>34BC</c>), or null without eye and target.</summary>
+        public static ViewCamera? ParseViewCamera(byte[]? fa01Payload)
+        {
+            if (fa01Payload == null || fa01Payload.Length < 6) return null;
+            int off = 0;
+            while (off + 6 <= fa01Payload.Length)
+            {
+                ushort tag = Tlv.ReadU16(fa01Payload, off);
+                uint ln = Tlv.ReadU32(fa01Payload, off + 2);
+                if (ln > (uint)(fa01Payload.Length - off - 6)) break;
+                if (tag == 0x34BC)
+                {
+                    var rec = new byte[ln];
+                    Array.Copy(fa01Payload, off + 6, rec, 0, (int)ln);
+                    var cam = TlvItemsInt(rec);
+                    if (cam != null)
+                    {
+                        var eyeB = TlvFindInt(cam, 0x34BD);
+                        var tgtB = TlvFindInt(cam, 0x34BE);
+                        if (eyeB != null && eyeB.Length == 24 && tgtB != null && tgtB.Length == 24)
+                        {
+                            var upB = TlvFindInt(cam, 0x34BF);
+                            var fovB = TlvFindInt(cam, 0x34C4);
+                            var flagB = TlvFindInt(cam, 0x34C2);
+                            var heightB = TlvFindInt(cam, 0x34C3);
+                            return new ViewCamera
+                            {
+                                Eye = (Tlv.ReadF64(eyeB, 0), Tlv.ReadF64(eyeB, 8), Tlv.ReadF64(eyeB, 16)),
+                                Target = (Tlv.ReadF64(tgtB, 0), Tlv.ReadF64(tgtB, 8), Tlv.ReadF64(tgtB, 16)),
+                                Up = (upB != null && upB.Length == 24)
+                                    ? (Tlv.ReadF64(upB, 0), Tlv.ReadF64(upB, 8), Tlv.ReadF64(upB, 16))
+                                    : (0.0, 0.0, 1.0),
+                                Fov = (fovB != null && fovB.Length == 8) ? Tlv.ReadF64(fovB, 0) : 35.0,
+                                Parallel = flagB != null && flagB.Length > 0 && flagB[0] == 0,
+                                OrthoHeight = (heightB != null && heightB.Length == 8) ? Tlv.ReadF64(heightB, 0) : 0.0,
+                            };
+                        }
+                    }
+                }
+                off += 6 + (int)ln;
+            }
+            return null;
+        }
+
         /// <summary>Scenes ("pages"). The 0702 node's payload nests
         /// 6D60 > 6D61 > one 7148 record per page:
         ///
@@ -1090,6 +1135,7 @@ namespace OpenSkp
                 if (it60.Tag != 0x6D60) continue;
                 var t61Items = TlvItemsInt(it60.Payload);
                 if (t61Items == null) continue;
+                var selectedId = TlvFindInt(t61Items, 0x6D62);
                 foreach (var it61 in t61Items)
                 {
                     if (it61.Tag != 0x6D61) continue;
@@ -1114,6 +1160,12 @@ namespace OpenSkp
                         if (name != null && name.Length > 0)
                         {
                             page.Name = System.Text.Encoding.UTF8.GetString(name);
+                        }
+                        if (selectedId != null)
+                        {
+                            var ids = TlvFindInt(head, 0x05DC);
+                            var idBytes = ids != null ? TlvFindInt(TlvItemsInt(ids), 0x05DE) : null;
+                            page.Selected = idBytes != null && System.Linq.Enumerable.SequenceEqual(idBytes, selectedId);
                         }
 
                         var camWrap = TlvItemsInt(TlvFindInt(items, 0x714A));

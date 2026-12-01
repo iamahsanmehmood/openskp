@@ -2216,6 +2216,29 @@ def _model_color_by_tag(model_dat) -> bool:
     return False
 
 
+def _view_camera(record):
+    """The model's current view (FA01 > 34BC); ``None`` without eye and target."""
+    cam = _tlv_items(record) if record else None
+    if not cam:
+        return None
+    eye_b = _tlv_find(cam, 0x34BD)
+    tgt_b = _tlv_find(cam, 0x34BE)
+    if eye_b is None or len(eye_b) != 24 or tgt_b is None or len(tgt_b) != 24:
+        return None
+    up_b = _tlv_find(cam, 0x34BF)
+    fov_b = _tlv_find(cam, 0x34C4)
+    flag_b = _tlv_find(cam, 0x34C2)
+    height_b = _tlv_find(cam, 0x34C3)
+    return {
+        'eye': struct.unpack('<3d', eye_b),
+        'target': struct.unpack('<3d', tgt_b),
+        'up': struct.unpack('<3d', up_b) if up_b is not None and len(up_b) == 24 else (0.0, 0.0, 1.0),
+        'fov': struct.unpack('<d', fov_b)[0] if fov_b is not None and len(fov_b) == 8 else 35.0,
+        'parallel': bool(flag_b) and flag_b[0] == 0,
+        'ortho_height': struct.unpack('<d', height_b)[0] if height_b is not None and len(height_b) == 8 else 0.0,
+    }
+
+
 def _parse_pages(node):
     """Scenes ("pages"). The 0702 node's payload nests 6D60 > 6D61 > one
     7148 record per page:
@@ -2232,6 +2255,9 @@ def _parse_pages(node):
       ``Page.capture_flags``)
     * 714B — entities hidden in this page, in the runs 7150 uses
     * 7150 — layers hidden in this page: (u8 length, var-int layer id) runs
+
+    Each page's 6F54 also carries its entity id (DC05 > DE05), and 6D62 next to
+    6D61 holds the id of the scene selected when the model was saved.
     """
     if node is None:
         return []
@@ -2261,7 +2287,9 @@ def _parse_pages(node):
     for t60, p60 in _tlv_items(node['payload']) or []:
         if t60 != 0x6D60:
             continue
-        for t61, p61 in _tlv_items(p60) or []:
+        t61_items = _tlv_items(p60) or []
+        selected_id = sub(t61_items, 0x6D62)
+        for t61, p61 in t61_items:
             if t61 != 0x6D61:
                 continue
             for t48, p48 in _tlv_items(p61) or []:
@@ -2273,7 +2301,7 @@ def _parse_pages(node):
                 page = {'name': '', 'eye': None, 'target': None, 'up': None,
                         'fov': 35.0, 'parallel': False, 'ortho_height': 0.0,
                         'hidden_layer_ids': [], 'hidden_entity_ids': [],
-                        'capture_flags': None}
+                        'selected': False, 'capture_flags': None}
                 flags = sub(items, 0x7149)
                 if flags is not None and len(flags) == 4:
                     page['capture_flags'] = struct.unpack('<I', flags)[0]
@@ -2281,6 +2309,10 @@ def _parse_pages(node):
                 name = sub(head, 0x6F55)
                 if name:
                     page['name'] = name.decode('utf-8', errors='replace')
+                if selected_id is not None:
+                    ids = sub(head, 0x05DC)
+                    id_bytes = sub(_tlv_items(ids), 0x05DE) if ids is not None else None
+                    page['selected'] = bool(id_bytes is not None and id_bytes == selected_id)
                 cam_wrap = _tlv_items(sub(items, 0x714A) or b'')
                 cam = _tlv_items(sub(cam_wrap, 0x34BC) or b'') if cam_wrap else None
                 if cam:
@@ -3282,6 +3314,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
     model_attribute_dicts = {}
     vertex_positions = {}
     page_node = None
+    camera = None
 
     def entity_key(payload):
         # DC05 payload -> persistent id: either a DE05 var-int wrapper or the
@@ -3460,7 +3493,11 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
             model_dat, 0, len(model_dat), CONTAINER_TAGS, _geometry=True):
         try:
             walk([el])
-            if el.tag == 'F601':
+            if el.tag == 'FA01':
+                for ftag, fbody in _tlv_flat(el.payload):
+                    if ftag == 'BC34':
+                        camera = _view_camera(fbody)
+            elif el.tag == 'F601':
                 _extract_geometry_nodes(el.children, root_builder)
                 model_attribute_dicts = entity_attribute_dictionaries(el.children)
         except (SkpParseError, RecursionError, MemoryError):
@@ -3551,6 +3588,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
         'layer_line_styles': layer_line_styles,
         'layer_id_to_name': layer_id_to_name,
         'pages': pages,
+        'camera': camera,
         'dimensions': dimensions,
         'material_id_to_name': material_id_to_name,
         'materials': materials,

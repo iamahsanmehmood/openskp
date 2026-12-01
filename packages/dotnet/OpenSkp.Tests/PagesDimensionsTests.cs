@@ -228,7 +228,11 @@ namespace OpenSkp.Tests
 
         // ── scenes (pages) ───────────────────────────────────────────────
 
-        private static byte[] PageRecord(string name, bool parallel, int[]? hiddenIds = null)
+        private static byte[] PageRecord(
+            string name,
+            bool parallel,
+            int[]? hiddenIds = null,
+            byte[]? id = null)
         {
             hiddenIds ??= Array.Empty<int>();
             var cam = Concat(
@@ -241,8 +245,11 @@ namespace OpenSkp.Tests
             var hiddenParts = new List<byte[]>();
             foreach (var i in hiddenIds) hiddenParts.Add(new byte[] { 1, (byte)i });
             var hidden = Concat(hiddenParts.ToArray());
+            var head = id != null
+                ? Concat(Tlv(0x05DC, Tlv(0x05DE, id)), Tlv(0x6F55, System.Text.Encoding.UTF8.GetBytes(name)))
+                : Tlv(0x6F55, System.Text.Encoding.UTF8.GetBytes(name));
             var body = Concat(
-                Tlv(0x6F54, Tlv(0x6F55, System.Text.Encoding.UTF8.GetBytes(name))),
+                Tlv(0x6F54, head),
                 Tlv(0x714A, Tlv(0x34BC, cam)),
                 Tlv(0x7150, hidden));
             return Tlv(0x7148, body);
@@ -266,6 +273,27 @@ namespace OpenSkp.Tests
             Assert.Equal(new List<long> { 2 }, planta.HiddenLayerIds);
             Assert.False(pages[1].Parallel);
             Assert.Equal(35.0, pages[1].Fov);
+            Assert.False(pages[0].Selected);
+            Assert.False(pages[1].Selected);
+        }
+
+        [Fact]
+        public void ParsePagesSelected()
+        {
+            var payload = Tlv(
+                0x6D60,
+                Concat(
+                    Tlv(
+                        0x6D61,
+                        Concat(
+                            PageRecord("Plan", true, null, new byte[] { 0x38, 0x02 }),
+                            PageRecord("3D", false, null, new byte[] { 0x39, 0x02 }))),
+                    Tlv(0x6D62, new byte[] { 0x39, 0x02 })));
+            var node = new TlvNode { Tag = "0702", Payload = payload };
+            var pages = PagesDimensions.ParsePages(node);
+            Assert.Equal(2, pages.Count);
+            Assert.False(pages[0].Selected);
+            Assert.True(pages[1].Selected);
         }
 
         [Fact]

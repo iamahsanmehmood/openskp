@@ -5,6 +5,17 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Classic scenes, `Page.selected`, nested-component vertex labels, and `SkpModel.camera`:**
+  `readPageList` now tries the four `(pid, compact)` scene-record layouts after
+  the schema/version default so SketchUp 2018 schema-12 compact scene lists
+  parse, `Page.selected` marks the active scene in both classic and 2021+ VFF
+  (`6D62`) files, classic `CText` labels attached to a vertex inside nested
+  components compose their instance path transforms into `TextEntity.point`,
+  `ViewCamera` / `SkpModel.camera` exposes the saved view across classic
+  (`CCamera`) and 2021+ VFF (`FA01 > 34BC`) files, and `_readEntityListInner`
+  guards null tags (`0x0000`) during slot-base candidate probing (**Changed
+  results** for classic scene lists, `Page.selected`, nested vertex label
+  points, and `SkpModel.camera`) (#754).
 - **Classic `openExisting()` settings across SketchUp 3–2020 and TIFF textures:**
   `extractClassicDefaults()`, `buildBlankV17()`, `create()`, and `parseLegacy()`
   now derive `AreaUnit = LengthUnit`, `VolumeUnit = LengthUnit`, and

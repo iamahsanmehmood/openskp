@@ -33,6 +33,11 @@ export interface SkpModel {
   layers: Layer[];
   /** The file's saved scenes, from VFF files and from classic pre-2021 files. */
   pages: Page[];
+  /** The view the model was saved with (VFF `FA01` > `34BC`; in a classic
+   * pre-2021 file, the document prefix's `CCamera`). SketchUp reopens the file
+   * at this view whichever scene is selected, even when the scene was not
+   * updated. `null` when absent. */
+  camera: ViewCamera | null;
   /** Model-level linear dimensions with world-space endpoints (VFF
    * files). Legacy files surface text-only dimensions per definition
    * instead (`Definition.dimensions`). */
@@ -259,6 +264,25 @@ export interface Page extends Partial<PageCaptureFlags> {
   /** Persistent ids of the entities this scene hides (groups, component
    * instances, and edges or faces hidden as geometry), in file order. */
   hiddenEntityIds?: number[];
+  /** True for the scene selected when the model was saved (at most one). */
+  selected: boolean;
+}
+
+/** A view camera (VFF `34BC` record or classic prefix `CCamera`), as scenes and
+ * the model's current view store it. */
+export interface ViewCamera {
+  /** Camera position [x, y, z] in inches. */
+  eye: [number, number, number];
+  /** Point the camera looks at, in inches. */
+  target: [number, number, number];
+  /** Camera up vector. */
+  up: [number, number, number];
+  /** Field of view in degrees (SketchUp default 35). */
+  fov: number;
+  /** True for parallel (orthographic) projection. */
+  parallel: boolean;
+  /** Visible height in inches when `parallel`. */
+  orthoHeight: number;
 }
 
 export interface Definition {
@@ -831,6 +855,7 @@ export interface ParsedRawData {
   layerLineStyles?: Map<string, string>;
   layerIdToName: Map<number, string>;
   pages: RawPage[];
+  camera?: ViewCamera | null;
   dimensions: RawDimension[];
   materialIdToName: Map<number, string>;
   materialsMap: Map<string, Material>;
@@ -922,6 +947,7 @@ export function buildModelFromParsed(parsed: ParsedRawData): SkpModel {
     root: rootDefinition ?? { id: 0, guid: 'ROOT', name: 'ROOT_MODEL', vertices: [], edges: [], faces: [], instances: [], sectionPlanes: [], texts: [], dimensions: [], constructionLines: [], constructionPoints: [], arcs: new Map(), isImage: false, isGroup: false, alwaysFacesCamera: false, shadowsFaceSun: false, attributeDictionaries: modelAttributeDictionaries },
     layers: finalLayersList,
     pages: finalPagesList,
+    camera: parsed.camera ?? null,
     dimensions: finalDimensionsList,
     materials: finalMaterialsList,
     materialsById,
@@ -1805,6 +1831,7 @@ export function buildPagesFromRaw(parsed: ParsedRawData): Page[] {
       .map((id) => parsed.layerIdToName?.get(id))
       .filter((name): name is string => name !== undefined),
     hiddenEntityIds: [...(pg.hiddenEntityIds ?? [])],
+    selected: Boolean(pg.selected),
     ...pageCaptureFlags(pg.captureFlags ?? null),
   }));
 }

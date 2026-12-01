@@ -37,6 +37,45 @@ fn gondola_reads_its_scene_with_the_camera() {
     assert!(p.parallel);
     assert_near(p.ortho_height, 180.650232984, 1e-6);
     assert!(p.hidden_layers.is_empty());
+    assert!(p.selected);
+}
+
+fn expect_the_three_classic_scenes(model: &SkpModel) {
+    assert_eq!(model.pages.len(), 3);
+    assert_eq!(model.pages[0].name, "Side");
+    assert_eq!(model.pages[1].name, "Top");
+    assert_eq!(model.pages[2].name, "Corner");
+    assert_eq!(model.pages[0].eye, Some([50.0, -300.0, 20.0]));
+    assert!(model.pages[0].parallel);
+    assert_near(model.pages[0].ortho_height, 120.0, 1e-9);
+    assert_eq!(model.pages[2].eye, Some([300.0, -250.0, 200.0]));
+    assert!(!model.pages[2].parallel);
+    assert_eq!(model.pages[0].hidden_layers, ["Notes", "Plans"]);
+    assert!(model.pages[1].hidden_layers.is_empty());
+    assert_eq!(model.pages[2].hidden_layers, ["Plans"]);
+    assert!(!model.pages[0].selected);
+    assert!(model.pages[1].selected);
+    assert!(!model.pages[2].selected);
+}
+
+#[test]
+fn the_selected_scene_is_marked() {
+    expect_the_three_classic_scenes(&parse("classic_scenes_2018.skp"));
+}
+
+#[test]
+fn a_schema12_list_in_the_compact_layout_is_read() {
+    let mut bytes = std::fs::read(fixture("classic_scenes_2018.skp")).unwrap();
+    let decl = b"\xff\xff\x0f\x00\x09\x00CViewPage";
+    let found = bytes
+        .windows(decl.len())
+        .position(|w| w == decl)
+        .expect("CViewPage declaration");
+    bytes[found + 2] = 0x0c;
+    let model = SkpFile::from_buffer(bytes)
+        .parse(&ParseOptions::default())
+        .unwrap();
+    expect_the_three_classic_scenes(&model);
 }
 
 #[test]

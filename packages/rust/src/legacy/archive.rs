@@ -9,7 +9,7 @@ use super::reader::R;
 use super::{
     anchored_text_connection, find_v20_filler_marker, legacy_connection_paths,
     legacy_instance_has_guid, LegacyDimension, LegacyFaceAnchor, LegacyKind, LegacyObject,
-    LegacyPathResult, LegacySlotEntry, LegacyText, LegacyValue, FIRST_DIB_OBJECT,
+    LegacyPathEntry, LegacyPathResult, LegacySlotEntry, LegacyText, LegacyValue, FIRST_DIB_OBJECT,
     FIRST_NAMED_INSTANCE, FIRST_SINGLE_PREAMBLE_LINE_STYLE, FIRST_V4, MAX_V20_FILLER_PAD,
 };
 use crate::internal::{guid_from_windows_bytes, read_f64, read_u16, read_u32, Error, Result};
@@ -73,6 +73,7 @@ pub(crate) struct Archive<'a> {
     inline_stack: Vec<Vec<u64>>,
     cline_tail: Option<usize>,
     depth: usize,
+    pub walk_start: usize,
 }
 
 impl<'a> Archive<'a> {
@@ -99,6 +100,7 @@ impl<'a> Archive<'a> {
             inline_stack: Vec::new(),
             cline_tail: None,
             depth: 0,
+            walk_start: 0,
         }
     }
 
@@ -170,7 +172,7 @@ impl<'a> Archive<'a> {
     // Maps a FILE store-map index to the walker's numbering through the burn
     // bands. Returns the walker slot, or None when the reference points INTO a
     // band (a phantom, never-serialized connection point).
-    fn translate_ref(&self, slot: u64) -> Option<u64> {
+    pub(crate) fn translate_ref(&self, slot: u64) -> Option<u64> {
         let mut offset = 0;
         for &(start, width) in &self.burns {
             if slot < start {
@@ -1246,6 +1248,7 @@ impl<'a> Archive<'a> {
         let anchored = anchored_text_connection(self.r.d, font_end);
         let mut anchored_screen = None;
         let mut anchored_vertex = None;
+        let mut anchored_vertex_path = Vec::new();
         let mut anchored_face = None;
         if anchored {
             // An anchored connection block is followed, as a dimension's is, by
@@ -1273,6 +1276,22 @@ impl<'a> Archive<'a> {
                 paths.extra.is_none() && paths.first.is_empty() && paths.second.is_empty();
             if conn_kind == 2 && empty_paths {
                 anchored_vertex = connect;
+            } else if conn_kind == 2
+                && connect.is_some()
+                && paths.extra.is_none()
+                && paths.second.is_empty()
+            {
+                // A vertex inside components: it is reached through the
+                // instances of the first path, and a path with a null entry
+                // can't be followed.
+                if let Some(first) = paths.first.into_iter().collect::<Option<Vec<_>>>() {
+                    anchored_vertex = connect;
+                    anchored_vertex_path = first
+                        .into_iter()
+                        .zip(paths.first_new)
+                        .map(|(slot, walker)| LegacyPathEntry { slot, walker })
+                        .collect();
+                }
             } else if conn_kind == 7 && paths.extra.is_none() && paths.second.is_empty() {
                 if let (Some(face), Some(path)) =
                     (connect, paths.first.into_iter().collect::<Option<Vec<_>>>())
@@ -1365,6 +1384,7 @@ impl<'a> Archive<'a> {
         v.annotation_text = Some(Box::new(LegacyText {
             geometry: annotation,
             vertex,
+            vertex_path: anchored_vertex_path,
             face_anchor: anchored_face,
         }));
         self.r.skip(found - self.r.p)?;
@@ -1878,6 +1898,7 @@ fn walk_model_on(
 ) -> Result<Walked> {
     ar.next = base;
     ar.base = base;
+    ar.walk_start = start;
     ar.r.p = start;
     let mut mats = Vec::new();
     let mut layers: Vec<(u64, Value)> = Vec::new();

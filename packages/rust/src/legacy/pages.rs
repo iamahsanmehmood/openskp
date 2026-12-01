@@ -239,6 +239,18 @@ pub fn scan_pages_for_layers(
 // two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes
 // with no PNG after it.
 //
+// The schema doesn't always tell the layout: a file SketchUp 2018 saved has
+// schema 12 records with the pid and the schema 15 layout. So read_page_list
+// tries the layout the schema and the version stand for first and then the
+// other combinations of "has a pid" and "compact", and takes the first that
+// reads every record and ends on the selected-scene ref.
+//
+// The archive numbers every class declaration and every object in one
+// sequence, and a record's class-ref carries the number of the CViewPage
+// declaration, so the numbers of the scene objects follow from counting the
+// declarations and objects in the list. That is how the selected-scene ref is
+// matched to its scene.
+//
 // A record this reader can't fully read, or flags outside 0x1FF, make
 // read_page_list give up (None) and parse_legacy falls back to
 // scan_pages_for_layers - the same order as Python.
@@ -318,6 +330,9 @@ fn page_error(msg: impl Into<std::borrow::Cow<'static, str>>) -> Error {
 // to one class must carry the same slot, which catches a record read from the
 // wrong offset early.
 struct PageClasses {
+    // How many archive numbers the list has used so far: one per class
+    // declaration and one per object.
+    used: u64,
     // CCamera and CDib are declared in the document prefix; the scene records
     // only refer to them, at the schemas every v6+ file uses.
     schema: BTreeMap<String, i32>,
@@ -327,6 +342,7 @@ struct PageClasses {
 impl Default for PageClasses {
     fn default() -> Self {
         PageClasses {
+            used: 0,
             schema: BTreeMap::from([("CCamera".to_owned(), 5), ("CDib".to_owned(), 3)]),
             slot: BTreeMap::new(),
         }
@@ -337,6 +353,7 @@ impl PageClasses {
     // After a decl or class tag: the declaration's header (if any); returns
     // the schema the object was written with.
     fn object(&mut self, r: &mut R, kind: PageTag, s: u64, name: &str) -> Result<i32> {
+        self.used += if kind == PageTag::Decl { 2 } else { 1 };
         if kind == PageTag::Decl {
             let sch = i32::from(r.u16()?);
             let n = usize::from(r.u16()?);
@@ -427,7 +444,20 @@ fn read_page_refs(r: &mut R, n: u32) -> Result<Vec<EntityId>> {
     Ok(refs)
 }
 
-fn read_page_record(ver: i32, r: &mut R, classes: &mut PageClasses) -> Result<RawPage> {
+// How a scene record is laid out: whether it has a pid, and whether it is the
+// compact kind (documented above as schema 15).
+#[derive(Clone, Copy)]
+struct PageLayout {
+    pid: bool,
+    compact: bool,
+}
+
+fn read_page_record(
+    ver: i32,
+    r: &mut R,
+    classes: &mut PageClasses,
+    forced: Option<PageLayout>,
+) -> Result<RawPage> {
     let (kind, slot) = read_page_tag(r)?;
     if kind != PageTag::Decl && kind != PageTag::ClassRef {
         return Err(page_error("expected a CViewPage record"));
@@ -436,7 +466,11 @@ fn read_page_record(ver: i32, r: &mut R, classes: &mut PageClasses) -> Result<Ra
     if r.u16()? != 0 {
         return Err(page_error("scene with attributes"));
     }
-    let has_pid = schema >= 13 && ver >= 17;
+    let layout = forced.unwrap_or(PageLayout {
+        pid: schema >= 13 && ver >= 17,
+        compact: schema >= 15,
+    });
+    let has_pid = layout.pid;
     if has_pid {
         skip_page_pid(r)?;
     }
@@ -450,7 +484,7 @@ fn read_page_record(ver: i32, r: &mut R, classes: &mut PageClasses) -> Result<Ra
     if flags & !PAGE_KNOWN_FLAGS != 0 {
         return Err(page_error("scene capture flags"));
     }
-    if schema >= 15 {
+    if layout.compact {
         // saved through SketchUp's C API: the camera is there when its flag
         // is, and there is no thumbnail
         if flags & 0x01 != 0 {
@@ -480,7 +514,7 @@ fn read_page_record(ver: i32, r: &mut R, classes: &mut PageClasses) -> Result<Ra
         let base = rendering_options_len(ver)
             .ok_or_else(|| page_error("rendering options of an unknown version"))?;
         r.skip(
-            base + if schema >= 15 {
+            base + if layout.compact {
                 if has_pid {
                     3
                 } else {
@@ -519,7 +553,7 @@ fn read_page_record(ver: i32, r: &mut R, classes: &mut PageClasses) -> Result<Ra
         let n = r.u32()?;
         read_page_refs(r, n)?;
     }
-    if schema >= 15 {
+    if layout.compact {
         r.skip(PAGE_TRAILER_LEN - 1)?;
         return Ok(page);
     }
@@ -568,30 +602,83 @@ pub(crate) fn read_page_list(data: &[u8], ar: &Archive) -> Option<Vec<RawPage>> 
     if !(1..=10000).contains(&count) {
         return None; // implausible scene count
     }
-    let mut r = R::new(data, start);
-    let mut classes = PageClasses::default();
-    let mut pages = Vec::new();
-    for _ in 0..count {
-        pages.push(read_page_record(ar.ver, &mut r, &mut classes).ok()?);
-    }
-    // the list ends with a ref to the selected scene (or a null ref)
-    let (kind, _) = read_page_tag(&mut r).ok()?;
-    if kind != PageTag::Obj && kind != PageTag::Null {
-        return None; // no selected-scene ref
-    }
-    for page in &mut pages {
-        page.hidden_layer_ids.retain(|id| {
-            ar.slots
-                .get(&(*id as u64))
-                .is_some_and(|e| !e.cls && &*e.name == "CLayer")
-        });
-        let mut resolved = Vec::new();
-        for &id in &page.hidden_entity_ids {
-            if let Some(pid) = ar.resolve_entity_pid(id as u64) {
-                resolved.push(pid as EntityId);
+    // the layout the schema and the version stand for, then the others (see
+    // the comment above)
+    let layouts = [
+        None,
+        Some(PageLayout {
+            pid: true,
+            compact: true,
+        }),
+        Some(PageLayout {
+            pid: true,
+            compact: false,
+        }),
+        Some(PageLayout {
+            pid: false,
+            compact: true,
+        }),
+        Some(PageLayout {
+            pid: false,
+            compact: false,
+        }),
+    ];
+    'layouts: for layout in layouts {
+        let mut r = R::new(data, start);
+        let mut classes = PageClasses::default();
+        let mut pages = Vec::with_capacity(count as usize);
+        // each scene object's number, counted from the CViewPage declaration's
+        let mut numbers = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            // a record's own tag comes first: a declaration takes one number
+            // before the object's
+            numbers.push(classes.used + u64::from(i == 0));
+            let Ok(page) = read_page_record(ar.ver, &mut r, &mut classes, layout) else {
+                continue 'layouts;
+            };
+            pages.push(page);
+        }
+        // the list ends with a ref to the selected scene (or a null ref)
+        let Ok((kind, v)) = read_page_tag(&mut r) else {
+            continue 'layouts;
+        };
+        if kind != PageTag::Obj && kind != PageTag::Null {
+            continue 'layouts; // no selected-scene ref
+        }
+        for page in &mut pages {
+            let mut kept = Vec::new();
+            for &id in &page.hidden_layer_ids {
+                if ar
+                    .slots
+                    .get(&(id as u64))
+                    .is_some_and(|e| !e.cls && &*e.name == "CLayer")
+                {
+                    kept.push(id);
+                }
+            }
+            // a layout that was guessed has to make sense throughout
+            if layout.is_some() && kept.len() != page.hidden_layer_ids.len() {
+                continue 'layouts;
+            }
+            page.hidden_layer_ids = kept;
+            let mut resolved = Vec::new();
+            for &id in &page.hidden_entity_ids {
+                if let Some(pid) = ar.resolve_entity_pid(id as u64) {
+                    resolved.push(pid as EntityId);
+                }
+            }
+            page.hidden_entity_ids = resolved;
+        }
+        if kind == PageTag::Obj {
+            if count == 1 {
+                pages[0].selected = true;
+            } else if let Some(&declared) = classes.slot.get("CViewPage") {
+                for (i, page) in pages.iter_mut().enumerate() {
+                    page.selected = declared + numbers[i] == v;
+                }
             }
         }
-        page.hidden_entity_ids = resolved;
+        return Some(pages);
     }
-    Some(pages)
+    None
 }

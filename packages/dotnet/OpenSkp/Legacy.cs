@@ -364,6 +364,7 @@ namespace OpenSkp
         public Dictionary<int, long> Pids = new Dictionary<int, long>();
         public int NextSlot;
         public int WalkBase;
+        public int WalkStart;
         public Dictionary<string, LegacyReader> Readers = new Dictionary<string, LegacyReader>();
         public int? CurrentLoop;
         public bool InEntityList;
@@ -650,7 +651,7 @@ namespace OpenSkp
         /// <summary>Map a FILE store-map index to the walker's numbering
         /// through the burn bands. Returns null when the reference points
         /// INTO a band (a phantom, never-serialized connection point).</summary>
-        private int? TranslateRef(int slot)
+        internal int? TranslateRef(int slot)
         {
             int offset = 0;
             foreach (var (start, width) in Burns)
@@ -849,6 +850,7 @@ namespace OpenSkp
         public int ArrowType = 3;
         public bool DisplayLeader = true;
         public int? Vertex;
+        public List<(int Slot, bool Walker)> VertexPath = new List<(int, bool)>();
         public (int Face, List<int> Path, (double C0, double C1, double C2) Params)? FaceAnchor;
     }
     internal sealed class DefinitionRec
@@ -1797,26 +1799,58 @@ namespace OpenSkp
         /// MFC wrote in full (the first time anything pointed at it) and
         /// returns its slot; <paramref name="ar"/>, when given, notes such an
         /// entry for the entity list being read (see PathRef).</summary>
-        internal static (int? Extra, List<int?> First, List<int?> Second) ConnectionPaths(
+        private static (int? Extra, List<int?> First, List<int?> Second, List<bool> FirstNew) ConnectionPathsFull(
             Func<LR, int?> readNewObject, LR r, Archive? ar = null)
         {
             int? extra = EntityRef(null, r);
-            var lists = new List<int?>[2];
-            for (int k = 0; k < 2; k++)
+            uint count1 = r.U32();
+            if (count1 > 1000)
             {
-                uint count = r.U32();
-                if (count > 1000)
-                {
-                    throw new LegacyParseError($"implausible dimension path length {r.Ctx()}");
-                }
-                var refs = new List<int?>();
-                for (uint i = 0; i < count; i++)
-                {
-                    refs.Add(PathRef(readNewObject, r, i == 0 ? ar : null));
-                }
-                lists[k] = refs;
+                throw new LegacyParseError($"implausible dimension path length {r.Ctx()}");
             }
-            return (extra, lists[0], lists[1]);
+            var first = new List<int?>();
+            var firstNew = new List<bool>();
+            for (uint i = 0; i < count1; i++)
+            {
+                var (s, isNew) = PathRefFull(readNewObject, r, i == 0 ? ar : null);
+                first.Add(s);
+                firstNew.Add(isNew);
+            }
+            uint count2 = r.U32();
+            if (count2 > 1000)
+            {
+                throw new LegacyParseError($"implausible dimension path length {r.Ctx()}");
+            }
+            var second = new List<int?>();
+            for (uint i = 0; i < count2; i++)
+            {
+                second.Add(PathRef(readNewObject, r, i == 0 ? ar : null));
+            }
+            return (extra, first, second, firstNew);
+        }
+
+        internal static (int? Extra, List<int?> First, List<int?> Second) ConnectionPaths(
+            Func<LR, int?> readNewObject, LR r, Archive? ar = null)
+        {
+            var (extra, first, second, _) = ConnectionPathsFull(readNewObject, r, ar);
+            return (extra, first, second);
+        }
+
+        private static (int? Slot, bool IsNew) PathRefFull(Func<LR, int?> readNewObject, LR r, Archive? member = null)
+        {
+            ushort tag = r.PeekU16();
+            bool isNew = tag == 0xFFFF || (tag != 0x7FFF && (tag & 0x8000) != 0);
+            if (tag == 0x7FFF)
+            {
+                isNew = (Tlv.ReadU32(r.Data, r.Pos + 2) & 0x80000000) != 0;
+            }
+            if (!isNew) return (EntityRef(null, r), false);
+            int? slot = readNewObject(r);
+            if (member != null && slot != null && member.InlineStack.Count > 0)
+            {
+                member.InlineStack[member.InlineStack.Count - 1].Add(slot.Value);
+            }
+            return (slot, true);
         }
 
         /// <summary>One instance of a dimension's path. Usually a reference,
@@ -1831,19 +1865,7 @@ namespace OpenSkp
         /// (see ReadEntityList).</summary>
         private static int? PathRef(Func<LR, int?> readNewObject, LR r, Archive? member = null)
         {
-            ushort tag = r.PeekU16();
-            bool isNew = tag == 0xFFFF || (tag != 0x7FFF && (tag & 0x8000) != 0);
-            if (tag == 0x7FFF)
-            {
-                isNew = (Tlv.ReadU32(r.Data, r.Pos + 2) & 0x80000000) != 0;
-            }
-            if (!isNew) return EntityRef(null, r);
-            int? slot = readNewObject(r);
-            if (member != null && slot != null && member.InlineStack.Count > 0)
-            {
-                member.InlineStack[member.InlineStack.Count - 1].Add(slot.Value);
-            }
-            return slot;
+            return PathRefFull(readNewObject, r, member).Slot;
         }
 
         /// <summary>The text's string start: the variable-length variant
@@ -1899,6 +1921,7 @@ namespace OpenSkp
             (double X, double Y, double Z)? labelPoint = null;
             (double X, double Y)? screenPosition = null;
             int? vertex = null;
+            var vertexPath = new List<(int Slot, bool Walker)>();
             (int Face, List<int> Path, (double C0, double C1, double C2) Params)? faceAnchor = null;
             bool anchored = AnchoredConnection(r.Data, r.Pos);
             if (anchored)
@@ -1911,10 +1934,18 @@ namespace OpenSkp
                     Tlv.ReadF64(r.Data, fontEnd + 40));
                 r.Raw(16 + 32);
                 int? connect = EntityRef(ar, r);
-                var paths = ConnectionPaths(rr => ar.ReadObject(rr).Slot, r, ar);
+                var paths = ConnectionPathsFull(rr => ar.ReadObject(rr).Slot, r, ar);
                 if (connKind == 2 && !paths.Extra.HasValue && paths.First.Count == 0 && paths.Second.Count == 0)
                 {
                     vertex = connect;
+                }
+                else if (connKind == 2 && connect.HasValue && !paths.Extra.HasValue && paths.Second.Count == 0 && paths.First.All(p => p.HasValue))
+                {
+                    vertex = connect;
+                    for (int i = 0; i < paths.First.Count; i++)
+                    {
+                        vertexPath.Add((paths.First[i]!.Value, paths.FirstNew[i]));
+                    }
                 }
                 else if (connKind == 7 && connect.HasValue && !paths.Extra.HasValue && paths.Second.Count == 0 && paths.First.All(p => p.HasValue))
                 {
@@ -1987,6 +2018,7 @@ namespace OpenSkp
                 ArrowType = arrowType,
                 DisplayLeader = displayLeader,
                 Vertex = vertex,
+                VertexPath = vertexPath,
                 FaceAnchor = faceAnchor,
             };
         }
@@ -2104,8 +2136,8 @@ namespace OpenSkp
                     r.Pos = p;
                     break;
                 }
-                inline?.Remove(s!.Value);
-                ents.Add((s!.Value, n, v));
+                if (s.HasValue) inline?.Remove(s.Value);
+                ents.Add((s ?? 0, n, v));
             }
             return ents;
         }
@@ -2622,6 +2654,7 @@ namespace OpenSkp
             foreach (var kv in LegacyReaders.Readers) ar.Readers[kv.Key] = kv.Value;
             ar.NextSlot = baseSlot;
             ar.WalkBase = baseSlot;
+            ar.WalkStart = start;
             var r = ar.R;
 
             r.Pos = start;
@@ -2908,7 +2941,39 @@ namespace OpenSkp
             return pt;
         }
 
-        private static void FillBuilder(LegacyBuilder builder, List<(int Slot, string? Name, object? Value)> ents, Dictionary<int, SlotEntry> slots, Dictionary<int, long>? pids = null)
+        private static (double X, double Y, double Z)? AttachedTextPoint(
+            TextRec trRec,
+            Dictionary<int, SlotEntry> slots,
+            Archive? ar)
+        {
+            if (!trRec.Vertex.HasValue) return null;
+            if (!slots.TryGetValue(trRec.Vertex.Value, out var vent)
+                || vent.Kind != "obj"
+                || !(vent.Value is VertexRec vrec)
+                || vrec.Xyz.Length < 3)
+            {
+                return null;
+            }
+            (double X, double Y, double Z) pt = (vrec.Xyz[0], vrec.Xyz[1], vrec.Xyz[2]);
+            for (int i = trRec.VertexPath.Count - 1; i >= 0; i--)
+            {
+                var entry = trRec.VertexPath[i];
+                int? instSlot = entry.Walker || ar == null ? entry.Slot : ar.TranslateRef(entry.Slot);
+                if (!instSlot.HasValue
+                    || !slots.TryGetValue(instSlot.Value, out var ient)
+                    || ient.Kind != "obj"
+                    || !(ient.Value is InstanceRec irec)
+                    || irec.Xf == null
+                    || irec.Xf.Length < 13)
+                {
+                    return null;
+                }
+                pt = Transforms.TransformPoint(irec.Xf, pt);
+            }
+            return pt;
+        }
+
+        private static void FillBuilder(LegacyBuilder builder, List<(int Slot, string? Name, object? Value)> ents, Dictionary<int, SlotEntry> slots, Dictionary<int, long>? pids = null, Archive? ar = null)
         {
             foreach (var (s, _, v) in ents)
             {
@@ -3026,11 +3091,9 @@ namespace OpenSkp
                 else if (v is TextRec trRec)
                 {
                     var pt = trRec.Point;
-                    if (!pt.HasValue && trRec.Vertex.HasValue
-                        && slots.TryGetValue(trRec.Vertex.Value, out var vent)
-                        && vent.Kind == "obj" && vent.Value is VertexRec vrec && vrec.Xyz.Length >= 3)
+                    if (!pt.HasValue && trRec.Vertex.HasValue)
                     {
-                        pt = (vrec.Xyz[0], vrec.Xyz[1], vrec.Xyz[2]);
+                        pt = AttachedTextPoint(trRec, slots, ar);
                     }
                     if (!pt.HasValue && trRec.FaceAnchor.HasValue)
                     {
@@ -3239,7 +3302,7 @@ namespace OpenSkp
                     {
                         var d = (DefinitionRec)kv.Value.Value;
                         var b = new LegacyBuilder();
-                        FillBuilder(b, d.Ents, slots, ar.Pids);
+                        FillBuilder(b, d.Ents, slots, ar.Pids, ar);
                         defsDict[kv.Key] = new Geometry.RawDefinition
                         {
                             Guid = d.Guid,
@@ -3270,7 +3333,7 @@ namespace OpenSkp
             var rootBuilder = new LegacyBuilder();
             try
             {
-                FillBuilder(rootBuilder, walkResult.Root, slots, ar.Pids);
+                FillBuilder(rootBuilder, walkResult.Root, slots, ar.Pids, ar);
             }
             catch (Exception e) when (!(e is SkpParseException) && !(e is OutOfMemoryException))
             {
@@ -3282,6 +3345,17 @@ namespace OpenSkp
             Observability.Log(
                 options, SkpLogLevel.Information,
                 $"Parse complete: {defsDict.Count} defs ({sw.Elapsed.TotalSeconds:F2}s)");
+
+            ViewCamera? camera;
+            try
+            {
+                camera = ReadModelCamera(data, ar.WalkStart);
+            }
+            catch (Exception e) when (!(e is OutOfMemoryException))
+            {
+                Observability.Log(options, SkpLogLevel.Debug, $"Failed to read legacy model camera: {e.Message}");
+                camera = null;
+            }
 
             // Scenes come from the scene list in the document tail (see LegacyPages).
             List<RawPage> pages;
@@ -3332,6 +3406,7 @@ namespace OpenSkp
             {
                 Version = version,
                 Pages = pages,
+                Camera = camera,
                 // Legacy (pre-2021 MFC) files carry no meta/meta.dat
                 // container - that's a VFF/ZIP-only construct - so there
                 // is no known source for the model's unit-system string
@@ -3416,6 +3491,59 @@ namespace OpenSkp
             if (ver >= 6 && ver <= 16) return 31;
             if (ver == 17 || ver == 18) return 32;
             if (ver == 19 || ver == 20) return 33;
+            return null;
+        }
+
+        private static ViewCamera? ReadModelCamera(byte[] data, int end)
+        {
+            const int bodyLen = 105; // up to OrthoHeight
+            int limit = Math.Min(end, data.Length);
+            for (int i = 0; i + 13 + bodyLen <= limit; i++)
+            {
+                if (data[i] != 0xFF
+                    || data[i + 1] != 0xFF
+                    || data[i + 3] != 0x00
+                    || data[i + 4] != 0x07
+                    || data[i + 5] != 0x00
+                    || data[i + 6] != (byte)'C'
+                    || data[i + 7] != (byte)'C'
+                    || data[i + 8] != (byte)'a'
+                    || data[i + 9] != (byte)'m'
+                    || data[i + 10] != (byte)'e'
+                    || data[i + 11] != (byte)'r'
+                    || data[i + 12] != (byte)'a')
+                {
+                    continue;
+                }
+                int at = i + 13;
+                var eye = (Tlv.ReadF64(data, at), Tlv.ReadF64(data, at + 8), Tlv.ReadF64(data, at + 16));
+                var target = (Tlv.ReadF64(data, at + 24), Tlv.ReadF64(data, at + 32), Tlv.ReadF64(data, at + 40));
+                var up = (Tlv.ReadF64(data, at + 48), Tlv.ReadF64(data, at + 56), Tlv.ReadF64(data, at + 64));
+                bool parallel = data[at + 88] == 0;
+                double fov = Tlv.ReadF64(data, at + 89);
+                double orthoHeight = Tlv.ReadF64(data, at + 97);
+                bool finite = IsFiniteDouble(fov) && IsFiniteDouble(orthoHeight)
+                    && IsFiniteDouble(eye.Item1) && IsFiniteDouble(eye.Item2) && IsFiniteDouble(eye.Item3)
+                    && IsFiniteDouble(target.Item1) && IsFiniteDouble(target.Item2) && IsFiniteDouble(target.Item3)
+                    && IsFiniteDouble(up.Item1) && IsFiniteDouble(up.Item2) && IsFiniteDouble(up.Item3);
+                double dx = target.Item1 - eye.Item1, dy = target.Item2 - eye.Item2, dz = target.Item3 - eye.Item3;
+                double sight = dx * dx + dy * dy + dz * dz;
+                double upSq = up.Item1 * up.Item1 + up.Item2 * up.Item2 + up.Item3 * up.Item3;
+                if (!finite || !(sight > 0.0) || !(upSq > 0.0) || !(fov > 0.0) || !(fov < 180.0)
+                    || (parallel && !(orthoHeight > 0.0)))
+                {
+                    return null;
+                }
+                return new ViewCamera
+                {
+                    Eye = eye,
+                    Target = target,
+                    Up = up,
+                    Fov = fov,
+                    Parallel = parallel,
+                    OrthoHeight = orthoHeight,
+                };
+            }
             return null;
         }
 

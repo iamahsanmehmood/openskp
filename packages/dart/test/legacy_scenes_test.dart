@@ -30,6 +30,52 @@ void main() {
     expect(p.parallel, isTrue);
     expect(p.orthoHeight, closeTo(180.650232984, 1e-6));
     expect(p.hiddenLayers, isEmpty);
+    expect(p.selected, isTrue);
+  });
+
+  void expectTheThreeClassicScenes(SkpModel model) {
+    final pages = model.pages;
+    expect(pages.map((p) => p.name), ['Side', 'Top', 'Corner']);
+    expect(pages[0].eye, (50.0, -300.0, 20.0));
+    expect(pages[0].parallel, isTrue);
+    expect(pages[0].orthoHeight, closeTo(120.0, 1e-9));
+    expect(pages[2].eye, (300.0, -250.0, 200.0));
+    expect(pages[2].parallel, isFalse);
+    expect(pages[0].hiddenLayers, ['Notes', 'Plans']);
+    expect(pages[1].hiddenLayers, isEmpty);
+    expect(pages[2].hiddenLayers, ['Plans']);
+    expect(pages.map((p) => p.selected), [false, true, false]);
+  }
+
+  test('the selected scene is marked', () {
+    expectTheThreeClassicScenes(load('classic_scenes_2018.skp'));
+  });
+
+  test('a schema-12 list in the compact layout is read', () {
+    final bytes = File(
+      '${Directory.current.path}/test/fixtures/classic_scenes_2018.skp',
+    ).readAsBytesSync();
+    const decl = <int>[
+      0xFF, 0xFF, 0x0F, 0x00, 0x09, 0x00,
+      0x43, 0x56, 0x69, 0x65, 0x77, 0x50, 0x61, 0x67, 0x65,
+    ];
+    var found = -1;
+    for (var i = 0; i + decl.length <= bytes.length; i++) {
+      var match = true;
+      for (var j = 0; j < decl.length; j++) {
+        if (bytes[i + j] != decl[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        found = i;
+        break;
+      }
+    }
+    expect(found, greaterThanOrEqualTo(0));
+    bytes[found + 2] = 0x0C;
+    expectTheThreeClassicScenes(SkpFile.fromBuffer(bytes).parse());
   });
 
   for (final name in ['sdk_saved_2019.skp', 'sdk_saved_2020.skp']) {
