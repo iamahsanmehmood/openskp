@@ -45,6 +45,7 @@ import {
   packSkFontBody,
 } from './blank-document';
 import { nodeFs } from './node-builtins';
+import { decodePngRgba } from './glb-textures';
 import { faceUvBasis } from './model';
 
 // This package has no hard dependency on @types/node (it targets the
@@ -1091,6 +1092,36 @@ class ArchiveWriter {
    * (rather than sitting next to it, matching Python's ordering) so an
    * existing positional call passing `appliedHeight` as the 5th argument
    * keeps meaning what it always meant. */
+  private static averageTextureRgba(
+    imageBytes: Uint8Array,
+    subtype: number
+  ): [number, number, number, number] {
+    if (subtype !== 4) return [255, 255, 255, 255];
+    try {
+      const { width, height, rgba } = decodePngRgba(imageBytes);
+      const count = width * height;
+      if (count <= 0 || rgba.length !== count * 4) return [255, 255, 255, 255];
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sa = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        sr += rgba[i];
+        sg += rgba[i + 1];
+        sb += rgba[i + 2];
+        sa += rgba[i + 3];
+      }
+      return [
+        Math.floor(sr / count),
+        Math.floor(sg / count),
+        Math.floor(sb / count),
+        Math.floor(sa / count),
+      ];
+    } catch {
+      return [255, 255, 255, 255];
+    }
+  }
+
   writeTexturedMaterial(
     name: string, imageBytes: Uint8Array, texturePath: string, subtype: number,
     appliedHeight?: number, appliedWidth?: number, opacity?: number
@@ -1118,9 +1149,10 @@ class ArchiveWriter {
     this.pushF64(appliedWidth !== undefined ? appliedWidth : 1.0);
     this.pushF64(appliedHeight !== undefined ? appliedHeight : 1.0);
     this.writeStr(texturePath);
-    // avg color: neutral opaque white (alpha 255 in both color slots, matching
-    // SketchUp's C SDK; colorization is gated on the u32 material-type field below).
-    this.pushBytes([255, 255, 255, 255, 0, 255, 255, 255, 255]);
+    const [avgR, avgG, avgB, avgA] = ArchiveWriter.averageTextureRgba(imageBytes, subtype);
+    // Image average RGBA, 0x00 separator, then material paint RGBA (alpha 255;
+    // colorization is gated on the u32 material-type field below).
+    this.pushBytes([avgR, avgG, avgB, avgA, 0, avgR, avgG, avgB, 255]);
     this.writeStr(''); // second name field - empty in ground truth
     this.pushU32(1);
     this.pushU32(0); // blob (colorize-related, ground truth: 1, 0)

@@ -424,7 +424,7 @@ namespace OpenSkp.Tests
 
                 foreach (var (label, skpPath) in sources)
                 {
-                    var brickRgba = label == "writer" ? (255, 255, 255, 255) : (184, 102, 84, 255);
+                    var brickRgba = (184, 102, 84, 255);
                     var texturedParts = new List<(string Name, (int, int, int, int) Rgba, bool HasTex, (double, double, double, double) Uv)>
                     {
                         ("BrickTex", brickRgba, true, (0.0, 1.0, 0.0, 1.0)),

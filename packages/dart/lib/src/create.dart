@@ -37,6 +37,7 @@ import 'package:meta/meta.dart';
 
 import 'blank_document.dart';
 import 'face_groups.dart' show faceUvBasis;
+import 'glb_textures.dart' show decodePngRgba;
 
 /// A 3D point/vector in inches: (x, y, z). Dart records give this
 /// structural equality/hashCode for free, which is what lets
@@ -1326,6 +1327,29 @@ class _ArchiveWriter {
   /// formula divides a face's final UV by the material's applied
   /// width/height, for a default-projected face exactly as much as a
   /// positioned (`frontUv`/`backUv`) one.
+  static (int, int, int, int) _averageTextureRgba(Uint8List imageBytes, int subtype) {
+    if (subtype != 4) return (255, 255, 255, 255);
+    try {
+      final decoded = decodePngRgba(imageBytes);
+      final count = decoded.width * decoded.height;
+      final rgba = decoded.rgba;
+      if (count <= 0 || rgba.length != count * 4) return (255, 255, 255, 255);
+      var sr = 0;
+      var sg = 0;
+      var sb = 0;
+      var sa = 0;
+      for (var i = 0; i < rgba.length; i += 4) {
+        sr += rgba[i];
+        sg += rgba[i + 1];
+        sb += rgba[i + 2];
+        sa += rgba[i + 3];
+      }
+      return (sr ~/ count, sg ~/ count, sb ~/ count, sa ~/ count);
+    } on Object {
+      return (255, 255, 255, 255);
+    }
+  }
+
   int writeTexturedMaterial(String name, Uint8List imageBytes, String texturePath, int subtype,
       {double? appliedHeight, double? appliedWidth, double? opacity}) {
     final slot = _newOfKnownClass('CMaterial', schema: _materialSchema);
@@ -1351,10 +1375,10 @@ class _ArchiveWriter {
     buf.addAll(_f64(appliedWidth ?? 1.0));
     buf.addAll(_f64(appliedHeight ?? 1.0));
     _writeStr(texturePath);
-    // avg color (RGBA + pad + RGBA repeated) - neutral opaque white (alpha=255
-    // in both color slots, matching SketchUp's C SDK; colorization is gated on
-    // the u32 material-type field below).
-    buf.addAll([255, 255, 255, 255, 0, 255, 255, 255, 255]);
+    final (avgR, avgG, avgB, avgA) = _averageTextureRgba(imageBytes, subtype);
+    // Image average RGBA, 0x00 separator, then material paint RGBA (alpha 255;
+    // colorization is gated on the u32 material-type field below).
+    buf.addAll([avgR, avgG, avgB, avgA, 0, avgR, avgG, avgB, 255]);
     _writeStr(''); // second name field - empty in ground truth
     buf.addAll(_u32(1)); // blob (colorize-related, ground truth: 1, 0)
     buf.addAll(_u32(0));

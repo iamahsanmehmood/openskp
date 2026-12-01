@@ -19,6 +19,7 @@ use super::{
     AttributeDict, AttributeValue, Color4, DimensionOptions, GuideOptions, Matrix3x3, Point3,
     SkpWriteError, TextOptions, UvPoint,
 };
+use crate::glb_textures::decode_png_rgba;
 
 // ---------------------------------------------------------------------------------------------
 // Class schema versions (ground truth from real SketchUp files unless noted).
@@ -997,6 +998,32 @@ impl ArchiveWriter {
     /// the mapping - and the reader divides a positioned face's UV by it too. (It once defaulted
     /// to a garbage sentinel pattern copied from one SDK sample, which real SketchUp renders as a
     /// vertically-smeared texture.)
+    fn average_texture_rgba(image: &TextureSource<'_>) -> Color4 {
+        if image.subtype != 4 {
+            return [255, 255, 255, 255];
+        }
+        let Ok(decoded) = decode_png_rgba(image.bytes) else {
+            return [255, 255, 255, 255];
+        };
+        let count = u64::from(decoded.width) * u64::from(decoded.height);
+        if count == 0 || decoded.rgba.len() as u64 != count * 4 {
+            return [255, 255, 255, 255];
+        }
+        let (mut sr, mut sg, mut sb, mut sa) = (0u64, 0u64, 0u64, 0u64);
+        for &[r, g, b, a] in decoded.rgba.as_chunks::<4>().0 {
+            sr += u64::from(r);
+            sg += u64::from(g);
+            sb += u64::from(b);
+            sa += u64::from(a);
+        }
+        [
+            (sr / count) as u8,
+            (sg / count) as u8,
+            (sb / count) as u8,
+            (sa / count) as u8,
+        ]
+    }
+
     pub fn write_textured_material(
         &mut self,
         name: &str,
@@ -1021,9 +1048,10 @@ impl ArchiveWriter {
         self.buf.put_f64(applied_width.unwrap_or(1.0));
         self.buf.put_f64(applied_height.unwrap_or(1.0));
         self.write_str(image.path)?;
-        // Image average and paint colour are separate fields. Neither alpha is a colorize flag.
+        // Image average RGBA, 0x00 separator, then material paint RGBA (alpha 255).
+        let [avg_r, avg_g, avg_b, avg_a] = Self::average_texture_rgba(image);
         self.buf
-            .extend_from_slice(&[255, 255, 255, 255, 0, 255, 255, 255, 255]);
+            .extend_from_slice(&[avg_r, avg_g, avg_b, avg_a, 0, avg_r, avg_g, avg_b, 255]);
         self.write_str("")?;
         self.buf.put_u32(1); // material type: plain texture (2 = colorized texture)
         self.buf.put_u32(0); // colorize mode: shift (1 = tint)

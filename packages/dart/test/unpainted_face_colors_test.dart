@@ -451,9 +451,9 @@ void main() {
         final builder = create();
         final texFront =
             builder.addTextureMaterial('TexFront', pngPath, appliedWidth: 10.0, appliedHeight: 10.0);
-        final plainBack = builder.addMaterial('PlainBack', [255, 255, 255, 255]);
+        final plainBack = builder.addMaterial('PlainBack', [140, 140, 95, 255]);
         final plainBlue = builder.addMaterial('PlainBlue', [40, 90, 200, 255]);
-        final tagWhite = builder.addLayer('TagWhite', color: [255, 255, 255]);
+        final tagWhite = builder.addLayer('TagWhite', color: [140, 140, 95]);
         final tagGreen = builder.addLayer('TagGreen', color: [50, 170, 80]);
         final comp = builder.addComponentDefinition('PaintedComp', (def) {
           def.addFace(quad(40.0));
@@ -470,7 +470,7 @@ void main() {
         builder.save(skpPath);
         final skp = SkpFile.open(skpPath);
         final model = skp.parse();
-        const white = (255, 255, 255);
+        const white = (140, 140, 95);
         const blue = (40, 90, 200);
         const green = (50, 170, 80);
 

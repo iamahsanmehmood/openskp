@@ -88,6 +88,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-170).
 | Writer: instance/group rotation + visibility | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: Image entities (`add_image`) + optional stored texture `filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: applied texture width + material opacity | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: textured-material average colour (`CMaterial` image average + paint colour, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(PNG, JPEG, TIFF via Pillow)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG & JPEG built-in; TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* |
 | Writer: material/layer handle validation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: linear dimensions (`offset_vector`, `layer`, `hidden`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: section planes | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

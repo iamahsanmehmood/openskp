@@ -676,15 +676,13 @@ fn different_materials_with_same_colour_stay_separate() {
     let tex_front = b
         .add_texture_material("TexFront", &png_path, Some(10.0), Some(10.0), None)
         .unwrap();
-    let plain_back = b
-        .add_material("PlainBack", [255u8, 255, 255], None)
-        .unwrap();
+    let plain_back = b.add_material("PlainBack", [140u8, 140, 95], None).unwrap();
     let plain_blue = b.add_material("PlainBlue", [40u8, 90, 200], None).unwrap();
     let tag_white = b
         .add_layer(
             "TagWhite",
             &LayerOptions {
-                color: Some([255, 255, 255, 255]),
+                color: Some([140, 140, 95, 255]),
                 ..Default::default()
             },
         )
@@ -765,7 +763,7 @@ fn different_materials_with_same_colour_stay_separate() {
     let style_opts = ParseOptions::default();
     let tag_opts = ParseOptions::new().with_unpainted_faces("tag");
     let model = skp.parse(&style_opts).unwrap();
-    let white: Color3 = [255, 255, 255];
+    let white: Color3 = [140, 140, 95];
     let blue: Color3 = [40, 90, 200];
     let green: Color3 = [50, 170, 80];
 

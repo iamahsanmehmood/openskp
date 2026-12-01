@@ -351,7 +351,7 @@ def test_sdk_2017_2020_2021_and_writer_ground_truth_scene_paint_and_tags(tmp_pat
     ]
 
     for label, skp in sources:
-        brick_rgba = (255, 255, 255, 255) if label == "writer" else (184, 102, 84, 255)
+        brick_rgba = (184, 102, 84, 255)
         textured_parts = [
             ("BrickTex", brick_rgba, True, (0.0, 1.0, 0.0, 1.0)),
             ("OwnGold", (230, 180, 30, 255), False, (0.0, 10.0, 30.0, 50.0)),
