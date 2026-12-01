@@ -591,7 +591,9 @@ pub struct TextEntity {
     pub hidden: bool,
     /// Explicit tag name, or empty for the default tag.
     pub layer: String,
-    /// Anchor position in owner-local inches; `None` when unresolved.
+    /// Anchor position in owner-local inches; `None` when unresolved. For a
+    /// label attached to a vertex it is that vertex's position, taken out
+    /// through the instances the label reaches it through.
     pub point: Option<Vec3>,
     /// Same stored 3-vector as [`Self::leader`] in inches, or `None` when
     /// unresolved; kept for compatibility (earlier OpenSKP writers stored
@@ -831,7 +833,7 @@ impl Page {
     }
 }
 
-/// A view camera (VFF `34BC` record).
+/// A view camera (VFF `34BC` record or classic document-prefix `CCamera`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewCamera {
     pub eye: Vec3,
@@ -1030,7 +1032,10 @@ pub struct SkpModel {
     pub layers: Vec<Layer>,
     /// Saved scenes.
     pub pages: Vec<Page>,
-    /// The view the model was saved with (VFF only).
+    /// The view the model was saved with (VFF `FA01` > `34BC`; in a classic
+    /// pre-2021 file, the document prefix's `CCamera`). SketchUp reopens the
+    /// file at this view whichever scene is selected, even when the scene was
+    /// not updated.
     pub camera: Option<ViewCamera>,
     /// How many top-level entities of a classic (pre-2021) file the reader
     /// couldn't read. It keeps what it read before the first root record it

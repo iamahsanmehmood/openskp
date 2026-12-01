@@ -149,6 +149,7 @@ class SkpFile {
     // Convert pages (saved scenes) - hidden layer ids resolve to names;
     // unknown ids (stale refs) are dropped.
     model.pages.addAll(buildPagesFromRaw(parsed));
+    model.camera = parsed.camera;
 
     // Convert model-level linear dimensions (VFF; world space).
     for (final dm in parsed.dimensions) {
@@ -382,6 +383,7 @@ List<Page> buildPagesFromRaw(RawParsed parsed) {
             if (parsed.layerIdToName[id] != null) parsed.layerIdToName[id]!
         ],
         hiddenEntityIds: List<int>.from(pg.hiddenEntityIds),
+        selected: pg.selected,
         captureFlags: pg.captureFlags,
       ),
   ];

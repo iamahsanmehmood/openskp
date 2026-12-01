@@ -460,6 +460,9 @@ class Page {
   /// [Instance.id], [Edge.persistentId] and [Face.persistentId]).
   final List<int> hiddenEntityIds;
 
+  /// True for the scene selected when the model was saved (at most one).
+  final bool selected;
+
   /// Which properties the scene saves ("Properties to save" in SketchUp's
   /// Scenes panel), as the u32 the file stores, or null when unknown.
   final int? captureFlags;
@@ -474,6 +477,7 @@ class Page {
     this.orthoHeight = 0.0,
     this.hiddenLayers = const [],
     this.hiddenEntityIds = const [],
+    this.selected = false,
     this.captureFlags,
   });
 
@@ -527,6 +531,7 @@ class Page {
         fov != other.fov ||
         parallel != other.parallel ||
         orthoHeight != other.orthoHeight ||
+        selected != other.selected ||
         captureFlags != other.captureFlags ||
         hiddenLayers.length != other.hiddenLayers.length ||
         hiddenEntityIds.length != other.hiddenEntityIds.length) {
@@ -550,9 +555,63 @@ class Page {
         fov,
         parallel,
         orthoHeight,
+        selected,
         captureFlags,
         Object.hashAll(hiddenLayers),
         Object.hashAll(hiddenEntityIds),
+      );
+}
+
+/// A view camera (VFF `34BC` record or classic prefix `CCamera`), as scenes and
+/// the model's current view store it.
+class ViewCamera {
+  /// Camera position (x, y, z) in inches.
+  final (double, double, double) eye;
+
+  /// Point the camera looks at, in inches.
+  final (double, double, double) target;
+
+  /// Camera up vector.
+  final (double, double, double) up;
+
+  /// Field of view in degrees (SketchUp default 35).
+  final double fov;
+
+  /// True for parallel (orthographic) projection.
+  final bool parallel;
+
+  /// Visible height in inches when [parallel].
+  final double orthoHeight;
+
+  const ViewCamera({
+    this.eye = (0.0, 0.0, 1.0),
+    this.target = (0.0, 0.0, 0.0),
+    this.up = (0.0, 0.0, 1.0),
+    this.fov = 35.0,
+    this.parallel = false,
+    this.orthoHeight = 0.0,
+  });
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ViewCamera &&
+        eye == other.eye &&
+        target == other.target &&
+        up == other.up &&
+        fov == other.fov &&
+        parallel == other.parallel &&
+        orthoHeight == other.orthoHeight;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        eye,
+        target,
+        up,
+        fov,
+        parallel,
+        orthoHeight,
       );
 }
 
@@ -634,6 +693,12 @@ class SkpModel {
 
   /// The file's saved scenes, from VFF files and from classic pre-2021 files.
   final List<Page> pages = [];
+
+  /// The view the model was saved with (VFF `FA01` > `34BC`; in a classic
+  /// pre-2021 file, the document prefix's `CCamera`). SketchUp reopens the file
+  /// at this view whichever scene is selected, even when the scene was not
+  /// updated.
+  ViewCamera? camera;
 
   /// Model-level linear dimensions with world-space endpoints (VFF
   /// files). Legacy files surface text-only dimensions per definition

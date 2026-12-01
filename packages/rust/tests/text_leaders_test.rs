@@ -205,3 +205,100 @@ fn writer_and_open_existing_store_leader_vector_directly() {
     );
     assert!(!to_rust_code(&edited_model).contains("add_text"));
 }
+
+fn on_saved_view(model: &openskp::SkpModel, leader: [f64; 3]) -> [f64; 3] {
+    let cam = model.camera.expect("camera");
+    let unit = |a: [f64; 3]| {
+        let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        [a[0] / len, a[1] / len, a[2] / len]
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let sight = unit([
+        cam.target[0] - cam.eye[0],
+        cam.target[1] - cam.eye[1],
+        cam.target[2] - cam.eye[2],
+    ]);
+    let right = unit(cross(sight, cam.up));
+    let up = cross(right, sight);
+    [
+        leader[0] * right[0] + leader[1] * up[0],
+        leader[0] * right[1] + leader[1] * up[1],
+        leader[0] * right[2] + leader[1] * up[2],
+    ]
+}
+
+fn assert_near3(actual: Option<[f64; 3]>, expected: [f64; 3], tol: f64) {
+    let a = actual.expect("point/leader");
+    for axis in 0..3 {
+        assert!(
+            (a[axis] - expected[axis]).abs() <= tol,
+            "axis {axis}: got {}, expected {}",
+            a[axis],
+            expected[axis]
+        );
+    }
+}
+
+#[test]
+fn attached_labels_and_leaders_match_sketchup() {
+    for name in ["text_labels_2018.skp", "text_labels_2027.skp"] {
+        let model = SkpFile::open(fixture(name))
+            .unwrap()
+            .parse(&ParseOptions::default())
+            .unwrap();
+        assert_eq!(model.root().texts.len(), 4, "{name}");
+        let cam = model.camera.expect("camera");
+        assert_near3(Some(cam.eye), [189.1816, -240.1043, 74.0176], 1e-3);
+        assert!(!cam.parallel, "{name}");
+        assert!((cam.fov - 35.0).abs() <= 1e-6, "{name}");
+
+        let find = |s: &str| {
+            model
+                .root()
+                .texts
+                .iter()
+                .find(|t| t.text == s)
+                .unwrap_or_else(|| panic!("missing {s} in {name}"))
+        };
+
+        assert_near3(find("Free view").point, [30.0, 0.0, 0.0], 1e-3);
+        assert_near3(find("Free pin").point, [40.0, -20.0, 5.0], 1e-3);
+        assert_near3(find("Attached view").point, [110.0, 66.3205, 21.7321], 1e-3);
+        assert_near3(find("Attached pin").point, [110.0, 66.3205, 21.7321], 1e-3);
+
+        assert_eq!(find("Free pin").leader_type, 2);
+        assert_near3(find("Free pin").leader, [-10.0, -5.0, 30.0], 1e-3);
+        assert_near3(find("Attached pin").leader, [12.0, -8.0, 18.0], 1e-3);
+
+        assert_eq!(find("Free view").leader_type, 1);
+        assert_near3(
+            Some(on_saved_view(&model, find("Free view").leader.unwrap())),
+            [5.4023, 5.5902, 14.9105],
+            1e-3,
+        );
+        assert_near3(
+            Some(on_saved_view(&model, find("Attached view").leader.unwrap())),
+            [6.476, 8.0151, 27.257],
+            1e-3,
+        );
+    }
+}
+
+#[test]
+fn classic_parallel_saved_camera_is_read() {
+    let classic = SkpFile::open(fixture("classic_scenes_2018.skp"))
+        .unwrap()
+        .parse(&ParseOptions::default())
+        .unwrap();
+    let cam = classic.camera.expect("camera");
+    assert_eq!(cam.eye, [50.0, 30.0, 400.0]);
+    assert_eq!(cam.target, [50.0, 30.0, 0.0]);
+    assert!(cam.parallel);
+    assert!((cam.ortho_height - 150.0).abs() <= 1e-6);
+}

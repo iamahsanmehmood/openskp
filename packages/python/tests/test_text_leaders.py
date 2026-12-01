@@ -129,3 +129,68 @@ def test_open_existing_and_to_python_code_with_text_leaders(tmp_path: Path):
     regen_model = SkpFile.open(regen_path).parse()
     assert len(regen_model.root.faces) == 1
     assert regen_model.root.texts == []
+
+
+def _on_saved_view(model, leader):
+    import math
+
+    cam = model.camera
+    assert cam is not None
+    sx, sy, sz = (cam.target[i] - cam.eye[i] for i in range(3))
+    sl = math.sqrt(sx * sx + sy * sy + sz * sz)
+    sight = (sx / sl, sy / sl, sz / sl)
+    rx = sight[1] * cam.up[2] - sight[2] * cam.up[1]
+    ry = sight[2] * cam.up[0] - sight[0] * cam.up[2]
+    rz = sight[0] * cam.up[1] - sight[1] * cam.up[0]
+    rl = math.sqrt(rx * rx + ry * ry + rz * rz)
+    right = (rx / rl, ry / rl, rz / rl)
+    up = (
+        right[1] * sight[2] - right[2] * sight[1],
+        right[2] * sight[0] - right[0] * sight[2],
+        right[0] * sight[1] - right[1] * sight[0],
+    )
+    return tuple(leader[0] * right[i] + leader[1] * up[i] for i in range(3))
+
+
+@pytest.mark.parametrize("name", ["text_labels_2018.skp", "text_labels_2027.skp"])
+def test_attached_labels_and_leaders_match_sketchup(name: str):
+    model = SkpFile.open(FIXTURES / name).parse()
+    assert len(model.root.texts) == 4
+    assert model.camera is not None
+    assert model.camera.eye == pytest.approx((189.1816, -240.1043, 74.0176), abs=1e-3)
+    assert model.camera.parallel is False
+    assert model.camera.fov == pytest.approx(35.0)
+
+    by_text = {t.text: t for t in model.root.texts}
+    assert by_text["Free view"].point == pytest.approx((30.0, 0.0, 0.0), abs=1e-3)
+    assert by_text["Free pin"].point == pytest.approx((40.0, -20.0, 5.0), abs=1e-3)
+    assert by_text["Attached view"].point == pytest.approx((110.0, 66.3205, 21.7321), abs=1e-3)
+    assert by_text["Attached pin"].point == pytest.approx((110.0, 66.3205, 21.7321), abs=1e-3)
+
+    assert by_text["Free pin"].leader_type == 2
+    assert by_text["Free pin"].leader == pytest.approx((-10.0, -5.0, 30.0), abs=1e-3)
+    assert by_text["Attached pin"].leader == pytest.approx((12.0, -8.0, 18.0), abs=1e-3)
+
+    assert by_text["Free view"].leader_type == 1
+    assert _on_saved_view(model, by_text["Free view"].leader) == pytest.approx(
+        (5.4023, 5.5902, 14.9105), abs=1e-3
+    )
+    assert _on_saved_view(model, by_text["Attached view"].leader) == pytest.approx(
+        (6.476, 8.0151, 27.257), abs=1e-3
+    )
+
+
+def test_classic_parallel_and_vff_saved_cameras():
+    classic = SkpFile.open(FIXTURES / "classic_scenes_2018.skp").parse()
+    assert classic.camera is not None
+    assert classic.camera.eye == pytest.approx((50.0, 30.0, 400.0))
+    assert classic.camera.target == pytest.approx((50.0, 30.0, 0.0))
+    assert classic.camera.parallel is True
+    assert classic.camera.ortho_height == pytest.approx(150.0)
+
+    vff = SkpFile.open(FIXTURES / "Untitled.skp").parse()
+    assert vff.camera is not None
+    assert vff.camera.eye == pytest.approx((452.09, -974.12, 367.93), abs=0.01)
+    assert vff.camera.target[0] == pytest.approx(226.24, abs=0.01)
+    assert vff.camera.parallel is False
+    assert vff.camera.fov == pytest.approx(35.0)

@@ -211,7 +211,12 @@ describe('linear dimensions', () => {
 
 // ── scenes (pages) ─────────────────────────────────────────────────────
 
-function pageRecord(name: string, parallel: boolean, hiddenIds: number[] = []): Uint8Array {
+function pageRecord(
+  name: string,
+  parallel: boolean,
+  hiddenIds: number[] = [],
+  id?: Uint8Array,
+): Uint8Array {
   const cam = concat(
     tlv(0x34bd, vec3(100.0, -200.0, 50.0)), // eye
     tlv(0x34be, vec3(0.0, 0.0, 0.0)), // target
@@ -222,8 +227,11 @@ function pageRecord(name: string, parallel: boolean, hiddenIds: number[] = []): 
   );
   const hiddenParts = hiddenIds.map((i) => new Uint8Array([1, i]));
   const hidden = concat(...hiddenParts);
+  const head = id
+    ? concat(tlv(0x05dc, tlv(0x05de, id)), tlv(0x6f55, new TextEncoder().encode(name)))
+    : tlv(0x6f55, new TextEncoder().encode(name));
   const body = concat(
-    tlv(0x6f54, tlv(0x6f55, new TextEncoder().encode(name))),
+    tlv(0x6f54, head),
     tlv(0x714a, tlv(0x34bc, cam)),
     tlv(0x7150, hidden)
   );
@@ -248,6 +256,30 @@ describe('scenes (pages)', () => {
     expect(planta.hiddenLayerIds).toEqual([2]);
     expect(pages[1].parallel).toBe(false);
     expect(pages[1].fov).toBe(35.0);
+    expect(pages[0].selected).toBe(false);
+    expect(pages[1].selected).toBe(false);
+  });
+
+  it('marks the selected scene from 6D62', () => {
+    const payload = tlv(
+      0x6d60,
+      concat(
+        tlv(
+          0x6d61,
+          concat(
+            pageRecord('Plan', true, [], new Uint8Array([0x38, 0x02])),
+            pageRecord('3D', false, [], new Uint8Array([0x39, 0x02])),
+          ),
+        ),
+        tlv(0x6d62, new Uint8Array([0x39, 0x02])),
+      ),
+    );
+    const node: TlvNode = { offset: 0, tag: '0702', size: payload.length, children: [], payload };
+    const pages = parsePages(node);
+    expect(pages.map((p) => [p.name, p.selected])).toEqual([
+      ['Plan', false],
+      ['3D', true],
+    ]);
   });
 
   it('is empty when absent', () => {

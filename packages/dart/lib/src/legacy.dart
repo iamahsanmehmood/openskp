@@ -353,6 +353,7 @@ class Archive {
   int? currentObjSlot;
   int nextSlot = 0;
   int walkBase = 0;
+  int walkStart = 0;
   final Map<String, LegacyReader> readers = {};
   int? currentLoop;
   bool inEntityList = false;
@@ -904,6 +905,7 @@ class TextRec {
   int arrowType = 3;
   bool displayLeader = true;
   int? vertex;
+  List<(int, bool)> vertexPath = [];
   (int, List<int>, (double, double, double))? faceAnchor;
   TextRec(this.db, this.text);
 }
@@ -1805,6 +1807,32 @@ class LegacyReaders {
     );
   }
 
+  static (int?, List<int?>, List<int?>, List<bool>) _connectionPathsFull(
+      int? Function(LR r) readNewObject, LR r,
+      [Archive? ar]) {
+    final extra = _entityRef(null, r);
+    final count1 = r.u32();
+    if (count1 > 1000) {
+      throw LegacyParseError('implausible dimension path length ${r.ctx()}');
+    }
+    final first = <int?>[];
+    final firstNew = <bool>[];
+    for (int i = 0; i < count1; i++) {
+      final (s, isNew) = _pathRefFull(readNewObject, r, i == 0 ? ar : null);
+      first.add(s);
+      firstNew.add(isNew);
+    }
+    final count2 = r.u32();
+    if (count2 > 1000) {
+      throw LegacyParseError('implausible dimension path length ${r.ctx()}');
+    }
+    final second = <int?>[
+      for (int i = 0; i < count2; i++)
+        _pathRef(readNewObject, r, i == 0 ? ar : null),
+    ];
+    return (extra, first, second, firstNew);
+  }
+
   /// What follows a dimension connection ref (see [readDimLinear]):
   /// `[entity ref][u32 n1][n1 refs][u32 n2][n2 refs]`. [readNewObject] reads a
   /// path entry that MFC wrote in full (the first time anything pointed at it)
@@ -1813,19 +1841,24 @@ class LegacyReaders {
   static (int?, List<int?>, List<int?>) connectionPaths(
       int? Function(LR r) readNewObject, LR r,
       [Archive? ar]) {
-    final extra = _entityRef(null, r);
-    final lists = <List<int?>>[];
-    for (int k = 0; k < 2; k++) {
-      final count = r.u32();
-      if (count > 1000) {
-        throw LegacyParseError('implausible dimension path length ${r.ctx()}');
-      }
-      lists.add([
-        for (int i = 0; i < count; i++)
-          _pathRef(readNewObject, r, i == 0 ? ar : null)
-      ]);
+    final (extra, first, second, _) =
+        _connectionPathsFull(readNewObject, r, ar);
+    return (extra, first, second);
+  }
+
+  static (int?, bool) _pathRefFull(int? Function(LR r) readNewObject, LR r,
+      [Archive? member]) {
+    final tag = r.peekU16();
+    var isNew = tag == 0xFFFF || (tag != 0x7FFF && (tag & 0x8000) != 0);
+    if (tag == 0x7FFF) {
+      isNew = (Tlv.readU32(r.data, r.pos + 2) & 0x80000000) != 0;
     }
-    return (extra, lists[0], lists[1]);
+    if (!isNew) return (_entityRef(null, r), false);
+    final slot = readNewObject(r);
+    if (member != null && slot != null && member.inlineStack.isNotEmpty) {
+      member.inlineStack.last.add(slot);
+    }
+    return (slot, true);
   }
 
   /// One instance of a dimension's path. Usually a reference, but MFC writes
@@ -1839,17 +1872,7 @@ class LegacyReaders {
   /// (see [readEntityList]).
   static int? _pathRef(int? Function(LR r) readNewObject, LR r,
       [Archive? member]) {
-    final tag = r.peekU16();
-    var isNew = tag == 0xFFFF || (tag != 0x7FFF && (tag & 0x8000) != 0);
-    if (tag == 0x7FFF) {
-      isNew = (Tlv.readU32(r.data, r.pos + 2) & 0x80000000) != 0;
-    }
-    if (!isNew) return _entityRef(null, r);
-    final slot = readNewObject(r);
-    if (member != null && slot != null && member.inlineStack.isNotEmpty) {
-      member.inlineStack.last.add(slot);
-    }
-    return slot;
+    return _pathRefFull(readNewObject, r, member).$1;
   }
 
   /// The text's string start: the variable-length variant middle ends in an
@@ -1901,6 +1924,7 @@ class LegacyReaders {
     (double, double, double)? labelPoint;
     (double, double)? screenPosition;
     int? vertex;
+    var vertexPath = <(int, bool)>[];
     (int, List<int>, (double, double, double))? faceAnchor;
     final anchored = _anchoredConnection(r.data, r.pos);
     if (anchored) {
@@ -1914,12 +1938,22 @@ class LegacyReaders {
       );
       r.raw(16 + 32);
       final connect = _entityRef(ar, r);
-      final paths = connectionPaths((rr) => ar.readObject(rr).$1, r, ar);
+      final paths = _connectionPathsFull((rr) => ar.readObject(rr).$1, r, ar);
       if (connKind == 2 &&
           paths.$1 == null &&
           paths.$2.isEmpty &&
           paths.$3.isEmpty) {
         vertex = connect;
+      } else if (connKind == 2 &&
+          connect != null &&
+          paths.$1 == null &&
+          paths.$3.isEmpty &&
+          paths.$2.every((p) => p != null)) {
+        vertex = connect;
+        vertexPath = [
+          for (var i = 0; i < paths.$2.length; i++)
+            (paths.$2[i]!, paths.$4[i]),
+        ];
       } else if (connKind == 7 &&
           connect != null &&
           paths.$1 == null &&
@@ -1991,6 +2025,7 @@ class LegacyReaders {
       ..arrowType = arrowType
       ..displayLeader = displayLeader
       ..vertex = vertex
+      ..vertexPath = vertexPath
       ..faceAnchor = faceAnchor;
   }
 
@@ -2085,8 +2120,8 @@ class LegacyReaders {
         rethrow;
       }
       ar.inEntityList = prevFlag;
-      inline?.remove(s!);
-      ents.add((s!, n, v));
+      if (s != null) inline?.remove(s);
+      ents.add((s ?? 0, n, v));
     }
     return ents;
   }
@@ -2504,6 +2539,7 @@ class Legacy {
     ar.readers.addAll(LegacyReaders.readers);
     ar.nextSlot = base;
     ar.walkBase = base;
+    ar.walkStart = start;
     final r = ar.r;
 
     r.pos = start;
@@ -2751,11 +2787,41 @@ class Legacy {
     return pt;
   }
 
+  static (double, double, double)? _attachedTextPoint(
+    TextRec v,
+    Map<int, SlotEntry> slots,
+    Archive? ar,
+  ) {
+    final vtx = v.vertex;
+    if (vtx == null) return null;
+    final vent = slots[vtx];
+    if (vent == null || vent.kind != 'obj' || vent.value is! VertexRec) {
+      return null;
+    }
+    final xyz = (vent.value as VertexRec).xyz;
+    if (xyz.length < 3) return null;
+    var pt = (xyz[0], xyz[1], xyz[2]);
+    for (var i = v.vertexPath.length - 1; i >= 0; i--) {
+      final (slot, isWalker) = v.vertexPath[i];
+      final instSlot = isWalker || ar == null ? slot : ar._translateRef(slot);
+      if (instSlot == null) return null;
+      final ient = slots[instSlot];
+      if (ient == null || ient.kind != 'obj' || ient.value is! InstanceRec) {
+        return null;
+      }
+      final xf = (ient.value as InstanceRec).xf;
+      if (xf.length < 13) return null;
+      pt = Transforms.transformPoint(xf, pt);
+    }
+    return pt;
+  }
+
   static void _fillBuilder(
       GeometryBuilder builder,
       List<(int, String?, Object?)> ents,
       Map<int, SlotEntry> slots,
-      Map<int, int> pids) {
+      Map<int, int> pids,
+      [Archive? ar]) {
     for (final (s, _, v) in ents) {
       if (v == null) continue;
       if (v is EdgeRec) {
@@ -2847,13 +2913,8 @@ class Legacy {
         ));
       } else if (v is TextRec) {
         var pt = v.point;
-        final vtx = v.vertex;
-        if (pt == null && vtx != null) {
-          final vent = slots[vtx];
-          if (vent != null && vent.kind == 'obj' && vent.value is VertexRec) {
-            final xyz = (vent.value as VertexRec).xyz;
-            if (xyz.length >= 3) pt = (xyz[0], xyz[1], xyz[2]);
-          }
+        if (pt == null && v.vertex != null) {
+          pt = _attachedTextPoint(v, slots, ar);
         }
         final fa = v.faceAnchor;
         if (pt == null && fa != null) {
@@ -3074,7 +3135,7 @@ class Legacy {
             ent.value != null) {
           final d = ent.value as DefinitionRec;
           final b = GeometryBuilder()..edgePids = {};
-          _fillBuilder(b, d.ents, slots, ar.pids);
+          _fillBuilder(b, d.ents, slots, ar.pids, ar);
           defsDict[entry.key] = RawDefinition(
             guid: d.guid,
             name: d.name,
@@ -3111,7 +3172,7 @@ class Legacy {
 
     final rootBuilder = GeometryBuilder()..edgePids = {};
     try {
-      _fillBuilder(rootBuilder, walkResult.root, slots, ar.pids);
+      _fillBuilder(rootBuilder, walkResult.root, slots, ar.pids, ar);
     } on SkpParseException {
       rethrow;
     } on OutOfMemoryError {
@@ -3131,6 +3192,19 @@ class Legacy {
       SkpLogLevel.info,
       'Parse complete: ${defsDict.length} defs (${(sw.elapsedMilliseconds / 1000).toStringAsFixed(2)}s)',
     );
+
+    ViewCamera? camera;
+    try {
+      camera = _readModelCamera(data, ar.walkStart);
+    } on OutOfMemoryError {
+      rethrow;
+    } on StackOverflowError {
+      rethrow;
+    } catch (e) {
+      emitLog(options, SkpLogLevel.debug,
+          'Failed to read legacy model camera: $e');
+      camera = null;
+    }
 
     List<RawPage> pages;
     try {
@@ -3192,6 +3266,7 @@ class Legacy {
       // Scenes come from the scene list in the document tail (see
       // legacy_pages.dart).
       ..pages.addAll(pages)
+      ..camera = camera
       ..layerColors.addAll(layerColors)
       ..layerHidden.addAll(layerHidden)
       ..layerLineStyles.addAll(layerLineStyles)
@@ -3227,6 +3302,79 @@ class Legacy {
     if (ver >= 6 && ver <= 16) return 31;
     if (ver == 17 || ver == 18) return 32;
     if (ver == 19 || ver == 20) return 33;
+    return null;
+  }
+
+  static ViewCamera? _readModelCamera(Uint8List data, int end) {
+    const bodyLen = 105; // up to orthoHeight
+    final limit = end < data.length ? end : data.length;
+    for (int i = 0; i + 13 + bodyLen <= limit; i++) {
+      if (data[i] != 0xFF ||
+          data[i + 1] != 0xFF ||
+          data[i + 3] != 0x00 ||
+          data[i + 4] != 0x07 ||
+          data[i + 5] != 0x00 ||
+          data[i + 6] != 0x43 || // 'C'
+          data[i + 7] != 0x43 || // 'C'
+          data[i + 8] != 0x61 || // 'a'
+          data[i + 9] != 0x6D || // 'm'
+          data[i + 10] != 0x65 || // 'e'
+          data[i + 11] != 0x72 || // 'r'
+          data[i + 12] != 0x61) {
+        continue;
+      }
+      final at = i + 13;
+      final eye = (
+        Tlv.readF64(data, at),
+        Tlv.readF64(data, at + 8),
+        Tlv.readF64(data, at + 16),
+      );
+      final target = (
+        Tlv.readF64(data, at + 24),
+        Tlv.readF64(data, at + 32),
+        Tlv.readF64(data, at + 40),
+      );
+      final up = (
+        Tlv.readF64(data, at + 48),
+        Tlv.readF64(data, at + 56),
+        Tlv.readF64(data, at + 64),
+      );
+      final parallel = data[at + 88] == 0;
+      final fov = Tlv.readF64(data, at + 89);
+      final orthoHeight = Tlv.readF64(data, at + 97);
+      final finite = fov.isFinite &&
+          orthoHeight.isFinite &&
+          eye.$1.isFinite &&
+          eye.$2.isFinite &&
+          eye.$3.isFinite &&
+          target.$1.isFinite &&
+          target.$2.isFinite &&
+          target.$3.isFinite &&
+          up.$1.isFinite &&
+          up.$2.isFinite &&
+          up.$3.isFinite;
+      final dx = target.$1 - eye.$1;
+      final dy = target.$2 - eye.$2;
+      final dz = target.$3 - eye.$3;
+      final sight = dx * dx + dy * dy + dz * dz;
+      final upSq = up.$1 * up.$1 + up.$2 * up.$2 + up.$3 * up.$3;
+      if (!finite ||
+          !(sight > 0.0) ||
+          !(upSq > 0.0) ||
+          !(fov > 0.0) ||
+          !(fov < 180.0) ||
+          (parallel && !(orthoHeight > 0.0))) {
+        return null;
+      }
+      return ViewCamera(
+        eye: eye,
+        target: target,
+        up: up,
+        fov: fov,
+        parallel: parallel,
+        orthoHeight: orthoHeight,
+      );
+    }
     return null;
   }
 

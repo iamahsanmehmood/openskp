@@ -24,13 +24,13 @@ use std::sync::Arc;
 
 use crate::errors::SkpParseError;
 use crate::internal::{
-    extract_version, read_u16, read_u32, transform_point, Error, GeometryBuilder, RawArcFrame,
-    RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed, RawTexture, Result,
+    extract_version, read_f64, read_u16, read_u32, transform_point, Error, GeometryBuilder,
+    RawArcFrame, RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed, RawTexture, Result,
 };
 use crate::model::{
     stringify_attr_dict, stringify_attr_dictionaries, CoEdge, Color3, ConstructionLine,
     ConstructionPoint, Dimension, EntityId, ParsedAttrDict, ParsedAttrDictionaries,
-    ParsedAttribute, SectionPlane, TextEntity, Vec3,
+    ParsedAttribute, SectionPlane, TextEntity, Vec3, ViewCamera,
 };
 use crate::observability::{emit_log, emit_progress, LogLevel, ParseOptions, ParseStage};
 
@@ -134,11 +134,25 @@ pub struct LegacyFaceAnchor {
     pub params: Vec3,
 }
 
+/// An instance on the path a classic annotation reaches its anchor through:
+/// `walker` when `slot` is already the walker's (an instance the annotation
+/// wrote in full), else a FILE store-map index, which can point forward and is
+/// translated through the burn bands once the whole archive is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LegacyPathEntry {
+    pub slot: u64,
+    pub walker: bool,
+}
+
 /// A legacy text annotation's decoded geometry and optional vertex/face ref.
+/// One attached to a vertex stores no point: `vertex` is the vertex and
+/// `vertex_path` the instances it is reached through, outermost first (empty
+/// when the vertex is in the label's own entity list).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LegacyText {
     pub geometry: TextEntity,
     pub vertex: Option<u64>,
+    pub vertex_path: Vec<LegacyPathEntry>,
     pub face_anchor: Option<LegacyFaceAnchor>,
 }
 
@@ -815,12 +829,38 @@ fn resolve_legacy_face_anchor(
     Some(pt)
 }
 
-fn fill(
-    b: &mut GeometryBuilder,
-    ents: &[LegacyObject],
-    slots: &HashMap<u64, LegacySlotEntry>,
-    pids: &HashMap<u64, u64>,
-) -> Result<()> {
+/// The point of the vertex a classic text label is attached to, in the space of
+/// the entity list the label is in: the vertex's own point, taken out through
+/// the instances of the label's path. `None` when the label is attached to no
+/// vertex, or the path can't be followed.
+fn attached_text_point(text: &LegacyText, ar: &Archive) -> Option<Vec3> {
+    let find = |slot: Option<u64>, kind: LegacyKind| -> Option<&LegacyValue> {
+        let e = ar.slots.get(&slot?)?;
+        if e.cls {
+            return None;
+        }
+        let v = e.v.as_deref()?;
+        (v.k == kind).then_some(v)
+    };
+    let mut point = find(text.vertex, LegacyKind::Vertex)?.xyz;
+    for entry in text.vertex_path.iter().rev() {
+        let slot = if entry.walker {
+            Some(entry.slot)
+        } else {
+            ar.translate_ref(entry.slot)
+        };
+        let instance = find(slot, LegacyKind::Instance)?;
+        if instance.xf.len() < 12 {
+            return None;
+        }
+        point = transform_point(&instance.xf, point);
+    }
+    Some(point)
+}
+
+fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<()> {
+    let slots = &ar.slots;
+    let pids = &ar.pids;
     for x in ents {
         let s = x.slot;
         let Some(v) = &x.v else { continue };
@@ -937,12 +977,8 @@ fn fill(
                     .map(|t| t.geometry.clone())
                     .unwrap_or_default();
                 if te.point.is_none() {
-                    if let Some(vid) = v.annotation_text.as_ref().and_then(|t| t.vertex) {
-                        if let Some(LegacySlotEntry { v: Some(pv), .. }) = slots.get(&vid) {
-                            if pv.k == LegacyKind::Vertex {
-                                te.point = Some(pv.xyz);
-                            }
-                        }
+                    if let Some(t) = v.annotation_text.as_deref() {
+                        te.point = attached_text_point(t, ar);
                     }
                 }
                 if te.point.is_none() {
@@ -1144,7 +1180,6 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
 
     {
         let slots = &walked.ar.slots;
-        let pids = &walked.ar.pids;
         for (slot, v) in &walked.materials {
             // C++ dereferences the value unconditionally; a material slot read
             // as a back-ref (never seen in a real file) is skipped here.
@@ -1206,7 +1241,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
                 ..Default::default()
             };
             d.builder.edge_pids = Some(BTreeMap::new());
-            fill(&mut d.builder, &v.ents, slots, pids).map_err(|e| {
+            fill(&mut d.builder, &v.ents, &walked.ar).map_err(|e| {
                 SkpParseError::at_stage(
                     "Failed while building component definitions",
                     ParseStage::LegacyDefs,
@@ -1217,7 +1252,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             out.definitions.insert(slot as EntityId, d);
         }
         out.root.builder.edge_pids = Some(BTreeMap::new());
-        fill(&mut out.root.builder, &walked.root, slots, pids).map_err(|e| {
+        fill(&mut out.root.builder, &walked.root, &walked.ar).map_err(|e| {
             SkpParseError::at_stage(
                 "Failed while building root entities",
                 ParseStage::LegacyDefs,
@@ -1225,6 +1260,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             .with_cause(e)
         })?;
     }
+    out.camera = read_model_camera(data, walked.ar.walk_start);
     out.face_colors = model_face_colors(data, walked.ar.ver);
     out.color_by_tag = model_color_by_tag(data, walked.ar.ver);
     // The model's own dictionaries, which the root definition shares.
@@ -1297,6 +1333,72 @@ fn find_bytes(hay: &[u8], needle: &[u8], from: usize, to: usize) -> Option<usize
         .windows(needle.len())
         .position(|w| w == needle)
         .map(|i| from + i)
+}
+
+/// The view the model was saved on. The document prefix, ahead of the materials
+/// at `end`, holds the model's own camera, and it is the file's first
+/// `CCamera`, so it declares the class: the tag, the schema and the name, then
+/// the body scenes use (see `read_page_camera`). `None` when there is none or
+/// it is no usable view.
+fn read_model_camera(data: &[u8], end: usize) -> Option<ViewCamera> {
+    const CLASS: &[u8] = b"CCamera";
+    const BODY: usize = 105; // up to the orthographic height
+    let end = end.min(data.len());
+    let mut i = 0;
+    while i + 6 + CLASS.len() + BODY <= end {
+        if data[i] != 0xFF
+            || data[i + 1] != 0xFF
+            || data[i + 3] != 0
+            || data[i + 4] != 7
+            || data[i + 5] != 0
+            || &data[i + 6..i + 6 + CLASS.len()] != CLASS
+        {
+            i += 1;
+            continue;
+        }
+        let at = i + 6 + CLASS.len();
+        let vec = |offset: usize| -> Option<Vec3> {
+            Some([
+                read_f64(data, at + offset).ok()?,
+                read_f64(data, at + offset + 8).ok()?,
+                read_f64(data, at + offset + 16).ok()?,
+            ])
+        };
+        let eye = vec(0)?;
+        let target = vec(24)?;
+        let up = vec(48)?;
+        let parallel = data[at + 88] == 0;
+        let fov = read_f64(data, at + 89).ok()?;
+        let ortho_height = read_f64(data, at + 97).ok()?;
+        let mut sight = 0.0;
+        let mut up_sq = 0.0;
+        let mut finite = fov.is_finite() && ortho_height.is_finite();
+        for axis in 0..3 {
+            finite =
+                finite && eye[axis].is_finite() && target[axis].is_finite() && up[axis].is_finite();
+            let d = target[axis] - eye[axis];
+            sight += d * d;
+            up_sq += up[axis] * up[axis];
+        }
+        if !finite
+            || sight <= 0.0
+            || up_sq <= 0.0
+            || fov <= 0.0
+            || fov >= 180.0
+            || (parallel && ortho_height <= 0.0)
+        {
+            return None;
+        }
+        return Some(ViewCamera {
+            eye,
+            target,
+            up,
+            fov,
+            parallel,
+            ortho_height,
+        });
+    }
+    None
 }
 
 /// The MODEL's own attribute dictionaries of a classic file (Python's

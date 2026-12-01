@@ -68,6 +68,7 @@ namespace OpenSkp
             // Convert pages (saved scenes) - hidden layer ids resolve to
             // names; unknown ids (stale refs) are dropped.
             model.Pages.AddRange(BuildPages(parsed));
+            model.Camera = parsed.Camera;
 
             // Convert model-level linear dimensions (VFF; world space).
             foreach (var dm in parsed.Dimensions)
@@ -164,6 +165,7 @@ namespace OpenSkp
                     OrthoHeight = pg.OrthoHeight,
                     HiddenLayers = hiddenLayers,
                     HiddenEntityIds = new List<long>(pg.HiddenEntityIds),
+                    Selected = pg.Selected,
                     CaptureFlags = pg.CaptureFlags,
                 });
             }

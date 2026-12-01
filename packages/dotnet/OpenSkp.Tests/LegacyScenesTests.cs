@@ -36,6 +36,59 @@ namespace OpenSkp.Tests
             Assert.True(p.Parallel);
             Assert.Equal(180.650232984, p.OrthoHeight, 6);
             Assert.Empty(p.HiddenLayers);
+            Assert.True(p.Selected);
+        }
+
+        private static void ExpectTheThreeClassicScenes(SkpModel model)
+        {
+            Assert.Equal(3, model.Pages.Count);
+            Assert.Equal(new[] { "Side", "Top", "Corner" }, model.Pages.Select(p => p.Name));
+            Assert.Equal((50.0, -300.0, 20.0), model.Pages[0].Eye);
+            Assert.True(model.Pages[0].Parallel);
+            Assert.Equal(120.0, model.Pages[0].OrthoHeight, 9);
+            Assert.Equal((300.0, -250.0, 200.0), model.Pages[2].Eye);
+            Assert.False(model.Pages[2].Parallel);
+            Assert.Equal(new[] { "Notes", "Plans" }, model.Pages[0].HiddenLayers);
+            Assert.Empty(model.Pages[1].HiddenLayers);
+            Assert.Equal(new[] { "Plans" }, model.Pages[2].HiddenLayers);
+            Assert.Equal(new[] { false, true, false }, model.Pages.Select(p => p.Selected));
+        }
+
+        [Fact]
+        public void TheSelectedSceneIsMarked()
+        {
+            ExpectTheThreeClassicScenes(Load("classic_scenes_2018.skp"));
+        }
+
+        [Fact]
+        public void ASchema12ListInTheCompactLayoutIsRead()
+        {
+            byte[] bytes = File.ReadAllBytes(
+                Path.Combine(AppContext.BaseDirectory, "fixtures", "classic_scenes_2018.skp"));
+            byte[] decl = new byte[] { 0xFF, 0xFF, 0x0F, 0x00, 0x09, 0x00 }
+                .Concat(System.Text.Encoding.ASCII.GetBytes("CViewPage"))
+                .ToArray();
+            int found = -1;
+            for (int i = 0; i + decl.Length <= bytes.Length; i++)
+            {
+                bool match = true;
+                for (int j = 0; j < decl.Length; j++)
+                {
+                    if (bytes[i + j] != decl[j])
+                    {
+                        match = false;
+                        break;
+                    }
+                }
+                if (match)
+                {
+                    found = i;
+                    break;
+                }
+            }
+            Assert.True(found >= 0);
+            bytes[found + 2] = 0x0C;
+            ExpectTheThreeClassicScenes(SkpFile.Parse(bytes));
         }
 
         [Theory]
