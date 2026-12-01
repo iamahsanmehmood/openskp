@@ -9,6 +9,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <openskp/export.hpp>
@@ -129,6 +130,169 @@ using ParsedAttrDictionaries = std::map<std::string, ParsedAttrDict>;
 std::map<std::string, std::string> stringify_attr_dict(const ParsedAttrDict& src);
 std::map<std::string, std::map<std::string, std::string>> stringify_attr_dictionaries(
     const ParsedAttrDictionaries& src);
+
+/// A SketchUp `Empty`/`Null` classic attribute value (`CAttributeNamed` tag `0x00`).
+struct AttributeNull {};
+
+inline bool operator==(const AttributeNull&, const AttributeNull&) noexcept { return true; }
+
+inline bool operator!=(const AttributeNull&, const AttributeNull&) noexcept { return false; }
+
+/// A SketchUp unsigned 8-bit `Byte` classic attribute value (tag `0x02`).
+struct AttributeByte {
+  std::uint8_t value = 0;
+};
+
+inline bool operator==(const AttributeByte& a, const AttributeByte& b) noexcept {
+  return a.value == b.value;
+}
+
+inline bool operator!=(const AttributeByte& a, const AttributeByte& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp signed 16-bit `Short` classic attribute value (tag `0x03`).
+struct AttributeShort {
+  std::int16_t value = 0;
+};
+
+inline bool operator==(const AttributeShort& a, const AttributeShort& b) noexcept {
+  return a.value == b.value;
+}
+
+inline bool operator!=(const AttributeShort& a, const AttributeShort& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp 32-bit IEEE-754 `Float` classic attribute value (tag `0x05`).
+struct AttributeFloat {
+  float value = 0.0f;
+};
+
+inline bool operator==(const AttributeFloat& a, const AttributeFloat& b) noexcept {
+  return a.value == b.value;
+}
+
+inline bool operator!=(const AttributeFloat& a, const AttributeFloat& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp boolean attribute value (tag `0x07`), Python's `bool`. A distinct type, not `bool`
+/// itself, so a string literal or an integer can never silently convert into it.
+struct AttributeBool {
+  bool value = false;
+};
+
+inline bool operator==(const AttributeBool& a, const AttributeBool& b) noexcept {
+  return a.value == b.value;
+}
+
+inline bool operator!=(const AttributeBool& a, const AttributeBool& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp RGBA `Color` classic attribute value (tag `0x08`).
+struct AttributeColor {
+  Color4 rgba{0, 0, 0, 255};
+};
+
+inline bool operator==(const AttributeColor& a, const AttributeColor& b) noexcept {
+  return a.rgba == b.rgba;
+}
+
+inline bool operator!=(const AttributeColor& a, const AttributeColor& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp unsigned 32-bit Unix `Time` classic attribute value (tag `0x09`).
+struct AttributeTimestamp {
+  std::uint32_t value = 0;
+};
+
+inline bool operator==(const AttributeTimestamp& a, const AttributeTimestamp& b) noexcept {
+  return a.value == b.value;
+}
+
+inline bool operator!=(const AttributeTimestamp& a, const AttributeTimestamp& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp `Length` attribute value in inches (tag `0x0C`), Python's `create.Length`; a plain
+/// `double` is written as `Double` (tag `0x06`).
+struct AttributeLength {
+  double value = 0;
+};
+
+inline bool operator==(const AttributeLength& a, const AttributeLength& b) noexcept {
+  return a.value == b.value;
+}
+
+inline bool operator!=(const AttributeLength& a, const AttributeLength& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp 3D `Point3d` classic attribute value in inches (tag `0x11`).
+struct AttributePoint3d {
+  Vec3 coords{0.0, 0.0, 0.0};
+};
+
+inline bool operator==(const AttributePoint3d& a, const AttributePoint3d& b) noexcept {
+  return a.coords == b.coords;
+}
+
+inline bool operator!=(const AttributePoint3d& a, const AttributePoint3d& b) noexcept {
+  return !(a == b);
+}
+
+/// A SketchUp 3D `Vector3d` classic attribute value (tag `0x12`).
+struct AttributeVector3d {
+  Vec3 coords{0.0, 0.0, 0.0};
+};
+
+inline bool operator==(const AttributeVector3d& a, const AttributeVector3d& b) noexcept {
+  return a.coords == b.coords;
+}
+
+inline bool operator!=(const AttributeVector3d& a, const AttributeVector3d& b) noexcept {
+  return !(a == b);
+}
+
+struct AttributeArray;
+
+/// Lossless classic `CAttributeNamed` attribute value across all 13 SketchUp typed-value tags.
+using AttributeValue =
+    std::variant<std::string, std::int32_t, double, AttributeBool, AttributeLength, AttributeNull,
+                 AttributeByte, AttributeShort, AttributeFloat, AttributeColor, AttributeTimestamp,
+                 AttributePoint3d, AttributeVector3d, AttributeArray>;
+
+/// A SketchUp possibly-nested `Array` classic attribute value (tag `0x0B`).
+struct AttributeArray {
+  std::vector<AttributeValue> items;
+};
+
+inline bool operator==(const AttributeArray& a, const AttributeArray& b) {
+  return a.items == b.items;
+}
+
+inline bool operator!=(const AttributeArray& a, const AttributeArray& b) { return !(a == b); }
+
+using OrderedAttributeEntry = std::pair<std::string, AttributeValue>;
+
+/// One named `CAttributeNamed` dictionary preserving exact entry order and all 13 typed-value tags.
+struct OrderedAttributeDict {
+  std::string name;
+  std::vector<OrderedAttributeEntry> entries;
+};
+
+inline bool operator==(const OrderedAttributeDict& a, const OrderedAttributeDict& b) {
+  return a.name == b.name && a.entries == b.entries;
+}
+
+inline bool operator!=(const OrderedAttributeDict& a, const OrderedAttributeDict& b) {
+  return !(a == b);
+}
+
+using OrderedAttributeDictList = std::vector<OrderedAttributeDict>;
 
 // 1 metre = 39.37007874015748 inches (SketchUp native unit). Shared by
 // every exporter that takes a coordinate scale factor (dxf_export.hpp,
@@ -251,6 +415,7 @@ struct Face {
   bool casts_shadows{true};
   bool receives_shadows{true};
   ParsedAttrDictionaries attribute_dictionaries;
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 /// Organization layer (tag) for model elements.
@@ -277,6 +442,7 @@ struct Layer {
   /// Some files contain multiple Layer0 records. Clients needing native identity
   /// can resolve these without relying on whichever record supplied display fields.
   std::vector<std::uint64_t> persistent_id_aliases;
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 /// Embedded texture image data and metadata.
@@ -311,6 +477,8 @@ struct Material {
   std::int32_t colorize_type{};
   /// Native persistent ID; zero when absent. Legacy archive slots are not persistent IDs.
   std::uint64_t persistent_id{};
+  ParsedAttrDictionaries attribute_dictionaries;
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 /// One `<sty:item>` of a style.xml: the raw `<t:variant>` of a style setting.
@@ -416,6 +584,10 @@ struct Instance {
   bool locked{};
   bool casts_shadows{true};
   bool receives_shadows{true};
+  /// True when the classic archive serialized this placement as a `CGroup` rather than
+  /// `CComponentInstance`.
+  bool is_group{};
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 /// Section plane entity.
@@ -747,6 +919,7 @@ struct Definition {
   bool type_known{};
   /// Native scale-grip suppression bits: X, Y, Z, XZ, YZ, XY, XYZ (bits 0-6).
   std::uint32_t no_scale_mask{};
+  OrderedAttributeDictList typed_attribute_dictionaries;
 
   /// Groups this definition's loose edges (edges no face uses) into ordered
   /// polyline runs using SketchUp's own Edge#curve (Edge::curve_id) grouping.
@@ -831,6 +1004,7 @@ class OPENSKP_EXPORT SkpModel {
   /// `Instance::attribute_dictionaries`. Populated for both modern (VFF) and
   /// classic (pre-2021 MFC) files, and shared on `root().parsed_dictionaries`.
   ParsedAttrDictionaries attribute_dictionaries;
+  OrderedAttributeDictList typed_attribute_dictionaries;
 
   /// Access the implicit root model definition.
   Definition& root() noexcept;

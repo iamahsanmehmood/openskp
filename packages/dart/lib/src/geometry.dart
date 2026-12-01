@@ -21,6 +21,8 @@ class GeometryBuilderFace {
   bool hidden = false;
   int persistentId = 0;
   int? layerId;
+  Map<String, Map<String, Object?>>? attributeDicts;
+  List<TypedAttributeDict>? typedAttributeDicts;
 }
 
 class GeometryBuilderInstance {
@@ -33,6 +35,7 @@ class GeometryBuilderInstance {
   List<double> matrix = [];
   int? materialId;
   bool hidden = false;
+  bool isGroup = false;
   List<TlvNode> children = const [];
   /// This instance's own explicit layer override (unresolved numeric
   /// TLV ID), or null when it has none - an instance without one
@@ -48,6 +51,7 @@ class GeometryBuilderInstance {
   /// Every attribute dictionary attached to this instance (populated for
   /// legacy MFC instances via legacy.dart's extractLegacyAttributeDictionaries).
   Map<String, Map<String, Object?>>? attributeDicts;
+  List<TypedAttributeDict>? typedAttributeDicts;
 }
 
 /// Accumulates the raw geometry extracted for one component definition (or
@@ -116,6 +120,8 @@ class RawMaterial {
   bool colorized;
   int colorizeType;
   RawTexture? texture;
+  Map<String, Map<String, Object?>> attributeDictionaries;
+  List<TypedAttributeDict> typedAttributeDictionaries;
   RawMaterial({
     required this.name,
     this.r = 128,
@@ -126,7 +132,10 @@ class RawMaterial {
     this.colorized = false,
     this.colorizeType = 0,
     this.texture,
-  });
+    Map<String, Map<String, Object?>>? attributeDictionaries,
+    List<TypedAttributeDict>? typedAttributeDictionaries,
+  })  : attributeDictionaries = attributeDictionaries ?? {},
+        typedAttributeDictionaries = typedAttributeDictionaries ?? const [];
 }
 
 class RawStyle {
@@ -144,6 +153,7 @@ class RawDefinition {
   bool isImage;
   bool isGroup;
   Map<String, Map<String, Object?>> attributeDictionaries;
+  List<TypedAttributeDict> typedAttributeDictionaries;
   GeometryBuilder builder;
   RawDefinition({
     this.guid,
@@ -153,8 +163,10 @@ class RawDefinition {
     this.isImage = false,
     this.isGroup = false,
     Map<String, Map<String, Object?>>? attributeDictionaries,
+    List<TypedAttributeDict>? typedAttributeDictionaries,
     GeometryBuilder? builder,
   })  : attributeDictionaries = attributeDictionaries ?? {},
+        typedAttributeDictionaries = typedAttributeDictionaries ?? const [],
         builder = builder ?? GeometryBuilder();
 }
 
@@ -578,6 +590,7 @@ class Geometry {
           List<double>? uvFront;
           List<double>? uvBack;
           var faceHidden = false;
+          Map<String, Map<String, Object?>>? faceAttrDicts;
           final d007 = el.children.where((c) => c.tag == 'D007').firstOrNull;
           if (d007 != null) {
             final d107 =
@@ -597,6 +610,10 @@ class Geometry {
               final (f, b) = extractUvTransforms(dc05.payload);
               uvFront = f;
               uvBack = b;
+            }
+            final extractedFaceDicts = extractAttributeDictionaries(d007);
+            if (extractedFaceDicts.isNotEmpty) {
+              faceAttrDicts = extractedFaceDicts;
             }
             // D307 = display flags, same record edges already read (base
             // 0x06, +0x01 hidden) - faces carry the identical tag under
@@ -622,7 +639,8 @@ class Geometry {
             ..uvTransform = uvFront
             ..uvTransformBack = uvBack
             ..hidden = faceHidden
-            ..layerId = faceLayerId;
+            ..layerId = faceLayerId
+            ..attributeDicts = faceAttrDicts;
         }
       } else if (tag == '6419') {
         final nodesToSearch = el.children.isNotEmpty ? el.children : [el];

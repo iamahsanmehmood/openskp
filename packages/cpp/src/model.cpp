@@ -146,6 +146,7 @@ static Definition definition(EntityId id, RawDefinition r) {
   d.is_group = r.is_group;
   d.type_known = r.type_known;
   d.parsed_dictionaries = std::move(r.parsed_dictionaries);
+  d.typed_attribute_dictionaries = std::move(r.typed_attribute_dictionaries);
   for (auto& v : r.builder.vertices)
     d.vertices.emplace(v.first, Vertex{v.first, v.second[0], v.second[1], v.second[2],
                                        r.builder.persistent_ids[v.first]});
@@ -184,6 +185,7 @@ static Definition definition(EntityId id, RawDefinition r) {
     x.casts_shadows = f.second.casts_shadows;
     x.receives_shadows = f.second.receives_shadows;
     x.attribute_dictionaries = std::move(f.second.attribute_dictionaries);
+    x.typed_attribute_dictionaries = std::move(f.second.typed_attribute_dictionaries);
     x.loops = std::move(f.second.loops);
     x.normal = f.second.normal;
     x.material_id = f.second.material_id;
@@ -200,7 +202,8 @@ static Definition definition(EntityId id, RawDefinition r) {
     d.instances.push_back({std::move(i.name), i.ref_idx, std::move(i.ref_guid), std::move(i.matrix),
                            std::move(i.layer), std::move(i.properties),
                            std::move(i.attribute_dicts), i.material_id, i.hidden, i.id, i.locked,
-                           i.casts_shadows, i.receives_shadows});
+                           i.casts_shadows, i.receives_shadows, i.is_group,
+                           std::move(i.typed_attribute_dictionaries)});
   d.section_planes = std::move(r.builder.section_planes);
   d.texts = std::move(r.builder.texts);
   d.dimensions = std::move(r.builder.dimensions);
@@ -239,6 +242,7 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
   m.units = std::move(p.units);
   m.units_options = p.units_options;
   m.attribute_dictionaries = std::move(p.model_attribute_dicts);
+  m.typed_attribute_dictionaries = std::move(p.model_typed_attribute_dicts);
   auto resolve_layer = [&](std::string& layer) {
     if (!layer.empty()) try {
         auto l = p.layer_id_to_name.find(std::stoll(layer));
@@ -273,6 +277,7 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
     const auto& aliases = p.layer_persistent_id_aliases[name];
     layer.persistent_id_aliases.assign(aliases.begin(), aliases.end());
     layer.parsed_dictionaries = std::move(p.layer_parsed_dictionaries[name]);
+    layer.typed_attribute_dictionaries = std::move(p.layer_typed_dictionaries[name]);
     layer.line_style = p.layer_line_styles[name];
     auto dicts_it = p.layer_attribute_dictionaries.find(name);
     if (dicts_it != p.layer_attribute_dictionaries.end())
@@ -310,6 +315,8 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
     x.transparency = r.transparency;
     x.colorized = r.colorized;
     x.colorize_type = r.colorize_type;
+    x.attribute_dictionaries = std::move(r.attribute_dictionaries);
+    x.typed_attribute_dictionaries = std::move(r.typed_attribute_dictionaries);
     if (r.texture)
       x.texture = Texture{r.texture->filename, r.texture->x_scale, r.texture->y_scale,
                           std::move(r.texture->data)};

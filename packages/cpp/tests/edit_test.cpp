@@ -729,5 +729,215 @@ TEST(Edit, PreservesPre2020DerivedUnitsOldVersionsDisplayShadowsGeoReferenceAndT
   EXPECT_EQ(tb_by_name["TiffBE"].second, be_tif);
 }
 
+TEST(Edit, PreservesAllModelAndEntityAttributeDictionariesAndAll13TypedValues) {
+  // Made-up dictionaries only: exercises all 13 classic CAttributeNamed typed-value tags
+  // (Null, Byte, Short, Int32, Float, Double including whole-valued 25.0, Bool, Color, Time,
+  // String including "", Array including nested & empty, Length, Point3d, Vector3d), an empty ""
+  // dictionary name, a 0-key "EmptyBag" dictionary, and all 7 supported owner kinds:
+  // model, definitions, instances, groups, faces, materials (solid + textured), and layers
+  // (including Layer0 without duplicating Layer0).
+  const std::vector<OrderedAttributeEntry> all13_entries = {
+      {"k_null", AttributeNull{}},
+      {"k_byte", AttributeByte{240}},
+      {"k_short", AttributeShort{-1234}},
+      {"k_int32", std::int32_t{-987654}},
+      {"k_float", AttributeFloat{1.25f}},
+      {"k_double_whole", 25.0},
+      {"k_double_frac", -3.125},
+      {"k_bool_t", AttributeBool{true}},
+      {"k_bool_f", AttributeBool{false}},
+      {"k_color", AttributeColor{{12, 34, 56, 200}}},
+      {"k_time", AttributeTimestamp{1700000123u}},
+      {"k_str", std::string{"Synthetic Studio"}},
+      {"k_str_empty", std::string{""}},
+      {"k_len", AttributeLength{48.5}},
+      {"k_pt3d", AttributePoint3d{{1.5, -2.5, 3.5}}},
+      {"k_vec3d", AttributeVector3d{{0.0, 0.0, 1.0}}},
+      {"k_arr_empty", AttributeArray{{}}},
+      {"k_arr_nested", AttributeArray{{
+                           AttributeNull{},
+                           AttributeByte{7},
+                           AttributeShort{-8},
+                           std::int32_t{42},
+                           AttributeFloat{0.5f},
+                           10.0,
+                           AttributeBool{true},
+                           AttributeColor{{1, 2, 3, 255}},
+                           AttributeTimestamp{946684800u},
+                           std::string{""},
+                           AttributeLength{12.0},
+                           AttributePoint3d{{4.0, 5.0, 6.0}},
+                           AttributeVector3d{{1.0, 0.0, 0.0}},
+                           AttributeArray{{std::string{"inner"}, std::int32_t{99}}},
+                       }}},
+  };
+
+  const OrderedAttributeDictList model_dicts = {
+      {"StudioMeta", all13_entries},
+      {"GeoReference", {{"Latitude", 35.5}, {"UsesGeoReferencing", AttributeBool{false}}}},
+      {"", {{"anon_key", std::string{"anon_val"}}}},
+      {"EmptyBag", {}},
+  };
+  const OrderedAttributeDictList layer0_dicts = {
+      {"LayerZeroBag", {{"tag0", AttributeBool{true}}, {"weight", AttributeShort{10}}}},
+  };
+
+  detail::ClassicDefaults defaults;
+  defaults.model_attribute_dicts = model_dicts;
+  defaults.layer0_attribute_dicts = layer0_dicts;
+  auto src_builder =
+      detail::create_with_blank_document(detail::build_blank_v17(defaults), std::nullopt);
+
+  MaterialOptions solid_opts;
+  solid_opts.ordered_attribute_dicts = {
+      {"MatSolidBag",
+       {{"roughness", AttributeFloat{0.25f}}, {"tint", AttributeColor{{9, 8, 7, 255}}}}},
+      {"EmptyBag", {}},
+  };
+  const int solid_mat =
+      src_builder->add_material("SynthPaint", Color4{180, 90, 45, 255}, solid_opts);
+
+  TextureMaterialOptions tex_opts;
+  tex_opts.width = 12.0;
+  tex_opts.height = 12.0;
+  tex_opts.stored_filename = "synth_tile.png";
+  tex_opts.ordered_attribute_dicts = {
+      {"MatTexBag",
+       {{"scale_len", AttributeLength{12.0}}, {"stamp", AttributeTimestamp{1710000000u}}}},
+  };
+  const int tex_mat =
+      src_builder->add_texture_material_bytes("SynthTile", fake_png_bytes(), tex_opts);
+
+  const int layer0_handle = src_builder->register_builtin_layer0();
+  LayerOptions custom_layer_opts;
+  custom_layer_opts.color = Color4{40, 120, 200, 255};
+  custom_layer_opts.ordered_attribute_dicts = {
+      {"LayerCustomBag", {{"code", std::string{"L-01"}}, {"order", AttributeByte{3}}}},
+  };
+  const int custom_layer = src_builder->add_layer("SynthTag", custom_layer_opts);
+
+  DefinitionOptions def_opts;
+  def_opts.ordered_attribute_dicts = {
+      {"DefBag", all13_entries},
+      {"EmptyBag", {}},
+  };
+  auto& comp_def = src_builder->add_component_definition("SynthWidget", def_opts);
+  FaceOptions comp_face_opts;
+  comp_face_opts.material = solid_mat;
+  comp_face_opts.layer = layer0_handle;
+  comp_face_opts.ordered_attribute_dicts = {
+      {"CompFaceBag", {{"idx", std::int32_t{1}}, {"note", std::string{""}}}},
+  };
+  comp_def.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}}, comp_face_opts);
+  comp_def.close();
+
+  GroupOptions grp_opts;
+  grp_opts.name = "SynthEnclosure";
+  grp_opts.translation = {30, 0, 0};
+  grp_opts.layer = custom_layer;
+  grp_opts.ordered_attribute_dicts = {
+      {"GroupBag", all13_entries},
+  };
+  auto& grp = src_builder->add_group(grp_opts);
+  grp.add_face({{0, 0, 0}, {8, 0, 0}, {8, 8, 0}, {0, 8, 0}});
+  grp.close();
+
+  InstanceOptions inst_opts;
+  inst_opts.name = "WidgetPlacement";
+  inst_opts.translation = {60, 0, 0};
+  inst_opts.layer = custom_layer;
+  inst_opts.ordered_attribute_dicts = {
+      {"InstBag", all13_entries},
+      {"", {{"blank_dict_k", std::int32_t{7}}}},
+  };
+  src_builder->add_instance(comp_def, inst_opts);
+
+  FaceOptions root_face_opts;
+  root_face_opts.material = tex_mat;
+  root_face_opts.layer = custom_layer;
+  root_face_opts.ordered_attribute_dicts = {
+      {"RootFaceBag", all13_entries},
+  };
+  src_builder->add_face({{0, 20, 0}, {20, 20, 0}, {20, 40, 0}, {0, 40, 0}}, root_face_opts);
+
+  const auto src_path = temp_skp("attr_dicts_559_all_owners");
+  src_builder->save(src_path);
+
+  OpenExistingResult reopened = open_existing(src_path);
+  std::filesystem::remove(src_path);
+  ASSERT_NE(reopened.builder, nullptr);
+  reopened.builder->add_face({{100, 0, 0}, {110, 0, 0}, {100, 10, 0}});
+  const ByteBuffer rebuilt_bytes = reopened.builder->to_bytes();
+  const SkpModel rebuilt = SkpFile::from_buffer(rebuilt_bytes).parse();
+
+  // 1. Model dictionaries (order, empty name, 0-key dict, and all 13 typed values).
+  EXPECT_EQ(rebuilt.typed_attribute_dictionaries, model_dicts);
+
+  // 2. Layers: Layer0 not duplicated, and both Layer0 and SynthTag keep their dictionaries.
+  ASSERT_EQ(rebuilt.layers.size(), 2u);
+  int layer0_count = 0;
+  for (const auto& lay : rebuilt.layers) {
+    if (lay.name == "Layer0") {
+      ++layer0_count;
+      EXPECT_EQ(lay.typed_attribute_dictionaries, layer0_dicts);
+    } else if (lay.name == "SynthTag") {
+      EXPECT_EQ(lay.typed_attribute_dictionaries, custom_layer_opts.ordered_attribute_dicts);
+    }
+  }
+  EXPECT_EQ(layer0_count, 1);
+
+  // 3. Materials (solid + textured).
+  ASSERT_EQ(rebuilt.materials.size(), 2u);
+  std::map<std::string, OrderedAttributeDictList> mat_dicts_by_name;
+  for (const auto& mat : rebuilt.materials) {
+    mat_dicts_by_name[mat.name] = mat.typed_attribute_dictionaries;
+  }
+  EXPECT_EQ(mat_dicts_by_name["SynthPaint"], solid_opts.ordered_attribute_dicts);
+  EXPECT_EQ(mat_dicts_by_name["SynthTile"], tex_opts.ordered_attribute_dicts);
+
+  // 4. Component definition & group definition classification + dictionaries.
+  const Definition* rebuilt_comp_def = nullptr;
+  const Definition* rebuilt_grp_def = nullptr;
+  for (const auto& [did, defn] : rebuilt.definitions) {
+    (void)did;
+    if (defn.name == "SynthWidget") rebuilt_comp_def = &defn;
+    if (defn.name == "SynthEnclosure") rebuilt_grp_def = &defn;
+  }
+  ASSERT_NE(rebuilt_comp_def, nullptr);
+  ASSERT_NE(rebuilt_grp_def, nullptr);
+  EXPECT_FALSE(rebuilt_comp_def->is_group);
+  EXPECT_TRUE(rebuilt_grp_def->is_group);
+  EXPECT_EQ(rebuilt_comp_def->typed_attribute_dictionaries, def_opts.ordered_attribute_dicts);
+  ASSERT_EQ(rebuilt_comp_def->faces.size(), 1u);
+  EXPECT_EQ(rebuilt_comp_def->faces.begin()->second.typed_attribute_dictionaries,
+            comp_face_opts.ordered_attribute_dicts);
+
+  // 5. Instances & groups at root.
+  ASSERT_EQ(rebuilt.root().instances.size(), 2u);
+  const Instance* rebuilt_grp = nullptr;
+  const Instance* rebuilt_inst = nullptr;
+  for (const auto& inst : rebuilt.root().instances) {
+    if (inst.name == "SynthEnclosure") rebuilt_grp = &inst;
+    if (inst.name == "WidgetPlacement") rebuilt_inst = &inst;
+  }
+  ASSERT_NE(rebuilt_grp, nullptr);
+  ASSERT_NE(rebuilt_inst, nullptr);
+  EXPECT_TRUE(rebuilt_grp->is_group);
+  EXPECT_FALSE(rebuilt_inst->is_group);
+  EXPECT_EQ(rebuilt_grp->typed_attribute_dictionaries, grp_opts.ordered_attribute_dicts);
+  EXPECT_EQ(rebuilt_inst->typed_attribute_dictionaries, inst_opts.ordered_attribute_dicts);
+
+  // 6. Root textured face dictionaries (alongside UV pin replay).
+  bool found_root_face_dict = false;
+  for (const auto& [fid, face] : rebuilt.root().faces) {
+    (void)fid;
+    if (!face.typed_attribute_dictionaries.empty()) {
+      EXPECT_EQ(face.typed_attribute_dictionaries, root_face_opts.ordered_attribute_dicts);
+      found_root_face_dict = true;
+    }
+  }
+  EXPECT_TRUE(found_root_face_dict);
+}
+
 }  // namespace
 }  // namespace openskp

@@ -200,6 +200,7 @@ class Face:
     hidden: bool = False
     layer: Optional[int] = None
     persistent_id: int = 0
+    attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 # ── Layers & Materials ────────────────────────────────────────────────────
@@ -233,6 +234,7 @@ class Layer:
     color_b: int = 200
     hidden: bool = False
     line_style: str = ""
+    attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
@@ -323,6 +325,7 @@ class Material:
     texture: Optional[Texture] = None
     colorized: bool = False
     colorize_type: int = 0
+    attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 # ── Component hierarchy ───────────────────────────────────────────────────
@@ -403,6 +406,7 @@ class Instance:
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     material_id: Optional[int] = None
     hidden: bool = False
+    is_group: bool = False
     id: Optional[int] = None
 
 
@@ -1071,6 +1075,7 @@ class SkpFile:
                     uv_projected_back=f_data.get("uv_projected_back", False),
                     hidden=f_data.get("hidden", False),
                     persistent_id=f_id if is_vff else f_data.get("persistent_id", 0),
+                    attribute_dictionaries=f_data.get("attribute_dictionaries") or {},
                 )
             # Populate instances
             for inst in builder.instances:
@@ -1082,6 +1087,7 @@ class SkpFile:
                     matrix=inst.get("matrix", []),
                     material_id=inst.get("material_id"),
                     hidden=inst.get("hidden", False),
+                    is_group=bool(inst.get("is_group", False)),
                     layer=layer_id_to_name.get(layer_id, "") if layer_id is not None else "",
                     properties=inst.get("properties", {}),
                     attribute_dictionaries=inst.get("attribute_dictionaries", {}),
@@ -1160,6 +1166,7 @@ class SkpFile:
         # Convert layers
         layer_hidden = parsed.get("layer_hidden", {})
         layer_line_styles = parsed.get("layer_line_styles", {})
+        layer_attr_dicts = parsed.get("layer_attribute_dictionaries", {})
         for name, (r, g, b) in parsed["layer_colors"].items():
             model.layers.append(
                 Layer(
@@ -1169,6 +1176,7 @@ class SkpFile:
                     color_b=b,
                     hidden=layer_hidden.get(name, False),
                     line_style=layer_line_styles.get(name, ""),
+                    attribute_dictionaries=layer_attr_dicts.get(name) or {},
                 )
             )
 
@@ -1208,6 +1216,7 @@ class SkpFile:
                 texture=texture,
                 colorized=mat_data.get("colorized", False),
                 colorize_type=mat_data.get("colorize_type", 0),
+                attribute_dictionaries=mat_data.get("attribute_dictionaries") or {},
             )
             model.materials.append(mat)
             mat_for_data[id(mat_data)] = mat

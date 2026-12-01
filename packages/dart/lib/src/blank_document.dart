@@ -18,6 +18,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'legacy.dart';
 import 'model.dart';
 
 typedef BlankPoint3 = (double, double, double);
@@ -29,12 +30,21 @@ const String scaffoldSha256 =
 // MFC CArchive UTF-16LE string prefix marker.
 const List<int> _utf16StringMarker = [0xFF, 0xFE, 0xFF];
 
-// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
+// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and model/layer dictionaries.
+const int _attrNull = 0x00;
+const int _attrByte = 0x02;
+const int _attrShort = 0x03;
 const int _attrInt32 = 0x04;
+const int _attrFloat = 0x05;
 const int _attrDouble = 0x06;
 const int _attrBool = 0x07;
+const int _attrColor = 0x08;
 const int _attrTime = 0x09;
 const int _attrString = 0x0A;
+const int _attrArray = 0x0B;
+const int _attrLength = 0x0C;
+const int _attrPoint3d = 0x11;
+const int _attrVector3d = 0x12;
 
 // CSkpStyle typed-property value tags.
 const int _styleBool = 1;
@@ -502,6 +512,10 @@ class ClassicDefaults {
 
   // Model GeoReference CAttributeNamed dictionary entries
   List<(String, int, Object)> geoReferenceEntries = [];
+
+  // Model and built-in Layer0 CAttributeNamed dictionaries
+  List<TypedAttributeDict> modelAttributeDicts = [];
+  List<TypedAttributeDict> layer0AttributeDicts = [];
 }
 
 /// Serialized empty v17 `.skp` document together with every named splice
@@ -692,7 +706,14 @@ class _BlankArchiveBuilder {
 
   void _nullRef() => _u16(0);
 
-  void _backref(int slot) => _u16(slot);
+  void _backref(int slot) {
+    if (slot < 0x7FFF) {
+      _u16(slot);
+    } else {
+      _u16(0x7FFF);
+      _u32(slot);
+    }
+  }
 
   int _newObject(String className, int schema) {
     final existing = classSlot[className];
@@ -705,7 +726,12 @@ class _BlankArchiveBuilder {
       classSlot[className] = _allocSlot();
       return _allocSlot();
     }
-    _u16(0x8000 | existing);
+    if (existing < 0x7FFF) {
+      _u16(0x8000 | existing);
+    } else {
+      _u16(0x7FFF);
+      _u32(0x80000000 | existing);
+    }
     return _allocSlot();
   }
 
@@ -765,13 +791,94 @@ class _BlankArchiveBuilder {
       _i32(value as int);
     } else if (tag == _attrTime) {
       _u32(value as int);
-    } else if (tag == _attrDouble) {
+    } else if (tag == _attrDouble || tag == _attrLength) {
       _f64(value as double);
     } else if (tag == _attrString) {
       _str(value as String);
     } else {
       throw StateError('unsupported attribute tag 0x${tag.toRadixString(16)}');
     }
+  }
+
+  void _writeTypedAttrValue(Object value) {
+    if (value is AttrNull) {
+      _u8(_attrNull);
+    } else if (value is AttrByte) {
+      _u8(_attrByte);
+      _u8(value.value);
+    } else if (value is AttrShort) {
+      _u8(_attrShort);
+      _u16(value.value & 0xFFFF);
+    } else if (value is AttrInt32) {
+      _u8(_attrInt32);
+      _i32(value.value);
+    } else if (value is AttrFloat) {
+      _u8(_attrFloat);
+      _f32(value.value);
+    } else if (value is AttrDouble) {
+      _u8(_attrDouble);
+      _f64(value.value);
+    } else if (value is AttrBool) {
+      _u8(_attrBool);
+      _u8(value.value ? 1 : 0);
+    } else if (value is AttrColor) {
+      _u8(_attrColor);
+      _rgba(value.r, value.g, value.b, value.a);
+    } else if (value is AttrTimestamp) {
+      _u8(_attrTime);
+      _u32(value.value);
+    } else if (value is AttrString) {
+      _u8(_attrString);
+      _str(value.value);
+    } else if (value is AttrLength) {
+      _u8(_attrLength);
+      _f64(value.value);
+    } else if (value is AttrPoint3d) {
+      _u8(_attrPoint3d);
+      _f64(value.x);
+      _f64(value.y);
+      _f64(value.z);
+    } else if (value is AttrVector3d) {
+      _u8(_attrVector3d);
+      _f64(value.x);
+      _f64(value.y);
+      _f64(value.z);
+    } else if (value is AttrArray) {
+      _u8(_attrArray);
+      _u32(value.items.length);
+      for (final item in value.items) {
+        _writeTypedAttrValue(item);
+      }
+    } else if (value is String) {
+      _u8(_attrString);
+      _str(value);
+    } else if (value is int) {
+      _u8(_attrInt32);
+      _i32(value);
+    } else if (value is double) {
+      _u8(_attrDouble);
+      _f64(value);
+    } else {
+      throw StateError('unsupported attribute value type ${value.runtimeType}');
+    }
+  }
+
+  void _writeAttrDictsContainer(List<TypedAttributeDict> dicts) {
+    _newObject('CAttributeContainer', 0);
+    _entityPreamble(0);
+    for (final dict in dicts) {
+      _newObject('CAttributeNamed', 1);
+      _entityPreamble(0);
+      _u32(0);
+      _str(dict.name);
+      for (final (key, val) in dict.entries) {
+        _str(key);
+        _writeTypedAttrValue(val);
+      }
+      _str('');
+      _u32(0);
+    }
+    _nullRef();
   }
 
   // ── document sections ────────────────────────────────────────────────────
@@ -1015,7 +1122,10 @@ class _BlankArchiveBuilder {
   (int, int, int) writeComponentAndMaterialManager() {
     _u32(0); // post-rendering-options word 0
     _u32(1); // post-rendering-options word 1
-    if (d.geoReferenceEntries.isNotEmpty) {
+    if (d.modelAttributeDicts.isNotEmpty) {
+      _writeAttrDictsContainer(d.modelAttributeDicts);
+      _encodePid(0);
+    } else if (d.geoReferenceEntries.isNotEmpty) {
       _newObject('CAttributeContainer', 0);
       _entityPreamble(0);
       _newObject('CAttributeNamed', 1);
@@ -1054,7 +1164,12 @@ class _BlankArchiveBuilder {
     // Default untagged layer "Layer0" (schema 3, layer pid=4, material pid=5)
     final layer0Slot = _newObject('CLayer', 3);
     final middleClassSlot = <String, int>{'CLayer': classSlot['CLayer']!};
-    _entityPreamble(_layer0Pid);
+    if (d.layer0AttributeDicts.isNotEmpty) {
+      _writeAttrDictsContainer(d.layer0AttributeDicts);
+      _encodePid(_layer0Pid);
+    } else {
+      _entityPreamble(_layer0Pid);
+    }
     _str('Layer0');
     _u8(d.layer0Hidden ? 1 : 0);
     _u16(0); // layer flags = 0
@@ -2101,6 +2216,10 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
       if (lay.name == 'Layer0') {
         defaults.layer0Color = (lay.colorR & 0xFF, lay.colorG & 0xFF, lay.colorB & 0xFF, 255);
         defaults.layer0Hidden = lay.hidden;
+        if (lay.typedAttributeDictionaries.isNotEmpty) {
+          defaults.layer0AttributeDicts =
+              List<TypedAttributeDict>.of(lay.typedAttributeDictionaries);
+        }
         break;
       }
     }
@@ -2338,53 +2457,39 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
     pos = idx + 3;
   }
 
-  // 7. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
-  var entitySecEnd = raw.length;
-  for (final clsName in const ['CMaterial', 'CLayer', 'CComponentDefinition']) {
-    final cpos = _findClassDecl(raw, bd, clsName, 0, 0xFFFF);
-    if (cpos >= 0 && cpos < entitySecEnd) {
-      entitySecEnd = cpos;
-    }
-  }
-  final georefNameBytes = _encodeUtf16Str('GeoReference');
-  final georefMarker = <int>[0, 0, 0, 0, ...georefNameBytes];
-  final georefIdx = _findSubarray(raw, georefMarker, 0, entitySecEnd);
-  if (georefIdx >= 0) {
-    var gp = georefIdx + georefMarker.length;
-    final geoEntries = <(String, int, Object)>[];
-    while (gp < entitySecEnd) {
-      final kr = _readUtf16At(raw, bd, gp);
-      if (kr == null) break;
-      final (gkey, nextGp) = kr;
-      gp = nextGp;
-      if (gkey.isEmpty) {
-        defaults.geoReferenceEntries = geoEntries;
-        break;
+  // 7. Pre-model CAttributeNamed dictionaries (before CMaterial/CLayer/CComponentDefinition).
+  if (ver >= 4) {
+    try {
+      final (_, premodelTyped) = Legacy.premodelAttributeDictionaries(raw, ver);
+      if (premodelTyped.isNotEmpty) {
+        defaults.modelAttributeDicts = List<TypedAttributeDict>.of(premodelTyped);
+        for (final dict in premodelTyped) {
+          if (dict.name == 'GeoReference') {
+            final geoEntries = <(String, int, Object)>[];
+            for (final (gkey, gval) in dict.entries) {
+              if (gval is AttrBool) {
+                geoEntries.add((gkey, _attrBool, gval.value));
+              } else if (gval is AttrInt32) {
+                geoEntries.add((gkey, _attrInt32, gval.value));
+              } else if (gval is AttrTimestamp) {
+                geoEntries.add((gkey, _attrTime, gval.value));
+              } else if (gval is AttrDouble) {
+                geoEntries.add((gkey, _attrDouble, gval.value));
+              } else if (gval is AttrLength) {
+                geoEntries.add((gkey, _attrLength, gval.value));
+              } else if (gval is AttrString) {
+                geoEntries.add((gkey, _attrString, gval.value));
+              }
+            }
+            defaults.geoReferenceEntries = geoEntries;
+          }
+        }
       }
-      if (gp >= entitySecEnd) break;
-      final gtag = raw[gp++];
-      if (gtag == _attrBool && gp + 1 <= entitySecEnd) {
-        geoEntries.add((gkey, gtag, raw[gp++] != 0));
-      } else if (gtag == _attrInt32 && gp + 4 <= entitySecEnd) {
-        geoEntries.add((gkey, gtag, bd.getInt32(gp, Endian.little)));
-        gp += 4;
-      } else if (gtag == _attrTime && gp + 4 <= entitySecEnd) {
-        geoEntries.add((gkey, gtag, bd.getUint32(gp, Endian.little)));
-        gp += 4;
-      } else if (gtag == _attrDouble && gp + 8 <= entitySecEnd) {
-        final gval = bd.getFloat64(gp, Endian.little);
-        if (!gval.isFinite) break;
-        geoEntries.add((gkey, gtag, gval));
-        gp += 8;
-      } else if (gtag == _attrString) {
-        final sr = _readUtf16At(raw, bd, gp);
-        if (sr == null || sr.$2 > entitySecEnd) break;
-        geoEntries.add((gkey, gtag, sr.$1));
-        gp = sr.$2;
-      } else {
-        break;
-      }
-    }
+    } on OutOfMemoryError {
+      rethrow;
+    } on StackOverflowError {
+      rethrow;
+    } catch (_) {}
   }
 
   // 8. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.

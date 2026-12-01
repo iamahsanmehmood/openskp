@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'errors.dart';
 import 'geometry.dart';
 import 'legacy.dart';
+import 'model.dart';
 import 'observability.dart';
 import 'pages_dimensions.dart';
 import 'tlv.dart';
@@ -24,6 +25,8 @@ class RawParsed {
   // so every VFF layer defaults to visible.
   final Map<String, bool> layerHidden = {};
   final Map<String, String> layerLineStyles = {};
+  final Map<String, Map<String, Map<String, Object?>>> layerAttributeDictionaries = {};
+  final Map<String, List<TypedAttributeDict>> layerTypedAttributeDictionaries = {};
   final Map<int, String> layerIdToName = {};
   final List<RawPage> pages = [];
   final List<RawDimension> dimensions = [];
@@ -34,6 +37,7 @@ class RawParsed {
   ((int, int, int), (int, int, int))? faceColors;
   bool colorByTag = false;
   Map<String, Map<String, Object?>> modelAttributeDictionaries = {};
+  List<TypedAttributeDict> modelTypedAttributeDictionaries = [];
   final Map<int, RawDefinition> defsDict = {};
   RawDefinition root = RawDefinition(guid: 'ROOT', name: 'ROOT_MODEL');
   int unreadRootEntities = 0;

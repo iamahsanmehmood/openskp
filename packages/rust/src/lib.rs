@@ -80,12 +80,12 @@ pub use json_export::{export_json, to_json, to_json_string, JsonKind, JsonValue}
 pub use model::{
     loose_edge_runs, stringify_attr_dict, stringify_attr_dictionaries, ArcCurve, AttributeKind,
     ByteBuffer, CoEdge, Color3, Color4, ConstructionLine, ConstructionPoint, Definition, Dimension,
-    Edge, EntityId, Face, Instance, Layer, LooseEdgeRun, Material, Page, ParsedAttrDict,
-    ParsedAttrDictionaries, ParsedAttribute, SectionPlane, SkpModel, StringDictionaries, Style,
-    StyleItem, StyleWatermark, TextEntity, Texture, Vec3, Vertex, ViewCamera, METRES_TO_INCHES,
-    PAGE_USE_AXES, PAGE_USE_CAMERA, PAGE_USE_HIDDEN, PAGE_USE_HIDDEN_GEOMETRY,
-    PAGE_USE_HIDDEN_LAYERS, PAGE_USE_HIDDEN_OBJECTS, PAGE_USE_RENDERING_OPTIONS,
-    PAGE_USE_SECTION_PLANES, PAGE_USE_SHADOW_INFO,
+    Edge, EntityId, Face, Instance, Layer, LooseEdgeRun, Material, OrderedAttributeDict,
+    OrderedAttributeDictList, Page, ParsedAttrDict, ParsedAttrDictionaries, ParsedAttribute,
+    SectionPlane, SkpModel, StringDictionaries, Style, StyleItem, StyleWatermark, TextEntity,
+    Texture, Vec3, Vertex, ViewCamera, METRES_TO_INCHES, PAGE_USE_AXES, PAGE_USE_CAMERA,
+    PAGE_USE_HIDDEN, PAGE_USE_HIDDEN_GEOMETRY, PAGE_USE_HIDDEN_LAYERS, PAGE_USE_HIDDEN_OBJECTS,
+    PAGE_USE_RENDERING_OPTIONS, PAGE_USE_SECTION_PLANES, PAGE_USE_SHADOW_INFO,
 };
 pub use obj_export::{export_obj, to_mtl, to_obj};
 pub use observability::{
@@ -101,8 +101,9 @@ pub use stl_export::{export_stl, to_stl_ascii, to_stl_binary};
 pub use triangulator::{compute_face_normal, triangulate_face_3d};
 
 pub use create::{
-    create, ArcOptions, AttributeDict, AttributeValue, CircleOptions, ComponentDefinitionBuilder,
-    DefinitionHandle, DefinitionOptions, DimensionOptions, DocumentOptions, FaceOptions,
-    GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions, InstanceOptions, LayerOptions,
-    PolylineOptions, SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
+    create, create_with_model_attributes, ArcOptions, AttributeDict, AttributeValue, CircleOptions,
+    ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions, DimensionOptions,
+    DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
+    InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SkpBuilder, SkpWriteError,
+    TextOptions, TextureMaterialOptions,
 };

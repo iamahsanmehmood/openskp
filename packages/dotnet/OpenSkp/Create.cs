@@ -73,7 +73,7 @@ namespace OpenSkp
     /// <summary>Drawing properties for linear dimensions.</summary>
     public sealed class DimensionOptions
     {
-        /// <summary>Optional layer handle returned by <see cref="SkpBuilder.AddLayer(string, ValueTuple{int, int, int, int}?, bool)"/>.</summary>
+        /// <summary>Optional layer handle returned by <c>SkpBuilder.AddLayer</c>.</summary>
         public int? Layer { get; set; }
         /// <summary>Whether the dimension entity is hidden.</summary>
         public bool Hidden { get; set; }
@@ -82,7 +82,7 @@ namespace OpenSkp
     /// <summary>Text placement and drawing properties; point/leader are in owner-local inches.</summary>
     public sealed class TextOptions
     {
-        /// <summary>Optional layer handle returned by <see cref="SkpBuilder.AddLayer(string, ValueTuple{int, int, int, int}?, bool)"/>.</summary>
+        /// <summary>Optional layer handle returned by <c>SkpBuilder.AddLayer</c>.</summary>
         public int? Layer { get; set; }
         /// <summary>Whether the text entity is hidden.</summary>
         public bool Hidden { get; set; }
@@ -117,7 +117,23 @@ namespace OpenSkp
         /// See this file's own header comment for the current scope and
         /// limitations (no inline-declared nested groups; inches only).
         /// </summary>
-        public static SkpBuilder NewFile() => new SkpBuilder();
+        public static SkpBuilder NewFile(
+            IReadOnlyDictionary<string, object>? attributes = null,
+            string attributeDictName = "attributes",
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
+        {
+            var resolved = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
+            if (resolved != null && resolved.Count > 0)
+            {
+                foreach (var ad in resolved) ArchiveWriter.ValidateAttributeDict(ad);
+                var defaults = new ClassicDefaults
+                {
+                    ModelAttributeDicts = resolved,
+                };
+                return new SkpBuilder(BlankDocumentBuilder.BuildBlankV17(defaults));
+            }
+            return new SkpBuilder();
+        }
     }
 
     // ── ground-truth constants (see the module header comment above and
@@ -166,9 +182,20 @@ namespace OpenSkp
         internal static readonly int AttrContainerSlot = BlankDoc.AttrContainerSlot;
         internal static readonly int AttributeNamedSlot = BlankDoc.AttributeNamedSlot;
 
+        internal const byte AttrTypeNull = 0x00;
+        internal const byte AttrTypeByte = 0x02;
+        internal const byte AttrTypeShort = 0x03;
         internal const byte AttrTypeInt32 = 0x04;
+        internal const byte AttrTypeFloat = 0x05;
         internal const byte AttrTypeDouble = 0x06;
+        internal const byte AttrTypeBool = 0x07;
+        internal const byte AttrTypeColor = 0x08;
+        internal const byte AttrTypeTime = 0x09;
         internal const byte AttrTypeString = 0x0A;
+        internal const byte AttrTypeArray = 0x0B;
+        internal const byte AttrTypeLength = 0x0C;
+        internal const byte AttrTypePoint3d = 0x11;
+        internal const byte AttrTypeVector3d = 0x12;
 
         // Minimal 176-byte CCamera body (schema 5) for an empty CThumbnail container.
         internal static readonly byte[] ThumbnailCameraBody = BlankDocumentBuilder.PackCameraBody(
@@ -602,21 +629,373 @@ namespace OpenSkp
         }
     }
 
+    /// <summary>Explicit empty/null attribute value (<c>CAttributeNamed</c> tag <c>0x00</c>).</summary>
+    public readonly struct AttrNull : IEquatable<AttrNull>
+    {
+        /// <summary>Singleton empty attribute value.</summary>
+        public static readonly AttrNull Instance = default;
+        /// <inheritdoc />
+        public bool Equals(AttrNull other) => true;
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrNull;
+        /// <inheritdoc />
+        public override int GetHashCode() => 0;
+        /// <inheritdoc />
+        public override string ToString() => "";
+    }
+
+    /// <summary>Unsigned 8-bit integer attribute value (<c>CAttributeNamed</c> tag <c>0x02</c>).</summary>
+    public readonly struct AttrByte : IEquatable<AttrByte>
+    {
+        /// <summary>Unsigned 8-bit integer value in <c>0..255</c>.</summary>
+        public byte Value { get; }
+        /// <summary>Initializes an unsigned 8-bit integer attribute value.</summary>
+        public AttrByte(int value)
+        {
+            if (value < 0 || value > 255) throw new SkpWriteException($"AttrByte value out of range (0..255): {value}");
+            Value = (byte)value;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrByte other) => Value == other.Value;
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrByte o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Signed 16-bit integer attribute value (<c>CAttributeNamed</c> tag <c>0x03</c>).</summary>
+    public readonly struct AttrShort : IEquatable<AttrShort>
+    {
+        /// <summary>Signed 16-bit integer value in <c>-32768..32767</c>.</summary>
+        public short Value { get; }
+        /// <summary>Initializes a signed 16-bit integer attribute value.</summary>
+        public AttrShort(int value)
+        {
+            if (value < short.MinValue || value > short.MaxValue)
+            {
+                throw new SkpWriteException($"AttrShort value out of range (-32768..32767): {value}");
+            }
+            Value = (short)value;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrShort other) => Value == other.Value;
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrShort o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Signed 32-bit integer attribute value (<c>CAttributeNamed</c> tag <c>0x04</c>).</summary>
+    public readonly struct AttrInt32 : IEquatable<AttrInt32>
+    {
+        /// <summary>Signed 32-bit integer value.</summary>
+        public int Value { get; }
+        /// <summary>Initializes a signed 32-bit integer attribute value.</summary>
+        public AttrInt32(int value) { Value = value; }
+        /// <inheritdoc />
+        public bool Equals(AttrInt32 other) => Value == other.Value;
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrInt32 o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>IEEE-754 32-bit single-precision float attribute value (<c>CAttributeNamed</c> tag <c>0x05</c>).</summary>
+    public readonly struct AttrFloat : IEquatable<AttrFloat>
+    {
+        /// <summary>32-bit single-precision floating-point value.</summary>
+        public float Value { get; }
+        /// <summary>Initializes a 32-bit float attribute value.</summary>
+        public AttrFloat(double value)
+        {
+            float f = (float)value;
+            if (float.IsNaN(f) || float.IsInfinity(f))
+            {
+                throw new SkpWriteException("AttrFloat value must be finite");
+            }
+            Value = f;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrFloat other) => Value.Equals(other.Value);
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrFloat o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>IEEE-754 64-bit double-precision float attribute value (<c>CAttributeNamed</c> tag <c>0x06</c>).</summary>
+    public readonly struct AttrDouble : IEquatable<AttrDouble>
+    {
+        /// <summary>64-bit double-precision floating-point value.</summary>
+        public double Value { get; }
+        /// <summary>Initializes a 64-bit double attribute value.</summary>
+        public AttrDouble(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                throw new SkpWriteException("AttrDouble value must be finite");
+            }
+            Value = value;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrDouble other) => Value.Equals(other.Value);
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrDouble o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Boolean attribute value (<c>CAttributeNamed</c> tag <c>0x07</c>).</summary>
+    public readonly struct AttrBool : IEquatable<AttrBool>
+    {
+        /// <summary>Boolean value.</summary>
+        public bool Value { get; }
+        /// <summary>Initializes a boolean attribute value.</summary>
+        public AttrBool(bool value) { Value = value; }
+        /// <inheritdoc />
+        public bool Equals(AttrBool other) => Value == other.Value;
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrBool o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Value ? "1" : "0";
+    }
+
+    /// <summary>4-byte RGBA colour attribute value (<c>CAttributeNamed</c> tag <c>0x08</c>).</summary>
+    public readonly struct AttrColor : IEquatable<AttrColor>
+    {
+        /// <summary>Red channel in <c>0..255</c>.</summary>
+        public byte R { get; }
+        /// <summary>Green channel in <c>0..255</c>.</summary>
+        public byte G { get; }
+        /// <summary>Blue channel in <c>0..255</c>.</summary>
+        public byte B { get; }
+        /// <summary>Alpha channel in <c>0..255</c>.</summary>
+        public byte A { get; }
+        /// <summary>Initializes a 4-byte RGBA colour attribute value.</summary>
+        public AttrColor(int r, int g, int b, int a = 255)
+        {
+            if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255 || a < 0 || a > 255)
+            {
+                throw new SkpWriteException("AttrColor channels must be in 0..255");
+            }
+            R = (byte)r; G = (byte)g; B = (byte)b; A = (byte)a;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrColor other) => R == other.R && G == other.G && B == other.B && A == other.A;
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrColor o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => (R << 24) | (G << 16) | (B << 8) | A;
+        /// <inheritdoc />
+        public override string ToString() => $"{R},{G},{B},{A}";
+    }
+
+    /// <summary>Unsigned 32-bit Unix timestamp attribute value (<c>CAttributeNamed</c> tag <c>0x09</c>).</summary>
+    public readonly struct AttrTimestamp : IEquatable<AttrTimestamp>
+    {
+        /// <summary>Unsigned 32-bit Unix seconds value.</summary>
+        public uint Value { get; }
+        /// <summary>Initializes a Unix timestamp attribute value.</summary>
+        public AttrTimestamp(long value)
+        {
+            if (value < 0 || value > uint.MaxValue)
+            {
+                throw new SkpWriteException($"AttrTimestamp value out of range (0..4294967295): {value}");
+            }
+            Value = (uint)value;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrTimestamp other) => Value == other.Value;
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrTimestamp o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>UTF-16 string attribute value (<c>CAttributeNamed</c> tag <c>0x0A</c>).</summary>
+    public readonly struct AttrString : IEquatable<AttrString>
+    {
+        /// <summary>String value.</summary>
+        public string Value { get; }
+        /// <summary>Initializes a string attribute value.</summary>
+        public AttrString(string value)
+        {
+            Value = value ?? throw new SkpWriteException("AttrString value must not be null");
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrString other) => string.Equals(Value, other.Value, StringComparison.Ordinal);
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrString o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Value != null ? StringComparer.Ordinal.GetHashCode(Value) : 0;
+        /// <inheritdoc />
+        public override string ToString() => Value ?? "";
+    }
+
+    /// <summary>Typed array attribute value (<c>CAttributeNamed</c> tag <c>0x0B</c>).</summary>
+    public readonly struct AttrArray : IEquatable<AttrArray>
+    {
+        /// <summary>Ordered element list.</summary>
+        public IReadOnlyList<object> Items { get; }
+        /// <summary>Initializes a typed array attribute value.</summary>
+        public AttrArray(IReadOnlyList<object> items)
+        {
+            Items = items ?? throw new SkpWriteException("AttrArray items must not be null");
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrArray other)
+        {
+            if (ReferenceEquals(Items, other.Items)) return true;
+            if (Items == null || other.Items == null || Items.Count != other.Items.Count) return false;
+            for (int i = 0; i < Items.Count; i++)
+            {
+                if (!Equals(Items[i], other.Items[i])) return false;
+            }
+            return true;
+        }
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrArray o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Items?.Count ?? 0;
+        /// <inheritdoc />
+        public override string ToString() => Items == null ? "" : string.Join(",", Items);
+    }
+
+    /// <summary>SketchUp Length attribute value in inches (<c>CAttributeNamed</c> tag <c>0x0C</c>).</summary>
+    public readonly struct AttrLength : IEquatable<AttrLength>
+    {
+        /// <summary>Length value in inches.</summary>
+        public double Inches { get; }
+        /// <summary>Initializes a SketchUp Length attribute value in inches.</summary>
+        public AttrLength(double inches)
+        {
+            if (double.IsNaN(inches) || double.IsInfinity(inches))
+            {
+                throw new SkpWriteException("AttrLength value must be finite");
+            }
+            Inches = inches;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrLength other) => Inches.Equals(other.Inches);
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrLength o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => Inches.GetHashCode();
+        /// <inheritdoc />
+        public override string ToString() => Inches.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>3D point attribute value (<c>CAttributeNamed</c> tag <c>0x11</c>).</summary>
+    public readonly struct AttrPoint3d : IEquatable<AttrPoint3d>
+    {
+        /// <summary>X coordinate in inches.</summary>
+        public double X { get; }
+        /// <summary>Y coordinate in inches.</summary>
+        public double Y { get; }
+        /// <summary>Z coordinate in inches.</summary>
+        public double Z { get; }
+        /// <summary>Initializes a 3D point attribute value.</summary>
+        public AttrPoint3d(double x, double y, double z)
+        {
+            if (double.IsNaN(x) || double.IsInfinity(x) ||
+                double.IsNaN(y) || double.IsInfinity(y) ||
+                double.IsNaN(z) || double.IsInfinity(z))
+            {
+                throw new SkpWriteException("AttrPoint3d coordinates must be finite");
+            }
+            X = x; Y = y; Z = z;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrPoint3d other) => X.Equals(other.X) && Y.Equals(other.Y) && Z.Equals(other.Z);
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrPoint3d o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => X.GetHashCode() ^ (Y.GetHashCode() * 397) ^ (Z.GetHashCode() * 7919);
+        /// <inheritdoc />
+        public override string ToString() => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2}", X, Y, Z);
+    }
+
+    /// <summary>3D vector attribute value (<c>CAttributeNamed</c> tag <c>0x12</c>).</summary>
+    public readonly struct AttrVector3d : IEquatable<AttrVector3d>
+    {
+        /// <summary>X component.</summary>
+        public double X { get; }
+        /// <summary>Y component.</summary>
+        public double Y { get; }
+        /// <summary>Z component.</summary>
+        public double Z { get; }
+        /// <summary>Initializes a 3D vector attribute value.</summary>
+        public AttrVector3d(double x, double y, double z)
+        {
+            if (double.IsNaN(x) || double.IsInfinity(x) ||
+                double.IsNaN(y) || double.IsInfinity(y) ||
+                double.IsNaN(z) || double.IsInfinity(z))
+            {
+                throw new SkpWriteException("AttrVector3d components must be finite");
+            }
+            X = x; Y = y; Z = z;
+        }
+        /// <inheritdoc />
+        public bool Equals(AttrVector3d other) => X.Equals(other.X) && Y.Equals(other.Y) && Z.Equals(other.Z);
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => obj is AttrVector3d o && Equals(o);
+        /// <inheritdoc />
+        public override int GetHashCode() => X.GetHashCode() ^ (Y.GetHashCode() * 397) ^ (Z.GetHashCode() * 7919);
+        /// <inheritdoc />
+        public override string ToString() => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0},{1},{2}", X, Y, Z);
+    }
+
     /// <summary>One (dict_name, entries) pair of custom key/value metadata -
-    /// entries values may be string, int, or double, matching create.py's
-    /// own (str/int/float) support.</summary>
+    /// entries values may be string, int, double, or any <c>Attr*</c> typed
+    /// attribute wrapper struct.</summary>
     public readonly struct AttributeDict
     {
         /// <summary>Name of the SketchUp attribute dictionary (for example <c>"dynamic_attributes"</c>).</summary>
         public readonly string DictName;
         /// <summary>Key/value entries written into this attribute dictionary.</summary>
         public readonly IReadOnlyDictionary<string, object> Entries;
+        internal readonly IReadOnlyList<KeyValuePair<string, object>>? OrderedEntries;
 
         /// <summary>Initializes a named attribute dictionary.</summary>
         public AttributeDict(string dictName, IReadOnlyDictionary<string, object> entries)
         {
             DictName = dictName;
             Entries = entries;
+            OrderedEntries = null;
+        }
+
+        /// <summary>Initializes a named attribute dictionary preserving exact entry order.</summary>
+        public AttributeDict(string dictName, IReadOnlyList<KeyValuePair<string, object>> orderedEntries)
+        {
+            DictName = dictName;
+            OrderedEntries = orderedEntries;
+            var dict = new Dictionary<string, object>();
+            if (orderedEntries != null)
+            {
+                foreach (var kv in orderedEntries) dict[kv.Key] = kv.Value;
+            }
+            Entries = dict;
+        }
+
+        internal IEnumerable<KeyValuePair<string, object>> GetEntries()
+        {
+            if (OrderedEntries != null) return OrderedEntries;
+            if (Entries != null) return Entries;
+            return Array.Empty<KeyValuePair<string, object>>();
         }
     }
 
@@ -701,6 +1080,13 @@ namespace OpenSkp
         }
 
         internal void AddI32(int v) => AddU32(unchecked((uint)v));
+
+        internal void AddF32(float v)
+        {
+            var bytes = BitConverter.GetBytes(v);
+            if (!BitConverter.IsLittleEndian) Array.Reverse(bytes);
+            Buf.AddRange(bytes);
+        }
 
         internal void AddF64(double v)
         {
@@ -846,7 +1232,7 @@ namespace OpenSkp
             {
                 foreach (var ad in attributeDicts)
                 {
-                    WriteAttributeDict(ad.DictName, ad.Entries);
+                    WriteAttributeDict(ad);
                 }
             }
             if (frontMatrix != null || backMatrix != null)
@@ -858,59 +1244,218 @@ namespace OpenSkp
             AddRaw(EncodePid(p));
         }
 
+        internal static void ValidateAttributeValue(string key, object? value, int depth = 0)
+        {
+            if (depth > 64)
+            {
+                throw new SkpWriteException($"attribute '{key}': array nesting exceeds maximum depth (64)");
+            }
+            if (value == null || value is AttrNull) return;
+            if (value is string || value is AttrString) return;
+            if (value is int || value is AttrInt32) return;
+            if (value is AttrByte || value is AttrShort || value is AttrFloat || value is AttrBool ||
+                value is AttrColor || value is AttrTimestamp || value is AttrLength ||
+                value is AttrPoint3d || value is AttrVector3d)
+            {
+                return;
+            }
+            if (value is AttrDouble ad)
+            {
+                if (double.IsNaN(ad.Value) || double.IsInfinity(ad.Value))
+                {
+                    throw new SkpWriteException($"attribute '{key}': non-finite floating-point value");
+                }
+                return;
+            }
+            if (value is double dv)
+            {
+                if (double.IsNaN(dv) || double.IsInfinity(dv))
+                {
+                    throw new SkpWriteException($"attribute '{key}': non-finite floating-point value");
+                }
+                return;
+            }
+            if (value is float fv)
+            {
+                if (float.IsNaN(fv) || float.IsInfinity(fv))
+                {
+                    throw new SkpWriteException($"attribute '{key}': non-finite floating-point value");
+                }
+                return;
+            }
+            if (value is AttrArray aa)
+            {
+                foreach (var item in aa.Items) ValidateAttributeValue(key, item, depth + 1);
+                return;
+            }
+            if (value is IReadOnlyList<object?> roList)
+            {
+                foreach (var item in roList) ValidateAttributeValue(key, item, depth + 1);
+                return;
+            }
+            throw new SkpWriteException(
+                $"attribute '{key}': unsupported value type {value.GetType().Name} "
+                + "(use string, int, double, IReadOnlyList<object>, or an Attr* typed wrapper)");
+        }
+
         internal static void ValidateAttributeEntries(IReadOnlyDictionary<string, object> entries)
         {
             foreach (var kv in entries)
             {
-                var value = kv.Value;
-                if (value is string) continue;
-                if (value is int) continue;
-                if (value is double || value is float) continue;
-                throw new SkpWriteException(
-                    $"attribute '{kv.Key}': unsupported value type {value?.GetType().Name ?? "null"} "
-                    + "(only string, int, and double are supported for now)");
+                ValidateAttributeValue(kv.Key, kv.Value);
             }
         }
 
-        /// <summary>Write one CAttributeNamed record - a named dictionary
-        /// of custom key/value metadata attached to an entity's real
-        /// attribute container (the same mechanism SketchUp's own "dynamic
-        /// component" attributes use). Unlike every other class this
-        /// project declares, CAttributeNamed is already pre-declared in
-        /// the scaffold's own prefix, so this always writes a short
-        /// class-ref to AttributeNamedSlot, never a fresh 0xFFFF
-        /// declaration.</summary>
-        internal void WriteAttributeDict(string dictName, IReadOnlyDictionary<string, object> entries)
+        internal static void ValidateAttributeDict(AttributeDict dict)
         {
+            if (dict.DictName == null)
+            {
+                throw new SkpWriteException("attribute dictionary name must not be null");
+            }
+            foreach (var kv in dict.GetEntries())
+            {
+                if (kv.Key == null)
+                {
+                    throw new SkpWriteException("attribute key must not be null");
+                }
+                if (kv.Key.Length == 0)
+                {
+                    throw new SkpWriteException("attribute key must not be empty (empty string terminates CAttributeNamed)");
+                }
+                ValidateAttributeValue(kv.Key, kv.Value);
+            }
+        }
+
+        private void WriteTypedAttributeValue(object? value)
+        {
+            if (value == null || value is AttrNull)
+            {
+                Buf.Add(CreateConstants.AttrTypeNull);
+            }
+            else if (value is AttrByte ab)
+            {
+                Buf.Add(CreateConstants.AttrTypeByte);
+                Buf.Add(ab.Value);
+            }
+            else if (value is AttrShort ash)
+            {
+                Buf.Add(CreateConstants.AttrTypeShort);
+                AddU16(unchecked((ushort)ash.Value));
+            }
+            else if (value is AttrInt32 ai)
+            {
+                Buf.Add(CreateConstants.AttrTypeInt32);
+                AddI32(ai.Value);
+            }
+            else if (value is int iv)
+            {
+                Buf.Add(CreateConstants.AttrTypeInt32);
+                AddI32(iv);
+            }
+            else if (value is AttrFloat af)
+            {
+                Buf.Add(CreateConstants.AttrTypeFloat);
+                AddF32(af.Value);
+            }
+            else if (value is AttrDouble ad)
+            {
+                Buf.Add(CreateConstants.AttrTypeDouble);
+                AddF64(ad.Value);
+            }
+            else if (value is double dv)
+            {
+                Buf.Add(CreateConstants.AttrTypeDouble);
+                AddF64(dv);
+            }
+            else if (value is float fv)
+            {
+                Buf.Add(CreateConstants.AttrTypeDouble);
+                AddF64(fv);
+            }
+            else if (value is AttrBool abo)
+            {
+                Buf.Add(CreateConstants.AttrTypeBool);
+                Buf.Add(abo.Value ? (byte)1 : (byte)0);
+            }
+            else if (value is AttrColor ac)
+            {
+                Buf.Add(CreateConstants.AttrTypeColor);
+                Buf.Add(ac.R);
+                Buf.Add(ac.G);
+                Buf.Add(ac.B);
+                Buf.Add(ac.A);
+            }
+            else if (value is AttrTimestamp ats)
+            {
+                Buf.Add(CreateConstants.AttrTypeTime);
+                AddU32(ats.Value);
+            }
+            else if (value is AttrString ast)
+            {
+                Buf.Add(CreateConstants.AttrTypeString);
+                WriteStr(ast.Value);
+            }
+            else if (value is string s)
+            {
+                Buf.Add(CreateConstants.AttrTypeString);
+                WriteStr(s);
+            }
+            else if (value is AttrArray aa)
+            {
+                Buf.Add(CreateConstants.AttrTypeArray);
+                AddU32((uint)aa.Items.Count);
+                foreach (var item in aa.Items) WriteTypedAttributeValue(item);
+            }
+            else if (value is IReadOnlyList<object?> roList)
+            {
+                Buf.Add(CreateConstants.AttrTypeArray);
+                AddU32((uint)roList.Count);
+                foreach (var item in roList) WriteTypedAttributeValue(item);
+            }
+            else if (value is AttrLength al)
+            {
+                Buf.Add(CreateConstants.AttrTypeLength);
+                AddF64(al.Inches);
+            }
+            else if (value is AttrPoint3d ap)
+            {
+                Buf.Add(CreateConstants.AttrTypePoint3d);
+                AddF64(ap.X);
+                AddF64(ap.Y);
+                AddF64(ap.Z);
+            }
+            else if (value is AttrVector3d av)
+            {
+                Buf.Add(CreateConstants.AttrTypeVector3d);
+                AddF64(av.X);
+                AddF64(av.Y);
+                AddF64(av.Z);
+            }
+            else
+            {
+                throw new SkpWriteException($"unsupported attribute value type {value.GetType().Name}");
+            }
+        }
+
+        internal void WriteAttributeDict(AttributeDict dict)
+        {
+            ValidateAttributeDict(dict);
             AddU16((ushort)(0x8000 | AttributeNamedSlot));
             Alloc();
             AddZeros(3); // this dict's own preamble: null attrs (2) + mask=0 (1), pid=0
             AddU32(0); // ground truth: read and discarded by the reader too
-            ValidateAttributeEntries(entries);
-            WriteStr(dictName);
-            foreach (var kv in entries)
+            WriteStr(dict.DictName);
+            foreach (var kv in dict.GetEntries())
             {
                 WriteStr(kv.Key);
-                if (kv.Value is string s)
-                {
-                    Buf.Add(CreateConstants.AttrTypeString);
-                    WriteStr(s);
-                }
-                else if (kv.Value is int iv)
-                {
-                    Buf.Add(CreateConstants.AttrTypeInt32);
-                    AddI32(iv);
-                }
-                else
-                {
-                    double d = Convert.ToDouble(kv.Value);
-                    Buf.Add(CreateConstants.AttrTypeDouble);
-                    AddF64(d);
-                }
+                WriteTypedAttributeValue(kv.Value);
             }
             WriteStr(""); // empty-key terminator
             AddU32(0); // ground truth: read and discarded by the reader too
         }
+
+        internal void WriteAttributeDict(string dictName, IReadOnlyDictionary<string, object> entries) =>
+            WriteAttributeDict(new AttributeDict(dictName, entries));
 
         /// <summary>Write one CFaceTextureCoords record - the explicit
         /// front/back texture-positioning data a face's attribute
@@ -1043,10 +1588,25 @@ namespace OpenSkp
             AddRaw(encoded);
         }
 
-        internal int WriteMaterial(string name, (byte R, byte G, byte B, byte A) rgba, double? opacity = null)
+        internal int WriteMaterial(
+            string name,
+            (byte R, byte G, byte B, byte A) rgba,
+            double? opacity = null,
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
+            if (attributeDicts != null)
+            {
+                foreach (var ad in attributeDicts) ValidateAttributeDict(ad);
+            }
             int slot = NewOfKnownClass("CMaterial", CreateConstants.MaterialSchema);
-            Preamble();
+            if (attributeDicts != null && attributeDicts.Count > 0)
+            {
+                PreambleWithRealAttrs(attributeDicts: attributeDicts);
+            }
+            else
+            {
+                Preamble();
+            }
             WriteStr(name);
             AddU16(0); // texflag: solid color, no texture
             Buf.Add(rgba.R); Buf.Add(rgba.G); Buf.Add(rgba.B); Buf.Add(rgba.A);
@@ -1079,10 +1639,22 @@ namespace OpenSkp
         /// always meant.</summary>
         internal int WriteTexturedMaterial(
             string name, byte[] imageBytes, string texturePath, int subtype,
-            double? appliedHeight = null, double? appliedWidth = null, double? opacity = null)
+            double? appliedHeight = null, double? appliedWidth = null, double? opacity = null,
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
+            if (attributeDicts != null)
+            {
+                foreach (var ad in attributeDicts) ValidateAttributeDict(ad);
+            }
             int slot = NewOfKnownClass("CMaterial", CreateConstants.MaterialSchema);
-            Preamble();
+            if (attributeDicts != null && attributeDicts.Count > 0)
+            {
+                PreambleWithRealAttrs(attributeDicts: attributeDicts);
+            }
+            else
+            {
+                Preamble();
+            }
             WriteStr(name);
             AddU16(1); // texflag: textured
             AddZeros(2); // texture-flag pad (v17+)
@@ -1131,10 +1703,26 @@ namespace OpenSkp
         /// the visible name) - so each layer consumes 2 pids, not 1.
         /// withPids=false (used only for the layer a component definition
         /// embeds internally) omits both.</summary>
-        internal int WriteLayer(string name, bool withPids = true, bool hidden = false, (byte R, byte G, byte B, byte A)? rgba = null)
+        internal int WriteLayer(
+            string name,
+            bool withPids = true,
+            bool hidden = false,
+            (byte R, byte G, byte B, byte A)? rgba = null,
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
+            if (attributeDicts != null)
+            {
+                foreach (var ad in attributeDicts) ValidateAttributeDict(ad);
+            }
             int slot = NewOfKnownClass("CLayer", CreateConstants.LayerSchema);
-            Preamble(pid: withPids ? (long?)null : 0);
+            if (attributeDicts != null && attributeDicts.Count > 0)
+            {
+                PreambleWithRealAttrs(attributeDicts: attributeDicts, pid: withPids ? (long?)null : 0);
+            }
+            else
+            {
+                Preamble(pid: withPids ? (long?)null : 0);
+            }
             WriteStr(name);
             long pid2 = withPids ? AllocPid() : 0;
             // byte 0 is the hidden flag, bytes 1-2 are always zero (ground truth)
@@ -1207,7 +1795,12 @@ namespace OpenSkp
         /// <summary>Close out a CComponentDefinition record: relationship
         /// count, GUID, name, timestamp, behavior flags, and a default
         /// thumbnail.</summary>
-        internal int WriteDefinitionTail(string name, bool isGroup = false, byte[]? guid = null)
+        internal int WriteDefinitionTail(
+            string name,
+            bool isGroup = false,
+            byte[]? guid = null,
+            bool alwaysFacesCamera = false,
+            bool shadowsFaceSun = false)
         {
             AddU32(0); // nrel: CRelationship count - always 0, not supported
             AddU16(0);
@@ -1216,17 +1809,16 @@ namespace OpenSkp
             WriteStr(""); // description - empty in ground truth
             WriteStr(""); // second name field - empty in ground truth
             AddU32((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            // 43-byte gap; byte -9 carries the always-faces-camera/
-            // shadows-face-sun behavior flags, both left off, matching
-            // neither being exposed by this writer yet. The last u32 is 1 for the
-            // definition of a group and 0 for a component's (what SketchUp's own API
-            // reports as SUComponentType_Group).
-            int groupFlagPos = Buf.Count + 39;
-            AddZeros(39);
+            // 43-byte gap; byte -9 (offset 34) carries the always-faces-camera (bit 0)
+            // and shadows-face-sun (bit 1) behavior flags. The last u32 is 1 for the
+            // definition of a group and 0 for a component's (SUComponentType_Group).
+            byte behaviorByte = (byte)((alwaysFacesCamera ? 1 : 0) | (shadowsFaceSun ? 2 : 0));
+            AddZeros(34);
+            Buf.Add(behaviorByte);
+            AddZeros(4);
+            int groupFlagPos = Buf.Count;
             AddU32(isGroup ? 1u : 0u);
             WriteThumbnail();
-            // where that u32 sits, so a definition first closed as a component can be flagged later,
-            // when it is placed as a group
             return groupFlagPos;
         }
 
@@ -1586,7 +2178,7 @@ namespace OpenSkp
             double[]? backMatrix = backUv != null ? CreateMath.UvMatrixForFace(ToPairs(backUv), (nx, ny, nz)) : null;
             if (attributeDicts != null)
             {
-                foreach (var ad in attributeDicts) ValidateAttributeEntries(ad.Entries);
+                foreach (var ad in attributeDicts) ValidateAttributeDict(ad);
             }
             if (holes.Count > 0)
             {
@@ -1779,6 +2371,16 @@ namespace OpenSkp
             IReadOnlyList<AttributeDict>? attributeDicts = null);
 
         void AddInstance(
+            ComponentDefinitionBuilder definition, string? name = null,
+            (double X, double Y, double Z) translation = default,
+            double[]? matrix3x3 = null,
+            ((double X, double Y, double Z) Axis, double AngleRadians)? rotation = null,
+            int? material = null, int? layer = null,
+            IReadOnlyDictionary<string, object>? attributes = null, string attributeDictName = "attributes",
+            bool hidden = false,
+            IReadOnlyList<AttributeDict>? attributeDicts = null);
+
+        void AddGroupInstance(
             ComponentDefinitionBuilder definition, string? name = null,
             (double X, double Y, double Z) translation = default,
             double[]? matrix3x3 = null,
@@ -2021,9 +2623,21 @@ namespace OpenSkp
         // needs an explicit later AddInstance call.
         private readonly GroupPlacement? _groupPlacement;
         private readonly byte[] _guid;
-        private int? _groupFlagPos;
+        private readonly bool _isGroup;
+        private readonly bool _alwaysFacesCamera;
+        private readonly bool _shadowsFaceSun;
+        internal int? _groupFlagPos;
 
-        internal ComponentDefinitionBuilder(SkpBuilder skp, int slot, string name, int countPatchPos, GroupPlacement? groupPlacement, byte[] guid)
+        internal ComponentDefinitionBuilder(
+            SkpBuilder skp,
+            int slot,
+            string name,
+            int countPatchPos,
+            GroupPlacement? groupPlacement,
+            byte[] guid,
+            bool isGroup = false,
+            bool alwaysFacesCamera = false,
+            bool shadowsFaceSun = false)
         {
             Skp = skp;
             Slot = slot;
@@ -2031,6 +2645,9 @@ namespace OpenSkp
             _countPatchPos = countPatchPos;
             _groupPlacement = groupPlacement;
             _guid = guid;
+            _isGroup = isGroup;
+            _alwaysFacesCamera = alwaysFacesCamera;
+            _shadowsFaceSun = shadowsFaceSun;
         }
 
         private void CheckWritable(string action)
@@ -2386,7 +3003,12 @@ namespace OpenSkp
             }
             var writer = Skp.DefinitionWriter!;
             writer.PatchU32(_countPatchPos, (uint)_newEntityCount);
-            _groupFlagPos = writer.WriteDefinitionTail(Name, _groupPlacement.HasValue, _guid);
+            _groupFlagPos = writer.WriteDefinitionTail(
+                Name,
+                _groupPlacement.HasValue || _isGroup,
+                _guid,
+                _alwaysFacesCamera,
+                _shadowsFaceSun);
             _closed = true;
             Skp.ClearOpenDefinition(this);
             if (_groupPlacement.HasValue)
@@ -2604,7 +3226,13 @@ namespace OpenSkp
         /// before any AddLayer or AddComponentDefinition call - materials
         /// are spliced in earlier in the file, so both of those sections'
         /// own slot numbering depends on the final material count too.</summary>
-        public int AddMaterial(string name, (int R, int G, int B, int A) rgba, double? opacity = null)
+        public int AddMaterial(
+            string name,
+            (int R, int G, int B, int A) rgba,
+            double? opacity = null,
+            IReadOnlyDictionary<string, object>? attributes = null,
+            string attributeDictName = "attributes",
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
             if (_geometryWriter != null)
             {
@@ -2623,14 +3251,22 @@ namespace OpenSkp
             ValidateByteRange(rgba.G, nameof(rgba.G));
             ValidateByteRange(rgba.B, nameof(rgba.B));
             ValidateByteRange(rgba.A, nameof(rgba.A));
-            int slot = _materialWriter.WriteMaterial(name, ((byte)rgba.R, (byte)rgba.G, (byte)rgba.B, (byte)rgba.A), opacity);
+            var resolvedDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
+            int slot = _materialWriter.WriteMaterial(name, ((byte)rgba.R, (byte)rgba.G, (byte)rgba.B, (byte)rgba.A), opacity, resolvedDicts);
             MaterialsByName[name] = slot;
             _materialCount += 1;
             return slot;
         }
 
         /// <summary>Convenience overload defaulting alpha to 255 (opaque).</summary>
-        public int AddMaterial(string name, (int R, int G, int B) rgb, double? opacity = null) => AddMaterial(name, (rgb.R, rgb.G, rgb.B, 255), opacity);
+        public int AddMaterial(
+            string name,
+            (int R, int G, int B) rgb,
+            double? opacity = null,
+            IReadOnlyDictionary<string, object>? attributes = null,
+            string attributeDictName = "attributes",
+            IReadOnlyList<AttributeDict>? attributeDicts = null) =>
+            AddMaterial(name, (rgb.R, rgb.G, rgb.B, 255), opacity, attributes, attributeDictName, attributeDicts);
 
         private static void ValidateByteRange(int v, string label)
         {
@@ -2658,7 +3294,8 @@ namespace OpenSkp
         /// passing appliedHeight as the 3rd argument keeps meaning what it
         /// always meant.</summary>
         public int AddTextureMaterial(
-            string name, string imagePath, double? appliedHeight = null, double? appliedWidth = null, double? opacity = null, string? filename = null)
+            string name, string imagePath, double? appliedHeight = null, double? appliedWidth = null, double? opacity = null, string? filename = null,
+            IReadOnlyDictionary<string, object>? attributes = null, string attributeDictName = "attributes", IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
             if (_geometryWriter != null)
             {
@@ -2673,12 +3310,22 @@ namespace OpenSkp
                 throw new SkpWriteException("AddTextureMaterial must be called before any AddComponentDefinition calls");
             }
             if (MaterialsByName.TryGetValue(name, out int existing)) return existing;
+            var resolvedDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             byte[] imageBytes = System.IO.File.ReadAllBytes(imagePath);
             int subtype = CreateMath.DetectImageSubtype(imageBytes);
-            int slot = _materialWriter.WriteTexturedMaterial(name, imageBytes, filename ?? imagePath, subtype, appliedHeight, appliedWidth, opacity);
+            int slot = _materialWriter.WriteTexturedMaterial(name, imageBytes, filename ?? imagePath, subtype, appliedHeight, appliedWidth, opacity, resolvedDicts);
             MaterialsByName[name] = slot;
             AppliedSizes[slot] = (appliedWidth ?? 1.0, appliedHeight ?? 1.0);
             _materialCount += 1;
+            return slot;
+        }
+
+        internal int RegisterBuiltInLayer0()
+        {
+            int materialShift = _materialWriter.NextSlot - _base;
+            ushort rawSlot = (ushort)(_data[_doc.ActiveLayerRefPos] | (_data[_doc.ActiveLayerRefPos + 1] << 8));
+            int slot = (rawSlot & 0x7FFF) + materialShift;
+            LayersByName["Layer0"] = slot;
             return slot;
         }
 
@@ -2693,7 +3340,13 @@ namespace OpenSkp
         /// All layers must be added before the first AddFace call, for
         /// the same reason as AddMaterial. They must also come before any
         /// AddComponentDefinition call.</summary>
-        public int AddLayer(string name, (int R, int G, int B, int A)? color = null, bool hidden = false)
+        public int AddLayer(
+            string name,
+            (int R, int G, int B, int A)? color = null,
+            bool hidden = false,
+            IReadOnlyDictionary<string, object>? attributes = null,
+            string attributeDictName = "attributes",
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
             if (_geometryWriter != null)
             {
@@ -2711,6 +3364,7 @@ namespace OpenSkp
                 ValidateByteRange(c.R, "r"); ValidateByteRange(c.G, "g"); ValidateByteRange(c.B, "b"); ValidateByteRange(c.A, "a");
                 rgba = ((byte)c.R, (byte)c.G, (byte)c.B, (byte)c.A);
             }
+            var resolvedDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             if (_layerWriter == null)
             {
                 int materialShift = _materialWriter.NextSlot - _base;
@@ -2729,15 +3383,21 @@ namespace OpenSkp
                     _doc.AttributeNamedSlot,
                     _doc.CCameraSlot);
             }
-            int slot = _layerWriter.WriteLayer(name, hidden: hidden, rgba: rgba);
+            int slot = _layerWriter.WriteLayer(name, hidden: hidden, rgba: rgba, attributeDicts: resolvedDicts);
             LayersByName[name] = slot;
             _layerCount += 1;
             return slot;
         }
 
         /// <summary>Convenience overload defaulting alpha to 255 (opaque).</summary>
-        public int AddLayer(string name, (int R, int G, int B) color, bool hidden = false) =>
-            AddLayer(name, (color.R, color.G, color.B, 255), hidden);
+        public int AddLayer(
+            string name,
+            (int R, int G, int B) color,
+            bool hidden = false,
+            IReadOnlyDictionary<string, object>? attributes = null,
+            string attributeDictName = "attributes",
+            IReadOnlyList<AttributeDict>? attributeDicts = null) =>
+            AddLayer(name, (color.R, color.G, color.B, 255), hidden, attributes, attributeDictName, attributeDicts);
 
         /// <summary>Reject a material/backMaterial argument that isn't a
         /// handle this builder's own AddMaterial()/AddTextureMaterial()
@@ -2790,7 +3450,14 @@ namespace OpenSkp
             _layerWriter != null ? new Dictionary<string, int>(_layerWriter.ClassSlot) : MaterialShiftedClassSlot();
 
         private ComponentDefinitionBuilder StartDefinition(
-            string name, string caller, GroupPlacement? groupPlacement, IReadOnlyList<AttributeDict>? attributeDicts, byte[]? guid = null)
+            string name,
+            string caller,
+            GroupPlacement? groupPlacement,
+            IReadOnlyList<AttributeDict>? attributeDicts,
+            byte[]? guid = null,
+            bool isGroup = false,
+            bool alwaysFacesCamera = false,
+            bool shadowsFaceSun = false)
         {
             if (_geometryWriter != null)
             {
@@ -2815,7 +3482,15 @@ namespace OpenSkp
             var (slot, countPatchPos) = DefinitionWriter.WriteDefinitionHeader(attributeDicts);
             _definitionCount += 1;
             var comp = new ComponentDefinitionBuilder(
-                this, slot, name, countPatchPos, groupPlacement, guid ?? CreateMath.NewGuidBytes());
+                this,
+                slot,
+                name,
+                countPatchPos,
+                groupPlacement,
+                guid ?? CreateMath.NewGuidBytes(),
+                isGroup,
+                alwaysFacesCamera,
+                shadowsFaceSun);
             _openDefinition = comp;
             return comp;
         }
@@ -2847,11 +3522,22 @@ namespace OpenSkp
             IReadOnlyDictionary<string, object>? attributes = null,
             string attributeDictName = "attributes",
             IReadOnlyList<AttributeDict>? attributeDicts = null,
-            string? guid = null)
+            string? guid = null,
+            bool isGroup = false,
+            bool alwaysFacesCamera = false,
+            bool shadowsFaceSun = false)
         {
             byte[] resolvedGuid = CreateMath.ArchiveUuid(guid);
             var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
-            return StartDefinition(name, "AddComponentDefinition", null, resolvedAttributeDicts, resolvedGuid);
+            return StartDefinition(
+                name,
+                "AddComponentDefinition",
+                null,
+                resolvedAttributeDicts,
+                resolvedGuid,
+                isGroup,
+                alwaysFacesCamera,
+                shadowsFaceSun);
         }
 
         /// <summary>Start a new group. Use the returned object with a
@@ -2944,6 +3630,39 @@ namespace OpenSkp
                 definition.Slot, name ?? definition.Name, translation, resolved, material ?? 0, layer ?? 0,
                 resolvedAttributeDicts, hidden);
             _faceCount += 1; // reuses the "at least one root entity" check in ToBytes
+        }
+
+        /// <summary>Place an already-closed component definition at the root level as a SketchUp Group (<c>CGroup</c>).</summary>
+        public void AddGroupInstance(
+            ComponentDefinitionBuilder definition, string? name = null,
+            (double X, double Y, double Z) translation = default,
+            double[]? matrix3x3 = null,
+            ((double X, double Y, double Z) Axis, double AngleRadians)? rotation = null,
+            int? material = null, int? layer = null,
+            IReadOnlyDictionary<string, object>? attributes = null, string attributeDictName = "attributes",
+            bool hidden = false,
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
+        {
+            CheckMaterialHandle(material, "material");
+            CheckLayerHandle(layer);
+            if (!ReferenceEquals(definition.Skp, this))
+            {
+                throw new SkpWriteException(
+                    $"component definition '{definition.Name}' belongs to a different builder (a different NewFile() call) - its slot number is meaningless here");
+            }
+            if (!definition.Closed)
+            {
+                throw new SkpWriteException(
+                    $"component definition '{definition.Name}' is still open - exit its using block before calling AddGroupInstance");
+            }
+            var resolved = CreateMath.ResolveMatrix3x3(matrix3x3, rotation);
+            var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
+            EnsureGeometryWriter();
+            _newEntityCount += _geometryWriter!.WriteGroup(
+                definition.Slot, name ?? definition.Name, translation, resolved, material ?? 0, layer ?? 0,
+                resolvedAttributeDicts, hidden);
+            if (definition._groupFlagPos.HasValue) DefinitionWriter!.PatchU32(definition._groupFlagPos.Value, 1u);
+            _faceCount += 1;
         }
 
         /// <summary>Place a SketchUp Image entity (File > Import > Image) -

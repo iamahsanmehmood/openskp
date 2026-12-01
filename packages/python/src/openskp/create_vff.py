@@ -904,16 +904,21 @@ class VffBuilder:
         name: str,
         rgba: Sequence[int],
         opacity: Optional[float] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Register a solid-colour material and return a handle for ``add_face``."""
         if name in self.materials_by_name:
             return self.materials_by_name[name]
         red, green, blue, _alpha = _validated_rgba(rgba, opacity)
+        resolved = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         try:
             identifier = self._template.add_material(
                 name,
                 (red, green, blue),
                 opacity=1.0 if opacity is None else float(opacity),
+                attribute_dicts=resolved,
             )
         except ValueError as exc:
             raise SkpWriteError(str(exc)) from exc
@@ -928,6 +933,9 @@ class VffBuilder:
         applied_height: Optional[float] = None,
         opacity: Optional[float] = None,
         filename: Optional[str] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
         *,
         image_name: Optional[str] = None,
         average_color: Optional[Sequence[int]] = None,
@@ -943,6 +951,7 @@ class VffBuilder:
         """
         if name in self.materials_by_name:
             return self.materials_by_name[name]
+        resolved = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         if isinstance(image_path, (bytes, bytearray)):
             image_bytes = bytes(image_path)
             extension = _image_extension(image_bytes)
@@ -978,6 +987,7 @@ class VffBuilder:
                 alpha,
                 average,
                 stored_filename,
+                attribute_dicts=resolved,
             )
         except ValueError as exc:
             raise SkpWriteError(str(exc)) from exc
@@ -989,6 +999,9 @@ class VffBuilder:
         name: str,
         color: Optional[Sequence[int]] = None,
         hidden: bool = False,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Register a tag and return a handle for ``add_face``/``add_instance``."""
         if name in self.layers_by_name:
@@ -997,8 +1010,11 @@ class VffBuilder:
         if color is not None:
             rgba = _validated_rgba(color)
             rgb = rgba[:3]
+        resolved = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         try:
-            identifier = self._template.add_layer(name, rgb, hidden=bool(hidden))
+            identifier = self._template.add_layer(
+                name, rgb, hidden=bool(hidden), attribute_dicts=resolved
+            )
         except ValueError as exc:
             raise SkpWriteError(str(exc)) from exc
         self.layers_by_name[name] = identifier
@@ -1430,12 +1446,14 @@ class VffBuilder:
         always_faces_camera: bool = False,
         shadows_face_sun: bool = False,
         guid: Optional[str] = None,
+        is_group: bool = False,
     ) -> ComponentDefinitionBuilder:
         """Start a component definition; add geometry inside a ``with`` block."""
         guid_bytes = _archive_uuid(guid)
         return ComponentDefinitionBuilder(
             self,
             self._unique_definition_name(name),
+            kind=1 if is_group else 0,
             always_faces_camera=always_faces_camera,
             shadows_face_sun=shadows_face_sun,
             guid=guid_bytes,

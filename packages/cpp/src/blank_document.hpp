@@ -35,12 +35,21 @@ inline constexpr const char* kScaffoldSha256 =
 inline constexpr std::array<std::uint8_t, 3> kUtf16StringMarker = {0xFF, 0xFE, 0xFF};
 
 // CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and
-// GeoReference.
+// model/Layer0 attribute dictionaries.
+inline constexpr std::uint8_t kBlankAttrNull = 0x00;
+inline constexpr std::uint8_t kBlankAttrByte = 0x02;
+inline constexpr std::uint8_t kBlankAttrShort = 0x03;
 inline constexpr std::uint8_t kBlankAttrInt32 = 0x04;
+inline constexpr std::uint8_t kBlankAttrFloat = 0x05;
 inline constexpr std::uint8_t kBlankAttrDouble = 0x06;
 inline constexpr std::uint8_t kBlankAttrBool = 0x07;
+inline constexpr std::uint8_t kBlankAttrColor = 0x08;
 inline constexpr std::uint8_t kBlankAttrTime = 0x09;
 inline constexpr std::uint8_t kBlankAttrString = 0x0A;
+inline constexpr std::uint8_t kBlankAttrArray = 0x0B;
+inline constexpr std::uint8_t kBlankAttrLength = 0x0C;
+inline constexpr std::uint8_t kBlankAttrPoint3d = 0x11;
+inline constexpr std::uint8_t kBlankAttrVector3d = 0x12;
 
 // CSkpStyle typed-property value tags.
 inline constexpr std::uint32_t kStyleBool = 1;
@@ -571,6 +580,9 @@ struct ClassicDefaults {
 
   // Model GeoReference CAttributeNamed dictionary entries
   std::vector<BlankAttrEntry> geo_reference_entries;
+  // All model and Layer0 CAttributeNamed dictionaries
+  OrderedAttributeDictList model_attribute_dicts;
+  OrderedAttributeDictList layer0_attribute_dicts;
 };
 
 struct RenderingOptionField {
@@ -892,7 +904,15 @@ class BlankArchiveBuilder {
   void write_component_and_material_manager(BlankDocument& doc) {
     u32(0);  // post-rendering-options word 0
     u32(1);  // post-rendering-options word 1
-    if (!d.geo_reference_entries.empty()) {
+    if (!d.model_attribute_dicts.empty()) {
+      new_object("CAttributeContainer", 0);
+      entity_preamble(0);
+      for (const auto& dict : d.model_attribute_dicts) {
+        write_typed_attr_dict(dict.name, dict.entries);
+      }
+      null_ref();
+      encode_pid(0);
+    } else if (!d.geo_reference_entries.empty()) {
       new_object("CAttributeContainer", 0);
       entity_preamble(0);
       new_object("CAttributeNamed", 1);
@@ -930,7 +950,18 @@ class BlankArchiveBuilder {
     // Default untagged layer "Layer0" (schema 3, layer pid=4, material pid=5)
     const int layer0_slot = new_object("CLayer", 3);
     doc.scaffold_class_slot["CLayer"] = class_slot.at("CLayer");
-    doc.layer0_pid_offset = entity_preamble(kLayer0Pid);
+    if (!d.layer0_attribute_dicts.empty()) {
+      new_object("CAttributeContainer", 0);
+      entity_preamble(0);
+      for (const auto& dict : d.layer0_attribute_dicts) {
+        write_typed_attr_dict(dict.name, dict.entries);
+      }
+      null_ref();
+      doc.layer0_pid_offset = buf.size();
+      encode_pid(kLayer0Pid);
+    } else {
+      doc.layer0_pid_offset = entity_preamble(kLayer0Pid);
+    }
     str("Layer0");
     u8(d.layer0_hidden ? 1 : 0);
     u16(0);  // layer flags = 0
@@ -1126,6 +1157,8 @@ class BlankArchiveBuilder {
     buf.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFF));
   }
 
+  void i16(std::int16_t value) { u16(static_cast<std::uint16_t>(value)); }
+
   void u32(std::uint32_t value) {
     for (int i = 0; i < 4; ++i) {
       buf.push_back(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFF));
@@ -1170,7 +1203,14 @@ class BlankArchiveBuilder {
 
   void null_ref() { u16(0); }
 
-  void backref(int slot) { u16(static_cast<std::uint16_t>(slot)); }
+  void backref(int slot) {
+    if (slot < 0x7FFF) {
+      u16(static_cast<std::uint16_t>(slot));
+    } else {
+      u16(0x7FFF);
+      u32(static_cast<std::uint32_t>(slot));
+    }
+  }
 
   int new_object(const std::string& class_name, std::uint16_t schema) {
     auto it = class_slot.find(class_name);
@@ -1182,7 +1222,13 @@ class BlankArchiveBuilder {
       class_slot[class_name] = alloc_slot();
       return alloc_slot();
     }
-    u16(static_cast<std::uint16_t>(0x8000u | static_cast<std::uint16_t>(it->second)));
+    const int slot = it->second;
+    if (slot < 0x7FFF) {
+      u16(static_cast<std::uint16_t>(0x8000u | static_cast<std::uint16_t>(slot)));
+    } else {
+      u16(0x7FFF);
+      u32(0x80000000u | static_cast<std::uint32_t>(slot));
+    }
     return alloc_slot();
   }
 
@@ -1248,6 +1294,73 @@ class BlankArchiveBuilder {
     } else {
       throw std::logic_error("unsupported attribute tag");
     }
+  }
+
+  void write_typed_attr_value(const AttributeValue& v) {
+    if (std::holds_alternative<AttributeNull>(v)) {
+      u8(kBlankAttrNull);
+    } else if (const auto* bv = std::get_if<AttributeByte>(&v)) {
+      u8(kBlankAttrByte);
+      u8(bv->value);
+    } else if (const auto* sv = std::get_if<AttributeShort>(&v)) {
+      u8(kBlankAttrShort);
+      i16(sv->value);
+    } else if (const auto* iv = std::get_if<std::int32_t>(&v)) {
+      u8(kBlankAttrInt32);
+      i32(*iv);
+    } else if (const auto* fv = std::get_if<AttributeFloat>(&v)) {
+      if (!std::isfinite(fv->value)) throw SkpWriteError("non-finite float attribute value");
+      u8(kBlankAttrFloat);
+      f32(fv->value);
+    } else if (const auto* dv = std::get_if<double>(&v)) {
+      if (!std::isfinite(*dv)) throw SkpWriteError("non-finite double attribute value");
+      u8(kBlankAttrDouble);
+      f64(*dv);
+    } else if (const auto* bl = std::get_if<AttributeBool>(&v)) {
+      u8(kBlankAttrBool);
+      u8(bl->value ? 1 : 0);
+    } else if (const auto* cv = std::get_if<AttributeColor>(&v)) {
+      u8(kBlankAttrColor);
+      rgba(cv->rgba);
+    } else if (const auto* tv = std::get_if<AttributeTimestamp>(&v)) {
+      u8(kBlankAttrTime);
+      u32(tv->value);
+    } else if (const auto* strv = std::get_if<std::string>(&v)) {
+      u8(kBlankAttrString);
+      str(*strv);
+    } else if (const auto* arr = std::get_if<AttributeArray>(&v)) {
+      u8(kBlankAttrArray);
+      u32(static_cast<std::uint32_t>(arr->items.size()));
+      for (const auto& item : arr->items) write_typed_attr_value(item);
+    } else if (const auto* lv = std::get_if<AttributeLength>(&v)) {
+      if (!std::isfinite(lv->value)) throw SkpWriteError("non-finite length attribute value");
+      u8(kBlankAttrLength);
+      f64(lv->value);
+    } else if (const auto* pt = std::get_if<AttributePoint3d>(&v)) {
+      for (double c : pt->coords)
+        if (!std::isfinite(c)) throw SkpWriteError("non-finite Point3d attribute value");
+      u8(kBlankAttrPoint3d);
+      for (double c : pt->coords) f64(c);
+    } else if (const auto* vec = std::get_if<AttributeVector3d>(&v)) {
+      for (double c : vec->coords)
+        if (!std::isfinite(c)) throw SkpWriteError("non-finite Vector3d attribute value");
+      u8(kBlankAttrVector3d);
+      for (double c : vec->coords) f64(c);
+    }
+  }
+
+  void write_typed_attr_dict(const std::string& dict_name,
+                             const std::vector<OrderedAttributeEntry>& entries) {
+    new_object("CAttributeNamed", 1);
+    entity_preamble(0);
+    u32(0);
+    str(dict_name);
+    for (const auto& [k, val] : entries) {
+      str(k);
+      write_typed_attr_value(val);
+    }
+    str("");
+    u32(0);
   }
 
   std::pair<int, std::size_t> write_skfont(const std::string& face_name, std::uint32_t point_size,
@@ -2306,13 +2419,272 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
     pos = *idx + 3u;
   }
 
-  // 6. Model GeoReference CAttributeNamed dictionary (before
-  // CMaterial/CLayer/CComponentDefinition).
+  // 6. Model CAttributeNamed dictionaries (before CMaterial/CLayer/CComponentDefinition).
   std::size_t entity_sec_end = raw.size();
   for (const char* cls_name : {"CMaterial", "CLayer", "CComponentDefinition"}) {
     if (const auto cpos = blank_find_class_decl(raw, cls_name, 0, 0xFFFFu);
         cpos && *cpos < entity_sec_end) {
       entity_sec_end = *cpos;
+    }
+  }
+  {
+    auto read_typed_val = [&](auto& self, std::size_t p_in, std::size_t limit,
+                              int depth) -> std::optional<std::pair<AttributeValue, std::size_t>> {
+      if (depth > 64 || p_in >= limit) return std::nullopt;
+      const std::uint8_t tag = raw[p_in++];
+      if (tag == kBlankAttrNull) return std::make_pair(AttributeValue{AttributeNull{}}, p_in);
+      if (tag == kBlankAttrByte) {
+        if (p_in + 1u > limit) return std::nullopt;
+        return std::make_pair(AttributeValue{AttributeByte{raw[p_in]}}, p_in + 1u);
+      }
+      if (tag == kBlankAttrShort) {
+        if (p_in + 2u > limit) return std::nullopt;
+        return std::make_pair(
+            AttributeValue{AttributeShort{static_cast<std::int16_t>(blank_read_u16_le(raw, p_in))}},
+            p_in + 2u);
+      }
+      if (tag == kBlankAttrInt32) {
+        if (p_in + 4u > limit) return std::nullopt;
+        return std::make_pair(AttributeValue{blank_read_i32_le(raw, p_in)}, p_in + 4u);
+      }
+      if (tag == kBlankAttrFloat) {
+        if (p_in + 4u > limit) return std::nullopt;
+        const float fv = blank_read_f32_le(raw, p_in);
+        if (!std::isfinite(fv)) return std::nullopt;
+        return std::make_pair(AttributeValue{AttributeFloat{fv}}, p_in + 4u);
+      }
+      if (tag == kBlankAttrDouble) {
+        if (p_in + 8u > limit) return std::nullopt;
+        const double dv = blank_read_f64_le(raw, p_in);
+        if (!std::isfinite(dv)) return std::nullopt;
+        return std::make_pair(AttributeValue{dv}, p_in + 8u);
+      }
+      if (tag == kBlankAttrBool) {
+        if (p_in + 1u > limit) return std::nullopt;
+        return std::make_pair(AttributeValue{AttributeBool{raw[p_in] != 0u}}, p_in + 1u);
+      }
+      if (tag == kBlankAttrColor) {
+        if (p_in + 4u > limit) return std::nullopt;
+        return std::make_pair(AttributeValue{AttributeColor{
+                                  {raw[p_in], raw[p_in + 1u], raw[p_in + 2u], raw[p_in + 3u]}}},
+                              p_in + 4u);
+      }
+      if (tag == kBlankAttrTime) {
+        if (p_in + 4u > limit) return std::nullopt;
+        return std::make_pair(AttributeValue{AttributeTimestamp{blank_read_u32_le(raw, p_in)}},
+                              p_in + 4u);
+      }
+      if (tag == kBlankAttrString) {
+        const auto sr = blank_read_utf16_at(raw, p_in);
+        if (!sr || sr->second > limit) return std::nullopt;
+        return std::make_pair(AttributeValue{sr->first}, sr->second);
+      }
+      if (tag == kBlankAttrArray) {
+        if (p_in + 4u > limit) return std::nullopt;
+        const std::uint32_t cnt = blank_read_u32_le(raw, p_in);
+        if (cnt > 100000u) return std::nullopt;
+        std::size_t q = p_in + 4u;
+        std::vector<AttributeValue> items;
+        items.reserve(cnt);
+        for (std::uint32_t idx_i = 0; idx_i < cnt; ++idx_i) {
+          const auto elem = self(self, q, limit, depth + 1);
+          if (!elem) return std::nullopt;
+          items.push_back(std::move(elem->first));
+          q = elem->second;
+        }
+        return std::make_pair(AttributeValue{AttributeArray{std::move(items)}}, q);
+      }
+      if (tag == kBlankAttrLength) {
+        if (p_in + 8u > limit) return std::nullopt;
+        const double lv = blank_read_f64_le(raw, p_in);
+        if (!std::isfinite(lv)) return std::nullopt;
+        return std::make_pair(AttributeValue{AttributeLength{lv}}, p_in + 8u);
+      }
+      if (tag == kBlankAttrPoint3d || tag == kBlankAttrVector3d) {
+        if (p_in + 24u > limit) return std::nullopt;
+        const double x = blank_read_f64_le(raw, p_in);
+        const double y = blank_read_f64_le(raw, p_in + 8u);
+        const double z = blank_read_f64_le(raw, p_in + 16u);
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return std::nullopt;
+        if (tag == kBlankAttrPoint3d)
+          return std::make_pair(AttributeValue{AttributePoint3d{{x, y, z}}}, p_in + 24u);
+        return std::make_pair(AttributeValue{AttributeVector3d{{x, y, z}}}, p_in + 24u);
+      }
+      return std::nullopt;
+    };
+
+    const ByteBuffer sub_entity(raw.begin(),
+                                raw.begin() + static_cast<std::ptrdiff_t>(entity_sec_end));
+    if (const auto cls_pos = blank_find_class_decl(sub_entity, "CAttributeContainer", 0, 0xFFFFu)) {
+      const std::size_t gap = has_pid ? 5u : 4u;
+      std::map<int, std::size_t> counts;
+      for (std::size_t i = *cls_pos; i + 4u + gap + 3u <= entity_sec_end; ++i) {
+        const bool ok = raw[i] != 0u && (raw[i + 1u] & 0x80u) != 0u &&
+                        !(raw[i] == 0xFFu && raw[i + 1u] == 0xFFu) && raw[i + 2u] == 0u &&
+                        raw[i + 3u] == 0u && (!has_pid || raw[i + 4u] == 0u) &&
+                        raw[i + 4u + gap] == 0xFFu && raw[i + 4u + gap + 1u] == 0xFEu &&
+                        raw[i + 4u + gap + 2u] == 0xFFu;
+        if (ok) {
+          const int t = static_cast<int>(blank_read_u16_le(raw, i) & 0x7FFFu);
+          counts[t] += 1u;
+        }
+      }
+      int named_guess = 3;
+      std::size_t best_c = 0;
+      for (const auto& [t, c] : counts) {
+        if (c > best_c) {
+          best_c = c;
+          named_guess = t;
+        }
+      }
+      int next_slot = std::max(named_guess - 2, 1);
+      std::optional<int> cslot;
+      std::optional<int> nslot;
+
+      auto parse_named_body =
+          [&](std::size_t pos_n) -> std::optional<std::pair<OrderedAttributeDict, std::size_t>> {
+        if (pos_n + 2u > entity_sec_end || blank_read_u16_le(raw, pos_n) != 0u) return std::nullopt;
+        auto pn = blank_skip_pid_at(raw, pos_n + 2u, has_pid);
+        if (!pn || *pn + 4u > entity_sec_end) return std::nullopt;
+        std::size_t q = *pn + 4u;
+        const auto nr = blank_read_utf16_at(raw, q);
+        if (!nr || nr->second > entity_sec_end) return std::nullopt;
+        OrderedAttributeDict dict{nr->first, {}};
+        std::map<std::string, std::size_t> kidx;
+        q = nr->second;
+        while (q < entity_sec_end) {
+          const auto kr = blank_read_utf16_at(raw, q);
+          if (!kr) return std::nullopt;
+          q = kr->second;
+          if (kr->first.empty()) {
+            if (ver >= 7) {
+              if (q + 4u > entity_sec_end) return std::nullopt;
+              q += 4u;
+            }
+            return std::make_pair(std::move(dict), q);
+          }
+          const auto vr = read_typed_val(read_typed_val, q, entity_sec_end, 0);
+          if (!vr) return std::nullopt;
+          auto it = kidx.find(kr->first);
+          if (it != kidx.end()) {
+            dict.entries[it->second].second = vr->first;
+          } else {
+            kidx[kr->first] = dict.entries.size();
+            dict.entries.emplace_back(kr->first, vr->first);
+          }
+          q = vr->second;
+        }
+        return std::nullopt;
+      };
+
+      auto parse_container_at =
+          [&](std::size_t start_c,
+              bool is_decl) -> std::optional<std::pair<OrderedAttributeDictList, std::size_t>> {
+        std::size_t q = start_c;
+        if (is_decl) {
+          if (q + 25u > entity_sec_end) return std::nullopt;
+          q += 25u;
+          cslot = next_slot++;
+          next_slot++;
+        } else {
+          if (q + 2u > entity_sec_end) return std::nullopt;
+          q += 2u;
+          next_slot++;
+        }
+        if (q + 2u > entity_sec_end || blank_read_u16_le(raw, q) != 0u) return std::nullopt;
+        const auto q_pid = blank_skip_pid_at(raw, q + 2u, has_pid);
+        if (!q_pid) return std::nullopt;
+        q = *q_pid;
+        OrderedAttributeDictList dicts;
+        while (q + 2u <= entity_sec_end) {
+          const std::uint16_t tag = blank_read_u16_le(raw, q);
+          if (tag == 0u) return std::make_pair(std::move(dicts), q + 2u);
+          if (tag == 0xFFFFu) {
+            if (q + 21u > entity_sec_end || blank_read_u16_le(raw, q + 4u) != 15u ||
+                std::memcmp(raw.data() + q + 6u, "CAttributeNamed", 15u) != 0) {
+              return std::nullopt;
+            }
+            nslot = next_slot++;
+            next_slot++;
+            const auto nb = parse_named_body(q + 21u);
+            if (!nb) return std::nullopt;
+            dicts.push_back(std::move(nb->first));
+            q = nb->second;
+          } else if ((tag & 0x8000u) != 0u) {
+            const int rslot = static_cast<int>(tag & 0x7FFFu);
+            if (nslot && rslot != *nslot) return std::nullopt;
+            if (!nslot) nslot = rslot;
+            next_slot++;
+            const auto nb = parse_named_body(q + 2u);
+            if (!nb) return std::nullopt;
+            dicts.push_back(std::move(nb->first));
+            q = nb->second;
+          } else {
+            return std::nullopt;
+          }
+        }
+        return std::nullopt;
+      };
+
+      OrderedAttributeDictList all_dicts;
+      if (const auto first_res = parse_container_at(*cls_pos, true)) {
+        std::size_t scan_p = first_res->second;
+        const bool first_empty = first_res->first.empty();
+        for (auto& d_item : first_res->first) all_dicts.push_back(std::move(d_item));
+        if (first_empty && scan_p < entity_sec_end) {
+          const ByteBuffer rem_buf(raw.begin() + static_cast<std::ptrdiff_t>(scan_p),
+                                   raw.begin() + static_cast<std::ptrdiff_t>(entity_sec_end));
+          if (const auto nd_rel = blank_find_class_decl(rem_buf, "CAttributeNamed", 0, 0xFFFFu)) {
+            const std::size_t nd_abs = scan_p + *nd_rel;
+            const std::size_t back = has_pid ? 5u : 4u;
+            if (nd_abs >= back) {
+              const std::uint16_t cref = blank_read_u16_le(raw, nd_abs - back);
+              if ((cref & 0x8000u) != 0u && cref != 0xFFFFu) {
+                cslot = static_cast<int>(cref & 0x7FFFu);
+                if (!counts.empty()) next_slot = std::max(named_guess - 1, *cslot + 1);
+              }
+            }
+          }
+        }
+        if (cslot && (0x8000u | static_cast<unsigned>(*cslot)) < 0xFFFFu) {
+          const std::uint16_t tval = static_cast<std::uint16_t>(0x8000u | *cslot);
+          const std::uint8_t tneedle[2] = {static_cast<std::uint8_t>(tval & 0xFFu),
+                                           static_cast<std::uint8_t>((tval >> 8u) & 0xFFu)};
+          std::size_t cpos = scan_p;
+          while (cpos + 2u <= entity_sec_end) {
+            const auto at = blank_find_subarray(raw, tneedle, 2u, cpos, entity_sec_end);
+            if (!at) break;
+            const int saved_slot = next_slot;
+            const std::optional<int> saved_nslot = nslot;
+            if (const auto sub_res = parse_container_at(*at, false)) {
+              for (auto& d_item : sub_res->first) all_dicts.push_back(std::move(d_item));
+              cpos = std::max(sub_res->second, *at + 1u);
+            } else {
+              next_slot = saved_slot;
+              nslot = saved_nslot;
+              cpos = *at + 1u;
+            }
+          }
+        }
+        for (const auto& d_item : all_dicts) {
+          if (d_item.name == "ModelProperties") continue;
+          auto ex = std::find_if(defaults.model_attribute_dicts.begin(),
+                                 defaults.model_attribute_dicts.end(),
+                                 [&](const auto& x) { return x.name == d_item.name; });
+          if (ex == defaults.model_attribute_dicts.end()) {
+            defaults.model_attribute_dicts.push_back(d_item);
+          } else {
+            for (const auto& [ek, ev] : d_item.entries) {
+              auto eit = std::find_if(ex->entries.begin(), ex->entries.end(),
+                                      [&](const auto& p_kv) { return p_kv.first == ek; });
+              if (eit != ex->entries.end())
+                eit->second = ev;
+              else
+                ex->entries.emplace_back(ek, ev);
+            }
+          }
+        }
+      }
     }
   }
   const ByteBuffer georef_name = encode_utf16_ascii_or_utf8("GeoReference");

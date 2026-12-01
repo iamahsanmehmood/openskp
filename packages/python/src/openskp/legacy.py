@@ -40,6 +40,16 @@ import struct
 import time
 from typing import Any, Dict, Optional
 
+from ._blank_document import (
+    AttrByte,
+    AttrColor,
+    AttrFloat,
+    AttrShort,
+    Length,
+    Point3d,
+    Timestamp,
+    Vector3d,
+)
 from .errors import SkpParseError
 from ._core import (
     guid_from_windows_bytes as _guid_from_windows_bytes,
@@ -829,18 +839,26 @@ def _read_attr_named(ar, r):
     def read_typed(t, depth=0):
         if t == 0x00:
             return None
+        if t == 0x02:
+            return AttrByte(r.u8())
+        if t == 0x03:
+            return AttrShort(struct.unpack('<h', r.raw(2))[0])
         if t == 0x04:
             return struct.unpack('<i', r.raw(4))[0]
+        if t == 0x05:
+            return AttrFloat(struct.unpack('<f', r.raw(4))[0])
         if t == 0x06:
             return r.f64()
         if t == 0x07:
-            return r.u8()
+            return bool(r.u8())
+        if t == 0x08:
+            return AttrColor(*r.raw(4))
         if t == 0x09:
-            return r.u32()           # time_t
+            return Timestamp(r.u32())  # time_t
         if t == 0x0A:
             return r.utf16()
         if t == 0x0C:
-            return r.f64()           # Length (a double, inches)
+            return Length(r.f64())     # Length (a double, inches)
         if t == 0x0B:
             if depth >= _MAX_LEGACY_DEPTH:
                 raise SkpParseError(
@@ -853,9 +871,9 @@ def _read_attr_named(ar, r):
                 raise LegacyParseError(f"implausible attr array count {r.ctx()}")
             return [read_typed(r.u8(), depth + 1) for _ in range(n)]
         if t == 0x11:
-            return r.f64s(3)         # 3D point (Geom::Point3d)
+            return Point3d(*r.f64s(3))   # 3D point (Geom::Point3d)
         if t == 0x12:
-            return r.f64s(3)         # 3D vector (Geom::Vector3d)
+            return Vector3d(*r.f64s(3))  # 3D vector (Geom::Vector3d)
         raise LegacyParseError(f"unknown attribute value type {t:#x} {r.ctx()}")
 
     entries = {}
@@ -2394,6 +2412,8 @@ def _stringify_attr_value(value):
     produces."""
     if value is None:
         return ''
+    if isinstance(value, bool):
+        return '1' if value else '0'
     if isinstance(value, (list, tuple)):
         return ','.join(_stringify_attr_value(v) for v in value)
     return str(value)
@@ -2604,6 +2624,7 @@ def _fill_builder(builder, ents, slots, pids=None):
                     # semantic typing could never fire on layer names.
                     'layer': v['db'].get('layer')}
             attrs = v.get('attrs')
+            face['attribute_dictionaries'] = _extract_legacy_attribute_dictionaries(attrs)
             if isinstance(attrs, dict):
                 for cn, cv in attrs.get('children', []):
                     if isinstance(cv, dict) and cv.get('k') == 'ftc':
@@ -2622,6 +2643,7 @@ def _fill_builder(builder, ents, slots, pids=None):
                 'material_id': v['db']['mat'] or None,
                 'layer_id': v['db']['layer'] or None,
                 'hidden': bool(v['db']['hidden']),
+                'is_group': n == 'CGroup',
                 'children': [],
                 'attribute_dictionaries': attr_dicts,
                 # Backward-compatible view: the one dictionary SketchUp's
@@ -2646,6 +2668,7 @@ def _fill_builder(builder, ents, slots, pids=None):
                 'material_id': v['db']['mat'] or None,
                 'layer_id': v['db']['layer'] or None,
                 'hidden': bool(v['db']['hidden']),
+                'is_group': n == 'CGroup',
                 'children': [], 'properties': {}})
         elif k == 'sectionplane':
             builder.section_planes.append({
@@ -2876,6 +2899,19 @@ def _premodel_attribute_dictionaries(data: bytes) -> Dict[str, Dict[str, Any]]:
     if n == 'CAttributeContainer' and isinstance(v, dict):
         containers.append(v)
     cslot = ar.class_slot.get('CAttributeContainer')
+    if not (containers and containers[0].get('children')):
+        m_nd = re.search(rb'\xff\xff..\x0f\x00CAttributeNamed', data[r.pos:end], re.DOTALL)
+        if m_nd is not None:
+            nd_abs = r.pos + m_nd.start()
+            back = 5 if ver >= 17 else 4
+            if nd_abs >= back:
+                cand_ref = struct.unpack_from('<H', data, nd_abs - back)[0]
+                if (cand_ref & 0x8000) != 0 and cand_ref != 0xFFFF:
+                    cslot = cand_ref & 0x7FFF
+                    ar.class_slot['CAttributeContainer'] = cslot
+                    ar.slots[cslot] = ('class', 'CAttributeContainer', 0)
+                    if named_refs:
+                        ar.next_slot = max(named - 1, cslot + 1)
     if cslot is not None:
         tag = struct.pack('<H', 0x8000 | cslot)
         pos = r.pos
@@ -2971,6 +3007,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
             'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': rgba[3]},
             'transparency': trans,
             'colorized': colorized, 'colorize_type': v.get('colorize_type', 0),
+            'attribute_dictionaries': _extract_legacy_attribute_dictionaries(v.get('attrs')),
         }
         if 'tex_dib' in v:
             dib = slots.get(v['tex_dib']) if v['tex_dib'] is not None else None
@@ -2988,6 +3025,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
     layer_colors = {}
     layer_hidden = {}
     layer_line_styles = {}
+    layer_attribute_dicts = {}
     layer_id_to_name = {}
     for s, v in layers:
         rgba = v.get('rgba', (136, 136, 136, 255))
@@ -2995,6 +3033,9 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         layer_hidden[v['name']] = bool(v.get('hidden', 0))
         if v.get('line_style'):
             layer_line_styles[v['name']] = v['line_style']
+        ldicts = _extract_legacy_attribute_dictionaries(v.get('attrs'))
+        if ldicts:
+            layer_attribute_dicts[v['name']] = ldicts
         layer_id_to_name[s] = v['name']
     if 'Layer0' not in layer_colors:
         layer_colors['Layer0'] = (136, 136, 136)
@@ -3084,6 +3125,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         'layer_colors': layer_colors,
         'layer_hidden': layer_hidden,
         'layer_line_styles': layer_line_styles,
+        'layer_attribute_dictionaries': layer_attribute_dicts,
         'layer_id_to_name': layer_id_to_name,
         'material_id_to_name': material_id_to_name,
         'materials': mats,

@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use crate::model::{AttributeValue, OrderedAttributeDict, OrderedAttributeDictList};
+
 pub type BlankPoint3 = [f64; 3];
 pub type BlankColor4 = [u8; 4];
 
@@ -17,12 +19,21 @@ pub const SCAFFOLD_SHA256: &str =
 // MFC CArchive UTF-16LE string prefix marker.
 const UTF16_STRING_MARKER: [u8; 3] = [0xFF, 0xFE, 0xFF];
 
-// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
+// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and model/Layer0 dicts.
+const ATTR_NULL: u8 = 0x00;
+const ATTR_BYTE: u8 = 0x02;
+const ATTR_SHORT: u8 = 0x03;
 const ATTR_INT32: u8 = 0x04;
+const ATTR_FLOAT: u8 = 0x05;
 const ATTR_DOUBLE: u8 = 0x06;
 const ATTR_BOOL: u8 = 0x07;
+const ATTR_COLOR: u8 = 0x08;
 const ATTR_TIME: u8 = 0x09;
 const ATTR_STRING: u8 = 0x0A;
+const ATTR_ARRAY: u8 = 0x0B;
+const ATTR_LENGTH: u8 = 0x0C;
+const ATTR_POINT3D: u8 = 0x11;
+const ATTR_VECTOR3D: u8 = 0x12;
 
 // CSkpStyle typed-property value tags.
 const STYLE_BOOL: u32 = 1;
@@ -591,6 +602,9 @@ pub struct ClassicDefaults {
 
     // Model GeoReference CAttributeNamed dictionary entries
     pub geo_reference_entries: Vec<(String, ClassicAttrVal)>,
+    // Full ordered model and Layer0 CAttributeNamed dictionaries
+    pub model_attribute_dicts: OrderedAttributeDictList,
+    pub layer0_attribute_dicts: OrderedAttributeDictList,
 }
 
 impl Default for ClassicDefaults {
@@ -692,6 +706,8 @@ impl Default for ClassicDefaults {
             crease_angle_rad: DEFAULT_CREASE_ANGLE_RAD,
             show_view_name: true,
             geo_reference_entries: Vec::new(),
+            model_attribute_dicts: Vec::new(),
+            layer0_attribute_dicts: Vec::new(),
         }
     }
 }
@@ -827,12 +843,22 @@ impl<'a> BlankArchiveBuilder<'a> {
     }
 
     fn backref(&mut self, slot: i32) {
-        self.u16(slot as u16);
+        if slot < 0x7FFF {
+            self.u16(slot as u16);
+        } else {
+            self.u16(0x7FFF);
+            self.u32(slot as u32);
+        }
     }
 
     fn new_object(&mut self, class_name: &'static str, schema: u16) -> i32 {
         if let Some(&cslot) = self.class_slot.get(class_name) {
-            self.u16(0x8000 | (cslot as u16));
+            if cslot < 0x7FFF {
+                self.u16(0x8000 | (cslot as u16));
+            } else {
+                self.u16(0x7FFF);
+                self.u32(0x8000_0000 | (cslot as u32));
+            }
             return self.alloc_slot();
         }
         self.u16(0xFFFF);
@@ -913,6 +939,86 @@ impl<'a> BlankArchiveBuilder<'a> {
                 self.str(v);
             }
         }
+    }
+
+    fn write_typed_attr_value(&mut self, value: &AttributeValue) {
+        match value {
+            AttributeValue::Null => {
+                self.u8(ATTR_NULL);
+            }
+            AttributeValue::Byte(v) => {
+                self.u8(ATTR_BYTE);
+                self.u8(*v);
+            }
+            AttributeValue::Short(v) => {
+                self.u8(ATTR_SHORT);
+                self.buf.extend_from_slice(&v.to_le_bytes());
+            }
+            AttributeValue::Int32(v) => {
+                self.u8(ATTR_INT32);
+                self.i32(*v);
+            }
+            AttributeValue::Float(v) => {
+                self.u8(ATTR_FLOAT);
+                self.f32(*v);
+            }
+            AttributeValue::Double(v) => {
+                self.u8(ATTR_DOUBLE);
+                self.f64(*v);
+            }
+            AttributeValue::Bool(v) => {
+                self.u8(ATTR_BOOL);
+                self.u8(u8::from(*v));
+            }
+            AttributeValue::Color(c) => {
+                self.u8(ATTR_COLOR);
+                self.rgba(*c);
+            }
+            AttributeValue::Timestamp(v) => {
+                self.u8(ATTR_TIME);
+                self.u32(*v);
+            }
+            AttributeValue::String(v) => {
+                self.u8(ATTR_STRING);
+                self.str(v);
+            }
+            AttributeValue::Length(v) => {
+                self.u8(ATTR_LENGTH);
+                self.f64(*v);
+            }
+            AttributeValue::Point3d(v) => {
+                self.u8(ATTR_POINT3D);
+                self.f64(v[0]);
+                self.f64(v[1]);
+                self.f64(v[2]);
+            }
+            AttributeValue::Vector3d(v) => {
+                self.u8(ATTR_VECTOR3D);
+                self.f64(v[0]);
+                self.f64(v[1]);
+                self.f64(v[2]);
+            }
+            AttributeValue::Array(items) => {
+                self.u8(ATTR_ARRAY);
+                self.u32(items.len() as u32);
+                for elem in items {
+                    self.write_typed_attr_value(elem);
+                }
+            }
+        }
+    }
+
+    fn write_typed_attr_dict(&mut self, dict: &OrderedAttributeDict) {
+        self.new_object("CAttributeNamed", 1);
+        self.entity_preamble(0);
+        self.u32(0);
+        self.str(&dict.name);
+        for (k, v) in &dict.entries {
+            self.str(k);
+            self.write_typed_attr_value(v);
+        }
+        self.str("");
+        self.u32(0);
     }
 
     // ── document sections ────────────────────────────────────────────────────
@@ -1194,7 +1300,15 @@ impl<'a> BlankArchiveBuilder<'a> {
     fn write_component_and_material_manager(&mut self) -> (usize, usize, i32) {
         self.u32(0); // post-rendering-options word 0
         self.u32(1); // post-rendering-options word 1
-        if !self.d.geo_reference_entries.is_empty() {
+        if !self.d.model_attribute_dicts.is_empty() {
+            self.new_object("CAttributeContainer", 0);
+            self.entity_preamble(0);
+            for dict in &self.d.model_attribute_dicts {
+                self.write_typed_attr_dict(dict);
+            }
+            self.null_ref();
+            self.encode_pid(0);
+        } else if !self.d.geo_reference_entries.is_empty() {
             self.new_object("CAttributeContainer", 0);
             self.entity_preamble(0);
             self.new_object("CAttributeNamed", 1);
@@ -1235,7 +1349,17 @@ impl<'a> BlankArchiveBuilder<'a> {
         // Default untagged layer "Layer0" (schema 3, layer pid=4, material pid=5)
         let layer0_slot = self.new_object("CLayer", 3);
         let middle_class_slot = HashMap::from([("CLayer", self.class_slot["CLayer"])]);
-        self.entity_preamble(LAYER0_PID);
+        if !self.d.layer0_attribute_dicts.is_empty() {
+            self.new_object("CAttributeContainer", 0);
+            self.entity_preamble(0);
+            for dict in &self.d.layer0_attribute_dicts {
+                self.write_typed_attr_dict(dict);
+            }
+            self.null_ref();
+            self.encode_pid(LAYER0_PID);
+        } else {
+            self.entity_preamble(LAYER0_PID);
+        }
         self.str("Layer0");
         self.u8(u8::from(self.d.layer0_hidden));
         self.u16(0); // layer flags = 0
@@ -2737,7 +2861,9 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
         pos = idx + 3;
     }
 
-    // 6. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+    // 6. Model CAttributeNamed dictionaries (before CMaterial/CLayer/CComponentDefinition, excluding ModelProperties).
+    defaults.model_attribute_dicts =
+        crate::legacy::premodel_attribute_dictionaries_pair(raw, ver).1;
     let mut entity_sec_end = raw.len();
     for cls_name in ["CMaterial", "CLayer", "CComponentDefinition"] {
         if let Some(cpos) = find_class_decl(raw, cls_name, 0, u16::MAX) {

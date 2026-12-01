@@ -37,6 +37,7 @@ import 'package:meta/meta.dart';
 
 import 'blank_document.dart';
 import 'face_groups.dart' show faceUvBasis;
+import 'model.dart';
 
 /// A 3D point/vector in inches: (x, y, z). Dart records give this
 /// structural equality/hashCode for free, which is what lets
@@ -73,7 +74,7 @@ typedef CurveParams = (Point3, Point3, Point3, double, double, double, int);
 /// [SkpBuilder.addGroup]'s body closes and flushed the first time anything
 /// actually needs the root geometry writer (see
 /// [SkpBuilder._ensureGeometryWriter]).
-typedef GroupPlacement = (Point3, Matrix3x3?, int, int, List<(String, Map<String, Object>)>, bool);
+typedef GroupPlacement = (Point3, Matrix3x3?, int, int, List<TypedAttributeDict>, bool);
 
 /// Raised when a `.skp` file cannot be constructed.
 class SkpWriteError implements Exception {
@@ -115,9 +116,20 @@ const int _groupSchema = 1;
 const int _imageSchema = 6;
 const int _thumbnailSchema = 1;
 
+const int _attrTypeNull = 0x00;
+const int _attrTypeByte = 0x02;
+const int _attrTypeShort = 0x03;
 const int _attrTypeInt32 = 0x04;
+const int _attrTypeFloat = 0x05;
 const int _attrTypeDouble = 0x06;
+const int _attrTypeBool = 0x07;
+const int _attrTypeColor = 0x08;
+const int _attrTypeTime = 0x09;
 const int _attrTypeString = 0x0A;
+const int _attrTypeArray = 0x0B;
+const int _attrTypeLength = 0x0C;
+const int _attrTypePoint3d = 0x11;
+const int _attrTypeVector3d = 0x12;
 
 /// Minimal 176-byte `CCamera` body (schema 5) for an empty `CThumbnail` container.
 final Uint8List _thumbnailCameraBody = packCameraBody(
@@ -181,6 +193,11 @@ List<int> _u32(int v) {
 
 List<int> _i32(int v) {
   final b = ByteData(4)..setInt32(0, v, Endian.little);
+  return b.buffer.asUint8List();
+}
+
+List<int> _f32(double v) {
+  final b = ByteData(4)..setFloat32(0, v, Endian.little);
   return b.buffer.asUint8List();
 }
 
@@ -639,20 +656,123 @@ List<int> _archiveUuid([String? value]) {
   return [for (final idx in _windowsGuidOrder) wire[idx]];
 }
 
-List<(String, Map<String, Object>)> _attrDicts(
+List<TypedAttributeDict> _attrDicts(
   Map<String, Object>? attributes,
   String name, [
   List<(String, Map<String, Object>)> attributeDicts = const [],
+  List<TypedAttributeDict> typedAttributeDicts = const [],
 ]) {
   final hasAttributes = attributes != null && attributes.isNotEmpty;
-  if (hasAttributes && attributeDicts.isNotEmpty) {
+  final sources = (hasAttributes ? 1 : 0) +
+      (attributeDicts.isNotEmpty ? 1 : 0) +
+      (typedAttributeDicts.isNotEmpty ? 1 : 0);
+  if (sources > 1) {
     throw SkpWriteError(
       'pass either attributes/attributeDictName or attributeDicts, not both',
     );
   }
-  if (hasAttributes) return [(name, attributes)];
-  if (attributeDicts.isEmpty) return const [];
-  return List<(String, Map<String, Object>)>.of(attributeDicts);
+  if (hasAttributes) {
+    return [
+      TypedAttributeDict(name, [
+        for (final e in attributes.entries) (e.key, e.value),
+      ]),
+    ];
+  }
+  if (attributeDicts.isNotEmpty) {
+    return [
+      for (final (dName, entries) in attributeDicts)
+        TypedAttributeDict(dName, [
+          for (final e in entries.entries) (e.key, e.value),
+        ]),
+    ];
+  }
+  if (typedAttributeDicts.isNotEmpty) {
+    return List<TypedAttributeDict>.of(typedAttributeDicts);
+  }
+  return const [];
+}
+
+void _validateAttributeValue(String key, Object value) {
+  if (value is String ||
+      value is double ||
+      value is AttrNull ||
+      value is AttrFloat ||
+      value is AttrDouble ||
+      value is AttrBool ||
+      value is AttrString ||
+      value is AttrLength ||
+      value is AttrPoint3d ||
+      value is AttrVector3d) {
+    return;
+  }
+  if (value is bool) {
+    throw SkpWriteError(
+      "attribute '$key': bool is not a supported value type - use AttrBool or an "
+      'int (0/1) if you need a boolean-like flag',
+    );
+  }
+  if (value is int) {
+    if (value < -(1 << 31) || value >= (1 << 31)) {
+      throw SkpWriteError("attribute '$key': int value $value out of signed 32-bit range");
+    }
+    return;
+  }
+  if (value is AttrInt32) {
+    if (value.value < -(1 << 31) || value.value >= (1 << 31)) {
+      throw SkpWriteError(
+          "attribute '$key': AttrInt32 value ${value.value} out of signed 32-bit range");
+    }
+    return;
+  }
+  if (value is AttrByte) {
+    if (value.value < 0 || value.value > 255) {
+      throw SkpWriteError("attribute '$key': AttrByte value ${value.value} out of 0..255 range");
+    }
+    return;
+  }
+  if (value is AttrShort) {
+    if (value.value < -32768 || value.value > 32767) {
+      throw SkpWriteError(
+          "attribute '$key': AttrShort value ${value.value} out of signed 16-bit range");
+    }
+    return;
+  }
+  if (value is AttrTimestamp) {
+    if (value.value < 0 || value.value > 0xFFFFFFFF) {
+      throw SkpWriteError(
+          "attribute '$key': AttrTimestamp value ${value.value} out of unsigned 32-bit range");
+    }
+    return;
+  }
+  if (value is AttrColor) {
+    if (value.r < 0 ||
+        value.r > 255 ||
+        value.g < 0 ||
+        value.g > 255 ||
+        value.b < 0 ||
+        value.b > 255 ||
+        value.a < 0 ||
+        value.a > 255) {
+      throw SkpWriteError(
+          "attribute '$key': AttrColor components must be in 0..255");
+    }
+    return;
+  }
+  if (value is AttrArray) {
+    for (final item in value.items) {
+      _validateAttributeValue(key, item);
+    }
+    return;
+  }
+  throw SkpWriteError(
+    "attribute '$key': unsupported value type ${value.runtimeType}",
+  );
+}
+
+void _validateTypedAttributeEntries(List<(String, Object)> entries) {
+  for (final (key, value) in entries) {
+    _validateAttributeValue(key, value);
+  }
 }
 
 (int, int) _edgeKey(int a, int b) => a <= b ? (a, b) : (b, a);
@@ -837,14 +957,14 @@ class _ArchiveWriter {
   void _preambleWithRealAttrs({
     List<double>? frontMatrix,
     List<double>? backMatrix,
-    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> attributeDicts = const [],
     int? pid,
   }) {
     buf.addAll(_u16(0x8000 | attrContainerSlot));
     _alloc();
     buf.addAll([0, 0, 0]);
-    for (final (dictName, entries) in attributeDicts) {
-      writeAttributeDict(dictName, entries);
+    for (final dict in attributeDicts) {
+      writeAttributeDict(dict.name, dict.entries);
     }
     if (frontMatrix != null || backMatrix != null) {
       writeFaceTextureCoords(frontMatrix, backMatrix);
@@ -860,28 +980,68 @@ class _ArchiveWriter {
   /// maps a caller passes in) - an unvalidated write partway through would
   /// otherwise leave orphaned, uncounted edges silently corrupting the rest
   /// of the file (see `openskp.edit`'s replay, which relies on this).
-  void _validateAttributeEntries(Map<String, Object> entries) {
-    for (final entry in entries.entries) {
-      final key = entry.key;
-      final value = entry.value;
-      if (value is String) continue;
-      if (value is bool) {
-        throw SkpWriteError(
-          "attribute '$key': bool is not a supported value type - use an "
-          'int (0/1) if you need a boolean-like flag',
-        );
+  void _validateAttributeEntries(List<(String, Object)> entries) {
+    _validateTypedAttributeEntries(entries);
+  }
+
+  void _writeAttributeValue(Object value) {
+    if (value is AttrNull) {
+      buf.add(_attrTypeNull);
+    } else if (value is AttrByte) {
+      buf.add(_attrTypeByte);
+      buf.add(value.value & 0xFF);
+    } else if (value is AttrShort) {
+      buf.add(_attrTypeShort);
+      buf.addAll(_u16(value.value & 0xFFFF));
+    } else if (value is AttrInt32) {
+      buf.add(_attrTypeInt32);
+      buf.addAll(_i32(value.value));
+    } else if (value is AttrFloat) {
+      buf.add(_attrTypeFloat);
+      buf.addAll(_f32(value.value));
+    } else if (value is AttrDouble) {
+      buf.add(_attrTypeDouble);
+      buf.addAll(_f64(value.value));
+    } else if (value is AttrBool) {
+      buf.add(_attrTypeBool);
+      buf.add(value.value ? 1 : 0);
+    } else if (value is AttrColor) {
+      buf.add(_attrTypeColor);
+      buf.addAll([value.r & 0xFF, value.g & 0xFF, value.b & 0xFF, value.a & 0xFF]);
+    } else if (value is AttrTimestamp) {
+      buf.add(_attrTypeTime);
+      buf.addAll(_u32(value.value));
+    } else if (value is AttrString) {
+      buf.add(_attrTypeString);
+      _writeStr(value.value);
+    } else if (value is AttrLength) {
+      buf.add(_attrTypeLength);
+      buf.addAll(_f64(value.value));
+    } else if (value is AttrPoint3d) {
+      buf.add(_attrTypePoint3d);
+      buf.addAll(_f64(value.x));
+      buf.addAll(_f64(value.y));
+      buf.addAll(_f64(value.z));
+    } else if (value is AttrVector3d) {
+      buf.add(_attrTypeVector3d);
+      buf.addAll(_f64(value.x));
+      buf.addAll(_f64(value.y));
+      buf.addAll(_f64(value.z));
+    } else if (value is AttrArray) {
+      buf.add(_attrTypeArray);
+      buf.addAll(_u32(value.items.length));
+      for (final item in value.items) {
+        _writeAttributeValue(item);
       }
-      if (value is int) {
-        if (value < -(1 << 31) || value >= (1 << 31)) {
-          throw SkpWriteError("attribute '$key': int value $value out of signed 32-bit range");
-        }
-        continue;
-      }
-      if (value is double) continue;
-      throw SkpWriteError(
-        "attribute '$key': unsupported value type ${value.runtimeType} "
-        '(only String, int, and double are supported for now)',
-      );
+    } else if (value is String) {
+      buf.add(_attrTypeString);
+      _writeStr(value);
+    } else if (value is int) {
+      buf.add(_attrTypeInt32);
+      buf.addAll(_i32(value));
+    } else {
+      buf.add(_attrTypeDouble);
+      buf.addAll(_f64((value as num).toDouble()));
     }
   }
 
@@ -892,26 +1052,16 @@ class _ArchiveWriter {
   /// is already pre-declared in the scaffold's own prefix, so this always
   /// writes a short class-ref to [_attributeNamedSlot], never a fresh
   /// `0xFFFF` declaration.
-  void writeAttributeDict(String dictName, Map<String, Object> entries) {
+  void writeAttributeDict(String dictName, List<(String, Object)> entries) {
     buf.addAll(_u16(0x8000 | attributeNamedSlot));
     _alloc();
     buf.addAll([0, 0, 0]); // this dict's own preamble: null attrs + mask=0, pid=0
     buf.addAll(_u32(0)); // ground truth: read and discarded by the reader too
     _validateAttributeEntries(entries);
     _writeStr(dictName);
-    for (final entry in entries.entries) {
-      _writeStr(entry.key);
-      final value = entry.value;
-      if (value is String) {
-        buf.add(_attrTypeString);
-        _writeStr(value);
-      } else if (value is int) {
-        buf.add(_attrTypeInt32);
-        buf.addAll(_i32(value));
-      } else {
-        buf.add(_attrTypeDouble);
-        buf.addAll(_f64((value as num).toDouble()));
-      }
+    for (final (key, value) in entries) {
+      _writeStr(key);
+      _writeAttributeValue(value);
     }
     _writeStr(''); // empty-key terminator
     buf.addAll(_u32(0)); // ground truth: read and discarded by the reader too
@@ -1298,9 +1448,21 @@ class _ArchiveWriter {
   }
 
   /// Write one solid-color `CMaterial` record and return its slot.
-  int writeMaterial(String name, (int, int, int, int) rgba, {double? opacity}) {
+  int writeMaterial(
+    String name,
+    (int, int, int, int) rgba, {
+    double? opacity,
+    List<TypedAttributeDict> attributeDicts = const [],
+  }) {
+    for (final dict in attributeDicts) {
+      _validateAttributeEntries(dict.entries);
+    }
     final slot = _newOfKnownClass('CMaterial', schema: _materialSchema);
-    _preamble();
+    if (attributeDicts.isNotEmpty) {
+      _preambleWithRealAttrs(attributeDicts: attributeDicts);
+    } else {
+      _preamble();
+    }
     _writeStr(name);
     buf.addAll(_u16(0)); // texflag: solid color, no texture
     buf.addAll([rgba.$1, rgba.$2, rgba.$3, rgba.$4]);
@@ -1326,10 +1488,25 @@ class _ArchiveWriter {
   /// formula divides a face's final UV by the material's applied
   /// width/height, for a default-projected face exactly as much as a
   /// positioned (`frontUv`/`backUv`) one.
-  int writeTexturedMaterial(String name, Uint8List imageBytes, String texturePath, int subtype,
-      {double? appliedHeight, double? appliedWidth, double? opacity}) {
+  int writeTexturedMaterial(
+    String name,
+    Uint8List imageBytes,
+    String texturePath,
+    int subtype, {
+    double? appliedHeight,
+    double? appliedWidth,
+    double? opacity,
+    List<TypedAttributeDict> attributeDicts = const [],
+  }) {
+    for (final dict in attributeDicts) {
+      _validateAttributeEntries(dict.entries);
+    }
     final slot = _newOfKnownClass('CMaterial', schema: _materialSchema);
-    _preamble();
+    if (attributeDicts.isNotEmpty) {
+      _preambleWithRealAttrs(attributeDicts: attributeDicts);
+    } else {
+      _preamble();
+    }
     _writeStr(name);
     buf.addAll(_u16(1)); // texflag: textured
     buf.addAll([0, 0]); // texture-flag pad (v17+)
@@ -1377,9 +1554,25 @@ class _ArchiveWriter {
   /// embedded pid (inside a 5-byte block after the visible name) - so each
   /// layer consumes 2 pids, not 1. `withPids: false` (used only for the
   /// layer a component definition embeds internally) omits both.
-  int writeLayer(String name, {bool withPids = true, bool hidden = false, (int, int, int, int)? rgba}) {
+  int writeLayer(
+    String name, {
+    bool withPids = true,
+    bool hidden = false,
+    (int, int, int, int)? rgba,
+    List<TypedAttributeDict> attributeDicts = const [],
+  }) {
+    for (final dict in attributeDicts) {
+      _validateAttributeEntries(dict.entries);
+    }
     final slot = _newOfKnownClass('CLayer', schema: LayerSchema.value);
-    _preamble(pid: withPids ? null : 0);
+    if (attributeDicts.isNotEmpty) {
+      _preambleWithRealAttrs(
+        attributeDicts: attributeDicts,
+        pid: withPids ? null : 0,
+      );
+    } else {
+      _preamble(pid: withPids ? null : 0);
+    }
     _writeStr(name);
     final pid2 = withPids ? _allocPid() : 0;
     // byte 0 is the hidden flag, bytes 1-2 are always zero (ground truth)
@@ -1415,7 +1608,10 @@ class _ArchiveWriter {
   /// countPatchPos)`: the caller writes the definition's geometry directly
   /// into [buf], then must patch a u32 entity count at `countPatchPos` and
   /// call [writeDefinitionTail] to close it out.
-  (int, int) writeDefinitionHeader([List<(String, Map<String, Object>)> attributeDicts = const []]) {
+  (int, int) writeDefinitionHeader([List<TypedAttributeDict> attributeDicts = const []]) {
+    for (final dict in attributeDicts) {
+      _validateAttributeEntries(dict.entries);
+    }
     final slot = _newOfKnownClass('CComponentDefinition', schema: _definitionSchema);
     if (attributeDicts.isNotEmpty) {
       _preambleWithRealAttrs(attributeDicts: attributeDicts);
@@ -1439,7 +1635,12 @@ class _ArchiveWriter {
 
   /// Close out a `CComponentDefinition` record: relationship count, GUID,
   /// name, timestamp, behavior flags, and a default thumbnail.
-  int writeDefinitionTail(String name, {bool isGroup = false, List<int>? guid}) {
+  int writeDefinitionTail(
+    String name, {
+    bool isGroup = false,
+    int behavior = 0,
+    List<int>? guid,
+  }) {
     buf.addAll(_u32(0)); // nrel: CRelationship count - always 0, not supported
     buf.addAll(_u16(0));
     buf.addAll(guid ?? _uuid4Bytes());
@@ -1447,12 +1648,13 @@ class _ArchiveWriter {
     _writeStr(''); // description - empty in ground truth
     _writeStr(''); // second name field - empty in ground truth
     buf.addAll(_u32(DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000));
-    // 43-byte gap; byte -9 carries the always-faces-camera/shadows-face-sun
-    // behavior flags, both left off (neither exposed by this writer yet). The
-    // last u32 is 1 for the definition of a group and 0 for a component's (what
-    // SketchUp's own API reports as SUComponentType_Group).
+    // 43-byte gap; byte -9 carries the always-faces-camera (bit 0) /
+    // shadows-face-sun (bit 1) behavior flags. The last u32 is 1 for the
+    // definition of a group and 0 for a component's (SUComponentType_Group).
+    final gap = List<int>.filled(39, 0);
+    gap[34] = behavior & 0xFF;
     final groupFlagPos = buf.length + 39;
-    buf.addAll(List<int>.filled(39, 0));
+    buf.addAll(gap);
     buf.addAll(_u32(isGroup ? 1 : 0));
     writeThumbnail();
     // where that u32 sits, so a definition first closed as a component can be flagged later, when
@@ -1470,9 +1672,12 @@ class _ArchiveWriter {
     Matrix3x3? matrix3x3,
     required int mat,
     required int layer,
-    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> attributeDicts = const [],
     bool hidden = false,
   }) {
+    for (final dict in attributeDicts) {
+      _validateAttributeEntries(dict.entries);
+    }
     _newOfKnownClass(className, schema: schema);
     if (realAttrs && attributeDicts.isNotEmpty) {
       _preambleWithRealAttrs(attributeDicts: attributeDicts);
@@ -1505,7 +1710,7 @@ class _ArchiveWriter {
     Matrix3x3? matrix3x3,
     int instanceMaterial,
     int instanceLayer, {
-    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> attributeDicts = const [],
     bool hidden = false,
   }) {
     // ground truth: instances also carry a real (empty) attr container,
@@ -1547,7 +1752,7 @@ class _ArchiveWriter {
     Matrix3x3? matrix3x3,
     int groupMaterial,
     int groupLayer, {
-    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> attributeDicts = const [],
     bool hidden = false,
   }) {
     _writeInstanceLike(
@@ -1830,7 +2035,7 @@ class _ArchiveWriter {
     bool hiddenEdges = false,
     List<(Point3, (double, double))>? frontUv,
     List<(Point3, (double, double))>? backUv,
-    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> attributeDicts = const [],
     CurveParams? curveParams,
     List<List<Point3>> holes = const [],
   }) {
@@ -1843,8 +2048,8 @@ class _ArchiveWriter {
     final (nx, ny, nz, d) = _planeFromPolygon(points);
     final frontMatrix = frontUv != null ? _uvMatrixForFace(frontUv, (nx, ny, nz)) : null;
     final backMatrix = backUv != null ? _uvMatrixForFace(backUv, (nx, ny, nz)) : null;
-    for (final (_, entries) in attributeDicts) {
-      _validateAttributeEntries(entries);
+    for (final dict in attributeDicts) {
+      _validateAttributeEntries(dict.entries);
     }
     final span = _spanOf(points);
     final tol = (span > 1.0 ? span : 1.0) * 1e-6;
@@ -1966,7 +2171,7 @@ int _writeFaceOrTriangulate(
   bool hiddenEdges,
   List<(Point3, (double, double))>? frontUv,
   List<(Point3, (double, double))>? backUv,
-  List<(String, Map<String, Object>)> attributeDicts,
+  List<TypedAttributeDict> attributeDicts,
   bool autoTriangulate, {
   List<List<Point3>> holes = const [],
 }) {
@@ -2119,6 +2324,7 @@ abstract class GeometryHost {
     required Map<String, Object>? attributes,
     required String attributeDictName,
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     required bool autoTriangulate,
     required List<List<Point3>> holes,
   });
@@ -2134,6 +2340,22 @@ abstract class GeometryHost {
     required Map<String, Object>? attributes,
     required String attributeDictName,
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
+    required bool hidden,
+  });
+
+  void addGroupInstance(
+    ComponentDefinitionBuilder definition, {
+    required String? name,
+    required Point3 translation,
+    required Matrix3x3? matrix3x3,
+    required Rotation? rotation,
+    required int? material,
+    required int? layer,
+    required Map<String, Object>? attributes,
+    required String attributeDictName,
+    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     required bool hidden,
   });
 
@@ -2215,6 +2437,8 @@ class ComponentDefinitionBuilder implements GeometryHost {
   /// call.
   final GroupPlacement? _groupPlacement;
   final List<int> _guid;
+  final int _behavior;
+  final bool _explicitIsGroup;
   int? _groupFlagPos;
 
   ComponentDefinitionBuilder._(
@@ -2223,8 +2447,11 @@ class ComponentDefinitionBuilder implements GeometryHost {
     this.name,
     this._countPatchPos,
     this._groupPlacement,
-    this._guid,
-  );
+    this._guid, {
+    int behavior = 0,
+    bool explicitIsGroup = false,
+  })  : _behavior = behavior,
+        _explicitIsGroup = explicitIsGroup;
 
   void _checkWritable(String action) {
     if (_closed) {
@@ -2251,6 +2478,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     bool autoTriangulate = false,
     List<List<Point3>> holes = const [],
   }) {
@@ -2261,7 +2489,12 @@ class ComponentDefinitionBuilder implements GeometryHost {
     if (points.length < 3) {
       throw SkpWriteError('a face needs at least 3 points');
     }
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     final scaledFront = _scalePins(frontUv, _skp._appliedSizes, material);
     final scaledBack = _scalePins(backUv, _skp._appliedSizes, backMaterial);
     _newEntityCount += _writeFaceOrTriangulate(
@@ -2301,6 +2534,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
   }) {
     _checkWritable('faces');
     _skp._checkMaterialHandle(material, 'material');
@@ -2315,7 +2549,12 @@ class ComponentDefinitionBuilder implements GeometryHost {
     final xaxis = (radius * u.$1, radius * u.$2, radius * u.$3);
     final CurveParams curveParams = (center, n, xaxis, 0.0, 2.0 * pi, radius, numSegments);
     final points = _circlePoints(center, n, radius, numSegments, u, w);
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     final scaledFront = _scalePins(frontUv, _skp._appliedSizes, material);
     final scaledBack = _scalePins(backUv, _skp._appliedSizes, backMaterial);
     _newEntityCount += writer.writeFace(
@@ -2442,6 +2681,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     bool hidden = false,
   }) {
     _checkWritable('instances');
@@ -2457,7 +2697,12 @@ class ComponentDefinitionBuilder implements GeometryHost {
       throw SkpWriteError("component definition '$name' cannot nest an instance of itself");
     }
     final resolved = _resolveMatrix3x3(matrix3x3, rotation);
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     _newEntityCount += _skp._definitionWriter!.writeInstance(
       definition.slot,
       name ?? definition.name,
@@ -2488,6 +2733,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     bool hidden = false,
   }) {
     _checkWritable('groups');
@@ -2503,7 +2749,12 @@ class ComponentDefinitionBuilder implements GeometryHost {
       throw SkpWriteError("component definition '$name' cannot nest a group instance of itself");
     }
     final resolved = _resolveMatrix3x3(matrix3x3, rotation);
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     _newEntityCount += _skp._definitionWriter!.writeGroup(
       definition.slot,
       name ?? definition.name,
@@ -2580,7 +2831,12 @@ class ComponentDefinitionBuilder implements GeometryHost {
     }
     final writer = _skp._definitionWriter!;
     _patchU32(writer.buf, _countPatchPos, _newEntityCount);
-    _groupFlagPos = writer.writeDefinitionTail(name, isGroup: _groupPlacement != null, guid: _guid);
+    _groupFlagPos = writer.writeDefinitionTail(
+      name,
+      isGroup: _groupPlacement != null || _explicitIsGroup,
+      behavior: _behavior,
+      guid: _guid,
+    );
     _closed = true;
     _skp._openDefinition = null;
     final gp = _groupPlacement;
@@ -2748,7 +3004,15 @@ class SkpBuilder implements GeometryHost {
   /// before any [addLayer]/[addComponentDefinition] call - materials
   /// splice in earlier in the file, so those sections' own slot numbering
   /// depends on the final material count too.
-  int addMaterial(String name, List<int> rgba, {double? opacity}) {
+  int addMaterial(
+    String name,
+    List<int> rgba, {
+    double? opacity,
+    Map<String, Object>? attributes,
+    String attributeDictName = 'attributes',
+    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
+  }) {
     if (_geometryWriter != null) {
       throw SkpWriteError('addMaterial must be called before any addFace calls');
     }
@@ -2764,7 +3028,18 @@ class SkpBuilder implements GeometryHost {
     if (r.length != 4 || r.any((c) => c < 0 || c > 255)) {
       throw SkpWriteError('rgba must be 3 or 4 integers in 0-255');
     }
-    final slot = _materialWriter.writeMaterial(name, (r[0], r[1], r[2], r[3]), opacity: opacity);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
+    final slot = _materialWriter.writeMaterial(
+      name,
+      (r[0], r[1], r[2], r[3]),
+      opacity: opacity,
+      attributeDicts: resolvedAttributeDicts,
+    );
     materialsByName[name] = slot;
     _materialCount++;
     return slot;
@@ -2782,8 +3057,18 @@ class SkpBuilder implements GeometryHost {
   /// [_ArchiveWriter.writeTexturedMaterial]'s own comment for why it
   /// matters even for `addFace`'s `frontUv`/`backUv` pinning (a positioned
   /// mapping still divides by it).
-  int addTextureMaterial(String name, String imagePath,
-      {double? appliedHeight, double? appliedWidth, double? opacity, String? filename}) {
+  int addTextureMaterial(
+    String name,
+    String imagePath, {
+    double? appliedHeight,
+    double? appliedWidth,
+    double? opacity,
+    String? filename,
+    Map<String, Object>? attributes,
+    String attributeDictName = 'attributes',
+    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
+  }) {
     if (_geometryWriter != null) {
       throw SkpWriteError('addTextureMaterial must be called before any addFace calls');
     }
@@ -2794,15 +3079,48 @@ class SkpBuilder implements GeometryHost {
       throw SkpWriteError('addTextureMaterial must be called before any addComponentDefinition calls');
     }
     if (materialsByName.containsKey(name)) return materialsByName[name]!;
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     final imageBytes = File(imagePath).readAsBytesSync();
     final subtype = _detectImageSubtype(imageBytes);
     final slot = _materialWriter.writeTexturedMaterial(
-        name, imageBytes, filename ?? imagePath, subtype,
-        appliedHeight: appliedHeight, appliedWidth: appliedWidth, opacity: opacity);
+      name,
+      imageBytes,
+      filename ?? imagePath,
+      subtype,
+      appliedHeight: appliedHeight,
+      appliedWidth: appliedWidth,
+      opacity: opacity,
+      attributeDicts: resolvedAttributeDicts,
+    );
     materialsByName[name] = slot;
     _appliedSizes[slot] = (appliedWidth ?? 1.0, appliedHeight ?? 1.0);
     _materialCount++;
     return slot;
+  }
+
+  /// Bind the built-in `Layer0` slot (already written in the scaffold, shifted
+  /// by any materials registered so far) and return its handle so placements
+  /// can reference `Layer0` without duplicating `Layer0`.
+  int registerBuiltInLayer0() {
+    if (_geometryWriter != null) {
+      throw SkpWriteError('registerBuiltInLayer0 must be called before any addFace calls');
+    }
+    if (_layerWriter != null) {
+      throw SkpWriteError('registerBuiltInLayer0 must be called before any addLayer calls');
+    }
+    if (_definitionWriter != null) {
+      throw SkpWriteError('registerBuiltInLayer0 must be called before any addComponentDefinition calls');
+    }
+    if (layersByName.containsKey('Layer0')) return layersByName['Layer0']!;
+    final materialShift = _materialWriter.nextSlot - _base;
+    final layer0Slot = (_readU16At(_data, _doc.activeLayerRefPos) & 0x7FFF) + materialShift;
+    layersByName['Layer0'] = layer0Slot;
+    return layer0Slot;
   }
 
   /// Register a layer and return a handle to pass as `addFace`'s `layer`
@@ -2810,7 +3128,15 @@ class SkpBuilder implements GeometryHost {
   /// the same handle (`color`/`hidden` are ignored on a repeat call). All
   /// layers must be added before the first [addFace] call and before any
   /// [addComponentDefinition] call.
-  int addLayer(String name, {List<int>? color, bool hidden = false}) {
+  int addLayer(
+    String name, {
+    List<int>? color,
+    bool hidden = false,
+    Map<String, Object>? attributes,
+    String attributeDictName = 'attributes',
+    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
+  }) {
     if (_geometryWriter != null) {
       throw SkpWriteError('addLayer must be called before any addFace calls');
     }
@@ -2827,6 +3153,12 @@ class SkpBuilder implements GeometryHost {
       }
       rgba = (c[0], c[1], c[2], c[3]);
     }
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     if (_layerWriter == null) {
       final materialShift = _materialWriter.nextSlot - _base;
       _layerWriterStart = _layerWriterBase + materialShift;
@@ -2845,7 +3177,12 @@ class SkpBuilder implements GeometryHost {
         dimFontPayload: _dimFontPayload,
       );
     }
-    final slot = _layerWriter!.writeLayer(name, hidden: hidden, rgba: rgba);
+    final slot = _layerWriter!.writeLayer(
+      name,
+      hidden: hidden,
+      rgba: rgba,
+      attributeDicts: resolvedAttributeDicts,
+    );
     layersByName[name] = slot;
     _layerCount++;
     return slot;
@@ -2903,8 +3240,10 @@ class SkpBuilder implements GeometryHost {
     String name,
     String caller, {
     GroupPlacement? groupPlacement,
-    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> attributeDicts = const [],
     List<int>? guid,
+    int behavior = 0,
+    bool explicitIsGroup = false,
   }) {
     if (_geometryWriter != null) {
       throw SkpWriteError('$caller must be called before any addFace/addInstance calls');
@@ -2936,6 +3275,8 @@ class SkpBuilder implements GeometryHost {
       countPatchPos,
       groupPlacement,
       guid ?? _uuid4Bytes(),
+      behavior: behavior,
+      explicitIsGroup: explicitIsGroup,
     );
     _openDefinition = comp;
     return comp;
@@ -2967,15 +3308,27 @@ class SkpBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     String? guid,
+    bool isGroup = false,
+    bool alwaysFacesCamera = false,
+    bool shadowsFaceSun = false,
   }) {
     final resolvedGuid = _archiveUuid(guid);
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
+    final behavior = (alwaysFacesCamera ? 1 : 0) | (shadowsFaceSun ? 2 : 0);
     final comp = _startDefinition(
       name,
       'addComponentDefinition',
       attributeDicts: resolvedAttributeDicts,
       guid: resolvedGuid,
+      behavior: behavior,
+      explicitIsGroup: isGroup,
     );
     body(comp);
     comp._close();
@@ -3007,12 +3360,18 @@ class SkpBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     bool hidden = false,
   }) {
     _checkMaterialHandle(material, 'material');
     _checkLayerHandle(layer);
     final resolved = _resolveMatrix3x3(matrix3x3, rotation);
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     final comp = _startDefinition(
       name ?? 'Group',
       'addGroup',
@@ -3059,6 +3418,7 @@ class SkpBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     bool hidden = false,
   }) {
     _checkMaterialHandle(material, 'material');
@@ -3076,7 +3436,12 @@ class SkpBuilder implements GeometryHost {
       );
     }
     final resolved = _resolveMatrix3x3(matrix3x3, rotation);
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     _ensureGeometryWriter();
     _newEntityCount += _geometryWriter!.writeInstance(
       definition.slot,
@@ -3089,6 +3454,61 @@ class SkpBuilder implements GeometryHost {
       hidden: hidden,
     );
     _faceCount++; // reuses the "at least one root entity" check in toBytes
+  }
+
+  /// Place one root-level `CGroup` referencing [definition] (already closed)
+  /// and mark [definition] as a group definition.
+  void addGroupInstance(
+    ComponentDefinitionBuilder definition, {
+    String? name,
+    Point3 translation = (0.0, 0.0, 0.0),
+    Matrix3x3? matrix3x3,
+    Rotation? rotation,
+    int? material,
+    int? layer,
+    Map<String, Object>? attributes,
+    String attributeDictName = 'attributes',
+    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
+    bool hidden = false,
+  }) {
+    _checkMaterialHandle(material, 'material');
+    _checkLayerHandle(layer);
+    if (!identical(definition._skp, this)) {
+      throw SkpWriteError(
+        "component definition '${definition.name}' belongs to a different builder "
+        "(a different create() call) - its slot number is meaningless here",
+      );
+    }
+    if (!definition._closed) {
+      throw SkpWriteError(
+        "component definition '${definition.name}' is still open - "
+        'finish its body before calling addGroupInstance',
+      );
+    }
+    final resolved = _resolveMatrix3x3(matrix3x3, rotation);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
+    _ensureGeometryWriter();
+    final flagPos = definition._groupFlagPos;
+    if (flagPos != null && _definitionWriter != null) {
+      _patchU32(_definitionWriter!.buf, flagPos, 1);
+    }
+    _newEntityCount += _geometryWriter!.writeGroup(
+      definition.slot,
+      name ?? definition.name,
+      translation,
+      resolved,
+      material ?? 0,
+      layer ?? 0,
+      attributeDicts: resolvedAttributeDicts,
+      hidden: hidden,
+    );
+    _faceCount++;
   }
 
   /// Place a SketchUp Image entity (File > Import > Image) - a picture
@@ -3239,6 +3659,7 @@ class SkpBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
     bool autoTriangulate = false,
     List<List<Point3>> holes = const [],
   }) {
@@ -3248,7 +3669,12 @@ class SkpBuilder implements GeometryHost {
     if (points.length < 3) {
       throw SkpWriteError('a face needs at least 3 points');
     }
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     final scaledFront = _scalePins(frontUv, _appliedSizes, material);
     final scaledBack = _scalePins(backUv, _appliedSizes, backMaterial);
     _ensureGeometryWriter();
@@ -3295,6 +3721,7 @@ class SkpBuilder implements GeometryHost {
     Map<String, Object>? attributes,
     String attributeDictName = 'attributes',
     List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
   }) {
     _checkMaterialHandle(material, 'material');
     _checkMaterialHandle(backMaterial, 'backMaterial');
@@ -3303,7 +3730,12 @@ class SkpBuilder implements GeometryHost {
       throw SkpWriteError('numSegments must be between 3 and 255, got $numSegments');
     }
     final n = _normalize3(normal);
-    final resolvedAttributeDicts = _attrDicts(attributes, attributeDictName, attributeDicts);
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
     final scaledFront = _scalePins(frontUv, _appliedSizes, material);
     final scaledBack = _scalePins(backUv, _appliedSizes, backMaterial);
     _ensureGeometryWriter();
@@ -3669,4 +4101,24 @@ class SkpBuilder implements GeometryHost {
 ///
 /// See this library's own doc comment for the current scope and
 /// limitations (no inline-declared nested groups; inches only).
-SkpBuilder create() => SkpBuilder();
+SkpBuilder create({
+  Map<String, Object>? attributes,
+  String attributeDictName = 'attributes',
+  List<(String, Map<String, Object>)> attributeDicts = const [],
+  List<TypedAttributeDict> typedAttributeDicts = const [],
+}) {
+  final resolved = _attrDicts(
+    attributes,
+    attributeDictName,
+    attributeDicts,
+    typedAttributeDicts,
+  );
+  if (resolved.isNotEmpty) {
+    for (final dict in resolved) {
+      _validateTypedAttributeEntries(dict.entries);
+    }
+    final defaults = ClassicDefaults()..modelAttributeDicts = resolved;
+    return SkpBuilder(buildBlankV17(defaults));
+  }
+  return SkpBuilder();
+}

@@ -26,6 +26,10 @@ namespace OpenSkp
             // defaults to visible.
             public Dictionary<string, bool> LayerHidden = new Dictionary<string, bool>();
             public Dictionary<string, string> LayerLineStyles = new Dictionary<string, string>();
+            public Dictionary<string, Dictionary<string, Dictionary<string, object?>>> LayerAttributeDictionaries =
+                new Dictionary<string, Dictionary<string, Dictionary<string, object?>>>();
+            public Dictionary<string, List<AttributeDict>> LayerTypedAttributeDictionaries =
+                new Dictionary<string, List<AttributeDict>>();
             public Dictionary<long, string> LayerIdToName = new Dictionary<long, string>();
             public List<RawPage> Pages = new List<RawPage>();
             public List<RawDimension> Dimensions = new List<RawDimension>();
@@ -37,6 +41,7 @@ namespace OpenSkp
             public bool ColorByTag = false;
             public Dictionary<string, Dictionary<string, object?>> ModelAttributeDictionaries =
                 new Dictionary<string, Dictionary<string, object?>>();
+            public List<AttributeDict> ModelTypedAttributeDictionaries = new List<AttributeDict>();
             public Dictionary<long, Geometry.RawDefinition> DefsDict = new Dictionary<long, Geometry.RawDefinition>();
             public Geometry.RawDefinition Root = new Geometry.RawDefinition { Guid = "ROOT", Name = "ROOT_MODEL" };
             public int UnreadRootEntities = 0;

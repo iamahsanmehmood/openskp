@@ -91,22 +91,6 @@ using UvPoint = std::pair<Point3, std::array<double, 2>>;
 /// (scale/rotation/shear/translation, no perspective) - see `FaceOptions::front_uv`/`back_uv`.
 using UvCorrespondence = std::vector<UvPoint>;
 
-/// A SketchUp boolean attribute value (type 7), Python's `bool`. A distinct type, not `bool`
-/// itself, so a string literal or an integer can never silently convert into it.
-struct AttributeBool {
-  bool value = false;
-};
-
-/// A SketchUp `Length` attribute value in inches (type 12), Python's `create.Length`; a plain
-/// `double` is written as Float (type 6).
-struct AttributeLength {
-  double value = 0;
-};
-
-/// A custom attribute value: string, int32, double (Float), boolean or Length (see
-/// `legacy.cpp`'s `_read_attr_named` equivalent for the full set this *format* supports).
-using AttributeValue =
-    std::variant<std::string, std::int32_t, double, AttributeBool, AttributeLength>;
 /// A named dictionary of custom key/value metadata, attached to a definition/instance/face via
 /// each of their `attributes`/`attribute_dict_name` options - the same mechanism SketchUp's own
 /// "dynamic component" attributes use.
@@ -197,6 +181,7 @@ struct FaceOptions {
   /// Ordered sequence of named attribute dictionaries attached to this face (mutually exclusive
   /// with `attributes`).
   AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_circle` / `ComponentDefinitionBuilder::add_circle`.
@@ -224,6 +209,7 @@ struct CircleOptions {
   /// affine circles/ellipses and reflected arcs without losing analytic metadata.
   std::optional<Point3> yaxis;
   AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_arc` / `ComponentDefinitionBuilder::add_arc`.
@@ -262,6 +248,7 @@ struct PolylineOptions {
   std::string attribute_dict_name = "attributes";
   std::map<std::string, AttributeDict> dictionaries;
   AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_component_definition`.
@@ -286,6 +273,16 @@ struct DefinitionOptions {
   /// Native scale-grip suppression mask; unknown bits are preserved.
   std::uint32_t no_scale_mask = 0;
   AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
+};
+
+/// Options for `SkpBuilder::add_material`.
+struct MaterialOptions {
+  std::optional<double> opacity;
+  AttributeDict attributes;
+  std::string attribute_dict_name = "attributes";
+  AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_texture_material`.
@@ -305,6 +302,12 @@ struct TextureMaterialOptions {
   std::optional<double> height;
   /// Stored `CTexture` path. Empty = the image file path passed to `add_texture_material`.
   std::string filename;
+  /// Explicit stored `CTexture` path override (including `""`) for `add_texture_material_bytes`.
+  std::optional<std::string> stored_filename;
+  AttributeDict attributes;
+  std::string attribute_dict_name = "attributes";
+  AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_layer`.
@@ -316,6 +319,10 @@ struct LayerOptions {
   /// Named `CAttributeNamed` dictionaries written onto this `CLayer`. Callers own
   /// the dictionary names; the writer does not reserve any.
   std::map<std::string, AttributeDict> extra_dictionaries;
+  AttributeDict attributes;
+  std::string attribute_dict_name = "attributes";
+  AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_instance` / `ComponentDefinitionBuilder::add_instance`.
@@ -340,6 +347,7 @@ struct InstanceOptions {
   bool casts_shadows = true;
   bool receives_shadows = true;
   AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_group`.
@@ -361,6 +369,7 @@ struct GroupOptions {
   bool casts_shadows = true;
   bool receives_shadows = true;
   AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `ComponentDefinitionBuilder::add_group_instance`. Same shape as `GroupOptions`.
@@ -378,6 +387,7 @@ struct GroupInstanceOptions {
   bool casts_shadows = true;
   bool receives_shadows = true;
   AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Options for `SkpBuilder::add_image`.
@@ -563,6 +573,7 @@ class OPENSKP_EXPORT SkpBuilder {
   /// the final material count too.
   int add_material(const std::string& name, Color4 rgba,
                    std::optional<double> opacity = std::nullopt);
+  int add_material(const std::string& name, Color4 rgba, const MaterialOptions& options);
   /// Overload taking an opaque (alpha = 255) RGB color.
   int add_material(const std::string& name, Color3 rgb,
                    std::optional<double> opacity = std::nullopt);
@@ -597,6 +608,9 @@ class OPENSKP_EXPORT SkpBuilder {
   /// call - only the first registration sets them). Must be added before the first `add_face`
   /// call and before any `add_component_definition` call, for the same reasons as `add_material`.
   int add_layer(const std::string& name, const LayerOptions& options = {});
+  /// Bind `"Layer0"` in `layers_by_name` to the built-in `Layer0` archive slot (shifted by
+  /// registered materials) without emitting a duplicate `CLayer` record.
+  int register_builtin_layer0();
 
   /// Start a new reusable component definition. Add its geometry via the returned builder's
   /// `add_face`/etc., then call `.close()` on it, then pass it to `add_instance` to place copies
@@ -738,5 +752,7 @@ class OPENSKP_EXPORT SkpBuilder {
 /// builder->save("output.skp");
 /// \endcode
 OPENSKP_EXPORT std::unique_ptr<SkpBuilder> create();
+OPENSKP_EXPORT std::unique_ptr<SkpBuilder> create(
+    const OrderedAttributeDictList& model_attribute_dicts);
 
 }  // namespace openskp

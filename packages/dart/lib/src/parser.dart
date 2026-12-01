@@ -143,7 +143,11 @@ class SkpFile {
           colorG: g,
           colorB: b,
           hidden: hidden,
-          lineStyle: lineStyle));
+          lineStyle: lineStyle,
+          attributeDictionaries:
+              parsed.layerAttributeDictionaries[entry.key] ?? const {},
+          typedAttributeDictionaries:
+              parsed.layerTypedAttributeDictionaries[entry.key] ?? const []));
     }
 
     // Convert pages (saved scenes) - hidden layer ids resolve to names;
@@ -183,6 +187,8 @@ class SkpFile {
         texture: texture,
         colorized: rawMat.colorized,
         colorizeType: rawMat.colorizeType,
+        attributeDictionaries: rawMat.attributeDictionaries,
+        typedAttributeDictionaries: rawMat.typedAttributeDictionaries,
       );
       model.materials.add(mat);
       matForData[rawMat] = mat;
@@ -211,6 +217,7 @@ class SkpFile {
     }
     model.colorByTag = parsed.colorByTag;
     model.attributeDictionaries = parsed.modelAttributeDictionaries;
+    model.typedAttributeDictionaries = parsed.modelTypedAttributeDictionaries;
 
     return model;
   }
@@ -226,6 +233,7 @@ class SkpFile {
       isImage: d.isImage,
       isGroup: d.isGroup,
       attributeDictionaries: d.attributeDictionaries,
+      typedAttributeDictionaries: d.typedAttributeDictionaries,
     );
 
     for (final entry in d.builder.vertices.entries) {
@@ -283,11 +291,21 @@ class SkpFile {
         layer: faceLayerId != null
             ? (layerIdToName[faceLayerId] ?? faceLayerId.toString())
             : '',
+        attributeDictionaries: f.attributeDicts ?? const {},
+        typedAttributeDictionaries: f.typedAttributeDicts ?? const [],
       );
     }
 
     for (final inst in d.builder.instances) {
       final layerId = inst.layerId;
+      Map<String, Map<String, Object?>> instAttrDicts =
+          inst.attributeDicts ?? const {};
+      if (inst.attributeDicts == null && inst.children.isNotEmpty) {
+        final d007 = inst.children.where((c) => c.tag == 'D007').firstOrNull;
+        if (d007 != null) {
+          instAttrDicts = Geometry.extractAttributeDictionaries(d007);
+        }
+      }
       defn.instances.add(Instance(
         id: inst.id,
         name: inst.name ?? '',
@@ -296,8 +314,11 @@ class SkpFile {
         matrix: inst.matrix,
         materialId: inst.materialId,
         hidden: inst.hidden,
+        isGroup: inst.isGroup,
         layer: layerId != null ? (layerIdToName[layerId] ?? '') : '',
         properties: inst.properties ?? const {},
+        attributeDictionaries: instAttrDicts,
+        typedAttributeDictionaries: inst.typedAttributeDicts ?? const [],
       ));
     }
 

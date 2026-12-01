@@ -56,6 +56,7 @@ struct RawFace {
   bool casts_shadows{true};
   bool receives_shadows{true};
   ParsedAttrDictionaries attribute_dictionaries;
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 struct RawInstance {
@@ -80,6 +81,8 @@ struct RawInstance {
   bool locked{};
   bool casts_shadows{true};
   bool receives_shadows{true};
+  bool is_group{};
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 // The analytic frame of a Curve that is one arc: the points
@@ -124,6 +127,7 @@ struct RawDefinition {
   bool is_group{};
   GeometryBuilder builder;
   ParsedAttrDictionaries parsed_dictionaries;
+  OrderedAttributeDictList typed_attribute_dictionaries;
   std::uint64_t native_pid{};
   std::string description;
   std::string path;
@@ -152,6 +156,8 @@ struct RawMaterial {
   int colorize_type{};
   std::optional<RawTexture> texture;
   std::uint64_t native_pid{};
+  ParsedAttrDictionaries attribute_dictionaries;
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 struct RawStyle {
@@ -235,10 +241,12 @@ struct RawParsed {
   // Dictionaries attached to the model entity itself (F601 -> 8813 -> D007
   // -> DC05), not to anything placed in it.
   ParsedAttrDictionaries model_attribute_dicts;
+  OrderedAttributeDictList model_typed_attribute_dicts;
   std::map<std::string, std::uint64_t> layer_persistent_ids;
   std::map<std::string, std::set<std::uint64_t>> layer_persistent_id_aliases;
   std::map<std::string, std::string> layer_line_styles;
   std::map<std::string, ParsedAttrDictionaries> layer_parsed_dictionaries;
+  std::map<std::string, OrderedAttributeDictList> layer_typed_dictionaries;
 };
 
 std::uint16_t read_u16(const ByteBuffer&, std::size_t);
@@ -395,8 +403,9 @@ struct V {
   // archive), so 0 can't double as a sentinel for "absent."
   std::optional<std::uint64_t> attrs;
   // Only populated for "dict" (CAttributeNamed) entities: this
-  // dictionary's own key/value pairs, already typed (see Archive::typed()).
+  // dictionary's own key/value pairs, already typed (see Archive::typed_pair()).
   ParsedAttrDict entries;
+  std::vector<OrderedAttributeEntry> typed_entries;
   std::uint64_t tex_dib{};
   // SketchUp 3: the texture image sits inline (bytes in `blob`), no store slot.
   bool inline_tex{};

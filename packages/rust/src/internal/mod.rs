@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use crate::model::{
     CoEdge, Color3, ConstructionLine, ConstructionPoint, Dimension, EntityId,
-    ParsedAttrDictionaries, SectionPlane, StringDictionaries, StyleItem, StyleWatermark,
-    TextEntity, Vec3, ViewCamera,
+    OrderedAttributeDictList, ParsedAttrDictionaries, SectionPlane, StringDictionaries, StyleItem,
+    StyleWatermark, TextEntity, Vec3, ViewCamera,
 };
 
 pub mod build_model;
@@ -231,6 +231,8 @@ pub struct RawFace {
     /// carries none.
     pub layer_id: Option<EntityId>,
     pub persistent_id: u64,
+    pub attribute_dicts: ParsedAttrDictionaries,
+    pub typed_attribute_dicts: OrderedAttributeDictList,
 }
 
 impl Default for RawFace {
@@ -248,6 +250,8 @@ impl Default for RawFace {
             layer: String::new(),
             layer_id: None,
             persistent_id: 0,
+            attribute_dicts: BTreeMap::new(),
+            typed_attribute_dicts: Vec::new(),
         }
     }
 }
@@ -267,7 +271,9 @@ pub struct RawInstance {
     pub properties: BTreeMap<String, String>,
     /// Every named dictionary, values typed.
     pub attribute_dicts: ParsedAttrDictionaries,
+    pub typed_attribute_dicts: OrderedAttributeDictList,
     pub hidden: bool,
+    pub is_group: bool,
 }
 
 /// The analytic frame of a Curve that is one arc.
@@ -315,6 +321,7 @@ pub struct RawDefinition {
     pub is_group: bool,
     pub builder: GeometryBuilder,
     pub parsed_dictionaries: ParsedAttrDictionaries,
+    pub typed_dictionaries: OrderedAttributeDictList,
 }
 
 impl RawDefinition {
@@ -347,6 +354,8 @@ pub struct RawMaterial {
     pub colorized: bool,
     pub colorize_type: i32,
     pub texture: Option<RawTexture>,
+    pub attribute_dicts: ParsedAttrDictionaries,
+    pub typed_attribute_dicts: OrderedAttributeDictList,
 }
 
 impl Default for RawMaterial {
@@ -361,6 +370,8 @@ impl Default for RawMaterial {
             colorized: false,
             colorize_type: 0,
             texture: None,
+            attribute_dicts: BTreeMap::new(),
+            typed_attribute_dicts: Vec::new(),
         }
     }
 }
@@ -467,6 +478,8 @@ pub struct RawParsed {
     pub layer_hidden: BTreeMap<String, bool>,
     pub layer_line_styles: BTreeMap<String, String>,
     pub layer_attribute_dictionaries: BTreeMap<String, StringDictionaries>,
+    pub layer_parsed_dictionaries: BTreeMap<String, ParsedAttrDictionaries>,
+    pub layer_typed_dictionaries: BTreeMap<String, OrderedAttributeDictList>,
     pub layer_id_to_name: BTreeMap<EntityId, String>,
     pub pages: Vec<RawPage>,
     pub camera: Option<ViewCamera>,
@@ -485,6 +498,7 @@ pub struct RawParsed {
     /// Dictionaries attached to the model entity itself (F601 > 8813 > D007 >
     /// DC05).
     pub model_attribute_dicts: ParsedAttrDictionaries,
+    pub model_typed_attribute_dicts: OrderedAttributeDictList,
 }
 
 impl Default for RawParsed {
@@ -497,6 +511,8 @@ impl Default for RawParsed {
             layer_hidden: BTreeMap::new(),
             layer_line_styles: BTreeMap::new(),
             layer_attribute_dictionaries: BTreeMap::new(),
+            layer_parsed_dictionaries: BTreeMap::new(),
+            layer_typed_dictionaries: BTreeMap::new(),
             layer_id_to_name: BTreeMap::new(),
             pages: Vec::new(),
             camera: None,
@@ -511,6 +527,7 @@ impl Default for RawParsed {
             definitions: BTreeMap::new(),
             root: RawDefinition::root(),
             model_attribute_dicts: BTreeMap::new(),
+            model_typed_attribute_dicts: Vec::new(),
         }
     }
 }
