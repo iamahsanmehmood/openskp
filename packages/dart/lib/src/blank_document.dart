@@ -29,14 +29,18 @@ const String scaffoldSha256 =
 // MFC CArchive UTF-16LE string prefix marker.
 const List<int> _utf16StringMarker = [0xFF, 0xFE, 0xFF];
 
-// CAttributeNamed value-type tags used in OptionsManager providers and ModelProperties.
+// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
 const int _attrInt32 = 0x04;
 const int _attrDouble = 0x06;
 const int _attrBool = 0x07;
+const int _attrTime = 0x09;
+const int _attrString = 0x0A;
 
 // CSkpStyle typed-property value tags.
 const int _styleBool = 1;
+const int _styleInt32 = 3;
 const int _styleUint32 = 4;
+const int _styleColor = 5;
 const int _styleFloat32 = 6;
 const int _styleFloat64 = 7;
 
@@ -477,6 +481,27 @@ class ClassicDefaults {
   String workingStyleDescription = defaultStyleDescription;
   Map<int, double> workingStyleItems = {};
   bool activeStyleChanged = false;
+
+  // Non-style CRenderingOptions fields
+  bool displayShadows = false;
+  bool displayInstanceAxes = false;
+  bool drawProfilesOnly = false;
+  double inactiveFade = 0.70;
+  double instanceFade = 0.50;
+  bool inactiveHidden = false;
+  bool instanceHidden = false;
+  bool displayFog = false;
+  BlankRgba4 fogColor = _defaultBackgroundColor;
+  bool fogUseBkColor = true;
+  double fogStartDist = -1.0;
+  double fogEndDist = -1.0;
+  bool displayText = true;
+  bool displayDims = true;
+  double creaseAngleRad = _defaultCreaseAngleRad;
+  bool showViewName = true;
+
+  // Model GeoReference CAttributeNamed dictionary entries
+  List<(String, int, Object)> geoReferenceEntries = [];
 }
 
 /// Serialized empty v17 `.skp` document together with every named splice
@@ -731,6 +756,24 @@ class _BlankArchiveBuilder {
     return valOffset;
   }
 
+  void _writeAttrEntry(String key, int tag, Object value) {
+    _str(key);
+    _u8(tag);
+    if (tag == _attrBool) {
+      _u8((value as bool) ? 1 : 0);
+    } else if (tag == _attrInt32) {
+      _i32(value as int);
+    } else if (tag == _attrTime) {
+      _u32(value as int);
+    } else if (tag == _attrDouble) {
+      _f64(value as double);
+    } else if (tag == _attrString) {
+      _str(value as String);
+    } else {
+      throw StateError('unsupported attribute tag 0x${tag.toRadixString(16)}');
+    }
+  }
+
   // ── document sections ────────────────────────────────────────────────────
 
   int writeFileHeader() {
@@ -906,8 +949,8 @@ class _BlankArchiveBuilder {
     roRgba(_defaultForegroundColor, 1014);        // ForegroundColor
     roRgba(_defaultHighlightColor, 7000);         // HighlightColor
     roRgba(_defaultConstructionColor, 7002);      // ConstructionColor
-    roU8(0);                                      // DisplayShadows
-    roU8(0);                                      // DisplayInstanceAxes
+    roU8(d.displayShadows ? 1 : 0);               // DisplayShadows
+    roU8(d.displayInstanceAxes ? 1 : 0);          // DisplayInstanceAxes
     roU8(0, 7011);                                // DisplayColorByLayer (Color by Tag)
     roU8(1, 2007);                                // Texture
     roU32(1, 1002);                               // EdgeColorMode: all same
@@ -919,25 +962,25 @@ class _BlankArchiveBuilder {
     roU32(3, 1009);                               // DepthQueWidth: 3 px
     roU8(0, 1010);                                // DrawLineEnds (Endpoints)
     roU32(4, 1011);                               // LineEndWidth: 4 px
-    roU8(0);                                      // DrawProfilesOnly
+    roU8(d.drawProfilesOnly ? 1 : 0);             // DrawProfilesOnly
     roU8(0, 7010);                                // DrawHidden
     _u32(0);                                      // reserved rendering-options word (0)
     roRgba(_defaultFaceFrontColor, 2002);         // FaceFrontColor
     roRgba(_defaultFaceBackColor, 2003);          // FaceBackColor
-    _f64(0.70);                                   // InactiveFade
-    _f64(0.50);                                   // InstanceFade
-    roU8(0);                                      // InactiveHidden
-    roU8(0);                                      // InstanceHidden
-    roU8(0);                                      // DisplayFog
-    roRgba(_defaultBackgroundColor);              // FogColor
-    roU8(1);                                      // FogUseBkColor
-    _f64(-1.0);                                   // FogStartDist (-1 = automatic)
-    _f64(-1.0);                                   // FogEndDist (-1 = automatic)
+    _f64(d.inactiveFade);                         // InactiveFade
+    _f64(d.instanceFade);                         // InstanceFade
+    roU8(d.inactiveHidden ? 1 : 0);               // InactiveHidden
+    roU8(d.instanceHidden ? 1 : 0);               // InstanceHidden
+    roU8(d.displayFog ? 1 : 0);                   // DisplayFog
+    roRgba(d.fogColor);                           // FogColor
+    roU8(d.fogUseBkColor ? 1 : 0);                // FogUseBkColor
+    _f64(d.fogStartDist);                         // FogStartDist (-1 = automatic)
+    _f64(d.fogEndDist);                           // FogEndDist (-1 = automatic)
     _u32(1);                                      // fog / stroke mode constant (1)
     roU32(0, 1001);                               // EdgeType: standard strokes
     roU8(1, 7008);                                // DisplaySketchAxes
-    roU8(1);                                      // DisplayText
-    roU8(1);                                      // DisplayDims
+    roU8(d.displayText ? 1 : 0);                  // DisplayText
+    roU8(d.displayDims ? 1 : 0);                  // DisplayDims
     roU8(0, 7012);                                // HideConstructionGeometry
     roRgba(_defaultSkyColor, 4001);               // SkyColor
     roRgba(_defaultHorizonColor, 4007);           // HorizonColor
@@ -953,8 +996,8 @@ class _BlankArchiveBuilder {
     _u32(styleU32(3, 7013));                      // SectionDisplayMode: planes (1) | cuts (2)
     roU32(0, 2006);                               // TransparencySort: faster (0)
     _u8(styleU8(1, 1016));                        // edge halo flag (style item 1016)
-    _f64(_defaultCreaseAngleRad);                 // 15 deg in radians (crease / halo angle)
-    roU8(1);                                      // ShowViewName: true
+    _f64(d.creaseAngleRad);                       // 15 deg in radians (crease / halo angle)
+    roU8(d.showViewName ? 1 : 0);                 // ShowViewName: true
     roRgba(_defaultLockedColor, 7001);            // LockedColor
     roU8(0, 5000);                                // DisplayWatermarks: false
     _f64(styleF64(0.5, 2008));                    // transparency factor (style item 2008)
@@ -972,7 +1015,23 @@ class _BlankArchiveBuilder {
   (int, int, int) writeComponentAndMaterialManager() {
     _u32(0); // post-rendering-options word 0
     _u32(1); // post-rendering-options word 1
-    _entityPreamble(0); // CSketchUpModel CEntity preamble (null model attributes)
+    if (d.geoReferenceEntries.isNotEmpty) {
+      _newObject('CAttributeContainer', 0);
+      _entityPreamble(0);
+      _newObject('CAttributeNamed', 1);
+      _entityPreamble(0);
+      _u32(0);
+      _str('GeoReference');
+      for (final (key, tag, val) in d.geoReferenceEntries) {
+        _writeAttrEntry(key, tag, val);
+      }
+      _str('');
+      _u32(0);
+      _nullRef();
+      _encodePid(0);
+    } else {
+      _entityPreamble(0); // CSketchUpModel CEntity preamble (null model attributes)
+    }
     _zeros(3); // CComponent base header pad (offsets 0..2)
     _u8(1); // CComponent base flag 0
     _u8(1); // CComponent base flag 1
@@ -1421,6 +1480,24 @@ int _findClassDecl(Uint8List raw, ByteData bd, String className, int minSchema, 
   return -1;
 }
 
+int _findStyleFmtMarker(Uint8List raw, int start) {
+  final limit = raw.length - 7;
+  for (var i = start < 0 ? 0 : start; i <= limit; i++) {
+    final b0 = raw[i];
+    if (b0 >= 1 &&
+        b0 <= 5 &&
+        raw[i + 1] == 0 &&
+        raw[i + 2] == 0 &&
+        raw[i + 3] == 0 &&
+        raw[i + 4] == 0xFF &&
+        raw[i + 5] == 0xFE &&
+        raw[i + 6] == 0xFF) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 (String, int)? _readUtf16At(Uint8List data, ByteData bd, int pos) {
   if (pos + 4 > data.length ||
       data[pos] != 0xFF ||
@@ -1463,11 +1540,18 @@ int? _skipPidAt(Uint8List data, int pos, bool hasPid) {
   Uint8List data,
   ByteData bd,
   int pos,
-  bool hasPid,
-) {
-  if (pos + 2 > data.length || bd.getUint16(pos, Endian.little) != 0) return null;
-  final p0 = _skipPidAt(data, pos + 2, hasPid);
-  if (p0 == null) return null;
+  bool hasPid, [
+  bool hasPreamble = true,
+]) {
+  int p0;
+  if (hasPreamble) {
+    if (pos + 2 > data.length || bd.getUint16(pos, Endian.little) != 0) return null;
+    final skipped = _skipPidAt(data, pos + 2, hasPid);
+    if (skipped == null) return null;
+    p0 = skipped;
+  } else {
+    p0 = pos;
+  }
   final faceRes = _readUtf16At(data, bd, p0);
   if (faceRes == null) return null;
   final (faceName, p) = faceRes;
@@ -1485,6 +1569,293 @@ int? _skipPidAt(Uint8List data, int pos, bool hasPid) {
   return (faceName, flags, pointSize, useWorldU8 != 0, worldSize, p + 15);
 }
 
+bool _parseRenderingOptionsAt(
+  Uint8List raw,
+  ByteData bd,
+  int pos,
+  int ver,
+  int roSchema,
+  bool hasPid,
+  ClassicDefaults defaults,
+  bool seedPreStyleDefaults,
+) {
+  var rp = pos;
+  if (ver >= 6) {
+    if (pos + 2 > raw.length || bd.getUint16(pos, Endian.little) != 0) return false;
+    final rp0 = _skipPidAt(raw, pos + 2, hasPid);
+    if (rp0 == null) return false;
+    rp = rp0;
+  }
+
+  bool need(int n) => rp + n <= raw.length;
+  if (!need(45)) return false;
+
+  final styleOut = <int, double>{};
+  if (seedPreStyleDefaults) {
+    styleOut[1008] = 0.0;
+    styleOut[1009] = 4.0;
+    styleOut[1010] = 0.0;
+    styleOut[1011] = 5.0;
+    styleOut[1001] = 0.0;
+    styleOut[7008] = 1.0;
+    styleOut[7012] = 0.0;
+    styleOut[4007] = packAbgr(0, 0, 0, 0).toDouble();
+    styleOut[7001] = packAbgr(255, 0, 0, 255).toDouble();
+    styleOut[5000] = 1.0;
+    styleOut[2008] = 0.5;
+    styleOut[1015] = 0.0;
+  }
+
+  final renderMode = bd.getUint32(rp, Endian.little);
+  rp += 4;
+  if (renderMode > 6) return false;
+  styleOut[2001] = renderMode.toDouble();
+
+  final modelTransp = raw[rp];
+  final matTransp = raw[rp + 1];
+  rp += 2;
+  if (modelTransp > 1 || matTransp > 1) return false;
+  styleOut[2004] = modelTransp != 0 ? 1.0 : 0.0;
+  styleOut[2005] = matTransp != 0 ? 1.0 : 0.0;
+
+  if (!need(1)) return false;
+  final jitter = raw[rp];
+  rp += 1;
+  if (jitter > 1) return false;
+  styleOut[1012] = jitter != 0 ? 1.0 : 0.0;
+
+  if (roSchema >= 38) {
+    if (!need(1) || raw[rp] > 1) return false;
+    rp += 1; // SectionCutDrawEdges (v19+)
+  }
+
+  if (!need(24)) return false;
+  final edgeDisp = bd.getUint32(rp, Endian.little);
+  rp += 4;
+  if (edgeDisp > 4) return false;
+  styleOut[1000] = edgeDisp.toDouble();
+
+  for (final sid in const [4000, 1014, 7000, 7002]) {
+    styleOut[sid] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+    rp += 4;
+  }
+
+  if (!need(18)) return false;
+  final dispShadows = raw[rp];
+  final dispInstAxes = raw[rp + 1];
+  final cbt = raw[rp + 2];
+  final texFlag = raw[rp + 3];
+  rp += 4;
+  if (dispShadows > 1 || dispInstAxes > 1 || cbt > 1 || texFlag > 1) return false;
+  final edgeColorMode = bd.getUint32(rp, Endian.little);
+  rp += 4;
+  final extendLines = raw[rp];
+  rp += 1;
+  final lineExt = bd.getUint32(rp, Endian.little);
+  rp += 4;
+  final drawSil = raw[rp];
+  rp += 1;
+  final silWidth = bd.getUint32(rp, Endian.little);
+  rp += 4;
+  if (extendLines > 1 || drawSil > 1 || edgeColorMode > 4) return false;
+
+  styleOut[7011] = cbt != 0 ? 1.0 : 0.0;
+  styleOut[2007] = texFlag != 0 ? 1.0 : 0.0;
+  styleOut[1002] = edgeColorMode.toDouble();
+  styleOut[1004] = extendLines != 0 ? 1.0 : 0.0;
+  styleOut[1005] = lineExt.toDouble();
+  styleOut[1006] = drawSil != 0 ? 1.0 : 0.0;
+  styleOut[1007] = silWidth.toDouble();
+
+  var drawProfilesOnly = 0;
+  if (roSchema >= 28) {
+    if (!need(11)) return false;
+    final dq = raw[rp];
+    final dqW = bd.getUint32(rp + 1, Endian.little);
+    final le = raw[rp + 5];
+    final leW = bd.getUint32(rp + 6, Endian.little);
+    drawProfilesOnly = raw[rp + 10];
+    rp += 11;
+    if (dq > 1 || le > 1 || drawProfilesOnly > 1) return false;
+    styleOut[1008] = dq != 0 ? 1.0 : 0.0;
+    styleOut[1009] = dqW.toDouble();
+    styleOut[1010] = le != 0 ? 1.0 : 0.0;
+    styleOut[1011] = leW.toDouble();
+  }
+
+  if (!need(1)) return false;
+  final drawHidden = raw[rp];
+  rp += 1;
+  if (drawHidden > 1) return false;
+  var drawHiddenObj = drawHidden;
+  if (roSchema >= 39) {
+    if (!need(1) || raw[rp] > 1) return false;
+    drawHiddenObj = raw[rp];
+    rp += 1;
+  }
+  styleOut[7010] = (drawHidden != 0 || drawHiddenObj != 0) ? 1.0 : 0.0;
+  styleOut[7017] = drawHidden != 0 ? 1.0 : 0.0;
+  styleOut[7018] = drawHiddenObj != 0 ? 1.0 : 0.0;
+
+  if (!need(30)) return false;
+  rp += 4; // reserved u32
+  styleOut[2002] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+  rp += 4;
+  styleOut[2003] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+  rp += 4;
+  final inactiveFade = bd.getFloat64(rp, Endian.little);
+  final instanceFade = bd.getFloat64(rp + 8, Endian.little);
+  rp += 16;
+  final inactiveHidden = raw[rp];
+  final instanceHidden = raw[rp + 1];
+  rp += 2;
+  if (!inactiveFade.isFinite || !instanceFade.isFinite) return false;
+  if (inactiveHidden > 1 || instanceHidden > 1) return false;
+
+  var displayFog = 0;
+  var fogColor = defaults.fogColor;
+  var fogUseBk = 1;
+  var fogStart = -1.0;
+  var fogEnd = -1.0;
+  var displayText = 1;
+  var displayDims = 1;
+  if (roSchema >= 32) {
+    if (!need(34)) return false;
+    displayFog = raw[rp];
+    fogColor = (raw[rp + 1], raw[rp + 2], raw[rp + 3], raw[rp + 4]);
+    fogUseBk = raw[rp + 5];
+    fogStart = bd.getFloat64(rp + 6, Endian.little);
+    fogEnd = bd.getFloat64(rp + 14, Endian.little);
+    final edgeType = bd.getUint32(rp + 26, Endian.little);
+    final dispAxes = raw[rp + 30];
+    displayText = raw[rp + 31];
+    displayDims = raw[rp + 32];
+    final hideCgeom = raw[rp + 33];
+    rp += 34;
+    if (!fogStart.isFinite || !fogEnd.isFinite) return false;
+    if (displayFog > 1 ||
+        fogUseBk > 1 ||
+        dispAxes > 1 ||
+        displayText > 1 ||
+        displayDims > 1 ||
+        hideCgeom > 1) {
+      return false;
+    }
+    styleOut[1001] = edgeType.toDouble();
+    styleOut[7008] = dispAxes != 0 ? 1.0 : 0.0;
+    styleOut[7012] = hideCgeom != 0 ? 1.0 : 0.0;
+  }
+
+  if (!need(4)) return false;
+  styleOut[4001] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+  rp += 4;
+  if (roSchema >= 25) {
+    if (!need(4)) return false;
+    styleOut[4007] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+    rp += 4;
+  }
+
+  if (!need(31)) return false;
+  styleOut[4003] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+  rp += 4;
+  final drawHorizon = raw[rp];
+  final drawGround = raw[rp + 1];
+  final drawUnder = raw[rp + 2];
+  rp += 3;
+  if (drawHorizon > 1 || drawGround > 1 || drawUnder > 1) return false;
+  final groundTransp = bd.getUint32(rp, Endian.little);
+  rp += 4;
+  styleOut[4002] = drawHorizon != 0 ? 1.0 : 0.0;
+  styleOut[4004] = drawGround != 0 ? 1.0 : 0.0;
+  styleOut[4006] = drawUnder != 0 ? 1.0 : 0.0;
+  styleOut[4005] = groundTransp.toDouble();
+
+  for (final sid in const [7003, 7004, 7005]) {
+    styleOut[sid] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+    rp += 4;
+  }
+  final secCutW = bd.getUint32(rp, Endian.little);
+  final secDispMode = bd.getUint32(rp + 4, Endian.little);
+  rp += 8;
+  styleOut[7014] = secCutW.toDouble();
+  styleOut[7013] = secDispMode.toDouble();
+
+  if (roSchema >= 37) {
+    if (!need(5)) return false;
+    styleOut[7016] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+    final secFilled = raw[rp + 4];
+    rp += 5;
+    if (secFilled > 1) return false;
+    styleOut[7015] = secFilled != 0 ? 1.0 : 0.0;
+  }
+
+  if (!need(14)) return false;
+  final transpSort = bd.getUint32(rp, Endian.little);
+  final edgeHalo = raw[rp + 4];
+  final creaseAngle = bd.getFloat64(rp + 5, Endian.little);
+  final showViewName = raw[rp + 13];
+  rp += 14;
+  if (edgeHalo > 1 || showViewName > 1 || !creaseAngle.isFinite) return false;
+  styleOut[2006] = transpSort.toDouble();
+  styleOut[1016] = edgeHalo != 0 ? 1.0 : 0.0;
+
+  if (roSchema >= 28) {
+    if (!need(4)) return false;
+    styleOut[7001] = packAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]).toDouble();
+    rp += 4;
+  }
+  if (roSchema >= 32) {
+    if (!need(1) || raw[rp] > 1) return false;
+    styleOut[5000] = raw[rp] != 0 ? 1.0 : 0.0;
+    rp += 1;
+  }
+  if (roSchema >= 35) {
+    if (!need(8)) return false;
+    final tfac = bd.getFloat64(rp, Endian.little);
+    rp += 8;
+    if (!tfac.isFinite) return false;
+    styleOut[2008] = tfac;
+  }
+  if (roSchema >= 36) {
+    if (!need(19)) return false;
+    final dbe = raw[rp];
+    final mpBg = raw[rp + 1];
+    final mpBgOp = bd.getFloat64(rp + 2, Endian.little);
+    final mpFg = raw[rp + 10];
+    final mpFgOp = bd.getFloat64(rp + 11, Endian.little);
+    rp += 19;
+    if (dbe > 1 || mpBg > 1 || mpFg > 1 || !mpBgOp.isFinite || !mpFgOp.isFinite) return false;
+    styleOut[1015] = dbe != 0 ? 1.0 : 0.0;
+    styleOut[8000] = mpBg != 0 ? 1.0 : 0.0;
+    styleOut[8001] = mpBgOp;
+    styleOut[8002] = mpFg != 0 ? 1.0 : 0.0;
+    styleOut[8003] = mpFgOp;
+  }
+
+  defaults.displayShadows = dispShadows != 0;
+  defaults.displayInstanceAxes = dispInstAxes != 0;
+  defaults.drawProfilesOnly = drawProfilesOnly != 0;
+  defaults.inactiveFade = inactiveFade;
+  defaults.instanceFade = instanceFade;
+  defaults.inactiveHidden = inactiveHidden != 0;
+  defaults.instanceHidden = instanceHidden != 0;
+  defaults.displayFog = displayFog != 0;
+  defaults.fogColor = fogColor;
+  defaults.fogUseBkColor = fogUseBk != 0;
+  defaults.fogStartDist = fogStart;
+  defaults.fogEndDist = fogEnd;
+  defaults.displayText = displayText != 0;
+  defaults.displayDims = displayDims != 0;
+  defaults.creaseAngleRad = creaseAngle;
+  defaults.showViewName = showViewName != 0;
+
+  styleOut.forEach((sid, sval) {
+    defaults.workingStyleItems[sid] = sval;
+    defaults.savedStyleItems.putIfAbsent(sid, () => sval);
+  });
+  return true;
+}
+
 /// Extract document-level defaults from a classic `.skp` byte buffer and
 /// optional parsed [SkpModel].
 ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
@@ -1500,8 +1871,11 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
   final ver = mVer != null ? int.parse(mVer.group(1)!) : 0;
   final hasPid = ver >= 17;
 
-  // 1. Header GUID & timestamp.
+  // 1. Header GUID, timestamp, and CVersionMap schema table.
   final vmapDecl = <int>[0xFF, 0xFF, 0x00, 0x00, 0x0B, 0x00, ...'CVersionMap'.codeUnits];
+  final vmap = <String, int>{};
+  int? vmapEnd;
+  final vmapDeclPos = _findSubarray(raw, vmapDecl, p);
   if (p + 20 <= raw.length) {
     final sNote = _readUtf16At(raw, bd, p + 16);
     if (sNote != null && sNote.$2 + 4 + vmapDecl.length <= raw.length) {
@@ -1513,10 +1887,26 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
       }
     }
   }
+  if (vmapDeclPos >= 0) {
+    var vp = vmapDeclPos + vmapDecl.length;
+    while (vp < raw.length) {
+      final sr = _readUtf16At(raw, bd, vp);
+      if (sr == null) break;
+      final (cname, nextVp) = sr;
+      vp = nextVp;
+      if (cname == _versionMapSentinel) {
+        vmapEnd = vp;
+        break;
+      }
+      if (vp + 4 > raw.length) break;
+      vmap[cname] = bd.getUint32(vp, Endian.little);
+      vp += 4;
+    }
+  }
 
-  // 2. Model CCamera.
+  // 2. Model CCamera (CCamera class declaration in v4+, or inline SU3 camera after CVersionMap).
   final camDecl = _findClassDecl(raw, bd, 'CCamera', 1, 5);
-  final prefixEnd = camDecl >= 0 ? camDecl : math.min(raw.length, 65536);
+  int? camEnd;
   if (camDecl >= 0) {
     final camSchema = bd.getUint16(camDecl + 2, Endian.little);
     final cp = camDecl + 6 + 7;
@@ -1560,44 +1950,108 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
         defaults.cameraFlag = cflag;
         defaults.cameraDescription = descRes.$1;
         final cp2 = descRes.$2;
-        if (camSchema >= 3 && cp2 + 33 <= raw.length) {
-          final iw = bd.getFloat64(cp2, Endian.little);
-          final is2d = raw[cp2 + 8];
-          final s2d = bd.getFloat64(cp2 + 9, Endian.little);
-          final cx2d = bd.getFloat64(cp2 + 17, Endian.little);
-          final cy2d = bd.getFloat64(cp2 + 25, Endian.little);
-          if (iw.isFinite && s2d.isFinite && cx2d.isFinite && cy2d.isFinite) {
-            defaults.cameraImageWidth = iw;
-            defaults.cameraIs2d = is2d != 0;
-            defaults.cameraScale2d = s2d;
-            defaults.cameraCenter2d = (cx2d, cy2d);
+        final tailCamBytes = ver >= 6 ? 33 : 10;
+        if (cp2 + tailCamBytes <= raw.length) {
+          camEnd = cp2 + tailCamBytes;
+          if (camSchema >= 3 && ver >= 6) {
+            final iw = bd.getFloat64(cp2, Endian.little);
+            final is2d = raw[cp2 + 8];
+            final s2d = bd.getFloat64(cp2 + 9, Endian.little);
+            final cx2d = bd.getFloat64(cp2 + 17, Endian.little);
+            final cy2d = bd.getFloat64(cp2 + 25, Endian.little);
+            if (iw.isFinite && s2d.isFinite && cx2d.isFinite && cy2d.isFinite) {
+              defaults.cameraImageWidth = iw;
+              defaults.cameraIs2d = is2d != 0;
+              defaults.cameraScale2d = s2d;
+              defaults.cameraCenter2d = (cx2d, cy2d);
+            }
           }
+        }
+      }
+    }
+  } else if (ver == 3 && vmapEnd != null && vmapEnd + 21 <= raw.length) {
+    var sp3 = vmapEnd + 12; // u32(0), u32(1), u32(codepage)
+    final prevRef = bd.getUint16(sp3, Endian.little);
+    sp3 += 2;
+    if (prevRef == 0xFFFF && sp3 + 12 <= raw.length) {
+      final cnameLen = bd.getUint16(sp3 + 2, Endian.little);
+      sp3 += 4 + cnameLen;
+      if (sp3 + 8 <= raw.length) {
+        final dibLen = bd.getUint32(sp3 + 4, Endian.little);
+        sp3 += 8 + dibLen;
+      }
+    }
+    if (sp3 + 7 <= raw.length) {
+      sp3 += 7; // u32(1) + 3 zero bytes
+      final desc3 = _readUtf16At(raw, bd, sp3);
+      if (desc3 != null && desc3.$2 + 129 <= raw.length) {
+        defaults.modelDescription = desc3.$1;
+        final cp3 = desc3.$2;
+        final ex = bd.getFloat64(cp3, Endian.little);
+        final ey = bd.getFloat64(cp3 + 8, Endian.little);
+        final ez = bd.getFloat64(cp3 + 16, Endian.little);
+        final dx = bd.getFloat64(cp3 + 24, Endian.little);
+        final dy = bd.getFloat64(cp3 + 32, Endian.little);
+        final dz = bd.getFloat64(cp3 + 40, Endian.little);
+        final ux = bd.getFloat64(cp3 + 48, Endian.little);
+        final uy = bd.getFloat64(cp3 + 56, Endian.little);
+        final uz = bd.getFloat64(cp3 + 64, Endian.little);
+        final cnear = bd.getFloat64(cp3 + 72, Endian.little);
+        final cfar = bd.getFloat64(cp3 + 80, Endian.little);
+        final persp = raw[cp3 + 88];
+        final fov = bd.getFloat64(cp3 + 89, Endian.little);
+        final orthoH = bd.getFloat64(cp3 + 97, Endian.little);
+        final wx = bd.getFloat64(cp3 + 105, Endian.little);
+        final wy = bd.getFloat64(cp3 + 113, Endian.little);
+        final wz = bd.getFloat64(cp3 + 121, Endian.little);
+        final floats3Ok = [
+          ex, ey, ez, dx, dy, dz, ux, uy, uz, cnear, cfar, fov, orthoH, wx, wy, wz,
+        ].every((v) => v.isFinite);
+        final dlen3 = math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (floats3Ok && dlen3 > 1e-12 && fov > 0.0 && orthoH >= 0.0) {
+          defaults.cameraEye = (ex, ey, ez);
+          defaults.cameraTarget = (ex + dx / dlen3, ey + dy / dlen3, ez + dz / dlen3);
+          defaults.cameraUp = (ux, uy, uz);
+          defaults.cameraClipNear = cnear;
+          defaults.cameraClipFar = cfar;
+          defaults.cameraPerspective = persp != 0;
+          defaults.cameraFov = fov;
+          defaults.cameraOrthoHeight = orthoH;
+          defaults.cameraWindowParams = (wx, wy, wz);
+          camEnd = cp3 + 129;
         }
       }
     }
   }
 
-  // 3. OptionsProviders in prefix before CCamera.
+  final prefixEnd = camDecl >= 0 ? camDecl : (camEnd ?? math.min(raw.length, 65536));
+
+  // 3. OptionsProviders (in prefix before CCamera on v7+, or in document tail on v3..v6).
   Map<String, double> readProvider(String pname) {
     final marker = _encodeUtf16Str(pname);
-    final idx = _findSubarray(raw, marker, 0, prefixEnd);
+    var idx = _findSubarray(raw, marker, 0, prefixEnd);
+    var limit = prefixEnd;
+    if (idx < 0) {
+      idx = _findSubarray(raw, marker, 0, raw.length);
+      limit = raw.length;
+    }
     final entries = <String, double>{};
     if (idx < 0) return entries;
     var op = idx + marker.length;
-    while (op < prefixEnd) {
+    while (op < limit) {
       final kr = _readUtf16At(raw, bd, op);
       if (kr == null) return {};
       final (key, nextOp) = kr;
       op = nextOp;
       if (key.isEmpty) return entries;
-      if (op >= prefixEnd) return {};
+      if (op >= limit) return {};
       final tag = raw[op++];
-      if (tag == _attrBool && op + 1 <= prefixEnd) {
+      if (tag == _attrBool && op + 1 <= limit) {
         entries[key] = raw[op++] != 0 ? 1.0 : 0.0;
-      } else if (tag == _attrInt32 && op + 4 <= prefixEnd) {
+      } else if (tag == _attrInt32 && op + 4 <= limit) {
         entries[key] = bd.getInt32(op, Endian.little).toDouble();
         op += 4;
-      } else if (tag == _attrDouble && op + 8 <= prefixEnd) {
+      } else if (tag == _attrDouble && op + 8 <= limit) {
         entries[key] = bd.getFloat64(op, Endian.little);
         op += 8;
       } else {
@@ -1630,10 +2084,16 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
   if (unitOpts.containsKey('ForceInchDisplay')) {
     defaults.forceInchDisplay = unitOpts['ForceInchDisplay']! != 0.0;
   }
-  if (unitOpts.containsKey('AreaUnit')) defaults.areaUnit = unitOpts['AreaUnit']!.truncate();
-  if (unitOpts.containsKey('VolumeUnit')) defaults.volumeUnit = unitOpts['VolumeUnit']!.truncate();
-  if (unitOpts.containsKey('AreaPrecision')) defaults.areaPrecision = unitOpts['AreaPrecision']!.truncate();
-  if (unitOpts.containsKey('VolumePrecision')) defaults.volumePrecision = unitOpts['VolumePrecision']!.truncate();
+  if (unitOpts.isNotEmpty) {
+    defaults.areaUnit =
+        unitOpts.containsKey('AreaUnit') ? unitOpts['AreaUnit']!.truncate() : defaults.lengthUnit;
+    defaults.volumeUnit =
+        unitOpts.containsKey('VolumeUnit') ? unitOpts['VolumeUnit']!.truncate() : defaults.lengthUnit;
+    defaults.areaPrecision =
+        unitOpts.containsKey('AreaPrecision') ? unitOpts['AreaPrecision']!.truncate() : 2;
+    defaults.volumePrecision =
+        unitOpts.containsKey('VolumePrecision') ? unitOpts['VolumePrecision']!.truncate() : 2;
+  }
 
   // 4. Parsed model properties (Layer0).
   if (model != null) {
@@ -1646,7 +2106,8 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
     }
   }
 
-  // 5. CSkpStyle saved + working styles.
+  // 5. CSkpStyle saved + working styles (v6+), or pre-style fallback ("Style" / "") on v3..v5,
+  //    followed by live CRenderingOptions (v3..v20).
   final styleDecl = _findClassDecl(raw, bd, 'CSkpStyle', 1, 2);
   if (styleDecl >= 0) {
     final styleSchema = bd.getUint16(styleDecl + 2, Endian.little);
@@ -1691,7 +2152,10 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
         if (kind == _styleBool && sp + 1 <= raw.length) {
           items[propId] = raw[sp] != 0 ? 1.0 : 0.0;
           sp += 1;
-        } else if (kind == _styleUint32 && sp + 4 <= raw.length) {
+        } else if (kind == _styleInt32 && sp + 4 <= raw.length) {
+          items[propId] = bd.getInt32(sp, Endian.little).toDouble();
+          sp += 4;
+        } else if ((kind == _styleUint32 || kind == _styleColor) && sp + 4 <= raw.length) {
           items[propId] = bd.getUint32(sp, Endian.little).toDouble();
           sp += 4;
         } else if (kind == _styleFloat32 && sp + 4 <= raw.length) {
@@ -1711,10 +2175,9 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
     final firstSt = parseStyleBody(styleDeclEnd);
     if (firstSt != null) {
       parsedStyles.add(firstSt);
-      const verMarker = [0x03, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xFF];
       var scanPos = firstSt.$5;
       while (scanPos + 20 < raw.length) {
-        final idx3 = _findSubarray(raw, verMarker, scanPos);
+        final idx3 = _findStyleFmtMarker(raw, scanPos);
         if (idx3 < 0) break;
         var foundNext = false;
         final startCand = math.max(firstSt.$5, idx3 - 96);
@@ -1751,9 +2214,39 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
         defaults.activeStyleChanged = raw[working.$5] != 0;
       }
     }
+  } else if (ver > 0 && ver <= 5) {
+    defaults.savedStyleName = 'Style';
+    defaults.savedStyleDescription = '';
+    defaults.workingStyleName = 'Style';
+    defaults.workingStyleDescription = '';
   }
 
-  if (model != null) {
+  const defaultRoSchemaByVer = <int, int>{
+    3: 22,
+    4: 25,
+    5: 28,
+    6: 32,
+    7: 35,
+    18: 37,
+    19: 38,
+    20: 39,
+  };
+  final roSchema = vmap['CRenderingOptions'] ?? defaultRoSchemaByVer[ver] ?? 36;
+  var roOk = false;
+  if (camEnd != null && ver >= 3) {
+    roOk = _parseRenderingOptionsAt(
+      raw,
+      bd,
+      camEnd,
+      ver,
+      roSchema,
+      hasPid,
+      defaults,
+      styleDecl < 0 && ver <= 5,
+    );
+  }
+
+  if (!roOk && model != null) {
     final fc = model.faceFrontColor;
     if (fc != null) {
       final v = packAbgr(fc.$1, fc.$2, fc.$3, 255).toDouble();
@@ -1771,8 +2264,8 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
     defaults.savedStyleItems.putIfAbsent(7011, () => cbtVal);
   }
 
-  // 6. Model CShadowInfo.
-  var pos = prefixEnd;
+  // 6. Model CShadowInfo (first valid CShadowInfo after camera, immediately before CPageList).
+  var pos = camEnd ?? prefixEnd;
   while (true) {
     final idx = _findSubarray(raw, _utf16StringMarker, pos);
     if (idx < 5 || idx + 70 > raw.length) break;
@@ -1845,20 +2338,71 @@ ClassicDefaults extractClassicDefaults(Uint8List raw, [SkpModel? model]) {
     pos = idx + 3;
   }
 
-  // 7. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
+  // 7. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+  var entitySecEnd = raw.length;
+  for (final clsName in const ['CMaterial', 'CLayer', 'CComponentDefinition']) {
+    final cpos = _findClassDecl(raw, bd, clsName, 0, 0xFFFF);
+    if (cpos >= 0 && cpos < entitySecEnd) {
+      entitySecEnd = cpos;
+    }
+  }
+  final georefNameBytes = _encodeUtf16Str('GeoReference');
+  final georefMarker = <int>[0, 0, 0, 0, ...georefNameBytes];
+  final georefIdx = _findSubarray(raw, georefMarker, 0, entitySecEnd);
+  if (georefIdx >= 0) {
+    var gp = georefIdx + georefMarker.length;
+    final geoEntries = <(String, int, Object)>[];
+    while (gp < entitySecEnd) {
+      final kr = _readUtf16At(raw, bd, gp);
+      if (kr == null) break;
+      final (gkey, nextGp) = kr;
+      gp = nextGp;
+      if (gkey.isEmpty) {
+        defaults.geoReferenceEntries = geoEntries;
+        break;
+      }
+      if (gp >= entitySecEnd) break;
+      final gtag = raw[gp++];
+      if (gtag == _attrBool && gp + 1 <= entitySecEnd) {
+        geoEntries.add((gkey, gtag, raw[gp++] != 0));
+      } else if (gtag == _attrInt32 && gp + 4 <= entitySecEnd) {
+        geoEntries.add((gkey, gtag, bd.getInt32(gp, Endian.little)));
+        gp += 4;
+      } else if (gtag == _attrTime && gp + 4 <= entitySecEnd) {
+        geoEntries.add((gkey, gtag, bd.getUint32(gp, Endian.little)));
+        gp += 4;
+      } else if (gtag == _attrDouble && gp + 8 <= entitySecEnd) {
+        final gval = bd.getFloat64(gp, Endian.little);
+        if (!gval.isFinite) break;
+        geoEntries.add((gkey, gtag, gval));
+        gp += 8;
+      } else if (gtag == _attrString) {
+        final sr = _readUtf16At(raw, bd, gp);
+        if (sr == null || sr.$2 > entitySecEnd) break;
+        geoEntries.add((gkey, gtag, sr.$1));
+        gp = sr.$2;
+      } else {
+        break;
+      }
+    }
+  }
+
+  // 8. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
   final fontSearchEnd = styleDecl >= 0 ? styleDecl : raw.length;
   final fontSearchStart = math.max(prefixEnd, fontSearchEnd - 1024);
   final foundFonts = <(String, int, int, bool, double)>[];
   var fpos = fontSearchStart;
+  final hasFontPreamble = ver >= 4;
   while (fpos + 20 <= fontSearchEnd) {
     final fIdx = _findSubarray(raw, _utf16StringMarker, fpos, fontSearchEnd);
-    if (fIdx < 2) break;
+    if (fIdx < 0) break;
     (String, int, int, bool, double, int)? parsedFont;
-    final maxBack = hasPid ? 10 : 2;
-    for (var back = 2; back <= maxBack; back++) {
+    final minBack = hasFontPreamble ? 2 : 0;
+    final maxBack = hasFontPreamble ? (hasPid ? 10 : 2) : 0;
+    for (var back = minBack; back <= maxBack; back++) {
       final cand = fIdx - back;
       if (cand < fontSearchStart) continue;
-      final pf = _parseSkFontBodyAt(raw, bd, cand, hasPid);
+      final pf = _parseSkFontBodyAt(raw, bd, cand, hasPid, hasFontPreamble);
       if (pf != null && pf.$6 > fIdx) {
         parsedFont = pf;
         break;

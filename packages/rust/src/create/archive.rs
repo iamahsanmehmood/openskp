@@ -129,16 +129,20 @@ pub(super) fn shift_ref(buf: &mut Vec<u8>, pos: usize, shift: i32) -> usize {
     4
 }
 
-/// CDib's image format tag from the file's own magic bytes: 4 for PNG, 1 for JPEG.
+/// CDib's image format tag from the file's own magic bytes: 4 for PNG, 1 for JPEG, 3 for TIFF.
 pub(super) fn detect_image_subtype(image_bytes: &[u8]) -> Result<u32, SkpWriteError> {
     const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
     if image_bytes.starts_with(&PNG_SIG) {
         Ok(4)
     } else if image_bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Ok(1)
+    } else if image_bytes.starts_with(&[0x49, 0x49, 0x2A, 0x00])
+        || image_bytes.starts_with(&[0x4D, 0x4D, 0x00, 0x2A])
+    {
+        Ok(3)
     } else {
         Err(SkpWriteError::new(
-            "unrecognized image format - only PNG and JPEG textures are supported for now \
+            "unrecognized image format - only PNG, JPEG, and TIFF textures are supported \
              (detected from the file's own magic bytes, not its extension)",
         ))
     }
@@ -1556,6 +1560,8 @@ mod tests {
     fn image_subtype_comes_from_magic_bytes() {
         assert_eq!(detect_image_subtype(b"\x89PNG\r\n\x1a\nrest").unwrap(), 4);
         assert_eq!(detect_image_subtype(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap(), 1);
+        assert_eq!(detect_image_subtype(b"II*\x00rest").unwrap(), 3);
+        assert_eq!(detect_image_subtype(b"MM\x00*rest").unwrap(), 3);
         assert!(detect_image_subtype(b"GIF89a").is_err());
         assert!(detect_image_subtype(&[0x89, b'P']).is_err());
     }

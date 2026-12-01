@@ -242,9 +242,8 @@ int _shiftRef(List<int> buf, int pos, int shift) {
   return 4;
 }
 
-/// CDib's format tag for the two image formats this project has confirmed
-/// via SDK ground truth - PNG and JPEG, both real SketchUp encodes as the
-/// source file's bytes verbatim, distinguished only by this tag.
+/// CDib's format tag for the image formats confirmed via SDK ground truth:
+/// PNG (4), JPEG (1), and TIFF (3), all encoded as the source file's bytes verbatim.
 int _detectImageSubtype(Uint8List imageBytes) {
   if (imageBytes.length >= 8 &&
       imageBytes[0] == 0x89 &&
@@ -263,9 +262,20 @@ int _detectImageSubtype(Uint8List imageBytes) {
       imageBytes[2] == 0xFF) {
     return 1;
   }
+  if (imageBytes.length >= 4 &&
+      ((imageBytes[0] == 0x49 &&
+              imageBytes[1] == 0x49 &&
+              imageBytes[2] == 0x2A &&
+              imageBytes[3] == 0x00) ||
+          (imageBytes[0] == 0x4D &&
+              imageBytes[1] == 0x4D &&
+              imageBytes[2] == 0x00 &&
+              imageBytes[3] == 0x2A))) {
+    return 3;
+  }
   throw SkpWriteError(
-    'unrecognized image format - only PNG and JPEG textures are supported '
-    "for now (detected from the file's own magic bytes, not its extension)",
+    'unrecognized image format - only PNG, JPEG, and TIFF textures are supported '
+    "(detected from the file's own magic bytes, not its extension)",
   );
 }
 
@@ -2760,8 +2770,8 @@ class SkpBuilder implements GeometryHost {
     return slot;
   }
 
-  /// Register an image-textured material from a local PNG or JPEG file and
-  /// return a handle to pass as `addFace`'s `material` argument. The
+  /// Register an image-textured material from a local PNG, JPEG, or TIFF file
+  /// and return a handle to pass as `addFace`'s `material` argument. The
   /// format is detected from the file's own magic bytes, not its
   /// extension. Same ordering rules as [addMaterial].
   ///

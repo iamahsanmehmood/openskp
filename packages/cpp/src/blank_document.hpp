@@ -34,14 +34,19 @@ inline constexpr const char* kScaffoldSha256 =
 // MFC CArchive UTF-16LE string prefix marker.
 inline constexpr std::array<std::uint8_t, 3> kUtf16StringMarker = {0xFF, 0xFE, 0xFF};
 
-// CAttributeNamed value-type tags used in OptionsManager providers and ModelProperties.
+// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and
+// GeoReference.
 inline constexpr std::uint8_t kBlankAttrInt32 = 0x04;
 inline constexpr std::uint8_t kBlankAttrDouble = 0x06;
 inline constexpr std::uint8_t kBlankAttrBool = 0x07;
+inline constexpr std::uint8_t kBlankAttrTime = 0x09;
+inline constexpr std::uint8_t kBlankAttrString = 0x0A;
 
 // CSkpStyle typed-property value tags.
 inline constexpr std::uint32_t kStyleBool = 1;
+inline constexpr std::uint32_t kStyleInt32 = 3;
 inline constexpr std::uint32_t kStyleUint32 = 4;
+inline constexpr std::uint32_t kStyleColor = 5;
 inline constexpr std::uint32_t kStyleFloat32 = 6;
 inline constexpr std::uint32_t kStyleFloat64 = 7;
 
@@ -441,6 +446,16 @@ inline constexpr std::array<StylePropertyDef, 56> kDefaultStyleProperties = {{
     {8103, kStyleFloat32, 0.0},
 }};
 
+struct BlankAttrEntry {
+  std::string key;
+  std::uint8_t tag = 0;
+  bool bool_val = false;
+  std::int32_t i32_val = 0;
+  std::uint32_t u32_val = 0;
+  double f64_val = 0.0;
+  std::string str_val;
+};
+
 struct ClassicDefaults {
   std::string model_guid = kDefaultModelGuid;
   bool has_model_guid = false;
@@ -534,6 +549,28 @@ struct ClassicDefaults {
   std::string working_style_description = kDefaultStyleDescription;
   std::map<int, double> working_style_items;
   bool active_style_changed = false;
+  bool parsed_rendering_options = false;
+
+  // Non-style CRenderingOptions fields
+  bool display_shadows = false;
+  bool display_instance_axes = false;
+  bool draw_profiles_only = false;
+  double inactive_fade = 0.70;
+  double instance_fade = 0.50;
+  bool inactive_hidden = false;
+  bool instance_hidden = false;
+  bool display_fog = false;
+  Color4 fog_color = kDefaultBackgroundColor;
+  bool fog_use_bk_color = true;
+  double fog_start_dist = -1.0;
+  double fog_end_dist = -1.0;
+  bool display_text = true;
+  bool display_dims = true;
+  double crease_angle_rad = kDefaultCreaseAngleRad;
+  bool show_view_name = true;
+
+  // Model GeoReference CAttributeNamed dictionary entries
+  std::vector<BlankAttrEntry> geo_reference_entries;
 };
 
 struct RenderingOptionField {
@@ -786,8 +823,8 @@ class BlankArchiveBuilder {
     ro_rgba(kDefaultForegroundColor, 1014);       // ForegroundColor
     ro_rgba(kDefaultHighlightColor, 7000);        // HighlightColor
     ro_rgba(kDefaultConstructionColor, 7002);     // ConstructionColor
-    ro_u8(0);                                     // DisplayShadows
-    ro_u8(0);                                     // DisplayInstanceAxes
+    ro_u8(d.display_shadows ? 1 : 0);             // DisplayShadows
+    ro_u8(d.display_instance_axes ? 1 : 0);       // DisplayInstanceAxes
     ro_u8(0, 7011);                               // DisplayColorByLayer (Color by Tag)
     ro_u8(1, 2007);                               // Texture
     ro_u32(1, 1002);                              // EdgeColorMode: all same
@@ -799,25 +836,25 @@ class BlankArchiveBuilder {
     ro_u32(3, 1009);                              // DepthQueWidth: 3 px
     ro_u8(0, 1010);                               // DrawLineEnds (Endpoints)
     ro_u32(4, 1011);                              // LineEndWidth: 4 px
-    ro_u8(0);                                     // DrawProfilesOnly
+    ro_u8(d.draw_profiles_only ? 1 : 0);          // DrawProfilesOnly
     ro_u8(0, 7010);                               // DrawHidden
     u32(0);                                       // reserved rendering-options word (0)
     ro_rgba(kDefaultFaceFrontColor, 2002);        // FaceFrontColor
     ro_rgba(kDefaultFaceBackColor, 2003);         // FaceBackColor
-    f64(0.70);                                    // InactiveFade
-    f64(0.50);                                    // InstanceFade
-    ro_u8(0);                                     // InactiveHidden
-    ro_u8(0);                                     // InstanceHidden
-    ro_u8(0);                                     // DisplayFog
-    ro_rgba(kDefaultBackgroundColor);             // FogColor
-    ro_u8(1);                                     // FogUseBkColor
-    f64(-1.0);                                    // FogStartDist (-1 = automatic)
-    f64(-1.0);                                    // FogEndDist (-1 = automatic)
+    f64(d.inactive_fade);                         // InactiveFade
+    f64(d.instance_fade);                         // InstanceFade
+    ro_u8(d.inactive_hidden ? 1 : 0);             // InactiveHidden
+    ro_u8(d.instance_hidden ? 1 : 0);             // InstanceHidden
+    ro_u8(d.display_fog ? 1 : 0);                 // DisplayFog
+    ro_rgba(d.fog_color);                         // FogColor
+    ro_u8(d.fog_use_bk_color ? 1 : 0);            // FogUseBkColor
+    f64(d.fog_start_dist);                        // FogStartDist (-1 = automatic)
+    f64(d.fog_end_dist);                          // FogEndDist (-1 = automatic)
     u32(1);                                       // fog / stroke mode constant (1)
     ro_u32(0, 1001);                              // EdgeType: standard strokes
     ro_u8(1, 7008);                               // DisplaySketchAxes
-    ro_u8(1);                                     // DisplayText
-    ro_u8(1);                                     // DisplayDims
+    ro_u8(d.display_text ? 1 : 0);                // DisplayText
+    ro_u8(d.display_dims ? 1 : 0);                // DisplayDims
     ro_u8(0, 7012);                               // HideConstructionGeometry
     ro_rgba(kDefaultSkyColor, 4001);              // SkyColor
     ro_rgba(kDefaultHorizonColor, 4007);          // HorizonColor
@@ -833,8 +870,8 @@ class BlankArchiveBuilder {
     u32(style_u32(3, 7013));                      // SectionDisplayMode: planes (1) | cuts (2)
     ro_u32(0, 2006);                              // TransparencySort: faster (0)
     u8(style_u8(1, 1016));                        // edge halo flag (style item 1016)
-    f64(kDefaultCreaseAngleRad);                  // 15 deg in radians (crease / halo angle)
-    ro_u8(1);                                     // ShowViewName: true
+    f64(d.crease_angle_rad);                      // 15 deg in radians (crease / halo angle)
+    ro_u8(d.show_view_name ? 1 : 0);              // ShowViewName: true
     ro_rgba(kDefaultLockedColor, 7001);           // LockedColor
     ro_u8(0, 5000);                               // DisplayWatermarks: false
     f64(style_f64(0.5, 2008));                    // transparency factor (style item 2008)
@@ -853,9 +890,25 @@ class BlankArchiveBuilder {
   }
 
   void write_component_and_material_manager(BlankDocument& doc) {
-    u32(0);              // post-rendering-options word 0
-    u32(1);              // post-rendering-options word 1
-    entity_preamble(0);  // CSketchUpModel CEntity preamble (null model attributes)
+    u32(0);  // post-rendering-options word 0
+    u32(1);  // post-rendering-options word 1
+    if (!d.geo_reference_entries.empty()) {
+      new_object("CAttributeContainer", 0);
+      entity_preamble(0);
+      new_object("CAttributeNamed", 1);
+      entity_preamble(0);
+      u32(0);
+      str("GeoReference");
+      for (const auto& entry : d.geo_reference_entries) {
+        write_attr_entry(entry);
+      }
+      str("");
+      u32(0);
+      null_ref();
+      encode_pid(0);
+    } else {
+      entity_preamble(0);  // CSketchUpModel CEntity preamble (null model attributes)
+    }
     zeros(3);            // CComponent base header pad (offsets 0..2)
     u8(1);               // CComponent base flag 0
     u8(1);               // CComponent base flag 1
@@ -1179,6 +1232,24 @@ class BlankArchiveBuilder {
     return off;
   }
 
+  void write_attr_entry(const BlankAttrEntry& entry) {
+    str(entry.key);
+    u8(entry.tag);
+    if (entry.tag == kBlankAttrBool) {
+      u8(entry.bool_val ? 1 : 0);
+    } else if (entry.tag == kBlankAttrInt32) {
+      i32(entry.i32_val);
+    } else if (entry.tag == kBlankAttrTime) {
+      u32(entry.u32_val);
+    } else if (entry.tag == kBlankAttrDouble) {
+      f64(entry.f64_val);
+    } else if (entry.tag == kBlankAttrString) {
+      str(entry.str_val);
+    } else {
+      throw std::logic_error("unsupported attribute tag");
+    }
+  }
+
   std::pair<int, std::size_t> write_skfont(const std::string& face_name, std::uint32_t point_size,
                                            std::uint64_t pid, std::uint16_t flags = 0,
                                            bool use_world_size = false, double world_size = 1.0) {
@@ -1342,6 +1413,20 @@ inline std::optional<std::size_t> blank_find_class_decl(const ByteBuffer& raw,
   return std::nullopt;
 }
 
+inline std::optional<std::size_t> blank_find_style_fmt_marker(const ByteBuffer& raw,
+                                                              std::size_t start) {
+  if (raw.size() < 7u) return std::nullopt;
+  const std::size_t limit = raw.size() - 7u;
+  for (std::size_t i = start; i <= limit; ++i) {
+    const std::uint8_t b0 = raw[i];
+    if (b0 >= 1u && b0 <= 5u && raw[i + 1u] == 0u && raw[i + 2u] == 0u && raw[i + 3u] == 0u &&
+        raw[i + 4u] == 0xFFu && raw[i + 5u] == 0xFEu && raw[i + 6u] == 0xFFu) {
+      return i;
+    }
+  }
+  return std::nullopt;
+}
+
 inline void blank_append_utf8(std::string& out, std::uint32_t cp) {
   if (cp < 0x80u) {
     out.push_back(static_cast<char>(cp));
@@ -1423,11 +1508,16 @@ struct ParsedSkFontBody {
 };
 
 inline std::optional<ParsedSkFontBody> blank_parse_skfont_body_at(const ByteBuffer& data,
-                                                                  std::size_t pos, bool has_pid) {
-  if (pos + 2u > data.size() || blank_read_u16_le(data, pos) != 0u) return std::nullopt;
-  const auto p0 = blank_skip_pid_at(data, pos + 2u, has_pid);
-  if (!p0) return std::nullopt;
-  const auto face_res = blank_read_utf16_at(data, *p0);
+                                                                  std::size_t pos, bool has_pid,
+                                                                  bool has_preamble = true) {
+  std::size_t p0 = pos;
+  if (has_preamble) {
+    if (pos + 2u > data.size() || blank_read_u16_le(data, pos) != 0u) return std::nullopt;
+    const auto skipped = blank_skip_pid_at(data, pos + 2u, has_pid);
+    if (!skipped) return std::nullopt;
+    p0 = *skipped;
+  }
+  const auto face_res = blank_read_utf16_at(data, p0);
   if (!face_res) return std::nullopt;
   const std::string& face_name = face_res->first;
   const std::size_t p = face_res->second;
@@ -1447,6 +1537,294 @@ inline std::optional<ParsedSkFontBody> blank_parse_skfont_body_at(const ByteBuff
   return ParsedSkFontBody{face_name, flags, point_size, use_world_u8 != 0u, world_size, p + 15u};
 }
 
+inline bool blank_parse_rendering_options_at(const ByteBuffer& raw, std::size_t pos, int ver,
+                                             int ro_schema, bool has_pid, ClassicDefaults& defaults,
+                                             bool seed_pre_style_defaults) {
+  std::size_t rp = pos;
+  if (ver >= 6) {
+    if (pos + 2u > raw.size() || blank_read_u16_le(raw, pos) != 0u) return false;
+    const auto rp0 = blank_skip_pid_at(raw, pos + 2u, has_pid);
+    if (!rp0) return false;
+    rp = *rp0;
+  }
+
+  auto need = [&](std::size_t n) -> bool { return rp + n <= raw.size(); };
+  if (!need(45u)) return false;
+
+  std::map<int, double> style_out;
+  if (seed_pre_style_defaults) {
+    style_out[1008] = 0.0;
+    style_out[1009] = 4.0;
+    style_out[1010] = 0.0;
+    style_out[1011] = 5.0;
+    style_out[1001] = 0.0;
+    style_out[7008] = 1.0;
+    style_out[7012] = 0.0;
+    style_out[4007] = static_cast<double>(pack_abgr(0, 0, 0, 0));
+    style_out[7001] = static_cast<double>(pack_abgr(255, 0, 0, 255));
+    style_out[5000] = 1.0;
+    style_out[2008] = 0.5;
+    style_out[1015] = 0.0;
+  }
+
+  const std::uint32_t render_mode = blank_read_u32_le(raw, rp);
+  rp += 4u;
+  if (render_mode > 6u) return false;
+  style_out[2001] = static_cast<double>(render_mode);
+
+  const std::uint8_t model_transp = raw[rp];
+  const std::uint8_t mat_transp = raw[rp + 1u];
+  rp += 2u;
+  if (model_transp > 1u || mat_transp > 1u) return false;
+  style_out[2004] = model_transp != 0u ? 1.0 : 0.0;
+  style_out[2005] = mat_transp != 0u ? 1.0 : 0.0;
+
+  if (!need(1u)) return false;
+  const std::uint8_t jitter = raw[rp];
+  rp += 1u;
+  if (jitter > 1u) return false;
+  style_out[1012] = jitter != 0u ? 1.0 : 0.0;
+
+  if (ro_schema >= 38) {
+    if (!need(1u) || raw[rp] > 1u) return false;
+    rp += 1u;  // SectionCutDrawEdges (v19+)
+  }
+
+  if (!need(24u)) return false;
+  const std::uint32_t edge_disp = blank_read_u32_le(raw, rp);
+  rp += 4u;
+  if (edge_disp > 4u) return false;
+  style_out[1000] = static_cast<double>(edge_disp);
+
+  for (int sid : {4000, 1014, 7000, 7002}) {
+    style_out[sid] =
+        static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+    rp += 4u;
+  }
+
+  if (!need(18u)) return false;
+  const std::uint8_t disp_shadows = raw[rp];
+  const std::uint8_t disp_inst_axes = raw[rp + 1u];
+  const std::uint8_t cbt = raw[rp + 2u];
+  const std::uint8_t tex_flag = raw[rp + 3u];
+  rp += 4u;
+  if (disp_shadows > 1u || disp_inst_axes > 1u || cbt > 1u || tex_flag > 1u) return false;
+  const std::uint32_t edge_color_mode = blank_read_u32_le(raw, rp);
+  rp += 4u;
+  const std::uint8_t extend_lines = raw[rp];
+  rp += 1u;
+  const std::uint32_t line_ext = blank_read_u32_le(raw, rp);
+  rp += 4u;
+  const std::uint8_t draw_sil = raw[rp];
+  rp += 1u;
+  const std::uint32_t sil_width = blank_read_u32_le(raw, rp);
+  rp += 4u;
+  if (extend_lines > 1u || draw_sil > 1u || edge_color_mode > 4u) return false;
+
+  style_out[7011] = cbt != 0u ? 1.0 : 0.0;
+  style_out[2007] = tex_flag != 0u ? 1.0 : 0.0;
+  style_out[1002] = static_cast<double>(edge_color_mode);
+  style_out[1004] = extend_lines != 0u ? 1.0 : 0.0;
+  style_out[1005] = static_cast<double>(line_ext);
+  style_out[1006] = draw_sil != 0u ? 1.0 : 0.0;
+  style_out[1007] = static_cast<double>(sil_width);
+
+  std::uint8_t draw_profiles_only = 0u;
+  if (ro_schema >= 28) {
+    if (!need(11u)) return false;
+    const std::uint8_t dq = raw[rp];
+    const std::uint32_t dq_w = blank_read_u32_le(raw, rp + 1u);
+    const std::uint8_t le = raw[rp + 5u];
+    const std::uint32_t le_w = blank_read_u32_le(raw, rp + 6u);
+    draw_profiles_only = raw[rp + 10u];
+    rp += 11u;
+    if (dq > 1u || le > 1u || draw_profiles_only > 1u) return false;
+    style_out[1008] = dq != 0u ? 1.0 : 0.0;
+    style_out[1009] = static_cast<double>(dq_w);
+    style_out[1010] = le != 0u ? 1.0 : 0.0;
+    style_out[1011] = static_cast<double>(le_w);
+  }
+
+  if (!need(1u)) return false;
+  const std::uint8_t draw_hidden = raw[rp];
+  rp += 1u;
+  if (draw_hidden > 1u) return false;
+  std::uint8_t draw_hidden_obj = draw_hidden;
+  if (ro_schema >= 39) {
+    if (!need(1u) || raw[rp] > 1u) return false;
+    draw_hidden_obj = raw[rp];
+    rp += 1u;
+  }
+  style_out[7010] = (draw_hidden != 0u || draw_hidden_obj != 0u) ? 1.0 : 0.0;
+  style_out[7017] = draw_hidden != 0u ? 1.0 : 0.0;
+  style_out[7018] = draw_hidden_obj != 0u ? 1.0 : 0.0;
+
+  if (!need(30u)) return false;
+  rp += 4u;  // reserved u32
+  style_out[2002] =
+      static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+  rp += 4u;
+  style_out[2003] =
+      static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+  rp += 4u;
+  const double inactive_fade = blank_read_f64_le(raw, rp);
+  const double instance_fade = blank_read_f64_le(raw, rp + 8u);
+  rp += 16u;
+  const std::uint8_t inactive_hidden = raw[rp];
+  const std::uint8_t instance_hidden = raw[rp + 1u];
+  rp += 2u;
+  if (!std::isfinite(inactive_fade) || !std::isfinite(instance_fade)) return false;
+  if (inactive_hidden > 1u || instance_hidden > 1u) return false;
+
+  std::uint8_t display_fog = 0u;
+  Color4 fog_color = defaults.fog_color;
+  std::uint8_t fog_use_bk = 1u;
+  double fog_start = -1.0;
+  double fog_end = -1.0;
+  std::uint8_t display_text = 1u;
+  std::uint8_t display_dims = 1u;
+  if (ro_schema >= 32) {
+    if (!need(34u)) return false;
+    display_fog = raw[rp];
+    fog_color = {raw[rp + 1u], raw[rp + 2u], raw[rp + 3u], raw[rp + 4u]};
+    fog_use_bk = raw[rp + 5u];
+    fog_start = blank_read_f64_le(raw, rp + 6u);
+    fog_end = blank_read_f64_le(raw, rp + 14u);
+    const std::uint32_t edge_type = blank_read_u32_le(raw, rp + 26u);
+    const std::uint8_t disp_axes = raw[rp + 30u];
+    display_text = raw[rp + 31u];
+    display_dims = raw[rp + 32u];
+    const std::uint8_t hide_cgeom = raw[rp + 33u];
+    rp += 34u;
+    if (!std::isfinite(fog_start) || !std::isfinite(fog_end)) return false;
+    if (display_fog > 1u || fog_use_bk > 1u || disp_axes > 1u || display_text > 1u ||
+        display_dims > 1u || hide_cgeom > 1u) {
+      return false;
+    }
+    style_out[1001] = static_cast<double>(edge_type);
+    style_out[7008] = disp_axes != 0u ? 1.0 : 0.0;
+    style_out[7012] = hide_cgeom != 0u ? 1.0 : 0.0;
+  }
+
+  if (!need(4u)) return false;
+  style_out[4001] =
+      static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+  rp += 4u;
+  if (ro_schema >= 25) {
+    if (!need(4u)) return false;
+    style_out[4007] =
+        static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+    rp += 4u;
+  }
+
+  if (!need(31u)) return false;
+  style_out[4003] =
+      static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+  rp += 4u;
+  const std::uint8_t draw_horizon = raw[rp];
+  const std::uint8_t draw_ground = raw[rp + 1u];
+  const std::uint8_t draw_under = raw[rp + 2u];
+  rp += 3u;
+  if (draw_horizon > 1u || draw_ground > 1u || draw_under > 1u) return false;
+  const std::uint32_t ground_transp = blank_read_u32_le(raw, rp);
+  rp += 4u;
+  style_out[4002] = draw_horizon != 0u ? 1.0 : 0.0;
+  style_out[4004] = draw_ground != 0u ? 1.0 : 0.0;
+  style_out[4006] = draw_under != 0u ? 1.0 : 0.0;
+  style_out[4005] = static_cast<double>(ground_transp);
+
+  for (int sid : {7003, 7004, 7005}) {
+    style_out[sid] =
+        static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+    rp += 4u;
+  }
+  const std::uint32_t sec_cut_w = blank_read_u32_le(raw, rp);
+  const std::uint32_t sec_disp_mode = blank_read_u32_le(raw, rp + 4u);
+  rp += 8u;
+  style_out[7014] = static_cast<double>(sec_cut_w);
+  style_out[7013] = static_cast<double>(sec_disp_mode);
+
+  if (ro_schema >= 37) {
+    if (!need(5u)) return false;
+    style_out[7016] =
+        static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+    const std::uint8_t sec_filled = raw[rp + 4u];
+    rp += 5u;
+    if (sec_filled > 1u) return false;
+    style_out[7015] = sec_filled != 0u ? 1.0 : 0.0;
+  }
+
+  if (!need(14u)) return false;
+  const std::uint32_t transp_sort = blank_read_u32_le(raw, rp);
+  const std::uint8_t edge_halo = raw[rp + 4u];
+  const double crease_angle = blank_read_f64_le(raw, rp + 5u);
+  const std::uint8_t show_view_name = raw[rp + 13u];
+  rp += 14u;
+  if (edge_halo > 1u || show_view_name > 1u || !std::isfinite(crease_angle)) return false;
+  style_out[2006] = static_cast<double>(transp_sort);
+  style_out[1016] = edge_halo != 0u ? 1.0 : 0.0;
+
+  if (ro_schema >= 28) {
+    if (!need(4u)) return false;
+    style_out[7001] =
+        static_cast<double>(pack_abgr(raw[rp], raw[rp + 1u], raw[rp + 2u], raw[rp + 3u]));
+    rp += 4u;
+  }
+  if (ro_schema >= 32) {
+    if (!need(1u) || raw[rp] > 1u) return false;
+    style_out[5000] = raw[rp] != 0u ? 1.0 : 0.0;
+    rp += 1u;
+  }
+  if (ro_schema >= 35) {
+    if (!need(8u)) return false;
+    const double tfac = blank_read_f64_le(raw, rp);
+    rp += 8u;
+    if (!std::isfinite(tfac)) return false;
+    style_out[2008] = tfac;
+  }
+  if (ro_schema >= 36) {
+    if (!need(19u)) return false;
+    const std::uint8_t dbe = raw[rp];
+    const std::uint8_t mp_bg = raw[rp + 1u];
+    const double mp_bg_op = blank_read_f64_le(raw, rp + 2u);
+    const std::uint8_t mp_fg = raw[rp + 10u];
+    const double mp_fg_op = blank_read_f64_le(raw, rp + 11u);
+    rp += 19u;
+    if (dbe > 1u || mp_bg > 1u || mp_fg > 1u || !std::isfinite(mp_bg_op) ||
+        !std::isfinite(mp_fg_op)) {
+      return false;
+    }
+    style_out[1015] = dbe != 0u ? 1.0 : 0.0;
+    style_out[8000] = mp_bg != 0u ? 1.0 : 0.0;
+    style_out[8001] = mp_bg_op;
+    style_out[8002] = mp_fg != 0u ? 1.0 : 0.0;
+    style_out[8003] = mp_fg_op;
+  }
+
+  defaults.display_shadows = disp_shadows != 0u;
+  defaults.display_instance_axes = disp_inst_axes != 0u;
+  defaults.draw_profiles_only = draw_profiles_only != 0u;
+  defaults.inactive_fade = inactive_fade;
+  defaults.instance_fade = instance_fade;
+  defaults.inactive_hidden = inactive_hidden != 0u;
+  defaults.instance_hidden = instance_hidden != 0u;
+  defaults.display_fog = display_fog != 0u;
+  defaults.fog_color = fog_color;
+  defaults.fog_use_bk_color = fog_use_bk != 0u;
+  defaults.fog_start_dist = fog_start;
+  defaults.fog_end_dist = fog_end;
+  defaults.display_text = display_text != 0u;
+  defaults.display_dims = display_dims != 0u;
+  defaults.crease_angle_rad = crease_angle;
+  defaults.show_view_name = show_view_name != 0u;
+
+  for (const auto& [sid, sval] : style_out) {
+    defaults.working_style_items[sid] = sval;
+    if (!defaults.saved_style_items.count(sid)) defaults.saved_style_items[sid] = sval;
+  }
+  return true;
+}
+
 inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
   ClassicDefaults defaults;
 
@@ -1464,10 +1842,13 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
   }
   const bool has_pid = ver >= 17;
 
-  // 1. Header GUID & timestamp.
+  // 1. Header GUID, timestamp, and CVersionMap schema table.
   static constexpr std::uint8_t kVmapDecl[17] = {
       0xFF, 0xFF, 0x00, 0x00, 0x0B, 0x00, 'C', 'V', 'e', 'r', 's', 'i', 'o', 'n', 'M', 'a', 'p',
   };
+  std::map<std::string, int> vmap;
+  std::optional<std::size_t> vmap_end;
+  const auto vmap_decl_pos = blank_find_subarray(raw, kVmapDecl, sizeof(kVmapDecl), p);
   if (p + 20u <= raw.size()) {
     const auto s_note = blank_read_utf16_at(raw, p + 16u);
     if (s_note && s_note->second + 4u + sizeof(kVmapDecl) <= raw.size()) {
@@ -1479,10 +1860,25 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
       }
     }
   }
+  if (vmap_decl_pos) {
+    std::size_t vp = *vmap_decl_pos + sizeof(kVmapDecl);
+    while (vp < raw.size()) {
+      const auto sr = blank_read_utf16_at(raw, vp);
+      if (!sr) break;
+      vp = sr->second;
+      if (sr->first == kVersionMapSentinel) {
+        vmap_end = vp;
+        break;
+      }
+      if (vp + 4u > raw.size()) break;
+      vmap[sr->first] = static_cast<int>(blank_read_u32_le(raw, vp));
+      vp += 4u;
+    }
+  }
 
-  // 2. Model CCamera.
+  // 2. Model CCamera (CCamera class declaration in v4+, or inline SU3 camera after CVersionMap).
   const auto cam_decl = blank_find_class_decl(raw, "CCamera", 1, 5);
-  const std::size_t prefix_end = cam_decl ? *cam_decl : std::min<std::size_t>(raw.size(), 65536u);
+  std::optional<std::size_t> cam_end;
   if (cam_decl) {
     const std::uint16_t cam_schema = blank_read_u16_le(raw, *cam_decl + 2u);
     const std::size_t cp = *cam_decl + 6u + 7u;
@@ -1529,46 +1925,114 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
         defaults.camera_flag = cflag;
         defaults.camera_description = desc_res->first;
         const std::size_t cp2 = desc_res->second;
-        if (cam_schema >= 3u && cp2 + 33u <= raw.size()) {
-          const double iw = blank_read_f64_le(raw, cp2);
-          const std::uint8_t is2d = raw[cp2 + 8u];
-          const double s2d = blank_read_f64_le(raw, cp2 + 9u);
-          const double cx2d = blank_read_f64_le(raw, cp2 + 17u);
-          const double cy2d = blank_read_f64_le(raw, cp2 + 25u);
-          if (std::isfinite(iw) && std::isfinite(s2d) && std::isfinite(cx2d) &&
-              std::isfinite(cy2d)) {
-            defaults.camera_image_width = iw;
-            defaults.camera_is_2d = is2d != 0u;
-            defaults.camera_scale_2d = s2d;
-            defaults.camera_center_2d = {cx2d, cy2d};
+        const std::size_t tail_cam_bytes = ver >= 6 ? 33u : 10u;
+        if (cp2 + tail_cam_bytes <= raw.size()) {
+          cam_end = cp2 + tail_cam_bytes;
+          if (cam_schema >= 3u && ver >= 6) {
+            const double iw = blank_read_f64_le(raw, cp2);
+            const std::uint8_t is2d = raw[cp2 + 8u];
+            const double s2d = blank_read_f64_le(raw, cp2 + 9u);
+            const double cx2d = blank_read_f64_le(raw, cp2 + 17u);
+            const double cy2d = blank_read_f64_le(raw, cp2 + 25u);
+            if (std::isfinite(iw) && std::isfinite(s2d) && std::isfinite(cx2d) &&
+                std::isfinite(cy2d)) {
+              defaults.camera_image_width = iw;
+              defaults.camera_is_2d = is2d != 0u;
+              defaults.camera_scale_2d = s2d;
+              defaults.camera_center_2d = {cx2d, cy2d};
+            }
           }
+        }
+      }
+    }
+  } else if (ver == 3 && vmap_end && *vmap_end + 21u <= raw.size()) {
+    std::size_t sp3 = *vmap_end + 12u;  // u32(0), u32(1), u32(codepage)
+    const std::uint16_t prev_ref = blank_read_u16_le(raw, sp3);
+    sp3 += 2u;
+    if (prev_ref == 0xFFFFu && sp3 + 12u <= raw.size()) {
+      const std::uint16_t cname_len = blank_read_u16_le(raw, sp3 + 2u);
+      sp3 += 4u + cname_len;
+      if (sp3 + 8u <= raw.size()) {
+        const std::uint32_t dib_len = blank_read_u32_le(raw, sp3 + 4u);
+        sp3 += 8u + static_cast<std::size_t>(dib_len);
+      }
+    }
+    if (sp3 + 7u <= raw.size()) {
+      sp3 += 7u;  // u32(1) + 3 zero bytes
+      const auto desc3 = blank_read_utf16_at(raw, sp3);
+      if (desc3 && desc3->second + 129u <= raw.size()) {
+        defaults.model_description = desc3->first;
+        const std::size_t cp3 = desc3->second;
+        const double ex = blank_read_f64_le(raw, cp3);
+        const double ey = blank_read_f64_le(raw, cp3 + 8u);
+        const double ez = blank_read_f64_le(raw, cp3 + 16u);
+        const double dx = blank_read_f64_le(raw, cp3 + 24u);
+        const double dy = blank_read_f64_le(raw, cp3 + 32u);
+        const double dz = blank_read_f64_le(raw, cp3 + 40u);
+        const double ux = blank_read_f64_le(raw, cp3 + 48u);
+        const double uy = blank_read_f64_le(raw, cp3 + 56u);
+        const double uz = blank_read_f64_le(raw, cp3 + 64u);
+        const double cnear = blank_read_f64_le(raw, cp3 + 72u);
+        const double cfar = blank_read_f64_le(raw, cp3 + 80u);
+        const std::uint8_t persp = raw[cp3 + 88u];
+        const double fov = blank_read_f64_le(raw, cp3 + 89u);
+        const double ortho_h = blank_read_f64_le(raw, cp3 + 97u);
+        const double wx = blank_read_f64_le(raw, cp3 + 105u);
+        const double wy = blank_read_f64_le(raw, cp3 + 113u);
+        const double wz = blank_read_f64_le(raw, cp3 + 121u);
+        const double vals3[16] = {ex, ey,    ez,   dx,  dy,      dz, ux, uy,
+                                  uz, cnear, cfar, fov, ortho_h, wx, wy, wz};
+        bool floats3_ok = true;
+        for (double v : vals3) {
+          if (!std::isfinite(v)) floats3_ok = false;
+        }
+        const double dlen3 = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (floats3_ok && dlen3 > 1e-12 && fov > 0.0 && ortho_h >= 0.0) {
+          defaults.camera_eye = {ex, ey, ez};
+          defaults.camera_target = {ex + dx / dlen3, ey + dy / dlen3, ez + dz / dlen3};
+          defaults.camera_up = {ux, uy, uz};
+          defaults.camera_clip_near = cnear;
+          defaults.camera_clip_far = cfar;
+          defaults.camera_perspective = persp != 0u;
+          defaults.camera_fov = fov;
+          defaults.camera_ortho_height = ortho_h;
+          defaults.camera_window_params = {wx, wy, wz};
+          cam_end = cp3 + 129u;
         }
       }
     }
   }
 
-  // 3. OptionsProviders in prefix before CCamera.
+  const std::size_t prefix_end =
+      cam_decl ? *cam_decl : (cam_end ? *cam_end : std::min<std::size_t>(raw.size(), 65536u));
+
+  // 3. OptionsProviders (in prefix before CCamera on v7+, or in document tail on v3..v6).
   auto read_provider = [&](const std::string& pname) -> std::map<std::string, double> {
     const ByteBuffer marker = encode_utf16_ascii_or_utf8(pname);
-    const auto idx = blank_find_subarray(raw, marker.data(), marker.size(), 0u, prefix_end);
+    auto idx = blank_find_subarray(raw, marker.data(), marker.size(), 0u, prefix_end);
+    std::size_t limit = prefix_end;
+    if (!idx) {
+      idx = blank_find_subarray(raw, marker.data(), marker.size(), 0u, raw.size());
+      limit = raw.size();
+    }
     std::map<std::string, double> entries;
     if (!idx) return entries;
     std::size_t op = *idx + marker.size();
-    while (op < prefix_end) {
+    while (op < limit) {
       const auto kr = blank_read_utf16_at(raw, op);
       if (!kr) return {};
       const std::string& key = kr->first;
       op = kr->second;
       if (key.empty()) return entries;
-      if (op >= prefix_end) return {};
+      if (op >= limit) return {};
       const std::uint8_t tag = raw[op++];
-      if (tag == kBlankAttrBool && op + 1u <= prefix_end) {
+      if (tag == kBlankAttrBool && op + 1u <= limit) {
         entries[key] = raw[op] != 0u ? 1.0 : 0.0;
         op += 1u;
-      } else if (tag == kBlankAttrInt32 && op + 4u <= prefix_end) {
+      } else if (tag == kBlankAttrInt32 && op + 4u <= limit) {
         entries[key] = static_cast<double>(blank_read_i32_le(raw, op));
         op += 4u;
-      } else if (tag == kBlankAttrDouble && op + 8u <= prefix_end) {
+      } else if (tag == kBlankAttrDouble && op + 8u <= limit) {
         entries[key] = blank_read_f64_le(raw, op);
         op += 8u;
       } else {
@@ -1611,16 +2075,23 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
     defaults.suppress_units_display = it->second != 0.0;
   if (auto it = unit_opts.find("ForceInchDisplay"); it != unit_opts.end())
     defaults.force_inch_display = it->second != 0.0;
-  if (auto it = unit_opts.find("AreaUnit"); it != unit_opts.end())
-    defaults.area_unit = static_cast<std::int32_t>(it->second);
-  if (auto it = unit_opts.find("VolumeUnit"); it != unit_opts.end())
-    defaults.volume_unit = static_cast<std::int32_t>(it->second);
-  if (auto it = unit_opts.find("AreaPrecision"); it != unit_opts.end())
-    defaults.area_precision = static_cast<std::int32_t>(it->second);
-  if (auto it = unit_opts.find("VolumePrecision"); it != unit_opts.end())
-    defaults.volume_precision = static_cast<std::int32_t>(it->second);
+  if (!unit_opts.empty()) {
+    auto it_au = unit_opts.find("AreaUnit");
+    defaults.area_unit =
+        it_au != unit_opts.end() ? static_cast<std::int32_t>(it_au->second) : defaults.length_unit;
+    auto it_vu = unit_opts.find("VolumeUnit");
+    defaults.volume_unit =
+        it_vu != unit_opts.end() ? static_cast<std::int32_t>(it_vu->second) : defaults.length_unit;
+    auto it_ap = unit_opts.find("AreaPrecision");
+    defaults.area_precision =
+        it_ap != unit_opts.end() ? static_cast<std::int32_t>(it_ap->second) : 2;
+    auto it_vp = unit_opts.find("VolumePrecision");
+    defaults.volume_precision =
+        it_vp != unit_opts.end() ? static_cast<std::int32_t>(it_vp->second) : 2;
+  }
 
-  // 4. CSkpStyle saved + working styles.
+  // 4. CSkpStyle saved + working styles (v6+), or pre-style fallback ("Style" / "") on v3..v5,
+  //    followed by live CRenderingOptions (v3..v20).
   const auto style_decl = blank_find_class_decl(raw, "CSkpStyle", 1, 2);
   if (style_decl) {
     const std::uint16_t style_schema = blank_read_u16_le(raw, *style_decl + 2u);
@@ -1673,7 +2144,10 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
         if (kind == kStyleBool && sp + 1u <= raw.size()) {
           items[static_cast<int>(prop_id)] = raw[sp] != 0u ? 1.0 : 0.0;
           sp += 1u;
-        } else if (kind == kStyleUint32 && sp + 4u <= raw.size()) {
+        } else if (kind == kStyleInt32 && sp + 4u <= raw.size()) {
+          items[static_cast<int>(prop_id)] = static_cast<double>(blank_read_i32_le(raw, sp));
+          sp += 4u;
+        } else if ((kind == kStyleUint32 || kind == kStyleColor) && sp + 4u <= raw.size()) {
           items[static_cast<int>(prop_id)] = static_cast<double>(blank_read_u32_le(raw, sp));
           sp += 4u;
         } else if (kind == kStyleFloat32 && sp + 4u <= raw.size()) {
@@ -1692,10 +2166,9 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
     std::vector<ParsedStyle> parsed_styles;
     if (const auto first_st = parse_style_body(style_decl_end)) {
       parsed_styles.push_back(*first_st);
-      static constexpr std::uint8_t kVerMarker[7] = {0x03, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xFF};
       std::size_t scan_pos = first_st->end;
       while (scan_pos + 20u < raw.size()) {
-        const auto idx3 = blank_find_subarray(raw, kVerMarker, sizeof(kVerMarker), scan_pos);
+        const auto idx3 = blank_find_style_fmt_marker(raw, scan_pos);
         if (!idx3) break;
         bool found_next = false;
         const std::size_t start_cand =
@@ -1733,10 +2206,51 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
         defaults.active_style_changed = raw[working.end] != 0u;
       }
     }
+  } else if (ver > 0 && ver <= 5) {
+    defaults.saved_style_name = "Style";
+    defaults.saved_style_description.clear();
+    defaults.working_style_name = "Style";
+    defaults.working_style_description.clear();
   }
 
-  // 5. Model CShadowInfo.
-  std::size_t pos = prefix_end;
+  int default_ro_schema = 36;
+  switch (ver) {
+    case 3:
+      default_ro_schema = 22;
+      break;
+    case 4:
+      default_ro_schema = 25;
+      break;
+    case 5:
+      default_ro_schema = 28;
+      break;
+    case 6:
+      default_ro_schema = 32;
+      break;
+    case 7:
+      default_ro_schema = 35;
+      break;
+    case 18:
+      default_ro_schema = 37;
+      break;
+    case 19:
+      default_ro_schema = 38;
+      break;
+    case 20:
+      default_ro_schema = 39;
+      break;
+    default:
+      break;
+  }
+  const auto it_ro = vmap.find("CRenderingOptions");
+  const int ro_schema = it_ro != vmap.end() ? it_ro->second : default_ro_schema;
+  if (cam_end && ver >= 3) {
+    defaults.parsed_rendering_options = blank_parse_rendering_options_at(
+        raw, *cam_end, ver, ro_schema, has_pid, defaults, !style_decl && ver <= 5);
+  }
+
+  // 5. Model CShadowInfo (first valid CShadowInfo after camera, immediately before CPageList).
+  std::size_t pos = cam_end ? *cam_end : prefix_end;
   for (;;) {
     const auto idx =
         blank_find_subarray(raw, kUtf16StringMarker.data(), kUtf16StringMarker.size(), pos);
@@ -1792,21 +2306,81 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
     pos = *idx + 3u;
   }
 
-  // 6. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
+  // 6. Model GeoReference CAttributeNamed dictionary (before
+  // CMaterial/CLayer/CComponentDefinition).
+  std::size_t entity_sec_end = raw.size();
+  for (const char* cls_name : {"CMaterial", "CLayer", "CComponentDefinition"}) {
+    if (const auto cpos = blank_find_class_decl(raw, cls_name, 0, 0xFFFFu);
+        cpos && *cpos < entity_sec_end) {
+      entity_sec_end = *cpos;
+    }
+  }
+  const ByteBuffer georef_name = encode_utf16_ascii_or_utf8("GeoReference");
+  ByteBuffer georef_marker = {0, 0, 0, 0};
+  georef_marker.insert(georef_marker.end(), georef_name.begin(), georef_name.end());
+  if (const auto georef_idx = blank_find_subarray(raw, georef_marker.data(), georef_marker.size(),
+                                                  0u, entity_sec_end)) {
+    std::size_t gp = *georef_idx + georef_marker.size();
+    std::vector<BlankAttrEntry> geo_entries;
+    while (gp < entity_sec_end) {
+      const auto kr = blank_read_utf16_at(raw, gp);
+      if (!kr) break;
+      gp = kr->second;
+      if (kr->first.empty()) {
+        defaults.geo_reference_entries = std::move(geo_entries);
+        break;
+      }
+      if (gp >= entity_sec_end) break;
+      const std::uint8_t gtag = raw[gp++];
+      BlankAttrEntry entry;
+      entry.key = kr->first;
+      entry.tag = gtag;
+      if (gtag == kBlankAttrBool && gp + 1u <= entity_sec_end) {
+        entry.bool_val = raw[gp++] != 0u;
+        geo_entries.push_back(std::move(entry));
+      } else if (gtag == kBlankAttrInt32 && gp + 4u <= entity_sec_end) {
+        entry.i32_val = blank_read_i32_le(raw, gp);
+        gp += 4u;
+        geo_entries.push_back(std::move(entry));
+      } else if (gtag == kBlankAttrTime && gp + 4u <= entity_sec_end) {
+        entry.u32_val = blank_read_u32_le(raw, gp);
+        gp += 4u;
+        geo_entries.push_back(std::move(entry));
+      } else if (gtag == kBlankAttrDouble && gp + 8u <= entity_sec_end) {
+        const double gval = blank_read_f64_le(raw, gp);
+        if (!std::isfinite(gval)) break;
+        entry.f64_val = gval;
+        gp += 8u;
+        geo_entries.push_back(std::move(entry));
+      } else if (gtag == kBlankAttrString) {
+        const auto sr = blank_read_utf16_at(raw, gp);
+        if (!sr || sr->second > entity_sec_end) break;
+        entry.str_val = sr->first;
+        gp = sr->second;
+        geo_entries.push_back(std::move(entry));
+      } else {
+        break;
+      }
+    }
+  }
+
+  // 7. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
   const std::size_t font_search_end = style_decl ? *style_decl : raw.size();
   const std::size_t font_search_start =
       font_search_end > 1024u ? std::max(prefix_end, font_search_end - 1024u) : prefix_end;
   std::vector<ParsedSkFontBody> found_fonts;
   std::size_t fpos = font_search_start;
+  const bool has_font_preamble = ver >= 4;
   while (fpos + 20u <= font_search_end) {
     const auto f_idx = blank_find_subarray(raw, kUtf16StringMarker.data(),
                                            kUtf16StringMarker.size(), fpos, font_search_end);
-    if (!f_idx || *f_idx < 2u) break;
+    if (!f_idx) break;
     std::optional<ParsedSkFontBody> parsed_font;
-    const std::size_t max_back = has_pid ? 10u : 2u;
-    for (std::size_t back = 2u; back <= max_back; ++back) {
+    const std::size_t min_back = has_font_preamble ? 2u : 0u;
+    const std::size_t max_back = has_font_preamble ? (has_pid ? 10u : 2u) : 0u;
+    for (std::size_t back = min_back; back <= max_back; ++back) {
       if (*f_idx < back || *f_idx - back < font_search_start) continue;
-      const auto pf = blank_parse_skfont_body_at(raw, *f_idx - back, has_pid);
+      const auto pf = blank_parse_skfont_body_at(raw, *f_idx - back, has_pid, has_font_preamble);
       if (pf && pf->end > *f_idx) {
         parsed_font = pf;
         break;

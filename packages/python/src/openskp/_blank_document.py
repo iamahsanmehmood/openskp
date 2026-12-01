@@ -28,14 +28,18 @@ Rgba4 = Tuple[int, int, int, int]
 # MFC CArchive UTF-16LE string prefix marker.
 _UTF16_STRING_MARKER = b"\xff\xfe\xff"
 
-# CAttributeNamed value-type tags used in OptionsManager providers and ModelProperties.
+# CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
 _ATTR_INT32 = 0x04
 _ATTR_DOUBLE = 0x06
 _ATTR_BOOL = 0x07
+_ATTR_TIME = 0x09
+_ATTR_STRING = 0x0A
 
 # CSkpStyle typed-property value tags.
 _STYLE_BOOL = 1
+_STYLE_INT32 = 3
 _STYLE_UINT32 = 4
+_STYLE_COLOR = 5
 _STYLE_FLOAT32 = 6
 _STYLE_FLOAT64 = 7
 
@@ -419,6 +423,27 @@ class ClassicDefaults:
     working_style_items: Dict[int, float] = dataclasses.field(default_factory=dict)
     active_style_changed: bool = False
 
+    # Model-level CRenderingOptions fields not stored inside CSkpStyle
+    display_shadows: bool = False
+    display_instance_axes: bool = False
+    draw_profiles_only: bool = False
+    inactive_fade: float = 0.70
+    instance_fade: float = 0.50
+    inactive_hidden: bool = False
+    instance_hidden: bool = False
+    display_fog: bool = False
+    fog_color: Rgba4 = _DEFAULT_BACKGROUND_COLOR
+    fog_use_bk_color: bool = True
+    fog_start_dist: float = -1.0
+    fog_end_dist: float = -1.0
+    display_text: bool = True
+    display_dims: bool = True
+    crease_angle_rad: float = _DEFAULT_CREASE_ANGLE_RAD
+    show_view_name: bool = True
+
+    # Model-level GeoReference attribute dictionary entries: (key, attr_tag, value)
+    geo_reference_entries: List[Tuple[str, int, object]] = dataclasses.field(default_factory=list)
+
 
 @dataclasses.dataclass(frozen=True)
 class BlankDocument:
@@ -566,8 +591,12 @@ class _BlankArchiveBuilder:
             self._u8(1 if value else 0)
         elif tag == _ATTR_INT32:
             self._i32(int(value))  # type: ignore[arg-type]
+        elif tag == _ATTR_TIME:
+            self._u32(int(value))  # type: ignore[arg-type]
         elif tag == _ATTR_DOUBLE:
             self._f64(float(value))  # type: ignore[arg-type]
+        elif tag == _ATTR_STRING:
+            self._str(str(value))
         else:
             raise ValueError(f"unsupported attribute tag {tag:#x}")
         return val_offset
@@ -735,6 +764,7 @@ class _BlankArchiveBuilder:
                     return
             self._rgba(*rgba)
 
+        d = self.d
         ro_u32(2, style_item=2001)                                  # RenderMode: ShadedWithTextures
         ro_u8(0, style_item=2004)                                   # ModelTransparency (X-ray)
         ro_u8(1, style_item=2005)                                   # MaterialTransparency
@@ -744,8 +774,8 @@ class _BlankArchiveBuilder:
         ro_rgba(_DEFAULT_FOREGROUND_COLOR, style_item=1014)         # ForegroundColor
         ro_rgba(_DEFAULT_HIGHLIGHT_COLOR, style_item=7000)          # HighlightColor
         ro_rgba(_DEFAULT_CONSTRUCTION_COLOR, style_item=7002)       # ConstructionColor
-        ro_u8(0)                                                    # DisplayShadows
-        ro_u8(0)                                                    # DisplayInstanceAxes
+        ro_u8(1 if d.display_shadows else 0)                        # DisplayShadows
+        ro_u8(1 if d.display_instance_axes else 0)                  # DisplayInstanceAxes
         ro_u8(0, style_item=7011)                                   # DisplayColorByLayer (Color by Tag)
         ro_u8(1, style_item=2007)                                   # Texture
         ro_u32(1, style_item=1002)                                  # EdgeColorMode: all same
@@ -757,25 +787,25 @@ class _BlankArchiveBuilder:
         ro_u32(3, style_item=1009)                                  # DepthQueWidth: 3 px
         ro_u8(0, style_item=1010)                                   # DrawLineEnds (Endpoints)
         ro_u32(4, style_item=1011)                                  # LineEndWidth: 4 px
-        ro_u8(0)                                                    # DrawProfilesOnly
+        ro_u8(1 if d.draw_profiles_only else 0)                     # DrawProfilesOnly
         ro_u8(0, style_item=7010)                                   # DrawHidden
         self._u32(0)                                                # reserved rendering-options word (0)
         ro_rgba(_DEFAULT_FACE_FRONT_COLOR, style_item=2002)         # FaceFrontColor
         ro_rgba(_DEFAULT_FACE_BACK_COLOR, style_item=2003)          # FaceBackColor
-        self._f64(0.70)                                             # InactiveFade
-        self._f64(0.50)                                             # InstanceFade
-        ro_u8(0)                                                    # InactiveHidden
-        ro_u8(0)                                                    # InstanceHidden
-        ro_u8(0)                                                    # DisplayFog
-        ro_rgba(_DEFAULT_BACKGROUND_COLOR)                          # FogColor
-        ro_u8(1)                                                    # FogUseBkColor
-        self._f64(-1.0)                                             # FogStartDist (-1 = automatic)
-        self._f64(-1.0)                                             # FogEndDist (-1 = automatic)
+        self._f64(d.inactive_fade)                                  # InactiveFade
+        self._f64(d.instance_fade)                                  # InstanceFade
+        ro_u8(1 if d.inactive_hidden else 0)                        # InactiveHidden
+        ro_u8(1 if d.instance_hidden else 0)                        # InstanceHidden
+        ro_u8(1 if d.display_fog else 0)                            # DisplayFog
+        ro_rgba(d.fog_color)                                        # FogColor
+        ro_u8(1 if d.fog_use_bk_color else 0)                       # FogUseBkColor
+        self._f64(d.fog_start_dist)                                 # FogStartDist (-1 = automatic)
+        self._f64(d.fog_end_dist)                                   # FogEndDist (-1 = automatic)
         self._u32(1)                                                # fog / stroke mode constant (1)
         ro_u32(0, style_item=1001)                                  # EdgeType: standard strokes
         ro_u8(1, style_item=7008)                                   # DisplaySketchAxes
-        ro_u8(1)                                                    # DisplayText
-        ro_u8(1)                                                    # DisplayDims
+        ro_u8(1 if d.display_text else 0)                           # DisplayText
+        ro_u8(1 if d.display_dims else 0)                           # DisplayDims
         ro_u8(0, style_item=7012)                                   # HideConstructionGeometry
         ro_rgba(_DEFAULT_SKY_COLOR, style_item=4001)                # SkyColor
         ro_rgba(_DEFAULT_HORIZON_COLOR, style_item=4007)            # HorizonColor
@@ -791,8 +821,8 @@ class _BlankArchiveBuilder:
         self._u32(style_u32(3, style_item=7013))                    # SectionDisplayMode: planes (1) | cuts (2)
         ro_u32(0, style_item=2006)                                  # TransparencySort: faster (0)
         self._u8(style_u8(1, style_item=1016))                      # edge halo flag (style item 1016)
-        self._f64(_DEFAULT_CREASE_ANGLE_RAD)                        # 15 deg in radians (crease / halo angle)
-        ro_u8(1)                                                    # ShowViewName: true
+        self._f64(d.crease_angle_rad)                               # 15 deg in radians (crease / halo angle)
+        ro_u8(1 if d.show_view_name else 0)                         # ShowViewName: true
         ro_rgba(_DEFAULT_LOCKED_COLOR, style_item=7001)             # LockedColor
         ro_u8(0, style_item=5000)                                   # DisplayWatermarks: false
         self._f64(style_f64(0.5, 2008))                             # transparency factor (style item 2008)
@@ -809,7 +839,21 @@ class _BlankArchiveBuilder:
     def write_component_and_material_manager(self) -> Tuple[int, int, int]:
         self._u32(0)                 # post-rendering-options word 0
         self._u32(1)                 # post-rendering-options word 1
-        self._entity_preamble(pid=0)  # CSketchUpModel CEntity preamble (null model attributes)
+        if self.d.geo_reference_entries:
+            self._new_object("CAttributeContainer", schema=0)
+            self._entity_preamble(pid=0)
+            self._new_object("CAttributeNamed", schema=1)
+            self._entity_preamble(pid=0)
+            self._u32(0)
+            self._str("GeoReference")
+            for k, tag, val in self.d.geo_reference_entries:
+                self._write_attr_entry(k, tag, val)
+            self._str("")
+            self._u32(0)
+            self._null_ref()
+            self._encode_pid(0)
+        else:
+            self._entity_preamble(pid=0)  # CSketchUpModel CEntity preamble (null model attributes)
         self._zeros(3)               # CComponent base header pad (offsets 0..2)
         self._u8(1)                  # CComponent base flag 0
         self._u8(1)                  # CComponent base flag 1
@@ -1247,27 +1291,337 @@ def _skip_pid_at(data: bytes, pos: int, has_pid: bool) -> Optional[int]:
 
 
 def _parse_skfont_body_at(
-    data: bytes, pos: int, has_pid: bool,
+    data: bytes, pos: int, has_pid: bool, has_preamble: bool = True,
 ) -> Optional[Tuple[str, int, int, bool, float, int]]:
-    if pos + 2 > len(data) or struct.unpack_from("<H", pos_buf := data, pos)[0] != 0:
-        return None
-    p = _skip_pid_at(pos_buf, pos + 2, has_pid)
-    if p is None:
-        return None
-    face_res = _read_utf16_at(pos_buf, p)
+    if has_preamble:
+        if pos + 2 > len(data) or struct.unpack_from("<H", data, pos)[0] != 0:
+            return None
+        p = _skip_pid_at(data, pos + 2, has_pid)
+        if p is None:
+            return None
+    else:
+        p = pos
+    face_res = _read_utf16_at(data, p)
     if face_res is None:
         return None
     face_name, p = face_res
     if not (1 <= len(face_name) <= 128) or any(ord(ch) < 32 for ch in face_name):
         return None
-    if p + 15 > len(pos_buf):
+    if p + 15 > len(data):
         return None
-    flags, point_size, use_world_u8, world_size = struct.unpack_from("<HIBd", pos_buf, p)
+    flags, point_size, use_world_u8, world_size = struct.unpack_from("<HIBd", data, p)
     if flags > 15 or not (1 <= point_size <= 512) or use_world_u8 > 1:
         return None
     if not math.isfinite(world_size) or world_size <= 0.0 or world_size > 1e6:
         return None
     return face_name, flags, point_size, bool(use_world_u8), world_size, p + 15
+
+
+def _parse_rendering_options_at(
+    raw: bytes,
+    pos: int,
+    ver: int,
+    ro_schema: int,
+    has_pid: bool,
+    defaults: ClassicDefaults,
+    seed_pre_style_defaults: bool,
+) -> bool:
+    """Decode ``CRenderingOptions`` starting at ``pos`` (immediately after the
+    model camera) across classic schemas 22 (SU3) through 39 (SU2020)."""
+    if ver >= 6:
+        if pos + 2 > len(raw) or struct.unpack_from("<H", raw, pos)[0] != 0:
+            return False
+        rp = _skip_pid_at(raw, pos + 2, has_pid)
+        if rp is None:
+            return False
+    else:
+        rp = pos
+
+    def need(n: int) -> bool:
+        return rp + n <= len(raw)
+
+    if not need(45):
+        return False
+
+    style_out: Dict[int, float] = {}
+    if seed_pre_style_defaults:
+        # Pre-v6 files have no CSkpStyle; seed SketchUp's CRenderingOptions constructor
+        # defaults for fields introduced in later schemas so unstored options match SketchUp.
+        style_out[1008] = 0.0
+        style_out[1009] = 4.0
+        style_out[1010] = 0.0
+        style_out[1011] = 5.0
+        style_out[1001] = 0.0
+        style_out[7008] = 1.0
+        style_out[7012] = 0.0
+        style_out[4007] = float(_pack_abgr(0, 0, 0, 0))
+        style_out[7001] = float(_pack_abgr(255, 0, 0, 255))
+        style_out[5000] = 1.0
+        style_out[2008] = 0.5
+        style_out[1015] = 0.0
+
+    render_mode = struct.unpack_from("<I", raw, rp)[0]
+    rp += 4
+    if render_mode > 6:
+        return False
+    style_out[2001] = float(render_mode)
+
+    model_transp = raw[rp]
+    mat_transp = raw[rp + 1]
+    rp += 2
+    if model_transp > 1 or mat_transp > 1:
+        return False
+    style_out[2004] = 1.0 if model_transp else 0.0
+    style_out[2005] = 1.0 if mat_transp else 0.0
+
+    if not need(1):
+        return False
+    jitter = raw[rp]
+    rp += 1
+    if jitter > 1:
+        return False
+    style_out[1012] = 1.0 if jitter else 0.0
+
+    if ro_schema >= 38:
+        if not need(1) or raw[rp] > 1:
+            return False
+        rp += 1  # SectionCutDrawEdges (v19+)
+
+    if not need(24):
+        return False
+    edge_disp = struct.unpack_from("<I", raw, rp)[0]
+    rp += 4
+    if edge_disp > 4:
+        return False
+    style_out[1000] = float(edge_disp)
+
+    for sid in (4000, 1014, 7000, 7002):
+        style_out[sid] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+        rp += 4
+
+    if not need(18):
+        return False
+    disp_shadows = raw[rp]
+    disp_inst_axes = raw[rp + 1]
+    cbt = raw[rp + 2]
+    tex_flag = raw[rp + 3]
+    rp += 4
+    if max(disp_shadows, disp_inst_axes, cbt, tex_flag) > 1:
+        return False
+    edge_color_mode = struct.unpack_from("<I", raw, rp)[0]
+    rp += 4
+    extend_lines = raw[rp]
+    rp += 1
+    line_ext = struct.unpack_from("<I", raw, rp)[0]
+    rp += 4
+    draw_sil = raw[rp]
+    rp += 1
+    sil_width = struct.unpack_from("<I", raw, rp)[0]
+    rp += 4
+    if extend_lines > 1 or draw_sil > 1 or edge_color_mode > 4:
+        return False
+
+    style_out[7011] = 1.0 if cbt else 0.0
+    style_out[2007] = 1.0 if tex_flag else 0.0
+    style_out[1002] = float(edge_color_mode)
+    style_out[1004] = 1.0 if extend_lines else 0.0
+    style_out[1005] = float(line_ext)
+    style_out[1006] = 1.0 if draw_sil else 0.0
+    style_out[1007] = float(sil_width)
+
+    draw_profiles_only = 0
+    if ro_schema >= 28:
+        if not need(11):
+            return False
+        dq = raw[rp]
+        dq_w = struct.unpack_from("<I", raw, rp + 1)[0]
+        le = raw[rp + 5]
+        le_w = struct.unpack_from("<I", raw, rp + 6)[0]
+        draw_profiles_only = raw[rp + 10]
+        rp += 11
+        if max(dq, le, draw_profiles_only) > 1:
+            return False
+        style_out[1008] = 1.0 if dq else 0.0
+        style_out[1009] = float(dq_w)
+        style_out[1010] = 1.0 if le else 0.0
+        style_out[1011] = float(le_w)
+
+    if not need(1):
+        return False
+    draw_hidden = raw[rp]
+    rp += 1
+    if draw_hidden > 1:
+        return False
+    draw_hidden_obj = draw_hidden
+    if ro_schema >= 39:
+        if not need(1) or raw[rp] > 1:
+            return False
+        draw_hidden_obj = raw[rp]
+        rp += 1
+    style_out[7010] = 1.0 if (draw_hidden or draw_hidden_obj) else 0.0
+    style_out[7017] = 1.0 if draw_hidden else 0.0
+    style_out[7018] = 1.0 if draw_hidden_obj else 0.0
+
+    if not need(30):
+        return False
+    rp += 4  # reserved u32
+    style_out[2002] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+    rp += 4
+    style_out[2003] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+    rp += 4
+    inactive_fade, instance_fade = struct.unpack_from("<2d", raw, rp)
+    rp += 16
+    inactive_hidden = raw[rp]
+    instance_hidden = raw[rp + 1]
+    rp += 2
+    if not (math.isfinite(inactive_fade) and math.isfinite(instance_fade)):
+        return False
+    if inactive_hidden > 1 or instance_hidden > 1:
+        return False
+
+    display_fog = 0
+    fog_color = defaults.fog_color
+    fog_use_bk = 1
+    fog_start = -1.0
+    fog_end = -1.0
+    display_text = 1
+    display_dims = 1
+    if ro_schema >= 32:
+        if not need(34):
+            return False
+        display_fog = raw[rp]
+        fog_color = (raw[rp + 1], raw[rp + 2], raw[rp + 3], raw[rp + 4])
+        fog_use_bk = raw[rp + 5]
+        fog_start, fog_end = struct.unpack_from("<2d", raw, rp + 6)
+        # rp + 22..26 is fog/stroke constant u32
+        edge_type = struct.unpack_from("<I", raw, rp + 26)[0]
+        disp_axes = raw[rp + 30]
+        display_text = raw[rp + 31]
+        display_dims = raw[rp + 32]
+        hide_cgeom = raw[rp + 33]
+        rp += 34
+        if not (math.isfinite(fog_start) and math.isfinite(fog_end)):
+            return False
+        if max(display_fog, fog_use_bk, disp_axes, display_text, display_dims, hide_cgeom) > 1:
+            return False
+        style_out[1001] = float(edge_type)
+        style_out[7008] = 1.0 if disp_axes else 0.0
+        style_out[7012] = 1.0 if hide_cgeom else 0.0
+
+    if not need(4):
+        return False
+    style_out[4001] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+    rp += 4
+    if ro_schema >= 25:
+        if not need(4):
+            return False
+        style_out[4007] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+        rp += 4
+
+    if not need(31):
+        return False
+    style_out[4003] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+    rp += 4
+    draw_horizon = raw[rp]
+    draw_ground = raw[rp + 1]
+    draw_under = raw[rp + 2]
+    rp += 3
+    if max(draw_horizon, draw_ground, draw_under) > 1:
+        return False
+    ground_transp = struct.unpack_from("<I", raw, rp)[0]
+    rp += 4
+    style_out[4002] = 1.0 if draw_horizon else 0.0
+    style_out[4004] = 1.0 if draw_ground else 0.0
+    style_out[4006] = 1.0 if draw_under else 0.0
+    style_out[4005] = float(ground_transp)
+
+    for sid in (7003, 7004, 7005):
+        style_out[sid] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+        rp += 4
+    sec_cut_w, sec_disp_mode = struct.unpack_from("<2I", raw, rp)
+    rp += 8
+    style_out[7014] = float(sec_cut_w)
+    style_out[7013] = float(sec_disp_mode)
+
+    if ro_schema >= 37:
+        if not need(5):
+            return False
+        style_out[7016] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+        sec_filled = raw[rp + 4]
+        rp += 5
+        if sec_filled > 1:
+            return False
+        style_out[7015] = 1.0 if sec_filled else 0.0
+
+    if not need(14):
+        return False
+    transp_sort = struct.unpack_from("<I", raw, rp)[0]
+    edge_halo = raw[rp + 4]
+    crease_angle = struct.unpack_from("<d", raw, rp + 5)[0]
+    show_view_name = raw[rp + 13]
+    rp += 14
+    if edge_halo > 1 or show_view_name > 1 or not math.isfinite(crease_angle):
+        return False
+    style_out[2006] = float(transp_sort)
+    style_out[1016] = 1.0 if edge_halo else 0.0
+
+    if ro_schema >= 28:
+        if not need(4):
+            return False
+        style_out[7001] = float(_pack_abgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]))
+        rp += 4
+    if ro_schema >= 32:
+        if not need(1) or raw[rp] > 1:
+            return False
+        style_out[5000] = 1.0 if raw[rp] else 0.0
+        rp += 1
+    if ro_schema >= 35:
+        if not need(8):
+            return False
+        tfac = struct.unpack_from("<d", raw, rp)[0]
+        rp += 8
+        if not math.isfinite(tfac):
+            return False
+        style_out[2008] = tfac
+    if ro_schema >= 36:
+        if not need(19):
+            return False
+        dbe = raw[rp]
+        mp_bg = raw[rp + 1]
+        mp_bg_op = struct.unpack_from("<d", raw, rp + 2)[0]
+        mp_fg = raw[rp + 10]
+        mp_fg_op = struct.unpack_from("<d", raw, rp + 11)[0]
+        rp += 19
+        if max(dbe, mp_bg, mp_fg) > 1 or not (math.isfinite(mp_bg_op) and math.isfinite(mp_fg_op)):
+            return False
+        style_out[1015] = 1.0 if dbe else 0.0
+        style_out[8000] = 1.0 if mp_bg else 0.0
+        style_out[8001] = mp_bg_op
+        style_out[8002] = 1.0 if mp_fg else 0.0
+        style_out[8003] = mp_fg_op
+
+    # Commit validated CRenderingOptions values to defaults.
+    defaults.display_shadows = bool(disp_shadows)
+    defaults.display_instance_axes = bool(disp_inst_axes)
+    defaults.draw_profiles_only = bool(draw_profiles_only)
+    defaults.inactive_fade = inactive_fade
+    defaults.instance_fade = instance_fade
+    defaults.inactive_hidden = bool(inactive_hidden)
+    defaults.instance_hidden = bool(instance_hidden)
+    defaults.display_fog = bool(display_fog)
+    defaults.fog_color = fog_color
+    defaults.fog_use_bk_color = bool(fog_use_bk)
+    defaults.fog_start_dist = fog_start
+    defaults.fog_end_dist = fog_end
+    defaults.display_text = bool(display_text)
+    defaults.display_dims = bool(display_dims)
+    defaults.crease_angle_rad = crease_angle
+    defaults.show_view_name = bool(show_view_name)
+
+    for sid, sval in style_out.items():
+        defaults.working_style_items[sid] = sval
+        defaults.saved_style_items.setdefault(sid, sval)
+    return True
 
 
 def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> ClassicDefaults:
@@ -1286,7 +1640,10 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
     ver = int(m_ver.group(1)) if m_ver else 0
     has_pid = ver >= 17
 
-    # 1. File header GUID & timestamp (present when CVersionMap follows [16B guid][utf16][u32]).
+    # 1. File header GUID, timestamp, and CVersionMap schema table.
+    vmap: Dict[str, int] = {}
+    vmap_end: Optional[int] = None
+    vmap_decl_pos = raw.find(b"\xff\xff\x00\x00\x0b\x00CVersionMap", p)
     if p + 20 <= len(raw):
         s_note = _read_utf16_at(raw, p + 16)
         if s_note is not None and s_note[1] + 4 + 17 <= len(raw):
@@ -1295,10 +1652,24 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                 defaults.model_guid = str(uuid.UUID(bytes_le=raw[p : p + 16]))
                 defaults.has_model_guid = True
                 defaults.save_timestamp = struct.unpack_from("<I", raw, s_note[1])[0]
+    if vmap_decl_pos >= 0:
+        vp = vmap_decl_pos + 17
+        while vp < len(raw):
+            sr = _read_utf16_at(raw, vp)
+            if sr is None:
+                break
+            cname, vp = sr
+            if cname == _VERSION_MAP_SENTINEL:
+                vmap_end = vp
+                break
+            if vp + 4 > len(raw):
+                break
+            vmap[cname] = struct.unpack_from("<I", raw, vp)[0]
+            vp += 4
 
-    # 2. Model CCamera (first CCamera class declaration in the archive).
+    # 2. Model CCamera (CCamera class declaration in v4+, or inline SU3 camera after CVersionMap).
     cam_m = re.search(rb"\xff\xff[\x01-\x05]\x00\x07\x00CCamera", raw, re.DOTALL)
-    prefix_end = cam_m.start() if cam_m else min(len(raw), 65536)
+    cam_end: Optional[int] = None
     if cam_m is not None:
         cam_schema = struct.unpack_from("<H", raw, cam_m.start() + 2)[0]
         cp = cam_m.end()
@@ -1324,40 +1695,87 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                 defaults.camera_flag = int(vals[19])
                 defaults.camera_description = desc_res[0]
                 cp2 = desc_res[1]
-                if cam_schema >= 3 and cp2 + 33 <= len(raw):
-                    iw, is2d, s2d, cx2d, cy2d = struct.unpack_from("<dB3d", raw, cp2)
-                    if all(math.isfinite(x) for x in (iw, s2d, cx2d, cy2d)):
-                        defaults.camera_image_width = iw
-                        defaults.camera_is_2d = bool(is2d)
-                        defaults.camera_scale_2d = s2d
-                        defaults.camera_center_2d = (cx2d, cy2d)
+                tail_cam_bytes = 33 if ver >= 6 else 10
+                if cp2 + tail_cam_bytes <= len(raw):
+                    cam_end = cp2 + tail_cam_bytes
+                    if cam_schema >= 3 and ver >= 6:
+                        iw, is2d, s2d, cx2d, cy2d = struct.unpack_from("<dB3d", raw, cp2)
+                        if all(math.isfinite(x) for x in (iw, s2d, cx2d, cy2d)):
+                            defaults.camera_image_width = iw
+                            defaults.camera_is_2d = bool(is2d)
+                            defaults.camera_scale_2d = s2d
+                            defaults.camera_center_2d = (cx2d, cy2d)
+    elif ver == 3 and vmap_end is not None and vmap_end + 21 <= len(raw):
+        sp3 = vmap_end + 12  # u32(0), u32(1), u32(codepage)
+        prev_ref = struct.unpack_from("<H", raw, sp3)[0]
+        sp3 += 2
+        if prev_ref == 0xFFFF and sp3 + 12 <= len(raw):
+            cname_len = struct.unpack_from("<H", raw, sp3 + 2)[0]
+            sp3 += 4 + cname_len
+            if sp3 + 8 <= len(raw):
+                dib_len = struct.unpack_from("<I", raw, sp3 + 4)[0]
+                sp3 += 8 + dib_len
+        if sp3 + 7 <= len(raw):
+            sp3 += 7  # u32(1) + 3 zero bytes
+            desc3 = _read_utf16_at(raw, sp3)
+            if desc3 is not None and desc3[1] + 129 <= len(raw):
+                defaults.model_description = desc3[0]
+                cp3 = desc3[1]
+                vals3 = struct.unpack_from("<3d3d3d2dB2d3d", raw, cp3)
+                floats3_ok = all(
+                    math.isfinite(float(v))
+                    for v in vals3[:11] + vals3[12:17]
+                )
+                dlen3 = math.sqrt(vals3[3] * vals3[3] + vals3[4] * vals3[4] + vals3[5] * vals3[5])
+                if floats3_ok and dlen3 > 1e-12 and vals3[12] > 0.0 and vals3[13] >= 0.0:
+                    # SketchUp 3 stores (eye, direction, up) and normalizes direction to unit length.
+                    defaults.camera_eye = (vals3[0], vals3[1], vals3[2])
+                    defaults.camera_target = (
+                        vals3[0] + vals3[3] / dlen3,
+                        vals3[1] + vals3[4] / dlen3,
+                        vals3[2] + vals3[5] / dlen3,
+                    )
+                    defaults.camera_up = (vals3[6], vals3[7], vals3[8])
+                    defaults.camera_clip_near = vals3[9]
+                    defaults.camera_clip_far = vals3[10]
+                    defaults.camera_perspective = bool(vals3[11])
+                    defaults.camera_fov = vals3[12]
+                    defaults.camera_ortho_height = vals3[13]
+                    defaults.camera_window_params = (vals3[14], vals3[15], vals3[16])
+                    cam_end = cp3 + 129
 
-    # 3. OptionsProviders in prefix before CCamera.
+    prefix_end = cam_m.start() if cam_m is not None else (cam_end if cam_end is not None else min(len(raw), 65536))
+
+    # 3. OptionsProviders (in prefix before CCamera on v7+, or in document tail on v3..v6).
     def _read_provider(pname: str) -> Dict[str, object]:
         marker = _encode_utf16_str(pname)
         idx = raw.find(marker, 0, prefix_end)
+        limit = prefix_end
+        if idx < 0:
+            idx = raw.find(marker)
+            limit = len(raw)
         if idx < 0:
             return {}
         op = idx + len(marker)
         entries: Dict[str, object] = {}
-        while op < prefix_end:
+        while op < limit:
             kr = _read_utf16_at(raw, op)
             if kr is None:
                 return {}
             key, op = kr
             if key == "":
                 return entries
-            if op >= prefix_end:
+            if op >= limit:
                 return {}
             tag = raw[op]
             op += 1
-            if tag == _ATTR_BOOL and op + 1 <= prefix_end:
+            if tag == _ATTR_BOOL and op + 1 <= limit:
                 entries[key] = bool(raw[op])
                 op += 1
-            elif tag == _ATTR_INT32 and op + 4 <= prefix_end:
+            elif tag == _ATTR_INT32 and op + 4 <= limit:
                 entries[key] = struct.unpack_from("<i", raw, op)[0]
                 op += 4
-            elif tag == _ATTR_DOUBLE and op + 8 <= prefix_end:
+            elif tag == _ATTR_DOUBLE and op + 8 <= limit:
                 entries[key] = struct.unpack_from("<d", raw, op)[0]
                 op += 8
             else:
@@ -1397,16 +1815,15 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
         defaults.suppress_units_display = bool(unit_opts["SuppressUnitsDisplay"])
     if "ForceInchDisplay" in unit_opts:
         defaults.force_inch_display = bool(unit_opts["ForceInchDisplay"])
-    if "AreaUnit" in unit_opts:
-        defaults.area_unit = int(unit_opts["AreaUnit"])  # type: ignore[arg-type]
-    if "VolumeUnit" in unit_opts:
-        defaults.volume_unit = int(unit_opts["VolumeUnit"])  # type: ignore[arg-type]
-    if "AreaPrecision" in unit_opts:
-        defaults.area_precision = int(unit_opts["AreaPrecision"])  # type: ignore[arg-type]
-    if "VolumePrecision" in unit_opts:
-        defaults.volume_precision = int(unit_opts["VolumePrecision"])  # type: ignore[arg-type]
+    if unit_opts:
+        # SketchUp 2019.1 and older omit Area/Volume keys from UnitsOptions and derive
+        # AreaUnit = VolumeUnit = LengthUnit with precision 2 on load.
+        defaults.area_unit = int(unit_opts["AreaUnit"]) if "AreaUnit" in unit_opts else defaults.length_unit  # type: ignore[arg-type]
+        defaults.volume_unit = int(unit_opts["VolumeUnit"]) if "VolumeUnit" in unit_opts else defaults.length_unit  # type: ignore[arg-type]
+        defaults.area_precision = int(unit_opts["AreaPrecision"]) if "AreaPrecision" in unit_opts else 2  # type: ignore[arg-type]
+        defaults.volume_precision = int(unit_opts["VolumePrecision"]) if "VolumePrecision" in unit_opts else 2  # type: ignore[arg-type]
 
-    # 4. Parsed model properties (Layer0, root scale mask, CRenderingOptions colours / color_by_tag).
+    # 4. Parsed model properties (Layer0, root scale mask).
     if model is not None:
         root = getattr(model, "root", None)
         no_scale = getattr(root, "no_scale_mask", None)
@@ -1423,7 +1840,8 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                 defaults.layer0_hidden = bool(lay.hidden)
                 break
 
-    # 5. CSkpStyle saved + working styles.
+    # 5. CSkpStyle saved + working styles (v6+), or pre-style fallback ("Style" / "") on v3..v5,
+    #    followed by live CRenderingOptions (v3..v20).
     style_decl = re.search(rb"\xff\xff[\x01\x02]\x00\x09\x00CSkpStyle", raw, re.DOTALL)
     if style_decl is not None:
         style_schema = struct.unpack_from("<H", raw, style_decl.start() + 2)[0]
@@ -1475,7 +1893,10 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                 if kind == _STYLE_BOOL and sp + 1 <= len(raw):
                     items[prop_id] = 1.0 if raw[sp] != 0 else 0.0
                     sp += 1
-                elif kind == _STYLE_UINT32 and sp + 4 <= len(raw):
+                elif kind == _STYLE_INT32 and sp + 4 <= len(raw):
+                    items[prop_id] = float(struct.unpack_from("<i", raw, sp)[0])
+                    sp += 4
+                elif kind in (_STYLE_UINT32, _STYLE_COLOR) and sp + 4 <= len(raw):
                     items[prop_id] = float(struct.unpack_from("<I", raw, sp)[0])
                     sp += 4
                 elif kind == _STYLE_FLOAT32 and sp + 4 <= len(raw):
@@ -1494,9 +1915,10 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
             parsed_styles.append(first_st)
             scan_pos = first_st[4]
             while scan_pos + 20 < len(raw):
-                idx3 = raw.find(b"\x03\x00\x00\x00\xff\xfe\xff", scan_pos)
-                if idx3 < 0:
+                m_fmt = re.search(rb"[\x01-\x05]\x00\x00\x00\xff\xfe\xff", raw[scan_pos:])
+                if m_fmt is None:
                     break
+                idx3 = scan_pos + m_fmt.start()
                 found_next = False
                 for cand_sp in range(max(first_st[4], idx3 - 96), idx3 - 18):
                     st_next = _parse_style_body(cand_sp)
@@ -1527,8 +1949,27 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
             end_working = working[4]
             if end_working < len(raw) and raw[end_working] <= 1:
                 defaults.active_style_changed = bool(raw[end_working])
+    elif 0 < ver <= 5:
+        defaults.saved_style_name = "Style"
+        defaults.saved_style_description = ""
+        defaults.working_style_name = "Style"
+        defaults.working_style_description = ""
 
-    if model is not None:
+    default_ro_schema_by_ver = {3: 22, 4: 25, 5: 28, 6: 32, 7: 35, 18: 37, 19: 38, 20: 39}
+    ro_schema = vmap.get("CRenderingOptions", default_ro_schema_by_ver.get(ver, 36))
+    ro_ok = False
+    if cam_end is not None and ver >= 3:
+        ro_ok = _parse_rendering_options_at(
+            raw,
+            cam_end,
+            ver,
+            ro_schema,
+            has_pid,
+            defaults,
+            seed_pre_style_defaults=(style_decl is None and ver <= 5),
+        )
+
+    if not ro_ok and model is not None:
         fc = getattr(model, "face_front_color", None)
         if fc is not None and len(fc) >= 3:
             defaults.working_style_items[2002] = float(_pack_abgr(fc[0], fc[1], fc[2], 255))
@@ -1542,8 +1983,8 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
             defaults.working_style_items[7011] = 1.0 if cbt else 0.0
             defaults.saved_style_items.setdefault(7011, defaults.working_style_items[7011])
 
-    # 6. Model CShadowInfo (first valid CShadowInfo after prefix_end, immediately before CPageList).
-    pos = prefix_end
+    # 6. Model CShadowInfo (first valid CShadowInfo after camera, immediately before CPageList).
+    pos = cam_end if cam_end is not None else prefix_end
     while True:
         idx = raw.find(_UTF16_STRING_MARKER, pos)
         if idx < 5 or idx + 70 > len(raw):
@@ -1591,22 +2032,80 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                         break
         pos = idx + 3
 
-    # 7. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
+    # 7. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+    entity_sec_end = len(raw)
+    for cls_bytes in (b"CMaterial", b"CLayer", b"CComponentDefinition"):
+        m_cls = re.search(
+            rb"\xff\xff.." + struct.pack("<H", len(cls_bytes)) + cls_bytes,
+            raw,
+            re.DOTALL,
+        )
+        if m_cls is not None:
+            entity_sec_end = min(entity_sec_end, m_cls.start())
+    georef_marker = b"\x00\x00\x00\x00" + _encode_utf16_str("GeoReference")
+    georef_idx = raw.find(georef_marker, 0, entity_sec_end)
+    if georef_idx >= 0:
+        gp = georef_idx + len(georef_marker)
+        geo_entries: List[Tuple[str, int, object]] = []
+        while gp < entity_sec_end:
+            kr = _read_utf16_at(raw, gp)
+            if kr is None:
+                geo_entries = []
+                break
+            gkey, gp = kr
+            if gkey == "":
+                defaults.geo_reference_entries = geo_entries
+                break
+            if gp >= entity_sec_end:
+                geo_entries = []
+                break
+            gtag = raw[gp]
+            gp += 1
+            if gtag == _ATTR_BOOL and gp + 1 <= entity_sec_end:
+                geo_entries.append((gkey, gtag, bool(raw[gp])))
+                gp += 1
+            elif gtag == _ATTR_INT32 and gp + 4 <= entity_sec_end:
+                geo_entries.append((gkey, gtag, struct.unpack_from("<i", raw, gp)[0]))
+                gp += 4
+            elif gtag == _ATTR_TIME and gp + 4 <= entity_sec_end:
+                geo_entries.append((gkey, gtag, struct.unpack_from("<I", raw, gp)[0]))
+                gp += 4
+            elif gtag == _ATTR_DOUBLE and gp + 8 <= entity_sec_end:
+                gval = struct.unpack_from("<d", raw, gp)[0]
+                if not math.isfinite(gval):
+                    geo_entries = []
+                    break
+                geo_entries.append((gkey, gtag, gval))
+                gp += 8
+            elif gtag == _ATTR_STRING:
+                sr = _read_utf16_at(raw, gp)
+                if sr is None or sr[1] > entity_sec_end:
+                    geo_entries = []
+                    break
+                geo_entries.append((gkey, gtag, sr[0]))
+                gp = sr[1]
+            else:
+                geo_entries = []
+                break
+
+    # 8. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
     font_search_end = style_decl.start() if style_decl is not None else len(raw)
     font_search_start = max(prefix_end, font_search_end - 1024)
     found_fonts: List[Tuple[str, int, int, bool, float]] = []
     fpos = font_search_start
+    has_font_preamble = ver >= 4
     while fpos + 20 <= font_search_end:
         f_idx = raw.find(_UTF16_STRING_MARKER, fpos, font_search_end)
-        if f_idx < 2:
+        if f_idx < 0:
             break
-        # CEntity preamble before UTF-16 face_name is 2 bytes (v3..v16) or 3..10 bytes (v17+).
+        # CEntity preamble before UTF-16 face_name is 0 bytes (v3), 2 bytes (v4..v16), or 3..10 bytes (v17+).
         parsed_font = None
-        for back in range(2, 11 if has_pid else 3):
+        back_range = range(2, 11 if has_pid else 3) if has_font_preamble else range(0, 1)
+        for back in back_range:
             cand = f_idx - back
             if cand < font_search_start:
                 continue
-            pf = _parse_skfont_body_at(raw, cand, has_pid)
+            pf = _parse_skfont_body_at(raw, cand, has_pid, has_preamble=has_font_preamble)
             if pf is not None and pf[5] > f_idx:
                 parsed_font = pf
                 break

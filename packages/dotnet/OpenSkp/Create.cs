@@ -27,7 +27,7 @@ namespace OpenSkp
     /// <b>Scope (deliberately limited for this first version, matching the
     /// Python writer):</b> faces built directly from vertex coordinates,
     /// sharing vertices/edges automatically wherever coordinates coincide
-    /// exactly. Solid-color and PNG/JPEG-textured materials, named layers,
+    /// exactly. Solid-color and PNG/JPEG/TIFF-textured materials, named layers,
     /// reusable component definitions with multiple positioned instances,
     /// and groups are all supported. A definition can nest instances (or
     /// group instances) of another, already-closed definition. A face's
@@ -516,8 +516,14 @@ namespace OpenSkp
             {
                 return 1;
             }
+            if (imageBytes.Length >= 4
+                && ((imageBytes[0] == 0x49 && imageBytes[1] == 0x49 && imageBytes[2] == 0x2A && imageBytes[3] == 0x00)
+                    || (imageBytes[0] == 0x4D && imageBytes[1] == 0x4D && imageBytes[2] == 0x00 && imageBytes[3] == 0x2A)))
+            {
+                return 3;
+            }
             throw new SkpWriteException(
-                "unrecognized image format - only PNG and JPEG textures are supported for now "
+                "unrecognized image format - only PNG, JPEG, and TIFF textures are supported "
                 + "(detected from the file's own magic bytes, not its extension)");
         }
 

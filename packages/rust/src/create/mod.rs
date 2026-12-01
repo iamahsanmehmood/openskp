@@ -58,7 +58,8 @@ use blank_document::pack_skfont_body;
 #[doc(hidden)]
 pub use blank_document::{
     build_blank_v17, build_blank_v17_with_defaults, extract_classic_defaults, pack_camera_body,
-    BlankDocument, CameraBodyParams, ClassicDefaults, SCAFFOLD_SHA256, VERSION_MAP_V17,
+    BlankDocument, CameraBodyParams, ClassicAttrVal, ClassicDefaults, SCAFFOLD_SHA256,
+    VERSION_MAP_V17,
 };
 use geometry::{
     arc_points, circle_basis, circle_points, is_coplanar, newell_plane, normalize3,
@@ -1279,8 +1280,9 @@ impl SkpBuilder {
         Ok(slot)
     }
 
-    /// Register an image-textured material from a PNG or JPEG file (detected from its magic
-    /// bytes) and return its handle. Same ordering rules as [`add_material`](Self::add_material).
+    /// Register an image-textured material from a PNG, JPEG, or TIFF file (detected from its
+    /// magic bytes) and return its handle. Same ordering rules as
+    /// [`add_material`](Self::add_material).
     ///
     /// `applied_height`/`applied_width` (default 1.0) are the inches of model space one tile of
     /// the image covers. A face textured without positioning carries no UV record, so this pair

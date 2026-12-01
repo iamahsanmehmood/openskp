@@ -306,8 +306,14 @@ int detect_image_subtype(const ByteBuffer& image_bytes) {
       image_bytes[2] == 0xFF) {
     return 1;
   }
+  if (image_bytes.size() >= 4 && ((image_bytes[0] == 0x49 && image_bytes[1] == 0x49 &&
+                                   image_bytes[2] == 0x2A && image_bytes[3] == 0x00) ||
+                                  (image_bytes[0] == 0x4D && image_bytes[1] == 0x4D &&
+                                   image_bytes[2] == 0x00 && image_bytes[3] == 0x2A))) {
+    return 3;
+  }
   throw SkpWriteError(
-      "unrecognized image format - only PNG and JPEG textures are supported for now "
+      "unrecognized image format - only PNG, JPEG, and TIFF textures are supported "
       "(detected from the file's own magic bytes, not its extension)");
 }
 
@@ -2538,8 +2544,9 @@ int SkpBuilder::add_texture_material_bytes(const std::string& name, const ByteBu
   if (it != materials_by_name.end()) return it->second;
   if (image_bytes.empty()) throw SkpWriteError("empty texture image bytes for material: " + name);
   int subtype = detail::detect_image_subtype(image_bytes);
-  const std::string stored =
-      options.filename.empty() ? name + (subtype == 1 ? ".jpg" : ".png") : options.filename;
+  const std::string stored = options.filename.empty()
+                                 ? name + (subtype == 1 ? ".jpg" : (subtype == 3 ? ".tif" : ".png"))
+                                 : options.filename;
   int slot =
       impl_->material_writer.write_textured_material(name, image_bytes, stored, subtype, options);
   materials_by_name[name] = slot;

@@ -621,4 +621,216 @@ describe('Real-world fixtures (non-writer-authored)', () => {
       if (fs.existsSync(srcPath)) fs.unlinkSync(srcPath);
     }
   });
+
+  it('preserves pre-2020 derived units, SU3-SU8 settings, DisplayShadows, GeoReference, and TIFF textures', async () => {
+    const {
+      SkpBuilder,
+    } = await import('../src/create');
+    const {
+      buildBlankV17,
+      defaultClassicDefaults,
+      extractClassicDefaults,
+      packAbgr,
+    } = await import('../src/blank-document');
+
+    // 1 & 3. Pre-2020 Area/Volume derivation + DisplayShadows on capilla_quiroz_v17.skp.
+    const capPath = path.join(FIXTURES, 'capilla_quiroz_v17.skp');
+    const { builder: capBuilder } = openExisting(capPath);
+    const capBytes = capBuilder.toBytes();
+    const capModel = parseSkp(toBuffer(capBytes));
+    const capDef = extractClassicDefaults(capBytes, capModel);
+    expect(capDef.lengthUnit).toBe(4);
+    expect(capDef.areaUnit).toBe(4);
+    expect(capDef.volumeUnit).toBe(4);
+    expect(capDef.areaPrecision).toBe(2);
+    expect(capDef.volumePrecision).toBe(2);
+    expect(capDef.displayShadows).toBe(true);
+
+    // 2a. SketchUp 3 inline camera, CShadowInfo, pre-style name ("Style" / ""), and CRenderingOptions.
+    const v3Path = path.join(FIXTURES, 'legacy_v3_synthetic.skp');
+    const { builder: v3Builder } = openExisting(v3Path);
+    const v3Bytes = v3Builder.toBytes();
+    const v3Model = parseSkp(toBuffer(v3Bytes));
+    const v3Def = extractClassicDefaults(v3Bytes, v3Model);
+    expect(v3Def.cameraEye[0]).toBeCloseTo(100.0, 6);
+    expect(v3Def.cameraEye[1]).toBeCloseTo(-100.0, 6);
+    expect(v3Def.cameraEye[2]).toBeCloseTo(100.0, 6);
+    expect(v3Def.cameraPerspective).toBe(false);
+    expect(v3Def.savedStyleName).toBe('Style');
+    expect(v3Def.savedStyleDescription).toBe('');
+    expect(v3Def.city).toBe('Boulder (CO)');
+    expect(v3Def.country).toBe('USA');
+    expect(v3Def.shadowTime).toBe(1782048600);
+    expect(v3Def.savedStyleItems.get(1009)).toBe(4);
+    expect(v3Def.savedStyleItems.get(1011)).toBe(5);
+    expect(v3Def.lengthFormat).toBe(1);
+    expect(v3Def.lengthPrecision).toBe(4);
+    expect(v3Def.areaPrecision).toBe(2);
+    expect(v3Def.volumePrecision).toBe(2);
+
+    // 2b. SketchUp 4 & 6 tail OptionsProviders (Units/Page/Slideshow), style, and rendering options.
+    for (const fname of ['color_by_tag_v4.skp', 'color_by_tag_v6.skp']) {
+      const { builder: oldBuilder } = openExisting(path.join(FIXTURES, fname));
+      const oldBytes = oldBuilder.toBytes();
+      const oldModel = parseSkp(toBuffer(oldBytes));
+      const oldDef = extractClassicDefaults(oldBytes, oldModel);
+      expect(oldModel.colorByTag).toBe(true);
+      expect(oldDef.savedStyleName).toBe('Style');
+      expect(oldDef.savedStyleDescription).toBe('');
+      expect(oldDef.lengthFormat).toBe(1);
+      expect(oldDef.lengthPrecision).toBe(4);
+      expect(oldDef.areaPrecision).toBe(2);
+      expect(oldDef.volumePrecision).toBe(2);
+      expect(oldDef.transitionTime).toBeCloseTo(1.5, 6);
+      expect(oldDef.loopSlideshow).toBe(true);
+      expect(oldDef.slideTime).toBeCloseTo(1.0, 6);
+      expect(oldDef.savedStyleItems.get(1009)).toBe(4);
+      expect(oldDef.savedStyleItems.get(1011)).toBe(5);
+    }
+
+    // 2c, 3 & 4. SketchUp 8 CSkpStyle (fmt_ver=1, kind=5 STYLE_COLOR, kind=3 STYLE_INT32),
+    // non-style CRenderingOptions, and GeoReference dictionary.
+    const savedFront = packAbgr(212, 188, 140, 255);
+    const workFront = packAbgr(195, 175, 130, 255);
+    const savedBg = packAbgr(235, 240, 245, 255);
+    const su8Defaults = defaultClassicDefaults();
+    su8Defaults.savedStyleName = 'SU8 Architectural';
+    su8Defaults.savedStyleDescription = 'SketchUp 8 style with kind=5 colours.';
+    su8Defaults.workingStyleName = 'SU8 Working';
+    su8Defaults.workingStyleDescription = 'Modified SU8 working style.';
+    su8Defaults.savedStyleItems.set(1002, 1);
+    su8Defaults.savedStyleItems.set(2001, 2);
+    su8Defaults.savedStyleItems.set(2002, savedFront);
+    su8Defaults.savedStyleItems.set(4000, savedBg);
+    su8Defaults.workingStyleItems.set(1002, 1);
+    su8Defaults.workingStyleItems.set(2001, 2);
+    su8Defaults.workingStyleItems.set(2002, workFront);
+    su8Defaults.workingStyleItems.set(4000, savedBg);
+    su8Defaults.displayShadows = true;
+    su8Defaults.displayFog = true;
+    su8Defaults.fogColor = [180, 190, 200, 255];
+    su8Defaults.fogUseBkColor = false;
+    su8Defaults.fogStartDist = 25.0;
+    su8Defaults.fogEndDist = 250.0;
+    su8Defaults.inactiveFade = 0.4;
+    su8Defaults.instanceFade = 0.6;
+    su8Defaults.inactiveHidden = true;
+    su8Defaults.displayDims = false;
+    su8Defaults.showViewName = false;
+    su8Defaults.geoReferenceEntries = [
+      ['Latitude', 0x06, 37.7749],
+      ['LocationSource', 0x0a, 'Google Earth'],
+      ['Longitude', 0x06, -122.4194],
+      ['UsesGeoReferencing', 0x07, true],
+    ];
+
+    const su8Builder = new SkpBuilder(buildBlankV17(su8Defaults));
+    su8Builder.addFace(SQUARE);
+    const rawSu8 = new Uint8Array(su8Builder.toBytes());
+    const dvSu8 = new DataView(rawSu8.buffer, rawSu8.byteOffset, rawSu8.byteLength);
+    const marker = [0xff, 0xfe, 0xff, 0x00, 0x03, 0x00, 0x00, 0x00, 0xff, 0xfe, 0xff];
+    const colorPids = new Set([1014, 2002, 2003, 4000, 4001, 4003, 7000, 7001, 7002, 7003, 7004, 7005]);
+    let sPos = 0;
+    let patched = 0;
+    while (sPos + marker.length <= rawSu8.length) {
+      let idx = -1;
+      for (let i = sPos; i + marker.length <= rawSu8.length; i++) {
+        let ok = true;
+        for (let j = 0; j < marker.length; j++) {
+          if (rawSu8[i + j] !== marker[j]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx < 0) break;
+      rawSu8[idx + 4] = 1; // fmt_ver = 1 (SketchUp 8)
+      let p = idx + 8;
+      for (let s = 0; s < 2; s++) p += 4 + rawSu8[p + 3] * 2;
+      const cnt = dvSu8.getUint32(p, true);
+      p += 4;
+      for (let k = 0; k < cnt; k++) {
+        const pid = dvSu8.getUint32(p, true);
+        const valid = dvSu8.getUint32(p + 4, true);
+        p += 8;
+        if (valid === 0) continue;
+        const kind = dvSu8.getUint32(p, true);
+        if (colorPids.has(pid) && kind === 4) dvSu8.setUint32(p, 5, true);
+        else if ((pid === 1002 || pid === 2001) && kind === 4) dvSu8.setUint32(p, 3, true);
+        p += 4 + (kind === 1 ? 1 : kind === 7 ? 8 : 4);
+      }
+      patched++;
+      sPos = p;
+    }
+    expect(patched).toBe(2);
+
+    const { builder: su8ReBuilder } = openExisting(toBuffer(rawSu8));
+    const su8ReBytes = su8ReBuilder.toBytes();
+    const su8Model = parseSkp(toBuffer(su8ReBytes));
+    const su8Def = extractClassicDefaults(su8ReBytes, su8Model);
+    expect(su8Def.savedStyleName).toBe('SU8 Architectural');
+    expect(su8Def.workingStyleName).toBe('SU8 Working');
+    expect(su8Def.savedStyleItems.get(2002)).toBe(savedFront);
+    expect(su8Def.workingStyleItems.get(2002)).toBe(workFront);
+    expect(su8Def.savedStyleItems.get(4000)).toBe(savedBg);
+    expect(su8Model.faceFrontColor).toEqual([195, 175, 130]);
+    expect(su8Def.displayShadows).toBe(true);
+    expect(su8Def.displayFog).toBe(true);
+    expect(su8Def.fogColor).toEqual([180, 190, 200, 255]);
+    expect(su8Def.fogUseBkColor).toBe(false);
+    expect(su8Def.fogStartDist).toBeCloseTo(25.0, 6);
+    expect(su8Def.fogEndDist).toBeCloseTo(250.0, 6);
+    expect(su8Def.inactiveFade).toBeCloseTo(0.4, 6);
+    expect(su8Def.instanceFade).toBeCloseTo(0.6, 6);
+    expect(su8Def.inactiveHidden).toBe(true);
+    expect(su8Def.displayDims).toBe(false);
+    expect(su8Def.showViewName).toBe(false);
+    const geoMap = new Map(su8Def.geoReferenceEntries.map(([k, , v]) => [k, v]));
+    expect(geoMap.get('UsesGeoReferencing')).toBe(true);
+    expect(geoMap.get('LocationSource')).toBe('Google Earth');
+    expect(geoMap.get('Latitude') as number).toBeCloseTo(37.7749, 6);
+
+    const provPath = path.join(__dirname, '..', '..', 'python', 'tests', 'fixtures', 'provenance_traces_2017.skp');
+    if (fs.existsSync(provPath)) {
+      const { builder: provBuilder } = openExisting(provPath);
+      const provBytes = provBuilder.toBytes();
+      const provDef = extractClassicDefaults(provBytes, parseSkp(toBuffer(provBytes)));
+      const provGeo = new Map(provDef.geoReferenceEntries.map(([k, , v]) => [k, v]));
+      expect(provGeo.get('UsesGeoReferencing')).toBe(true);
+      expect(provGeo.get('LocationSource')).toBe('Google Earth');
+    }
+
+    // 5. TIFF texture carry-through on texture_tiff_2017.skp + LE/BE TIFF addTextureMaterial.
+    const tifPath = path.join(FIXTURES, 'texture_tiff_2017.skp');
+    const tifOrig = parseSkp(toBuffer(fs.readFileSync(tifPath)));
+    const { builder: tifBuilder } = openExisting(tifPath);
+    const tifRebuilt = parseSkp(toBuffer(tifBuilder.toBytes()));
+    expect(tifRebuilt.materials.length).toBe(1);
+    expect(tifRebuilt.materials[0].name).toBe('Tex_TIF');
+    expect(tifRebuilt.materials[0].texture!.filename).toBe('C:/tx/tex.tif');
+    expect(Array.from(tifRebuilt.materials[0].texture!.data as Uint8Array)).toEqual(
+      Array.from(tifOrig.materials[0].texture!.data as Uint8Array)
+    );
+    expect(tifRebuilt.materials[0].texture!.width).toBeCloseTo(100.0, 6);
+    expect(tifRebuilt.materials[0].texture!.height).toBeCloseTo(100.0, 6);
+
+    const leTif = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0, 0, 0, 0, 0]);
+    const beTif = new Uint8Array([0x4d, 0x4d, 0x00, 0x2a, 0, 0, 0, 8, 0, 0, 0, 0]);
+    const tb = create();
+    const mLe = tb.addTextureMaterial('TiffLE', leTif, '');
+    const mBe = tb.addTextureMaterial('TiffBE', beTif, 'custom_be.tiff');
+    tb.addFace(SQUARE, { material: mLe });
+    tb.addFace([[200, 0, 0], [300, 0, 0], [300, 100, 0]], { material: mBe });
+    const tbParsed = parseSkp(toBuffer(tb.toBytes()));
+    const leMat = tbParsed.materials.find((m) => m.name === 'TiffLE')!.texture!;
+    const beMat = tbParsed.materials.find((m) => m.name === 'TiffBE')!.texture!;
+    expect(leMat.filename).toBe('TiffLE.tif');
+    expect(Array.from((leMat.data as Uint8Array).slice(0, 4))).toEqual([0x49, 0x49, 0x2a, 0x00]);
+    expect(beMat.filename).toBe('custom_be.tiff');
+    expect(Array.from((beMat.data as Uint8Array).slice(0, 4))).toEqual([0x4d, 0x4d, 0x00, 0x2a]);
+  }, 30000);
 });

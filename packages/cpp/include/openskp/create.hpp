@@ -567,8 +567,8 @@ class OPENSKP_EXPORT SkpBuilder {
   int add_material(const std::string& name, Color3 rgb,
                    std::optional<double> opacity = std::nullopt);
 
-  /// Register an image-textured material from a local PNG or JPEG file and return a handle to
-  /// pass as `FaceOptions::material`. The format is detected from the file's own magic bytes,
+  /// Register an image-textured material from a local PNG, JPEG, or TIFF file and return a handle
+  /// to pass as `FaceOptions::material`. The format is detected from the file's own magic bytes,
   /// not its extension. Same ordering rules as `add_material`.
   ///
   /// `applied_height`/`applied_width`, if given, are the applied size in INCHES - how much model
@@ -586,9 +586,9 @@ class OPENSKP_EXPORT SkpBuilder {
                            std::optional<std::string> filename = std::nullopt);
   int add_texture_material(const std::string& name, const std::filesystem::path& image_path,
                            const TextureMaterialOptions& options);
-  /// Same as `add_texture_material`, but from PNG or JPEG bytes already in memory (an image
+  /// Same as `add_texture_material`, but from PNG, JPEG, or TIFF bytes already in memory (an image
   /// taken from another file, generated, or downloaded) instead of a file on disk. An empty
-  /// `options.filename` stores `name` plus ".png" or ".jpg", from the bytes' own format.
+  /// `options.filename` stores `name` plus ".png", ".jpg", or ".tif", from the bytes' own format.
   int add_texture_material_bytes(const std::string& name, const ByteBuffer& image_bytes,
                                  const TextureMaterialOptions& options = {});
 
