@@ -1068,15 +1068,17 @@ namespace OpenSkp.Tests
         public void ScaffoldResourceMatchesExpectedHash()
         {
             // Guards against BlankDocumentBuilder.BuildBlankV17() drifting from
-            // the expected classic v17 empty document. NewFile() validates the
-            // SHA-256 digest on construction; this test also checks byte-for-byte
-            // agreement with the reader fixture.
+            // the pinned OpenSKP classic v17 empty document SHA-256.
             var doc = BlankDocumentBuilder.BuildBlankV17();
-            var fixture = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "blank_v17.skp"));
-            Assert.Equal(fixture, doc.Data);
+            Assert.Equal(6068, doc.Data.Length);
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                string digest = BitConverter.ToString(sha.ComputeHash(doc.Data)).Replace("-", "").ToLowerInvariant();
+                Assert.Equal("2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5", digest);
+            }
             var builder = SkpCreate.NewFile();
             builder.AddFace(Square());
-            Assert.True(builder.ToBytes().Length > 0);
+            Assert.Equal(6421, builder.ToBytes().Length);
         }
 
         private static uint PidCounter(byte[] data) => BitConverter.ToUInt32(data, CreateConstants.PidCounterPos);
@@ -1104,25 +1106,25 @@ namespace OpenSkp.Tests
             builder.AddInstance(b, translation: (0, 0, 100));
             var data = builder.ToBytes();
 
-            Assert.Equal(18L, builder._pidStart);
+            Assert.Equal(6L, builder._pidStart);
             Assert.True(builder._pidStart < builder.NextPid());
             Assert.Equal(builder.NextPid(), (long)PidCounter(data));
-            Assert.Equal(52u, PidCounter(data));
+            Assert.Equal(40u, PidCounter(data));
         }
 
         [Fact]
         public void GroupsWithoutMaterialsOrLayersStillRaiseTheHeaderCounter()
         {
-            // The scaffold's counter is 18; a file of two groups allocates ids
-            // 18..39 (nextPid == 40).
+            // The blank document's counter is 6; a file of two groups allocates ids
+            // 6..27 (nextPid == 28).
             var builder = SkpCreate.NewFile();
             using (var one = builder.AddGroup("one")) one.AddFace(Square());
             using (var two = builder.AddGroup("two")) two.AddFace(Square(x0: 60));
             var data = builder.ToBytes();
 
-            Assert.True(PidCounter(data) > 18u);
+            Assert.True(PidCounter(data) > 6u);
             Assert.Equal(builder.NextPid(), (long)PidCounter(data));
-            Assert.Equal(40u, PidCounter(data));
+            Assert.Equal(28u, PidCounter(data));
         }
 
         [Fact]
@@ -1208,7 +1210,7 @@ namespace OpenSkp.Tests
             try
             {
                 var builder = SkpCreate.NewFile();
-                Assert.Equal(18L, builder._pidStart);
+                Assert.Equal(6L, builder._pidStart);
                 int brick = builder.AddTextureMaterial("Brick", pngPath);
                 builder.AddFace(Square(), material: brick);
                 var model = SkpFile.Parse(builder.ToBytes());

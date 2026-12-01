@@ -1738,7 +1738,7 @@ TEST(Create, PassingBothAttributesAndAttributeDictsThrows) {
   EXPECT_THROW(builder->add_component_definition("Bad", bad_def), SkpWriteError);
 }
 
-TEST(Create, OpaqueTexturedMaterialUsesAlpha255AndSingleQuadCounter27) {
+TEST(Create, OpaqueTexturedMaterialUsesAlpha255AndSingleQuadCounter15) {
   auto single = create();
   single->add_face(square_pts());
   const auto single_bytes = single->to_bytes();
@@ -1746,7 +1746,7 @@ TEST(Create, OpaqueTexturedMaterialUsesAlpha255AndSingleQuadCounter27) {
   std::uint64_t next_pid = 0;
   for (int i = 0; i < 8; ++i)
     next_pid |= static_cast<std::uint64_t>(single_bytes[1987 + i]) << (8 * i);
-  EXPECT_EQ(next_pid, 27u);
+  EXPECT_EQ(next_pid, 15u);
 
   auto tmp_path = std::filesystem::temp_directory_path() / "openskp_create_test_alpha255.png";
   {

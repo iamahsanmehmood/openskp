@@ -1,8 +1,5 @@
-mod common;
-
 use std::path::Path;
 
-use common::fixture;
 use openskp::create::{build_blank_v17, SCAFFOLD_SHA256};
 use openskp::{ParseOptions, SkpFile};
 
@@ -138,6 +135,34 @@ fn extract_hex_byte_tokens(raw: &[u8]) -> Vec<u8> {
     out
 }
 
+fn extract_dec_byte_tokens(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < raw.len() {
+        if !raw[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let prev_word = i > 0
+            && (raw[i - 1].is_ascii_alphanumeric() || raw[i - 1] == b'_' || raw[i - 1] == b'.');
+        let mut val: u32 = 0;
+        let mut digits = 0usize;
+        while i < raw.len() && raw[i].is_ascii_digit() {
+            if digits < 4 {
+                val = val * 10 + u32::from(raw[i] - b'0');
+            }
+            digits += 1;
+            i += 1;
+        }
+        let next_word =
+            i < raw.len() && (raw[i].is_ascii_alphabetic() || raw[i] == b'_' || raw[i] == b'.');
+        if !prev_word && !next_word && digits <= 3 && val <= 255 {
+            out.push(val as u8);
+        }
+    }
+    out
+}
+
 fn contains_subsequence(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
@@ -154,24 +179,94 @@ fn collect_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+const PINNED_BLANK_V17_SHA256: &str =
+    "2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5";
+
 #[test]
-fn build_blank_v17_matches_fixture_byte_for_byte() {
+fn src_tree_contains_no_skp_files_or_template_bytes_and_matches_pinned_sha256() {
     let doc = build_blank_v17();
-    let expected = std::fs::read(fixture("blank_v17.skp")).unwrap();
-    assert_eq!(doc.data.len(), 5796);
-    assert_eq!(sha256_hex(&doc.data), SCAFFOLD_SHA256);
-    assert_eq!(doc.data, expected);
+    let template_bytes = &doc.data;
+    assert_eq!(template_bytes.len(), 6068);
+    assert_eq!(SCAFFOLD_SHA256, PINNED_BLANK_V17_SHA256);
+    assert_eq!(sha256_hex(template_bytes), PINNED_BLANK_V17_SHA256);
 
     assert_eq!(doc.model_guid_offset, 52);
     assert_eq!(doc.pid_counter_offset, 1987);
-    assert_eq!(doc.next_pid, 18);
+    assert_eq!(doc.next_pid, 6);
     assert_eq!(doc.no_scale_mask_offset, 2008);
     assert_eq!(doc.tail_pos, 3515);
     assert_eq!(doc.scaffold_next_slot, 11);
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(
+        !manifest_dir
+            .join("tests")
+            .join("fixtures")
+            .join("blank_v17.skp")
+            .exists(),
+        "blank_v17.skp fixture must not remain under tests/fixtures/"
+    );
+
+    let probe = &template_bytes[..64];
+    let probe_hex: String = probe.iter().map(|b| format!("{b:02x}")).collect();
+    let probe_b64 = base64_encode(&probe[..48]);
+
+    let src_dir = manifest_dir.join("src");
+    let mut files = Vec::new();
+    collect_files(&src_dir, &mut files);
+    assert!(!files.is_empty());
+
+    for file in files {
+        let ext = file
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        assert_ne!(
+            ext,
+            "skp",
+            "Unexpected .skp file under src/: {}",
+            file.display()
+        );
+
+        let raw = std::fs::read(&file).unwrap();
+        assert!(
+            !contains_subsequence(&raw, probe),
+            "Raw template bytes found in {}",
+            file.display()
+        );
+
+        let mut compact = String::with_capacity(raw.len());
+        for &b in &raw {
+            if b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=' {
+                compact.push(b as char);
+            }
+        }
+        assert!(
+            !compact.contains(&probe_b64),
+            "Base64 template bytes found in {}",
+            file.display()
+        );
+        assert!(
+            !compact.to_ascii_lowercase().contains(&probe_hex),
+            "Hex template bytes found in {}",
+            file.display()
+        );
+        assert!(
+            !contains_subsequence(&extract_hex_byte_tokens(&raw), probe),
+            "Hex byte array of template found in {}",
+            file.display()
+        );
+        assert!(
+            !contains_subsequence(&extract_dec_byte_tokens(&raw), probe),
+            "Decimal byte array of template found in {}",
+            file.display()
+        );
+    }
 }
 
 #[test]
-fn built_blank_document_reads_back_in_classic_reader() {
+fn built_blank_document_reads_back_openskp_defaults_in_classic_reader() {
     let doc = build_blank_v17();
     let mut pos = 0usize;
     let read_utf16 = |data: &[u8], pos: &mut usize| -> String {
@@ -219,6 +314,69 @@ fn built_blank_document_reads_back_in_classic_reader() {
     assert_eq!(vmap_count, 58);
     assert_eq!(pos, 1971);
 
+    let mut cam_pos = doc.camera_body_offset;
+    let read_f64 = |buf: &[u8], p: &mut usize| -> f64 {
+        let v = f64::from_le_bytes(buf[*p..*p + 8].try_into().unwrap());
+        *p += 8;
+        v
+    };
+    let eye = [
+        read_f64(&doc.data, &mut cam_pos),
+        read_f64(&doc.data, &mut cam_pos),
+        read_f64(&doc.data, &mut cam_pos),
+    ];
+    let target = [
+        read_f64(&doc.data, &mut cam_pos),
+        read_f64(&doc.data, &mut cam_pos),
+        read_f64(&doc.data, &mut cam_pos),
+    ];
+    cam_pos += 24; // up
+    assert_eq!(read_f64(&doc.data, &mut cam_pos), 1.0); // clip_near
+    assert_eq!(read_f64(&doc.data, &mut cam_pos), 2000.0); // clip_far
+    assert_eq!(doc.data[cam_pos], 1); // perspective
+    cam_pos += 1;
+    assert_eq!(read_f64(&doc.data, &mut cam_pos), 35.0); // fov
+    assert_eq!(read_f64(&doc.data, &mut cam_pos), 150.0); // ortho_height
+    assert_eq!(eye, [90.0, -120.0, 80.0]);
+    assert_eq!(target, [0.0, 0.0, 0.0]);
+
+    let mut spos = doc.tail_pos + doc.style_object_tail_rel - 7;
+    assert_eq!(u16::from_le_bytes([doc.data[spos], doc.data[spos + 1]]), 0);
+    assert_eq!(doc.data[spos + 2], 0);
+    assert_eq!(
+        u32::from_le_bytes(doc.data[spos + 3..spos + 7].try_into().unwrap()),
+        1
+    );
+    spos += 7;
+    assert_eq!(
+        u16::from_le_bytes([doc.data[spos], doc.data[spos + 1]]),
+        0xFFFF
+    );
+    assert_eq!(
+        u16::from_le_bytes([doc.data[spos + 2], doc.data[spos + 3]]),
+        2
+    );
+    let sname_len = u16::from_le_bytes([doc.data[spos + 4], doc.data[spos + 5]]) as usize;
+    spos += 6;
+    assert_eq!(&doc.data[spos..spos + sname_len], b"CSkpStyle");
+    spos += sname_len;
+    assert_eq!(u16::from_le_bytes([doc.data[spos], doc.data[spos + 1]]), 0);
+    spos += 2;
+    let pid_mask = doc.data[spos];
+    spos += 1 + pid_mask.count_ones() as usize;
+    spos += 16; // saved style GUID
+    assert_eq!(read_utf16(&doc.data, &mut spos), "");
+    assert_eq!(
+        u32::from_le_bytes(doc.data[spos..spos + 4].try_into().unwrap()),
+        3
+    );
+    spos += 4;
+    assert_eq!(read_utf16(&doc.data, &mut spos), "OpenSKP Default");
+    assert_eq!(
+        read_utf16(&doc.data, &mut spos),
+        "Plain white background with neutral front and back face shading."
+    );
+
     let model = SkpFile::from_buffer(doc.data)
         .parse(&ParseOptions::default())
         .unwrap();
@@ -226,7 +384,7 @@ fn built_blank_document_reads_back_in_classic_reader() {
     assert_eq!(model.layers.len(), 1);
     assert_eq!(model.layers[0].name, "Layer0");
     assert!(!model.layers[0].hidden);
-    assert_eq!(model.layers[0].color, [255, 84, 84]);
+    assert_eq!(model.layers[0].color, [120, 120, 120]);
     assert!(model.materials.is_empty());
     assert!(model.definitions.is_empty());
     assert!(model.root().faces.is_empty());
@@ -235,63 +393,8 @@ fn built_blank_document_reads_back_in_classic_reader() {
     assert!(model.root().instances.is_empty());
     assert!(model.pages.is_empty());
     assert_eq!(model.unread_root_entities, 0);
-    assert_eq!(model.face_front_color, Some([225, 225, 200]));
-    assert_eq!(model.face_back_color, Some([128, 128, 200]));
+    assert_eq!(model.face_front_color, Some([242, 242, 242]));
+    assert_eq!(model.face_back_color, Some([148, 166, 184]));
     assert!(!model.color_by_tag);
     assert!(model.attribute_dictionaries.is_empty());
-}
-
-#[test]
-fn src_tree_contains_no_skp_files_or_template_bytes() {
-    let template_bytes = build_blank_v17().data;
-    let template_hex: String = template_bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let template_b64 = base64_encode(&template_bytes);
-
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    collect_files(&src_dir, &mut files);
-    assert!(!files.is_empty());
-
-    for file in files {
-        let ext = file
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        assert_ne!(
-            ext,
-            "skp",
-            "Unexpected .skp file under src/: {}",
-            file.display()
-        );
-
-        let raw = std::fs::read(&file).unwrap();
-        assert!(
-            !contains_subsequence(&raw, &template_bytes),
-            "Raw template bytes found in {}",
-            file.display()
-        );
-
-        let mut compact = String::with_capacity(raw.len());
-        for &b in &raw {
-            if b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=' {
-                compact.push(b as char);
-            }
-        }
-        assert!(
-            !compact.contains(&template_b64),
-            "Base64 template bytes found in {}",
-            file.display()
-        );
-        assert!(
-            !compact.to_ascii_lowercase().contains(&template_hex),
-            "Hex template bytes found in {}",
-            file.display()
-        );
-        assert!(
-            !contains_subsequence(&extract_hex_byte_tokens(&raw), &template_bytes),
-            "Hex byte array of template found in {}",
-            file.display()
-        );
-    }
 }

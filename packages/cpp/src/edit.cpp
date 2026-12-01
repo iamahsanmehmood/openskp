@@ -14,6 +14,7 @@
 #include <openskp/edit.hpp>
 #include <openskp/parser.hpp>
 
+#include "blank_document.hpp"
 #include "internal.hpp"  // is_legacy - not part of the public API, see that header's own comment
 
 namespace openskp {
@@ -520,16 +521,43 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
                         "existing file can't simply be patched)");
   }
 
+  detail::ClassicDefaults defaults = detail::extract_classic_defaults(data);
+
   // const: materials_by_id() (below) has a non-const overload returning map<EntityId, Material*>
   // and a const one returning map<EntityId, const Material*> - by_id's declared type wants the
   // latter, so model must be const at the call site to select it.
   const SkpModel model = parse_skp(std::move(data));
+  defaults.no_scale_mask = model.root().no_scale_mask;
+  for (const auto& lay : model.layers) {
+    if (lay.name == "Layer0") {
+      defaults.layer0_color = {lay.color[0], lay.color[1], lay.color[2], 255};
+      defaults.layer0_hidden = lay.hidden;
+      break;
+    }
+  }
+  if (model.face_front_color) {
+    const auto fc = *model.face_front_color;
+    const double v = static_cast<double>(detail::pack_abgr(fc[0], fc[1], fc[2], 255));
+    defaults.working_style_items[2002] = v;
+    if (!defaults.saved_style_items.count(2002)) defaults.saved_style_items[2002] = v;
+  }
+  if (model.face_back_color) {
+    const auto bc = *model.face_back_color;
+    const double v = static_cast<double>(detail::pack_abgr(bc[0], bc[1], bc[2], 255));
+    defaults.working_style_items[2003] = v;
+    if (!defaults.saved_style_items.count(2003)) defaults.saved_style_items[2003] = v;
+  }
+  {
+    const double cbt = model.color_by_tag ? 1.0 : 0.0;
+    defaults.working_style_items[7011] = cbt;
+    if (!defaults.saved_style_items.count(7011)) defaults.saved_style_items[7011] = cbt;
+  }
 
   OpenExistingResult result;
-  result.builder = create();
-  DocumentOptions document;
-  document.no_scale_mask = model.root().no_scale_mask;
-  result.builder->set_document_options(document);
+  std::optional<std::array<std::uint8_t, 16>> model_guid;
+  if (defaults.has_model_guid) model_guid = detail::uuid_to_bytes_le(defaults.model_guid);
+  result.builder =
+      detail::create_with_blank_document(detail::build_blank_v17(defaults), model_guid);
   SkpBuilder& builder = *result.builder;
 
   std::map<EntityId, const Material*> by_id = model.materials_by_id();

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:openskp/openskp.dart';
+import 'package:openskp/src/blank_document.dart';
 import 'package:openskp/src/legacy.dart';
 import 'package:test/test.dart';
 
@@ -21,19 +22,18 @@ import 'package:test/test.dart';
 /// is SketchUp's own built-in empty-document boilerplate plus one
 /// synthetic material, not user/client data.
 void main() {
-  final blankPath = '${Directory.current.path}/test/fixtures/blank_v17.skp';
   final singleMatPath =
       '${Directory.current.path}/test/fixtures/single_material_v17.skp';
 
-  test('detects both fixtures as legacy containers', () {
-    expect(Legacy.isLegacy(File(blankPath).readAsBytesSync()), isTrue);
+  test('detects both zero-material and single-material legacy containers', () {
+    expect(Legacy.isLegacy(buildBlankV17().data), isTrue);
     expect(Legacy.isLegacy(File(singleMatPath).readAsBytesSync()), isTrue);
   });
 
   test(
       'parses a zero-material legacy file (no CMaterial record in the file at all)',
       () {
-    final model = SkpFile.open(blankPath).parse();
+    final model = SkpFile.fromBuffer(buildBlankV17().data).parse();
     expect(model.version, '{17.0.1}');
     expect(model.materials.length, 0);
     expect(model.layers.map((l) => l.name).toList(), ['Layer0']);

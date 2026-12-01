@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:openskp/openskp.dart';
+import 'package:openskp/src/blank_document.dart';
 import 'package:test/test.dart';
 
 /// Tests for `edit.dart` - loading an existing legacy `.skp` file and
@@ -331,15 +332,22 @@ void main() {
       }
     });
 
-    test('an empty (blank scaffold) source can still be saved after adding geometry', () {
-      final result = openExisting('$fixturesDir/blank_v17.skp');
-      expect(
-        () => result.builder.toBytes(),
-        throwsA(isA<SkpWriteError>().having((e) => e.message, 'message', contains('no geometry'))),
-      );
-      result.builder.addFace(square);
-      final data = result.builder.toBytes();
-      expect(data, isNotEmpty);
+    test('an empty (blank document) source can still be saved after adding geometry', () {
+      final tmpDir = Directory.systemTemp.createTempSync('openskp_edit_blank_');
+      try {
+        final blankPath = '${tmpDir.path}/blank.skp';
+        File(blankPath).writeAsBytesSync(buildBlankV17().data);
+        final result = openExisting(blankPath);
+        expect(
+          () => result.builder.toBytes(),
+          throwsA(isA<SkpWriteError>().having((e) => e.message, 'message', contains('no geometry'))),
+        );
+        result.builder.addFace(square);
+        final data = result.builder.toBytes();
+        expect(data, isNotEmpty);
+      } finally {
+        tmpDir.deleteSync(recursive: true);
+      }
     });
 
     test('replays nested and root construction guides (including guide-only definitions)', () {
@@ -580,6 +588,94 @@ void main() {
           {for (final m in rebuilt.materials) m.name: m.texture!.filename},
           {for (final m in orig.materials) m.name: m.texture!.filename},
         );
+      } finally {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('openExisting preserves the opened file defaults rather than OpenSKP defaults', () {
+      // 1. Real classic v17 fixture preserves its own face colours, Layer0 colour,
+      // camera, geo-location, fonts, and style instead of OpenSKP's blank defaults.
+      final capPath = '$fixturesDir/capilla_quiroz_v17.skp';
+      final capRaw = File(capPath).readAsBytesSync();
+      final capOrig = SkpFile.fromBuffer(capRaw).parse();
+      final capOrigDef = extractClassicDefaults(capRaw, capOrig);
+
+      final capEdited = openExisting(capPath);
+      final capOut = capEdited.builder.toBytes();
+      final capRebuilt = SkpFile.fromBuffer(capOut).parse();
+      final capRebuiltDef = extractClassicDefaults(capOut, capRebuilt);
+
+      expect(capRebuilt.faceFrontColor, capOrig.faceFrontColor);
+      expect(capRebuilt.faceBackColor, capOrig.faceBackColor);
+      expect(capRebuiltDef.layer0Color, capOrigDef.layer0Color);
+      expect(capRebuiltDef.city, capOrigDef.city);
+      expect(capRebuiltDef.country, capOrigDef.country);
+      expect(capRebuiltDef.latitude, closeTo(capOrigDef.latitude, 1e-6));
+      expect(capRebuiltDef.longitude, closeTo(capOrigDef.longitude, 1e-6));
+      expect(capRebuiltDef.savedStyleName, capOrigDef.savedStyleName);
+      expect(capRebuiltDef.dimFontName, capOrigDef.dimFontName);
+      expect(capRebuiltDef.textFontName, capOrigDef.textFontName);
+      expect(capRebuiltDef.cameraEye.$1, closeTo(capOrigDef.cameraEye.$1, 1e-6));
+      expect(capRebuiltDef.cameraEye.$2, closeTo(capOrigDef.cameraEye.$2, 1e-6));
+      expect(capRebuiltDef.cameraEye.$3, closeTo(capOrigDef.cameraEye.$3, 1e-6));
+      expect(capRebuiltDef.cameraPerspective, capOrigDef.cameraPerspective);
+
+      // 2. Synthetic classic file with custom non-OpenSKP defaults keeps them on reopen.
+      final tmpDir = Directory.systemTemp.createTempSync('openskp_edit_defaults_');
+      try {
+        final custom = ClassicDefaults()
+          ..city = 'Zurich'
+          ..country = 'Switzerland'
+          ..latitude = 47.3769
+          ..longitude = 8.5417
+          ..tzOffset = 1.0
+          ..shadowTime = 1700000000
+          ..cameraEye = (42.0, -84.0, 63.0)
+          ..cameraTarget = (1.0, 2.0, 3.0)
+          ..cameraPerspective = false
+          ..cameraOrthoHeight = 88.0
+          ..layer0Color = (33, 66, 99, 255)
+          ..dimFontName = 'Courier New'
+          ..dimFontPointSize = 14
+          ..textFontName = 'Georgia'
+          ..textFontPointSize = 11
+          ..savedStyleName = 'Custom Blueprint'
+          ..savedStyleDescription = 'Preserved across openExisting.'
+          ..workingStyleName = 'Custom Blueprint'
+          ..workingStyleDescription = 'Preserved across openExisting.';
+        final frontAbgr = packAbgr(210, 220, 230, 255).toDouble();
+        final backAbgr = packAbgr(40, 50, 60, 255).toDouble();
+        custom.savedStyleItems[2002] = frontAbgr;
+        custom.workingStyleItems[2002] = frontAbgr;
+        custom.savedStyleItems[2003] = backAbgr;
+        custom.workingStyleItems[2003] = backAbgr;
+
+        final customBuilder = SkpBuilder(buildBlankV17(custom))..addFace(square);
+        final srcPath = saveToTempFile(customBuilder, tmpDir, 'custom.skp');
+        final reopened = openExisting(srcPath);
+        final outBytes = reopened.builder.toBytes();
+        final outModel = SkpFile.fromBuffer(outBytes).parse();
+        final outDef = extractClassicDefaults(outBytes, outModel);
+
+        expect(outModel.faceFrontColor, (210, 220, 230));
+        expect(outModel.faceBackColor, (40, 50, 60));
+        expect(outDef.layer0Color, (33, 66, 99, 255));
+        expect(outDef.city, 'Zurich');
+        expect(outDef.country, 'Switzerland');
+        expect(outDef.latitude, closeTo(47.3769, 1e-6));
+        expect(outDef.longitude, closeTo(8.5417, 1e-6));
+        expect(outDef.tzOffset, closeTo(1.0, 1e-6));
+        expect(outDef.shadowTime, 1700000000);
+        expect(outDef.dimFontName, 'Courier New');
+        expect(outDef.dimFontPointSize, 14);
+        expect(outDef.textFontName, 'Georgia');
+        expect(outDef.textFontPointSize, 11);
+        expect(outDef.savedStyleName, 'Custom Blueprint');
+        expect(outDef.savedStyleDescription, 'Preserved across openExisting.');
+        expect(outDef.cameraPerspective, isFalse);
+        expect(outDef.cameraOrthoHeight, closeTo(88.0, 1e-6));
+        expect(outDef.cameraEye, (42.0, -84.0, 63.0));
       } finally {
         tmpDir.deleteSync(recursive: true);
       }

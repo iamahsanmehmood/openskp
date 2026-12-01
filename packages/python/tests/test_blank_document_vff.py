@@ -160,9 +160,8 @@ def _assert_no_skp_or_template_blobs(src_root: pathlib.Path) -> None:
     assert skp_files == [], f"Unexpected .skp file(s) under src/: {skp_files}"
     assert not (src_root / "openskp" / "_scaffold").exists()
 
-    # 2. Neither blank_vff.skp's 5,282-byte model.dat (nor its thumbnails, nor
-    #    blank_v17.skp) may appear in raw, hex, 0x.. byte-array, or base64 form
-    #    anywhere under src_root.
+    # 2. Neither blank_vff.skp's 5,282-byte model.dat nor its thumbnails may
+    #    appear in raw, hex, 0x.. byte-array, or base64 form anywhere under src_root.
     vff_bytes = (FIXTURES / "blank_vff.skp").read_bytes()
     vff_entries = {e.name: e.data for e in read_zip(vff_bytes, 69)}
     forbidden_blobs = {
@@ -170,7 +169,6 @@ def _assert_no_skp_or_template_blobs(src_root: pathlib.Path) -> None:
         "blank_vff model.dat": vff_entries["model.dat"],
         "blank_vff model_thumbnail.png": vff_entries["meta/model_thumbnail.png"],
         "blank_vff preview_thumbnail.png": vff_entries["meta/preview_thumbnail.png"],
-        "blank_v17.skp": (FIXTURES / "blank_v17.skp").read_bytes(),
     }
 
     hex_tokens = {k: b[:64].hex() for k, b in forbidden_blobs.items()}

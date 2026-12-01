@@ -297,11 +297,92 @@ describe('openExisting', () => {
     expect(rebuilt.root.faces[0].loops.length).toBe(2);
   });
 
-  it('an empty source can still be saved after adding geometry', () => {
-    const { builder: newBuilder } = openExisting(path.join(FIXTURES, 'blank_v17.skp'));
+  it('an empty source can still be saved after adding geometry', async () => {
+    const { buildBlankV17 } = await import('../src/blank-document');
+    const { builder: newBuilder } = openExisting(buildBlankV17().data);
     expect(() => newBuilder.toBytes()).toThrow(/no geometry/);
     newBuilder.addFace(SQUARE);
     expect(newBuilder.toBytes().length).toBeGreaterThan(0);
+  });
+
+  it('preserves the opened classic file defaults instead of substituting OpenSKP defaults', async () => {
+    const fs = await import('fs');
+    const { buildBlankV17, extractClassicDefaults, packAbgr } = await import('../src/blank-document');
+    const { SkpBuilder } = await import('../src/create');
+
+    const capillaPath = path.join(FIXTURES, 'capilla_quiroz_v17.skp');
+    if (fs.existsSync(capillaPath)) {
+      const origRaw = new Uint8Array(fs.readFileSync(capillaPath));
+      const origModel = parseSkp(toBuffer(origRaw));
+      const origDef = extractClassicDefaults(origRaw, origModel);
+
+      const { builder: rebBuilder } = openExisting(capillaPath);
+      const rebBytes = rebBuilder.toBytes();
+      const rebModel = parseSkp(toBuffer(rebBytes));
+      const rebDef = extractClassicDefaults(rebBytes, rebModel);
+
+      expect(rebModel.faceFrontColor).toEqual(origModel.faceFrontColor);
+      expect(rebModel.faceBackColor).toEqual(origModel.faceBackColor);
+      expect(rebModel.colorByTag).toBe(origModel.colorByTag);
+      expect(rebModel.layers[0].color).toEqual(origModel.layers[0].color);
+      expect(rebDef.city).toBe('Barcelona');
+      expect(rebDef.country).toBe(origDef.country);
+      expect(rebDef.savedStyleName).toBe(origDef.savedStyleName);
+      expect(rebDef.cameraEye[0]).toBeCloseTo(origDef.cameraEye[0], 6);
+      expect(rebDef.cameraEye[1]).toBeCloseTo(origDef.cameraEye[1], 6);
+      expect(rebDef.cameraEye[2]).toBeCloseTo(origDef.cameraEye[2], 6);
+      expect(rebDef.lengthUnit).toBe(origDef.lengthUnit);
+      expect(rebDef.dimFontName).toBe(origDef.dimFontName);
+      expect(rebDef.textFontName).toBe(origDef.textFontName);
+    }
+
+    const customItems = new Map<number, number>([
+      [2002, packAbgr(210, 200, 190, 255)],
+      [2003, packAbgr(90, 100, 110, 255)],
+      [7011, 1.0],
+    ]);
+    const customBuilder = new SkpBuilder(
+      buildBlankV17({
+        modelGuid: '11223344-5566-4777-8899-aabbccddeeff',
+        hasModelGuid: true,
+        lengthUnit: 2,
+        lengthPrecision: 1,
+        cameraEye: [12, -34, 56],
+        cameraPerspective: false,
+        cameraOrthoHeight: 222,
+        layer0Color: [10, 20, 30, 255],
+        layer0Hidden: true,
+        city: 'Zurich',
+        country: 'Switzerland',
+        dimFontName: 'Georgia',
+        dimFontPointSize: 14,
+        textFontName: 'Courier New',
+        textFontPointSize: 11,
+        savedStyleName: 'Custom Studio',
+        savedStyleDescription: 'Opened file style.',
+        savedStyleItems: customItems,
+        workingStyleName: 'Custom Studio',
+        workingStyleDescription: 'Opened file style.',
+        workingStyleItems: new Map(customItems),
+      })
+    );
+    customBuilder.addFace(SQUARE);
+    const { builder: reopened } = openExisting(customBuilder.toBytes());
+    const outBytes = reopened.toBytes();
+    const outModel = parseSkp(toBuffer(outBytes));
+    const got = extractClassicDefaults(outBytes, outModel);
+    expect(got.modelGuid).toBe('11223344-5566-4777-8899-aabbccddeeff');
+    expect(got.lengthUnit).toBe(2);
+    expect(got.cameraPerspective).toBe(false);
+    expect(outModel.faceFrontColor).toEqual([210, 200, 190]);
+    expect(outModel.faceBackColor).toEqual([90, 100, 110]);
+    expect(outModel.colorByTag).toBe(true);
+    expect(outModel.layers[0].color).toEqual({ r: 10, g: 20, b: 30 });
+    expect(outModel.layers[0].hidden).toBe(true);
+    expect(got.city).toBe('Zurich');
+    expect(got.dimFontName).toBe('Georgia');
+    expect(got.textFontName).toBe('Courier New');
+    expect(got.savedStyleName).toBe('Custom Studio');
   });
 
   it('per-edge flags collapse to a per-face approximation (documented gap)', () => {

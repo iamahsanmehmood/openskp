@@ -34,39 +34,8 @@ const BlankDocument& blank_doc() {
   return kDoc;
 }
 
-struct IsoCameraOverrides {
-  std::size_t prefix_offset;
-  ByteBuffer prefix_patch;
-  std::array<std::uint8_t, 16> saved_style_guid;
-  std::array<std::uint8_t, 15> working_style_guid_prefix;
-};
-
-const IsoCameraOverrides& iso_overrides() {
-  static const IsoCameraOverrides kIso = [] {
-    const BlankDocument& doc = blank_doc();
-    CameraBodyParams params;
-    params.eye = {100.0, -100.0, 100.0};
-    params.target = {0.0, 0.0, 0.0};
-    params.up = {-0.4082482904638631, 0.4082482904638631, 0.8164965809277261};
-    params.clip_near = 1.0;
-    params.clip_far = 1000.0;
-    params.perspective = false;
-    params.fov = 30.0;
-    params.ortho_height = 92.82032302755093;
-    const ByteBuffer body = pack_camera_body(params);
-    const auto saved = uuid_to_bytes_le("6169a8d0-443c-472d-99a4-667d1adfa836");
-    const auto working_full = uuid_to_bytes_le("44c8534e-0277-4692-bba9-5827bba7e261");
-    std::array<std::uint8_t, 15> working_prefix{};
-    std::copy_n(working_full.begin(), 15, working_prefix.begin());
-    return IsoCameraOverrides{
-        doc.camera_body_offset + 6,
-        ByteBuffer(body.begin() + 6, body.begin() + 104),
-        saved,
-        working_prefix,
-    };
-  }();
-  return kIso;
-}
+thread_local std::optional<std::pair<BlankDocument, std::optional<std::array<std::uint8_t, 16>>>>
+    g_custom_blank_doc;
 
 constexpr int kLayerSchema = 3;
 constexpr int kMaterialSchema = 12;
@@ -106,41 +75,11 @@ constexpr std::uint8_t kAttrTypeBool = 0x07;
 constexpr std::uint8_t kAttrTypeLength = 0x0C;
 constexpr std::uint8_t kAttrTypeString = 0x0A;
 
-// Byte pattern found in one SDK-authored textured-material sample's "applied height" field,
-// decoding to ~1.29e-231 as an f64 - not a meaningful height value. Confirmed 2026-08-27 via
-// real SketchUp screenshots that a material written with this exact value renders as a
-// corrupted, vertically-smeared texture, so it was never a genuine "never scaled" default -
-// almost certainly uninitialized memory in the one sample file this was calibrated against,
-// given write_textured_material's applied WIDTH is unconditionally 1.0 (a clearly deliberate
-// value) with no equivalent garbage pattern. No longer used as this project's own default (see
-// write_textured_material, which now defaults to 1.0 instead) - kept only as a documented
-// historical artifact of what real SketchUp can apparently write here.
-[[maybe_unused]] constexpr std::uint8_t kTextureHSentinel[8] = {240, 255, 255, 255,
-                                                                255, 255, 255, 15};
-
 // The definition record's 22-byte "base block" (immediately after its own preamble, before the
 // embedded layer list) - all zero except offsets 3-4 (the same 1,1 padding convention drawbase
 // uses).
 constexpr std::uint8_t kDefinitionBaseBlock[22] = {0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0,
                                                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-
-// The 176 bytes (everything after CCamera's 2-byte class-ref tag) real SketchUp writes for a
-// definition's default thumbnail camera - copied verbatim, not decoded.
-constexpr std::uint8_t kCameraTemplate[176] = {
-    0,  0, 0,   0,  0, 0, 0, 0, 0, 0,   0,   0,   0,  0, 0, 0, 0, 0,  0,  0, 0, 0, 240, 63, 0, 0,
-    0,  0, 0,   0,  0, 0, 0, 0, 0, 0,   0,   0,   0,  0, 0, 0, 0, 0,  0,  0, 0, 0, 0,   64, 0, 0,
-    0,  0, 0,   0,  0, 0, 0, 0, 0, 0,   0,   240, 63, 0, 0, 0, 0, 0,  0,  0, 0, 0, 0,   0,  0, 0,
-    0,  0, 0,   0,  0, 0, 0, 0, 0, 0,   0,   1,   0,  0, 0, 0, 0, 62, 64, 0, 0, 0, 0,   0,  0, 240,
-    63, 0, 0,   0,  0, 0, 0, 0, 0, 0,   0,   0,   0,  0, 0, 0, 0, 0,  0,  0, 0, 0, 0,   0,  0, 0,
-    0,  0, 0,   0,  0, 0, 0, 1, 0, 255, 254, 255, 0,  0, 0, 0, 0, 0,  0,  0, 0, 0, 0,   0,  0, 0,
-    0,  0, 240, 63, 0, 0, 0, 0, 0, 0,   0,   0,   0,  0, 0, 0, 0, 0,  0,  0,
-};
-
-struct TailPatch {
-  std::size_t pos;
-  const std::uint8_t* data;
-  std::size_t size;
-};
 
 // A face with no explicit texture positioning stores no CFaceTextureCoords at all, so this
 // identity is only ever used to fill the *other* side's slot when just one of front/back is
@@ -173,29 +112,6 @@ void append_bytes(ByteBuffer& buf, const std::uint8_t* data, std::size_t n) {
 }
 
 void append_zeros(ByteBuffer& buf, std::size_t n) { buf.insert(buf.end(), n, 0); }
-
-// Parses a hex string into a ByteBuffer - used only for the handful of byte-exact templates
-// below, ported verbatim (same hex text) from create.py's own bytes.fromhex(...) constants.
-ByteBuffer from_hex(const std::string& hex) {
-  ByteBuffer out(hex.size() / 2);
-  for (std::size_t i = 0; i < out.size(); ++i) {
-    out[i] = static_cast<std::uint8_t>(std::stoul(hex.substr(i * 2, 2), nullptr, 16));
-  }
-  return out;
-}
-
-// Byte-exact templates harvested from a real SketchUp 2017 file (28 dimensions, capilla quiroz
-// corpus model); see docs/dimension-record-notes.md for the full layout. Ported verbatim from
-// create.py's own _DIM_FONT_PAYLOAD/_TEXT_DELIM.
-const ByteBuffer kDimFontPayload = from_hex(
-    "000000"                            // preamble: null attrs + pid mask 0
-    "fffeff065400610068006f006d006100"  // "Tahoma"
-    "0000"
-    "08000000"
-    "00"
-    "ecf57abd5eaf2340");  // height f64
-
-// Leader-text delimiter block: [u32 1][u8 flag=1][u8 0][u32 ARROW=3 closed][u8 1]
 
 std::uint16_t read_u16_le(const ByteBuffer& buf, std::size_t pos) {
   return static_cast<std::uint16_t>(buf[pos]) | static_cast<std::uint16_t>(buf[pos + 1] << 8);
@@ -737,6 +653,10 @@ class ArchiveWriter {
   int next_slot;
   std::map<std::string, int> class_slot;
   std::uint64_t next_pid;
+  int attr_container_slot;
+  int attribute_named_slot;
+  int ccamera_slot;
+  const ByteBuffer* dim_font_payload;
   std::shared_ptr<PersistentIds> identities = std::make_shared<PersistentIds>();
   std::string current_class;
   ByteBuffer buf;
@@ -744,8 +664,18 @@ class ArchiveWriter {
   std::optional<int> dim_font_slot;
 
   explicit ArchiveWriter(int next_slot_, std::map<std::string, int> class_slot_ = {},
-                         std::uint64_t next_pid_ = 1)
-      : next_slot(next_slot_), class_slot(std::move(class_slot_)), next_pid(next_pid_) {}
+                         std::uint64_t next_pid_ = 1, int attr_container_slot_ = 0,
+                         int attribute_named_slot_ = 0, int ccamera_slot_ = 0,
+                         const ByteBuffer* dim_font_payload_ = nullptr)
+      : next_slot(next_slot_),
+        class_slot(std::move(class_slot_)),
+        next_pid(next_pid_),
+        attr_container_slot(attr_container_slot_ ? attr_container_slot_
+                                                 : blank_doc().attr_container_slot),
+        attribute_named_slot(attribute_named_slot_ ? attribute_named_slot_
+                                                   : blank_doc().attribute_named_slot),
+        ccamera_slot(ccamera_slot_ ? ccamera_slot_ : blank_doc().ccamera_slot),
+        dim_font_payload(dim_font_payload_) {}
 
   int alloc() { return next_slot++; }
 
@@ -824,7 +754,7 @@ class ArchiveWriter {
     if (real_attrs) {
       // Ground truth: CComponentDefinition and CComponentInstance both reference a real (but
       // childless) CAttributeContainer here instead of the null pointer every other entity uses.
-      append_u16(buf, 0x8000u | static_cast<std::uint32_t>(blank_doc().attr_container_slot));
+      append_u16(buf, 0x8000u | static_cast<std::uint32_t>(attr_container_slot));
       alloc();  // a class-ref always allocates a new object slot, even a bookkeeping-only one
       append_bytes(buf, reinterpret_cast<const std::uint8_t*>("\0\0\0"), 3);
       append_u16(buf, 0);  // empty children-list terminator
@@ -848,7 +778,7 @@ class ArchiveWriter {
                                 const AttributeDictList& attribute_dicts,
                                 std::optional<std::uint64_t> pid = std::nullopt) {
     const auto entity_class = current_class;
-    append_u16(buf, 0x8000u | static_cast<std::uint32_t>(blank_doc().attr_container_slot));
+    append_u16(buf, 0x8000u | static_cast<std::uint32_t>(attr_container_slot));
     alloc();
     append_bytes(buf, reinterpret_cast<const std::uint8_t*>("\0\0\0"), 3);
     for (const auto& [dict_name, entries] : attribute_dicts)
@@ -953,7 +883,12 @@ class ArchiveWriter {
   void write_dim_font_ref() {
     if (!dim_font_slot) {
       dim_font_slot = new_of_known_class("CSkFont", kSkFontSchema);
-      buf.insert(buf.end(), kDimFontPayload.begin(), kDimFontPayload.end());
+      if (dim_font_payload) {
+        buf.insert(buf.end(), dim_font_payload->begin(), dim_font_payload->end());
+      } else {
+        const ByteBuffer fallback = pack_skfont_body();
+        buf.insert(buf.end(), fallback.begin(), fallback.end());
+      }
     } else {
       backref(*dim_font_slot);
     }
@@ -1278,34 +1213,19 @@ class ArchiveWriter {
   void write_thumbnail(const std::optional<ThumbnailCamera>& camera) {
     new_of_known_class("CThumbnail", kThumbnailSchema);
     preamble(0);  // structural container: ground truth carries no pid
-    append_u16(buf, 0x8000u | static_cast<std::uint32_t>(blank_doc().ccamera_slot));
+    append_u16(buf, 0x8000u | static_cast<std::uint32_t>(ccamera_slot));
     alloc();
-    if (!camera) {
-      append_bytes(buf, kCameraTemplate, sizeof(kCameraTemplate));
-    } else {
-      std::uint8_t payload[sizeof(kCameraTemplate)];
-      std::memcpy(payload, kCameraTemplate, sizeof(payload));
-      auto put = [&](std::size_t off, double v) {
-        std::uint64_t bits = 0;
-        std::memcpy(&bits, &v, sizeof(bits));
-        for (int i = 0; i < 8; ++i)
-          payload[off + static_cast<std::size_t>(i)] =
-              static_cast<std::uint8_t>((bits >> (8 * i)) & 0xFF);
-      };
-      put(0, (*camera).eye[0]);
-      put(8, (*camera).eye[1]);
-      put(16, (*camera).eye[2]);
-      put(24, (*camera).target[0]);
-      put(32, (*camera).target[1]);
-      put(40, (*camera).target[2]);
-      put(48, (*camera).up[0]);
-      put(56, (*camera).up[1]);
-      put(64, (*camera).up[2]);
-      put(89, (*camera).fov_y_deg);
-      payload[88] = (*camera).perspective ? 1 : 0;
-      put(97, (*camera).ortho_height);
-      append_bytes(buf, payload, sizeof(payload));
-    }
+    CameraBodyParams params;
+    params.eye = camera ? camera->eye : Point3{0.0, 0.0, 1.0};
+    params.target = camera ? camera->target : Point3{0.0, 0.0, 0.0};
+    params.up = camera ? camera->up : Point3{0.0, 1.0, 0.0};
+    params.clip_near = 0.0;
+    params.clip_far = 0.0;
+    params.perspective = camera ? camera->perspective : true;
+    params.fov = camera ? camera->fov_y_deg : 35.0;
+    params.ortho_height = camera ? camera->ortho_height : 1.0;
+    const ByteBuffer body = pack_camera_body(params);
+    buf.insert(buf.end(), body.begin(), body.end());
     write_null();  // no thumbnail image
   }
 
@@ -1784,7 +1704,7 @@ void ArchiveWriter::write_attribute_dict(const std::string& dict_name,
                                          const AttributeDict& entries) {
   // Unlike every other class this project declares, CAttributeNamed is already pre-declared in
   // the scaffold's own prefix - always a short class-ref, never a fresh 0xFFFF declaration.
-  append_u16(buf, 0x8000u | static_cast<std::uint32_t>(blank_doc().attribute_named_slot));
+  append_u16(buf, 0x8000u | static_cast<std::uint32_t>(attribute_named_slot));
   alloc();
   append_bytes(buf, reinterpret_cast<const std::uint8_t*>("\0\0\0"),
                3);     // null attrs (2) + mask=0 (1), pid=0
@@ -2059,8 +1979,10 @@ struct ComponentDefinitionBuilder::Impl {
 };
 
 struct SkpBuilder::Impl {
+  detail::BlankDocument doc;
+  ByteBuffer dim_font_payload;
   std::optional<DocumentOptions> document_options;
-  std::array<std::uint8_t, 16> model_guid = detail::archive_uuid({});
+  std::array<std::uint8_t, 16> model_guid;
   detail::ArchiveWriter material_writer;
   int material_count = 0;
   // Applied size (inches) each TEXTURED material slot was written with - add_face scales
@@ -2088,16 +2010,25 @@ struct SkpBuilder::Impl {
   int face_count = 0;
 
   Impl()
-      : material_writer(detail::blank_doc().material_base_slot, {}, detail::blank_doc().next_pid) {}
-
-  int material_shift() const {
-    return material_writer.next_slot - detail::blank_doc().material_base_slot;
+      : doc(detail::g_custom_blank_doc ? std::move(detail::g_custom_blank_doc->first)
+                                       : detail::blank_doc()),
+        dim_font_payload(detail::pack_skfont_body(doc.dim_font_name, doc.dim_font_point_size,
+                                                  doc.dim_font_flags, doc.dim_font_use_world_size,
+                                                  doc.dim_font_world_size)),
+        model_guid(detail::g_custom_blank_doc && detail::g_custom_blank_doc->second
+                       ? *detail::g_custom_blank_doc->second
+                       : detail::archive_uuid({})),
+        material_writer(doc.material_base_slot, {}, doc.next_pid, doc.attr_container_slot,
+                        doc.attribute_named_slot, doc.ccamera_slot, &dim_font_payload) {
+    detail::g_custom_blank_doc.reset();
   }
+
+  int material_shift() const { return material_writer.next_slot - doc.material_base_slot; }
 
   std::map<std::string, int> material_shifted_class_slot() const {
     int shift = material_shift();
     std::map<std::string, int> out;
-    for (const auto& [cls, slot] : detail::blank_doc().scaffold_class_slot) {
+    for (const auto& [cls, slot] : doc.scaffold_class_slot) {
       out[cls] = slot + shift;
     }
     return out;
@@ -2134,9 +2065,9 @@ struct SkpBuilder::Impl {
     const auto next_pid = definition_writer ? definition_writer->next_pid
                           : layer_writer    ? layer_writer->next_pid
                                             : material_writer.next_pid;
-    geometry_writer.emplace(
-        detail::blank_doc().scaffold_next_slot + mshift + layer_shift() + definition_shift(),
-        post_definition_class_slot(), next_pid);
+    geometry_writer.emplace(doc.scaffold_next_slot + mshift + layer_shift() + definition_shift(),
+                            post_definition_class_slot(), next_pid, doc.attr_container_slot,
+                            doc.attribute_named_slot, doc.ccamera_slot, &dim_font_payload);
     geometry_writer->identities = material_writer.identities;
     // Flush any groups that closed earlier, in the order they were created - deferred until now
     // so closing one group doesn't lock in root-level slot numbering before a later
@@ -2167,10 +2098,11 @@ struct SkpBuilder::Impl {
                           "' is still open - call close() on it before starting another");
     }
     if (!definition_writer) {
-      definition_writer_start =
-          detail::blank_doc().scaffold_next_slot + material_shift() + layer_shift();
+      definition_writer_start = doc.scaffold_next_slot + material_shift() + layer_shift();
       definition_writer.emplace(definition_writer_start, post_layer_class_slot(),
-                                layer_writer ? layer_writer->next_pid : material_writer.next_pid);
+                                layer_writer ? layer_writer->next_pid : material_writer.next_pid,
+                                doc.attr_container_slot, doc.attribute_named_slot, doc.ccamera_slot,
+                                &dim_font_payload);
     }
     definition_writer->identities = material_writer.identities;
     auto header = definition_writer->write_definition_header(attribute_dicts, hidden);
@@ -2187,8 +2119,6 @@ struct SkpBuilder::Impl {
     if (face_count == 0)
       throw SkpWriteError("no geometry added - call add_face at least once before saving");
 
-    const detail::BlankDocument& doc = detail::blank_doc();
-    const detail::IsoCameraOverrides& iso = detail::iso_overrides();
     int mshift = material_shift();
     int lshift = layer_shift();
     int dshift = definition_shift();
@@ -2215,8 +2145,6 @@ struct SkpBuilder::Impl {
     for (int i = 0; i < 8; ++i)
       prefix[doc.pid_counter_offset + static_cast<std::size_t>(i)] =
           static_cast<std::uint8_t>(geometry_writer->next_pid >> (8 * i));
-    std::copy(iso.prefix_patch.begin(), iso.prefix_patch.end(),
-              prefix.begin() + static_cast<std::ptrdiff_t>(iso.prefix_offset));
     out.insert(out.end(), prefix.begin(), prefix.end());
     detail::append_u32(out, static_cast<std::uint32_t>(material_count));
     out.insert(out.end(), material_writer.buf.begin(), material_writer.buf.end());
@@ -2272,31 +2200,22 @@ struct SkpBuilder::Impl {
     }
     int total_tail_shift = mshift + lshift + dshift + geometry_shift;
 
-    // tail_ref_positions and the iso-camera tail patches both index into this same tail buffer.
-    // A ref-shift that widens to the 6-byte escape form grows the buffer at that point, pushing
-    // every later position forward - so every action is applied in ascending original-offset
-    // order, tracking that growth, rather than at its original hardcoded offset.
-    const detail::TailPatch iso_tail_patches[2] = {
-        {doc.saved_style_guid_tail_rel, iso.saved_style_guid.data(), iso.saved_style_guid.size()},
-        {doc.working_style_guid_tail_rel, iso.working_style_guid_prefix.data(),
-         iso.working_style_guid_prefix.size()},
-    };
-
+    // A ref-shift that widens to the 6-byte escape form or a multi-byte PID patch grows the tail
+    // buffer at that point, pushing every later position forward - so every action is applied in
+    // ascending original-offset order, tracking that growth.
     struct Action {
       std::size_t pos;
       bool is_ref;
-      const detail::TailPatch* patch;
       std::optional<std::uint64_t> pid;
     };
 
     std::vector<Action> actions;
-    for (std::size_t pos : doc.tail_ref_positions) actions.push_back({pos, true, nullptr});
-    for (const auto& p : iso_tail_patches) actions.push_back({p.pos, false, &p});
+    for (std::size_t pos : doc.tail_ref_positions) actions.push_back({pos, true, std::nullopt});
     if (document_options && document_options->next_persistent_id) {
       const auto base = std::max<std::uint64_t>(doc.next_pid, document_options->next_persistent_id);
-      actions.push_back({doc.arial_font_pid_tail_rel, false, nullptr, base + 1});   // Arial
-      actions.push_back({doc.tahoma_font_pid_tail_rel, false, nullptr, base + 2});  // Tahoma
-      actions.push_back({doc.saved_style_pid_tail_rel, false, nullptr, base});      // saved style
+      actions.push_back({doc.arial_font_pid_tail_rel, false, base + 1});   // dim style font
+      actions.push_back({doc.tahoma_font_pid_tail_rel, false, base + 2});  // text style font
+      actions.push_back({doc.saved_style_pid_tail_rel, false, base});      // saved style
     }
     std::sort(actions.begin(), actions.end(),
               [](const Action& a, const Action& b) { return a.pos < b.pos; });
@@ -2311,9 +2230,6 @@ struct SkpBuilder::Impl {
         growth += encoded.size() - 2;
       } else if (act.is_ref) {
         growth += detail::shift_ref(tail, here, total_tail_shift);
-      } else {
-        std::copy(act.patch->data, act.patch->data + act.patch->size,
-                  tail.begin() + static_cast<std::ptrdiff_t>(here));
       }
     }
     out.insert(out.end(), tail.begin(), tail.end());
@@ -2643,10 +2559,11 @@ int SkpBuilder::add_layer(const std::string& name, const LayerOptions& options) 
   auto it = layers_by_name.find(name);
   if (it != layers_by_name.end()) return it->second;
   if (!impl_->layer_writer) {
-    impl_->layer_writer_start =
-        detail::blank_doc().layer_writer_base_slot + impl_->material_shift();
+    impl_->layer_writer_start = impl_->doc.layer_writer_base_slot + impl_->material_shift();
     impl_->layer_writer.emplace(impl_->layer_writer_start, impl_->material_shifted_class_slot(),
-                                impl_->material_writer.next_pid);
+                                impl_->material_writer.next_pid, impl_->doc.attr_container_slot,
+                                impl_->doc.attribute_named_slot, impl_->doc.ccamera_slot,
+                                &impl_->dim_font_payload);
   }
   impl_->layer_writer->identities = impl_->material_writer.identities;
   int slot = impl_->layer_writer->write_layer(name, true, options.hidden, options.color,
@@ -2973,7 +2890,8 @@ void SkpBuilder::set_document_options(const DocumentOptions& options) {
   impl_->document_options = options;
   impl_->material_writer.identities->reserved_end = options.next_persistent_id;
   if (options.next_persistent_id)
-    impl_->material_writer.next_pid = std::max<std::uint64_t>(18, options.next_persistent_id) + 5;
+    impl_->material_writer.next_pid =
+        std::max<std::uint64_t>(impl_->doc.next_pid, options.next_persistent_id) + 5;
 }
 
 void SkpBuilder::save(const std::filesystem::path& path) {
@@ -2985,6 +2903,18 @@ void SkpBuilder::save(const std::filesystem::path& path) {
 }
 
 std::unique_ptr<SkpBuilder> create() { return std::make_unique<SkpBuilder>(); }
+
+namespace detail {
+std::unique_ptr<SkpBuilder> create_with_blank_document(
+    BlankDocument doc, std::optional<std::array<std::uint8_t, 16>> model_guid) {
+  struct Reset {
+    ~Reset() { g_custom_blank_doc.reset(); }
+  } reset;
+
+  g_custom_blank_doc.emplace(std::move(doc), model_guid);
+  return std::make_unique<SkpBuilder>();
+}
+}  // namespace detail
 
 void ComponentDefinitionBuilder::add_construction_line(Point3 point, Point3 direction,
                                                        double start_param, double end_param,

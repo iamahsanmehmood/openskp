@@ -12,6 +12,7 @@
 
 #include <openskp/openskp.hpp>
 
+#include "blank_document.hpp"
 #include "test_helpers.hpp"
 
 namespace openskp {
@@ -227,10 +228,17 @@ TEST(Edit, DefinitionsMapAllowsPlacingMoreInstancesOfAnExistingDefinition) {
 }
 
 TEST(Edit, EmptyBlankScaffoldHasNoGeometryToReplayButStillOpens) {
-  // blank_v17.skp has 0 materials/layers-beyond-Layer0/definitions/root entities - exercises the
-  // "nothing to replay" path (no crash, an empty-but-valid builder) distinctly from every other
-  // test here, which all replay at least one face.
-  OpenExistingResult result = open_existing(test::fixture("blank_v17.skp"));
+  // An empty v17 blank document has 0 materials/layers-beyond-Layer0/definitions/root entities -
+  // exercises the "nothing to replay" path (no crash, an empty-but-valid builder) distinctly from
+  // every other test here, which all replay at least one face.
+  auto path = temp_skp("empty_blank");
+  {
+    const ByteBuffer raw = detail::build_blank_v17().data;
+    std::ofstream f(path, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+  }
+  OpenExistingResult result = open_existing(path);
+  std::filesystem::remove(path);
   ASSERT_NE(result.builder, nullptr);
   EXPECT_TRUE(result.definitions.empty());
   // Can't call to_bytes() yet - matches create()'s own "no geometry added" guard - but adding a
@@ -238,6 +246,41 @@ TEST(Edit, EmptyBlankScaffoldHasNoGeometryToReplayButStillOpens) {
   EXPECT_THROW(result.builder->to_bytes(), SkpWriteError);
   EXPECT_NO_THROW(result.builder->add_face({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}));
   EXPECT_NO_THROW(result.builder->to_bytes());
+}
+
+TEST(Edit, PreservesOpenedFileDefaultsInsteadOfReplacingWithOpenSkpDefaults) {
+  const auto src_path = test::fixture("capilla_quiroz_v17.skp");
+  const ByteBuffer src_raw = test::read_fixture("capilla_quiroz_v17.skp");
+  const detail::ClassicDefaults src_defaults = detail::extract_classic_defaults(src_raw);
+  const SkpModel original = SkpFile::open(src_path).parse();
+
+  OpenExistingResult result = open_existing(src_path);
+  ASSERT_NE(result.builder, nullptr);
+  const ByteBuffer rebuilt_bytes = result.builder->to_bytes();
+  const detail::ClassicDefaults rebuilt_defaults = detail::extract_classic_defaults(rebuilt_bytes);
+  const SkpModel rebuilt = SkpFile::from_buffer(rebuilt_bytes).parse();
+
+  EXPECT_EQ(rebuilt.face_front_color, original.face_front_color);
+  EXPECT_EQ(rebuilt.face_back_color, original.face_back_color);
+  EXPECT_NE(rebuilt.face_front_color, (std::optional<Color3>{Color3{242, 242, 242}}));
+  ASSERT_TRUE(rebuilt.camera.has_value());
+  ASSERT_TRUE(original.camera.has_value());
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_NEAR(rebuilt.camera->eye[i], original.camera->eye[i], 1e-6);
+    EXPECT_NEAR(rebuilt.camera->target[i], original.camera->target[i], 1e-6);
+  }
+  EXPECT_EQ(rebuilt.camera->parallel, original.camera->parallel);
+  ASSERT_FALSE(rebuilt.styles.empty());
+  ASSERT_FALSE(original.styles.empty());
+  EXPECT_EQ(rebuilt.styles[0].name, original.styles[0].name);
+  EXPECT_NE(rebuilt.styles[0].name, "OpenSKP Default");
+  EXPECT_EQ(rebuilt_defaults.model_guid, src_defaults.model_guid);
+  EXPECT_EQ(rebuilt_defaults.city, src_defaults.city);
+  EXPECT_EQ(rebuilt_defaults.country, src_defaults.country);
+  EXPECT_DOUBLE_EQ(rebuilt_defaults.latitude, src_defaults.latitude);
+  EXPECT_DOUBLE_EQ(rebuilt_defaults.longitude, src_defaults.longitude);
+  EXPECT_EQ(rebuilt_defaults.dim_font_name, src_defaults.dim_font_name);
+  EXPECT_EQ(rebuilt_defaults.text_font_name, src_defaults.text_font_name);
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -204,9 +204,13 @@ class TestSingleFace:
         # same face during development - an unexpected size change here
         # means the byte-level encoding drifted from what real SketchUp
         # itself produces for equivalent geometry.
+        from openskp._blank_document import build_blank_v17
+
         builder = create()
         builder.add_face(SQUARE)
-        assert len(builder.to_bytes()) == 6149
+        out = builder.to_bytes()
+        assert len(out) - len(build_blank_v17().data) == 353
+        assert len(out) == 6421
 
     def test_self_parses_to_expected_structure(self):
         builder = create()
@@ -2873,25 +2877,30 @@ class TestKitchenSink:
 
 
 class TestDefaultCamera:
-    def test_every_file_gets_the_iso_camera_patch(self):
-        # Byte-level guard: every file this writer produces should carry the
-        # same fixed ISO-camera bytes at the same fixed offsets, regardless
-        # of what geometry/materials/etc. it also contains - independent of
-        # the SDK oracle test below, which additionally confirms real
-        # SketchUp reads these bytes back as the intended eye/target/
-        # perspective.
+    def test_every_file_gets_the_openskp_start_camera(self):
+        from openskp._blank_document import build_blank_v17, pack_camera_body
+
+        expected_cam = pack_camera_body(
+            eye=(90.0, -120.0, 80.0),
+            target=(0.0, 0.0, 0.0),
+            up=(-24.0 / 85.0, 32.0 / 85.0, 15.0 / 17.0),
+            clip_near=1.0,
+            clip_far=2000.0,
+            perspective=True,
+            fov=35.0,
+            ortho_height=150.0,
+        )
+        doc = build_blank_v17()
         builder = create()
         builder.add_face(SQUARE)
         data = builder.to_bytes()
-        off = create_module._ISO_CAMERA_PREFIX_OFFSET
-        patch = create_module._ISO_CAMERA_PREFIX_PATCH
-        assert data[off : off + len(patch)] == patch
+        off = doc.camera_body_offset
+        assert data[off : off + len(expected_cam)] == expected_cam
 
-    def test_camera_patch_present_regardless_of_other_content(self):
-        # The prefix patch offset is well before _material_insert_pos, so
-        # it should never move even once materials/layers/definitions
-        # shift everything after it - confirmed with a file that exercises
-        # all of those.
+    def test_camera_present_regardless_of_other_content(self):
+        from openskp._blank_document import build_blank_v17
+
+        doc = build_blank_v17()
         builder = create()
         red = builder.add_material("Red", (255, 0, 0))
         builder.add_layer("Roof")
@@ -2900,9 +2909,8 @@ class TestDefaultCamera:
         builder.add_instance(chair)
         builder.add_face(SQUARE, material=red)
         data = builder.to_bytes()
-        off = create_module._ISO_CAMERA_PREFIX_OFFSET
-        patch = create_module._ISO_CAMERA_PREFIX_PATCH
-        assert data[off : off + len(patch)] == patch
+        off = doc.camera_body_offset
+        assert data[off : off + doc.camera_body_len] == doc.data[off : off + doc.camera_body_len]
 
 
 class TestSlotBoundaryEncoding:
@@ -3023,15 +3031,11 @@ class TestLargeModelSlotBoundary:
 
 class TestScaffoldIntegrity:
     def test_scaffold_hash_matches_expected(self):
-        # Guards against build_blank_v17() drifting from the expected empty
-        # v17 document bytes while Phase 1-3 preserve byte-identity across ports.
         import hashlib
-        import pathlib
 
         data = create_module._load_scaffold()
-        fixture = pathlib.Path(__file__).parent / "fixtures" / "blank_v17.skp"
+        assert len(data) == 6068
         assert hashlib.sha256(data).hexdigest() == create_module._SCAFFOLD_SHA256
-        assert data == fixture.read_bytes()
 
 
 # ── optional: real SketchUp SDK oracle validation ──────────────────────────
@@ -3995,11 +3999,12 @@ class TestRealSketchUpOracle:
             eye, target, up = SUPoint3D(), SUPoint3D(), SUVector3D()
             err = dll.SUCameraGetOrientation(camera, ctypes.byref(eye), ctypes.byref(target), ctypes.byref(up))
             assert err == 0
-            assert (eye.x, eye.y, eye.z) == pytest.approx((100.0, -100.0, 100.0))
+            assert (eye.x, eye.y, eye.z) == pytest.approx((90.0, -120.0, 80.0))
             assert (target.x, target.y, target.z) == pytest.approx((0.0, 0.0, 0.0))
+            assert (up.x, up.y, up.z) == pytest.approx((-24.0 / 85.0, 32.0 / 85.0, 15.0 / 17.0))
             perspective = ctypes.c_bool()
             dll.SUCameraGetPerspective(camera, ctypes.byref(perspective))
-            assert perspective.value is False
+            assert perspective.value is True
             dll.SUModelRelease(ctypes.byref(model))
         finally:
             dll.SUTerminate()
@@ -4758,7 +4763,7 @@ def test_persistent_ids_run_in_one_sequence_across_sections():
     data = builder.to_bytes()
     counter = struct.unpack_from("<Q", data, _PID_COUNTER_POS)[0]
     # sections in order, each continuing where the previous stopped
-    assert builder._pid_start == 18
+    assert builder._pid_start == 6
     starts = [builder._pid_start, builder._material_writer.next_pid,
               builder._layer_writer.next_pid, builder._definition_writer.next_pid,
               builder._geometry_writer.next_pid]
@@ -4767,12 +4772,12 @@ def test_persistent_ids_run_in_one_sequence_across_sections():
     assert counter > builder._pid_start + 2          # far more than materials + layers
     # The TypeScript, .NET, Dart, C++ and Rust writers pin the same number for this model:
     # the ids are part of the format, so the ports must agree on them.
-    assert counter == 52
+    assert counter == 40
 
 
 def test_header_counter_for_two_groups_matches_the_other_ports():
-    """The scaffold's counter is 18. A file of two groups, with no materials or
-    layers, allocates ids 18..39 (next_pid == 40), and the counter says so."""
+    """The blank document's counter starts at 6. A file of two groups, with no
+    materials or layers, allocates ids 6..27 (next_pid == 28)."""
     import struct
     from openskp.create import _PID_COUNTER_POS
     builder = create()
@@ -4780,14 +4785,14 @@ def test_header_counter_for_two_groups_matches_the_other_ports():
         g.add_face(SQUARE)
     with builder.add_group("two") as g:
         g.add_face([(x + 60.0, y, z) for x, y, z in SQUARE])
-    assert struct.unpack_from("<Q", builder.to_bytes(), _PID_COUNTER_POS)[0] == 40
+    assert struct.unpack_from("<Q", builder.to_bytes(), _PID_COUNTER_POS)[0] == 28
 
 
-def test_opaque_textured_material_uses_alpha_255_and_pid_starts_at_18(tmp_path):
+def test_opaque_textured_material_uses_alpha_255_and_pid_starts_at_6(tmp_path):
     png = tmp_path / "tex.png"
     png.write_bytes(_make_test_png())
     builder = create()
-    assert builder._pid_start == 18
+    assert builder._pid_start == 6
     tex = builder.add_texture_material("Brick", str(png))
     builder.add_face(SQUARE, material=tex)
     out = tmp_path / "textured.skp"

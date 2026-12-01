@@ -1,20 +1,29 @@
 """Construct an empty classic-format (SketchUp 2017, v17) ``.skp`` document in code.
 
 Every record of the empty MFC ``CArchive`` document is written field by field
-through named builder methods and named constants — no bundled binary file, hex
-blob, or compressed template is read or embedded. As each section is emitted,
-the builder tracks the 1-based MFC store-map slots and byte offsets that
-:mod:`openskp.create` splices into or patches when writing geometry, materials,
-layers, component definitions, scenes, and document options.
+through named builder methods and named OpenSKP defaults — no bundled binary
+file, hex blob, or SDK-written template is read or embedded. As each section is
+emitted, the builder tracks the 1-based MFC store-map slots and byte offsets
+that :mod:`openskp.create` splices into or patches when writing geometry,
+materials, layers, component definitions, scenes, and document options.
+
+When :mod:`openskp.edit` opens an existing classic ``.skp`` file,
+:func:`extract_classic_defaults` reads that file's units, start camera,
+``Layer0`` colour and visibility, geo-location and shadow settings, annotation
+fonts, and style settings so :func:`build_blank_v17` preserves the opened
+file's own defaults instead of substituting OpenSKP's.
 """
 from __future__ import annotations
 
 import dataclasses
+import math
+import re
 import struct
 import uuid
 from typing import Dict, List, Optional, Sequence, Tuple
 
 Point3 = Tuple[float, float, float]
+Rgba4 = Tuple[int, int, int, int]
 
 # MFC CArchive UTF-16LE string prefix marker.
 _UTF16_STRING_MARKER = b"\xff\xfe\xff"
@@ -30,34 +39,76 @@ _STYLE_UINT32 = 4
 _STYLE_FLOAT32 = 6
 _STYLE_FLOAT64 = 7
 
-# File-header defaults matching the SketchUp 2017 blank document.
+# File-header defaults (deterministic OpenSKP UUIDv5 under RFC 4122 OID namespace).
 _FILE_MAGIC_TEXT = "SketchUp Model"
 _VERSION_STRING_V17 = "{17.0.1}"
-_DEFAULT_MODEL_GUID = "3093d39a-aa69-4e29-8d53-15cbfe3d94b0"
-_DEFAULT_SAVE_TIMESTAMP_UNIX = 1786620315  # 2026-08-13T11:25:15Z (time_t)
+_DEFAULT_MODEL_GUID = "76774bbc-1cde-5fba-b9ba-6914fe7e4bda"
+_DEFAULT_SAVE_TIMESTAMP_UNIX = 946684800  # 2000-01-01T00:00:00Z (time_t)
 _UTF16LE_CODEPAGE = 1200  # Windows UTF-16LE code page (0x04B0)
-_INITIAL_NEXT_PERSISTENT_ID = 18
+_INITIAL_NEXT_PERSISTENT_ID = 6
 
-# Persistent entity IDs assigned in the empty document.
+# Persistent entity IDs assigned in the empty document (1..5 -> next free PID = 6).
 _SAVED_STYLE_PID = 1
 _DIM_STYLE_FONT_PID = 2
 _TEXT_STYLE_FONT_PID = 3
 _LAYER0_PID = 4
 _LAYER0_MATERIAL_PID = 5
 
-# Saved and working CSkpStyle GUIDs in the empty document.
-_DEFAULT_SAVED_STYLE_GUID = "94fee66b-2dce-4b79-ada7-4be56f9266a2"
-_DEFAULT_WORKING_STYLE_GUID = "667aac7a-d15a-409d-9d21-24ffa8045e61"
+# Saved and working CSkpStyle GUIDs (deterministic OpenSKP UUIDv5 under OID namespace).
+_DEFAULT_SAVED_STYLE_GUID = "d2957f00-13db-5621-8993-cee60bbb9f03"
+_DEFAULT_WORKING_STYLE_GUID = "9cc8082f-1730-5af9-a42a-02571a0803bb"
+_DEFAULT_STYLE_NAME = "OpenSKP Default"
+_DEFAULT_STYLE_DESCRIPTION = "Plain white background with neutral front and back face shading."
 
-# Default shadow / geo-location settings ("Boulder (CO)", "USA", summer solstice).
-_DEFAULT_SHADOW_TIME_UNIX = 1782048600  # 2026-06-21T13:30:00Z
-_DEFAULT_CITY = "Boulder (CO)"
-_DEFAULT_COUNTRY = "USA"
-_DEFAULT_LONGITUDE = -105.283
-_DEFAULT_LATITUDE = 40.017
-_DEFAULT_TZ_OFFSET = -7.0
-_DEFAULT_SHADOW_LIGHT = 80
-_DEFAULT_SHADOW_DARK = 20
+# OpenSKP start camera rule:
+#   - target at world origin (0, 0, 0);
+#   - eye at (90, -120, 80) inches in the front-right-top (+X, -Y, +Z) octant:
+#     horizontal distance hypot(90, -120) = 150 in (3-4-5 right triangle * 30),
+#     eye-to-origin distance hypot(150, 80) = 170 in (8-15-17 right triangle * 10);
+#   - up = world +Z orthogonalized against view direction (-9/17, 12/17, -8/17),
+#     giving exact rational unit vector (-24/85, 32/85, 15/17);
+#   - 35 deg vertical field of view in 3D perspective, 150 in parallel height,
+#     near/far clip planes at 1 in and 2000 in.
+_DEFAULT_CAMERA_EYE: Point3 = (90.0, -120.0, 80.0)
+_DEFAULT_CAMERA_TARGET: Point3 = (0.0, 0.0, 0.0)
+_DEFAULT_CAMERA_UP: Point3 = (-24.0 / 85.0, 32.0 / 85.0, 15.0 / 17.0)
+_DEFAULT_CAMERA_CLIP_NEAR = 1.0
+_DEFAULT_CAMERA_CLIP_FAR = 2000.0
+_DEFAULT_CAMERA_PERSPECTIVE = True
+_DEFAULT_CAMERA_FOV = 35.0
+_DEFAULT_CAMERA_ORTHO_HEIGHT = 150.0
+
+# Default unlocated shadow settings (no city/country, 0 lat/lon/TZ, 2025 vernal equinox 14:00 UTC).
+_DEFAULT_SHADOW_TIME_UNIX = 1742479200  # 2025-03-20T14:00:00Z
+_DEFAULT_CITY = ""
+_DEFAULT_COUNTRY = ""
+_DEFAULT_LONGITUDE = 0.0
+_DEFAULT_LATITUDE = 0.0
+_DEFAULT_TZ_OFFSET = 0.0
+_DEFAULT_SHADOW_LIGHT = 75
+_DEFAULT_SHADOW_DARK = 35
+
+# Cross-platform annotation font available on both Windows and macOS.
+_DEFAULT_FONT_NAME = "Verdana"
+_DEFAULT_FONT_POINT_SIZE = 10
+
+# Plain OpenSKP style and default layer colours (RGBA).
+_DEFAULT_BACKGROUND_COLOR: Rgba4 = (255, 255, 255, 255)
+_DEFAULT_FOREGROUND_COLOR: Rgba4 = (0, 0, 0, 255)
+_DEFAULT_FACE_FRONT_COLOR: Rgba4 = (242, 242, 242, 255)
+_DEFAULT_FACE_BACK_COLOR: Rgba4 = (148, 166, 184, 255)
+_DEFAULT_SKY_COLOR: Rgba4 = (220, 232, 244, 255)
+_DEFAULT_GROUND_COLOR: Rgba4 = (210, 208, 202, 255)
+_DEFAULT_HORIZON_COLOR: Rgba4 = (255, 255, 255, 0)
+_DEFAULT_HIGHLIGHT_COLOR: Rgba4 = (0, 120, 215, 255)
+_DEFAULT_LOCKED_COLOR: Rgba4 = (200, 40, 40, 255)
+_DEFAULT_CONSTRUCTION_COLOR: Rgba4 = (112, 112, 112, 255)
+_DEFAULT_SECTION_ACTIVE_COLOR: Rgba4 = (80, 120, 160, 255)
+_DEFAULT_SECTION_INACTIVE_COLOR: Rgba4 = (176, 176, 176, 255)
+_DEFAULT_SECTION_CUT_COLOR: Rgba4 = (32, 32, 32, 255)
+_DEFAULT_SECTION_FILL_COLOR: Rgba4 = (48, 48, 48, 255)
+_DEFAULT_LAYER0_COLOR: Rgba4 = (120, 120, 120, 255)
+_DEFAULT_CREASE_ANGLE_RAD = 0.2617993877991494  # 15 deg = pi / 12 rad
 
 # SketchUp 2017 CVersionMap schema table (alphabetical class name -> schema version).
 _VERSION_MAP_V17: Tuple[Tuple[str, int], ...] = (
@@ -129,6 +180,11 @@ def _pack_abgr(r: int, g: int, b: int, a: int = 255) -> int:
     return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24)
 
 
+def _unpack_abgr(word: int) -> Rgba4:
+    u = int(word) & 0xFFFFFFFF
+    return (u & 0xFF, (u >> 8) & 0xFF, (u >> 16) & 0xFF, (u >> 24) & 0xFF)
+
+
 def _encode_utf16_str(text: str) -> bytes:
     """Encode ``text`` with SketchUp's ``FF FE FF`` UTF-16LE string framing."""
     raw = text.encode("utf-16-le")
@@ -140,16 +196,37 @@ def _encode_utf16_str(text: str) -> bytes:
     return _UTF16_STRING_MARKER + b"\xff\xff\xff" + struct.pack("<I", code_units) + raw
 
 
+def pack_skfont_body(
+    face_name: str = _DEFAULT_FONT_NAME,
+    point_size: int = _DEFAULT_FONT_POINT_SIZE,
+    flags: int = 0,
+    use_world_size: bool = False,
+    world_size: float = 1.0,
+) -> bytes:
+    """Serialize the body of an inline ``CSkFont`` (schema 1, ``pid = 0``) after its MFC tag."""
+    return (
+        b"\x00\x00\x00"
+        + _encode_utf16_str(face_name)
+        + struct.pack(
+            "<HIBd",
+            flags & 0xFFFF,
+            point_size & 0xFFFFFFFF,
+            1 if use_world_size else 0,
+            float(world_size),
+        )
+    )
+
+
 def pack_camera_body(
     *,
     eye: Point3,
     target: Point3,
     up: Point3,
-    clip_near: float = 1.0,
-    clip_far: float = 1000.0,
-    perspective: bool = True,
-    fov: float = 30.0,
-    ortho_height: float = 133.0,
+    clip_near: float = _DEFAULT_CAMERA_CLIP_NEAR,
+    clip_far: float = _DEFAULT_CAMERA_CLIP_FAR,
+    perspective: bool = _DEFAULT_CAMERA_PERSPECTIVE,
+    fov: float = _DEFAULT_CAMERA_FOV,
+    ortho_height: float = _DEFAULT_CAMERA_ORTHO_HEIGHT,
     window_params: Point3 = (0.0, 0.0, 0.0),
     aspect_ratio: float = 0.0,
     fov_is_height: bool = True,
@@ -185,63 +262,162 @@ def pack_camera_body(
 # Default 56-entry CSkpStyle property table: (key_id, value_kind, value).
 # value_kind is None when the property carries 0 typed values (key 5001: watermark list).
 _DEFAULT_STYLE_PROPERTIES: Tuple[Tuple[int, Optional[int], float], ...] = (
-    (1000, _STYLE_UINT32, 1),                          # EdgeDisplayMode: show edges
-    (1001, _STYLE_UINT32, 0),                          # EdgeType: standard strokes
-    (1002, _STYLE_UINT32, 1),                          # EdgeColorMode: all same
-    (1004, _STYLE_BOOL, 0),                            # ExtendLines: false
-    (1005, _STYLE_UINT32, 8),                          # LineExtension: 8 px
-    (1006, _STYLE_BOOL, 1),                            # DrawSilhouettes (Profiles): true
-    (1007, _STYLE_UINT32, 3),                          # SilhouetteWidth: 3 px
-    (1008, _STYLE_BOOL, 0),                            # DrawDepthQue: false
-    (1009, _STYLE_UINT32, 4),                          # DepthQueWidth: 4 px
-    (1010, _STYLE_BOOL, 0),                            # DrawLineEnds (Endpoints): false
-    (1011, _STYLE_UINT32, 5),                          # LineEndWidth: 5 px
-    (1012, _STYLE_BOOL, 0),                            # JitterEdges: false
-    (1014, _STYLE_UINT32, _pack_abgr(0, 0, 0, 255)),   # ForegroundColor: black
-    (1015, _STYLE_BOOL, 0),                            # DrawBackEdges: false
-    (1016, _STYLE_BOOL, 1),                            # Edge halo / stroke flag: true
-    (2001, _STYLE_UINT32, 2),                          # RenderMode: ShadedWithTextures
-    (2002, _STYLE_UINT32, _pack_abgr(225, 225, 200, 255)),  # FaceFrontColor
-    (2003, _STYLE_UINT32, _pack_abgr(128, 128, 200, 255)),  # FaceBackColor
-    (2004, _STYLE_BOOL, 0),                            # ModelTransparency (X-ray): false
-    (2005, _STYLE_BOOL, 1),                            # MaterialTransparency: true
-    (2006, _STYLE_UINT32, 0),                          # TransparencySort: faster (0)
-    (2007, _STYLE_BOOL, 1),                            # Texture: true
-    (2008, _STYLE_FLOAT64, 0.65),                      # Transparency factor: 0.65
-    (4000, _STYLE_UINT32, _pack_abgr(255, 255, 255, 255)),  # BackgroundColor: white
-    (4001, _STYLE_UINT32, _pack_abgr(140, 165, 255, 255)),  # SkyColor
-    (4002, _STYLE_BOOL, 0),                            # DrawHorizon (Sky): false
-    (4003, _STYLE_UINT32, _pack_abgr(63, 147, 63, 255)),    # GroundColor
-    (4004, _STYLE_BOOL, 0),                            # DrawGround: false
-    (4005, _STYLE_UINT32, 50),                         # GroundTransparency: 50
-    (4006, _STYLE_BOOL, 1),                            # DrawUnderground: true
-    (4007, _STYLE_UINT32, _pack_abgr(0, 0, 0, 0)),     # HorizonColor: transparent black
-    (5000, _STYLE_BOOL, 1),                            # DisplayWatermarks: true
-    (5001, None, 0),                                   # Watermarks list: empty (count = 0)
-    (7000, _STYLE_UINT32, _pack_abgr(255, 255, 0, 255)),    # HighlightColor: yellow
-    (7001, _STYLE_UINT32, _pack_abgr(255, 0, 0, 255)),      # LockedColor: red
-    (7002, _STYLE_UINT32, _pack_abgr(128, 128, 128, 255)),  # ConstructionColor: grey
-    (7003, _STYLE_UINT32, _pack_abgr(102, 110, 141, 255)),  # SectionActiveColor
-    (7004, _STYLE_UINT32, _pack_abgr(192, 192, 192, 255)),  # SectionInactiveColor
-    (7005, _STYLE_UINT32, _pack_abgr(255, 0, 0, 255)),      # SectionDefaultCutColor
-    (7008, _STYLE_BOOL, 1),                            # DisplaySketchAxes: true
-    (7010, _STYLE_BOOL, 0),                            # DrawHidden: false
-    (7011, _STYLE_BOOL, 0),                            # DisplayColorByLayer: false
-    (7012, _STYLE_BOOL, 0),                            # HideConstructionGeometry: false
-    (7013, _STYLE_UINT32, 3),                          # SectionDisplayMode: planes (1) | cuts (2)
-    (7014, _STYLE_UINT32, 4),                          # SectionCutWidth: 4
-    (7015, _STYLE_BOOL, 0),                            # SectionCutFilled: false
-    (7016, _STYLE_UINT32, _pack_abgr(0, 0, 0, 255)),   # SectionDefaultFillColor: black
-    (7017, _STYLE_BOOL, 0),                            # DrawHiddenGeometry: false
-    (7018, _STYLE_BOOL, 0),                            # DrawHiddenObjects: false
-    (8000, _STYLE_BOOL, 1),                            # Match Photo background image: true
-    (8001, _STYLE_FLOAT64, 1.0),                       # Match Photo background opacity: 1.0
-    (8002, _STYLE_BOOL, 1),                            # Match Photo foreground photo: true
-    (8003, _STYLE_FLOAT64, 0.8),                       # Match Photo foreground opacity: 0.8
-    (8100, _STYLE_BOOL, 0),                            # AmbientOcclusion: false
-    (8102, _STYLE_FLOAT32, 10.0),                      # AmbientOcclusionDistance: 10.0
-    (8103, _STYLE_FLOAT32, 0.0),                       # AmbientOcclusionIntensity: 0.0
+    (1000, _STYLE_UINT32, 1),                                      # EdgeDisplayMode: show edges
+    (1001, _STYLE_UINT32, 0),                                      # EdgeType: standard strokes
+    (1002, _STYLE_UINT32, 1),                                      # EdgeColorMode: all same
+    (1004, _STYLE_BOOL, 0),                                        # ExtendLines: false
+    (1005, _STYLE_UINT32, 4),                                      # LineExtension: 4 px
+    (1006, _STYLE_BOOL, 1),                                        # DrawSilhouettes (Profiles): true
+    (1007, _STYLE_UINT32, 2),                                      # SilhouetteWidth: 2 px
+    (1008, _STYLE_BOOL, 0),                                        # DrawDepthQue: false
+    (1009, _STYLE_UINT32, 3),                                      # DepthQueWidth: 3 px
+    (1010, _STYLE_BOOL, 0),                                        # DrawLineEnds (Endpoints): false
+    (1011, _STYLE_UINT32, 4),                                      # LineEndWidth: 4 px
+    (1012, _STYLE_BOOL, 0),                                        # JitterEdges: false
+    (1014, _STYLE_UINT32, _pack_abgr(*_DEFAULT_FOREGROUND_COLOR)), # ForegroundColor: black
+    (1015, _STYLE_BOOL, 0),                                        # DrawBackEdges: false
+    (1016, _STYLE_BOOL, 1),                                        # Edge halo / stroke flag: true
+    (2001, _STYLE_UINT32, 2),                                      # RenderMode: ShadedWithTextures
+    (2002, _STYLE_UINT32, _pack_abgr(*_DEFAULT_FACE_FRONT_COLOR)), # FaceFrontColor: neutral light grey
+    (2003, _STYLE_UINT32, _pack_abgr(*_DEFAULT_FACE_BACK_COLOR)),  # FaceBackColor: slate blue-grey
+    (2004, _STYLE_BOOL, 0),                                        # ModelTransparency (X-ray): false
+    (2005, _STYLE_BOOL, 1),                                        # MaterialTransparency: true
+    (2006, _STYLE_UINT32, 0),                                      # TransparencySort: faster (0)
+    (2007, _STYLE_BOOL, 1),                                        # Texture: true
+    (2008, _STYLE_FLOAT64, 0.5),                                   # X-ray transparency factor: 0.5
+    (4000, _STYLE_UINT32, _pack_abgr(*_DEFAULT_BACKGROUND_COLOR)), # BackgroundColor: white
+    (4001, _STYLE_UINT32, _pack_abgr(*_DEFAULT_SKY_COLOR)),        # SkyColor
+    (4002, _STYLE_BOOL, 0),                                        # DrawHorizon (Sky): false
+    (4003, _STYLE_UINT32, _pack_abgr(*_DEFAULT_GROUND_COLOR)),     # GroundColor
+    (4004, _STYLE_BOOL, 0),                                        # DrawGround: false
+    (4005, _STYLE_UINT32, 50),                                     # GroundTransparency: 50
+    (4006, _STYLE_BOOL, 1),                                        # DrawUnderground: true
+    (4007, _STYLE_UINT32, _pack_abgr(*_DEFAULT_HORIZON_COLOR)),    # HorizonColor: transparent white
+    (5000, _STYLE_BOOL, 0),                                        # DisplayWatermarks: false
+    (5001, None, 0),                                               # Watermarks list: empty (count = 0)
+    (7000, _STYLE_UINT32, _pack_abgr(*_DEFAULT_HIGHLIGHT_COLOR)),  # HighlightColor
+    (7001, _STYLE_UINT32, _pack_abgr(*_DEFAULT_LOCKED_COLOR)),     # LockedColor
+    (7002, _STYLE_UINT32, _pack_abgr(*_DEFAULT_CONSTRUCTION_COLOR)),   # ConstructionColor
+    (7003, _STYLE_UINT32, _pack_abgr(*_DEFAULT_SECTION_ACTIVE_COLOR)), # SectionActiveColor
+    (7004, _STYLE_UINT32, _pack_abgr(*_DEFAULT_SECTION_INACTIVE_COLOR)),  # SectionInactiveColor
+    (7005, _STYLE_UINT32, _pack_abgr(*_DEFAULT_SECTION_CUT_COLOR)),    # SectionDefaultCutColor
+    (7008, _STYLE_BOOL, 1),                                        # DisplaySketchAxes: true
+    (7010, _STYLE_BOOL, 0),                                        # DrawHidden: false
+    (7011, _STYLE_BOOL, 0),                                        # DisplayColorByLayer: false
+    (7012, _STYLE_BOOL, 0),                                        # HideConstructionGeometry: false
+    (7013, _STYLE_UINT32, 3),                                      # SectionDisplayMode: planes (1) | cuts (2)
+    (7014, _STYLE_UINT32, 3),                                      # SectionCutWidth: 3 px
+    (7015, _STYLE_BOOL, 0),                                        # SectionCutFilled: false
+    (7016, _STYLE_UINT32, _pack_abgr(*_DEFAULT_SECTION_FILL_COLOR)),   # SectionDefaultFillColor
+    (7017, _STYLE_BOOL, 0),                                        # DrawHiddenGeometry: false
+    (7018, _STYLE_BOOL, 0),                                        # DrawHiddenObjects: false
+    (8000, _STYLE_BOOL, 1),                                        # Match Photo background image: true
+    (8001, _STYLE_FLOAT64, 1.0),                                   # Match Photo background opacity: 1.0
+    (8002, _STYLE_BOOL, 0),                                        # Match Photo foreground photo: false
+    (8003, _STYLE_FLOAT64, 0.5),                                   # Match Photo foreground opacity: 0.5
+    (8100, _STYLE_BOOL, 0),                                        # AmbientOcclusion: false
+    (8102, _STYLE_FLOAT32, 10.0),                                  # AmbientOcclusionDistance: 10.0
+    (8103, _STYLE_FLOAT32, 0.0),                                   # AmbientOcclusionIntensity: 0.0
 )
+
+
+@dataclasses.dataclass
+class ClassicDefaults:
+    """Document-level settings extracted from an opened classic ``.skp`` file
+    so :func:`openskp.edit.open_existing` preserves the source file's defaults."""
+
+    model_guid: str = _DEFAULT_MODEL_GUID
+    has_model_guid: bool = False
+    save_timestamp: int = _DEFAULT_SAVE_TIMESTAMP_UNIX
+    no_scale_mask: int = 0
+    model_description: str = ""
+
+    # PageOptions & SlideshowOptions
+    show_transition: bool = True
+    transition_time: float = 1.0
+    loop_slideshow: bool = True
+    slide_time: float = 2.0
+
+    # UnitsOptions
+    length_precision: int = 3
+    length_format: int = 0
+    length_unit: int = 0
+    length_snap_enabled: bool = False
+    length_snap_length: float = 0.1
+    angle_precision: int = 1
+    angle_snap_enabled: bool = True
+    snap_angle: float = 15.0
+    suppress_units_display: bool = False
+    force_inch_display: bool = False
+    area_unit: int = 0
+    volume_unit: int = 0
+    area_precision: int = 3
+    volume_precision: int = 3
+
+    # Start CCamera
+    camera_eye: Point3 = _DEFAULT_CAMERA_EYE
+    camera_target: Point3 = _DEFAULT_CAMERA_TARGET
+    camera_up: Point3 = _DEFAULT_CAMERA_UP
+    camera_clip_near: float = _DEFAULT_CAMERA_CLIP_NEAR
+    camera_clip_far: float = _DEFAULT_CAMERA_CLIP_FAR
+    camera_perspective: bool = _DEFAULT_CAMERA_PERSPECTIVE
+    camera_fov: float = _DEFAULT_CAMERA_FOV
+    camera_ortho_height: float = _DEFAULT_CAMERA_ORTHO_HEIGHT
+    camera_window_params: Point3 = (0.0, 0.0, 0.0)
+    camera_aspect_ratio: float = 0.0
+    camera_fov_is_height: bool = True
+    camera_flag: int = 0
+    camera_description: str = ""
+    camera_image_width: float = 0.0
+    camera_is_2d: bool = False
+    camera_scale_2d: float = 1.0
+    camera_center_2d: Tuple[float, float] = (0.0, 0.0)
+
+    # Layer0
+    layer0_color: Rgba4 = _DEFAULT_LAYER0_COLOR
+    layer0_hidden: bool = False
+
+    # CShadowInfo
+    shadow_time: int = _DEFAULT_SHADOW_TIME_UNIX
+    daylight_savings: bool = False
+    city: str = _DEFAULT_CITY
+    country: str = _DEFAULT_COUNTRY
+    longitude: float = _DEFAULT_LONGITUDE
+    latitude: float = _DEFAULT_LATITUDE
+    tz_offset: float = _DEFAULT_TZ_OFFSET
+    north_angle: float = 0.0
+    north_dir_x: float = 1.0
+    north_dir_y: float = 0.0
+    display_north: bool = False
+    display_on_all_faces: bool = True
+    display_on_ground_plane: bool = True
+    edges_cast_shadows: bool = False
+    shadow_light: int = _DEFAULT_SHADOW_LIGHT
+    shadow_dark: int = _DEFAULT_SHADOW_DARK
+    use_sun_for_all_shading: bool = False
+
+    # CDimensionStyle & CTextStyle fonts
+    dim_font_name: str = _DEFAULT_FONT_NAME
+    dim_font_flags: int = 0
+    dim_font_point_size: int = _DEFAULT_FONT_POINT_SIZE
+    dim_font_use_world_size: bool = False
+    dim_font_world_size: float = 1.0
+    text_font_name: str = _DEFAULT_FONT_NAME
+    text_font_flags: int = 0
+    text_font_point_size: int = _DEFAULT_FONT_POINT_SIZE
+    text_font_use_world_size: bool = False
+    text_font_world_size: float = 1.0
+
+    # CSkpStyleManager (saved + working styles)
+    saved_style_guid: str = _DEFAULT_SAVED_STYLE_GUID
+    saved_style_name: str = _DEFAULT_STYLE_NAME
+    saved_style_description: str = _DEFAULT_STYLE_DESCRIPTION
+    saved_style_items: Dict[int, float] = dataclasses.field(default_factory=dict)
+    working_style_guid: str = _DEFAULT_WORKING_STYLE_GUID
+    working_style_name: str = _DEFAULT_STYLE_NAME
+    working_style_description: str = _DEFAULT_STYLE_DESCRIPTION
+    working_style_items: Dict[int, float] = dataclasses.field(default_factory=dict)
+    active_style_changed: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -290,12 +466,18 @@ class BlankDocument:
     saved_style_items_tail_rel: int
     working_style_items_tail_rel: int
     style_item_count: int
+    dim_font_name: str = _DEFAULT_FONT_NAME
+    dim_font_flags: int = 0
+    dim_font_point_size: int = _DEFAULT_FONT_POINT_SIZE
+    dim_font_use_world_size: bool = False
+    dim_font_world_size: float = 1.0
 
 
 class _BlankArchiveBuilder:
     """Sequential writer for the empty classic MFC ``CArchive`` document."""
 
-    def __init__(self) -> None:
+    def __init__(self, defaults: ClassicDefaults) -> None:
+        self.d = defaults
         self.buf = bytearray()
         self.next_slot = 1
         self.class_slot: Dict[str, int] = {}
@@ -304,10 +486,10 @@ class _BlankArchiveBuilder:
         self.buf.append(value & 0xFF)
 
     def _u16(self, value: int) -> None:
-        self.buf += struct.pack("<H", value)
+        self.buf += struct.pack("<H", value & 0xFFFF)
 
     def _u32(self, value: int) -> None:
-        self.buf += struct.pack("<I", value)
+        self.buf += struct.pack("<I", value & 0xFFFFFFFF)
 
     def _i32(self, value: int) -> None:
         self.buf += struct.pack("<i", value)
@@ -396,9 +578,9 @@ class _BlankArchiveBuilder:
         self._str(_FILE_MAGIC_TEXT)
         self._str(_VERSION_STRING_V17)
         model_guid_offset = len(self.buf)
-        self._uuid(_DEFAULT_MODEL_GUID)
-        self._str("")  # empty release/locale note string
-        self._u32(_DEFAULT_SAVE_TIMESTAMP_UNIX)
+        self._uuid(self.d.model_guid)
+        self._str("")  # saved file path string (empty in a fresh document)
+        self._u32(self.d.save_timestamp)
         return model_guid_offset
 
     def write_version_map(self) -> None:
@@ -417,12 +599,14 @@ class _BlankArchiveBuilder:
         self._u64(_INITIAL_NEXT_PERSISTENT_ID)
         self._null_ref()             # null model preview CDib pointer
         self._u32(1)                 # post-thumbnail model flag
-        self._zeros(11)              # reserved model header bytes (all 0)
-        self._str("")                # model description (SUModelGetDescription)
+        self._zeros(7)               # reserved pre-behavior model header bytes (all 0)
+        self._u32(self.d.no_scale_mask)
+        self._str(self.d.model_description)
         self._u32(3)                 # options-manager format version
         return pid_counter_offset
 
     def write_options_providers(self) -> Dict[str, int]:
+        d = self.d
         self._u32(4)  # four named SUOptionsProvider tables follow
 
         # 1. NamedOptions (empty)
@@ -431,33 +615,41 @@ class _BlankArchiveBuilder:
 
         # 2. PageOptions
         self._str("PageOptions")
-        self._write_attr_entry("ShowTransition", _ATTR_BOOL, True)
-        self._write_attr_entry("TransitionTime", _ATTR_DOUBLE, 1.5)
+        self._write_attr_entry("ShowTransition", _ATTR_BOOL, d.show_transition)
+        self._write_attr_entry("TransitionTime", _ATTR_DOUBLE, d.transition_time)
         self._str("")
 
         # 3. SlideshowOptions
         self._str("SlideshowOptions")
-        self._write_attr_entry("LoopSlideshow", _ATTR_BOOL, True)
-        self._write_attr_entry("SlideTime", _ATTR_DOUBLE, 1.0)
+        self._write_attr_entry("LoopSlideshow", _ATTR_BOOL, d.loop_slideshow)
+        self._write_attr_entry("SlideTime", _ATTR_DOUBLE, d.slide_time)
         self._str("")
 
         # 4. UnitsOptions
         self._str("UnitsOptions")
         unit_offsets: Dict[str, int] = {}
-        unit_offsets["LengthPrecision"] = self._write_attr_entry("LengthPrecision", _ATTR_INT32, 4)
-        unit_offsets["LengthFormat"] = self._write_attr_entry("LengthFormat", _ATTR_INT32, 1)  # 1 = Architectural
-        unit_offsets["LengthUnit"] = self._write_attr_entry("LengthUnit", _ATTR_INT32, 0)      # 0 = Inches
-        self._write_attr_entry("LengthSnapEnabled", _ATTR_BOOL, True)
-        self._write_attr_entry("LengthSnapLength", _ATTR_DOUBLE, 0.0625)  # 1/16 inch
-        self._write_attr_entry("AnglePrecision", _ATTR_INT32, 1)
-        self._write_attr_entry("AngleSnapEnabled", _ATTR_BOOL, True)
-        self._write_attr_entry("SnapAngle", _ATTR_DOUBLE, 15.0)
-        self._write_attr_entry("SuppressUnitsDisplay", _ATTR_BOOL, False)
-        self._write_attr_entry("ForceInchDisplay", _ATTR_BOOL, False)
-        unit_offsets["AreaUnit"] = self._write_attr_entry("AreaUnit", _ATTR_INT32, 0)
-        unit_offsets["VolumeUnit"] = self._write_attr_entry("VolumeUnit", _ATTR_INT32, 0)
-        self._write_attr_entry("AreaPrecision", _ATTR_INT32, 2)
-        self._write_attr_entry("VolumePrecision", _ATTR_INT32, 2)
+        unit_offsets["LengthPrecision"] = self._write_attr_entry(
+            "LengthPrecision", _ATTR_INT32, d.length_precision
+        )
+        unit_offsets["LengthFormat"] = self._write_attr_entry(
+            "LengthFormat", _ATTR_INT32, d.length_format
+        )
+        unit_offsets["LengthUnit"] = self._write_attr_entry(
+            "LengthUnit", _ATTR_INT32, d.length_unit
+        )
+        self._write_attr_entry("LengthSnapEnabled", _ATTR_BOOL, d.length_snap_enabled)
+        self._write_attr_entry("LengthSnapLength", _ATTR_DOUBLE, d.length_snap_length)
+        self._write_attr_entry("AnglePrecision", _ATTR_INT32, d.angle_precision)
+        self._write_attr_entry("AngleSnapEnabled", _ATTR_BOOL, d.angle_snap_enabled)
+        self._write_attr_entry("SnapAngle", _ATTR_DOUBLE, d.snap_angle)
+        self._write_attr_entry("SuppressUnitsDisplay", _ATTR_BOOL, d.suppress_units_display)
+        self._write_attr_entry("ForceInchDisplay", _ATTR_BOOL, d.force_inch_display)
+        unit_offsets["AreaUnit"] = self._write_attr_entry("AreaUnit", _ATTR_INT32, d.area_unit)
+        unit_offsets["VolumeUnit"] = self._write_attr_entry(
+            "VolumeUnit", _ATTR_INT32, d.volume_unit
+        )
+        self._write_attr_entry("AreaPrecision", _ATTR_INT32, d.area_precision)
+        self._write_attr_entry("VolumePrecision", _ATTR_INT32, d.volume_precision)
         self._str("")
         return unit_offsets
 
@@ -479,17 +671,27 @@ class _BlankArchiveBuilder:
         self._zeros(6)    # three null u16 fields before model CCamera
 
     def write_model_camera(self) -> Tuple[int, int]:
+        d = self.d
         self._new_object("CCamera", schema=5)
         body_offset = len(self.buf)
         body = pack_camera_body(
-            eye=(0.0, 0.0, 500.0),
-            target=(0.0, 0.0, 0.0),
-            up=(0.0, 1.0, 0.0),
-            clip_near=1.0,
-            clip_far=1000.0,
-            perspective=True,
-            fov=30.0,
-            ortho_height=133.0,
+            eye=d.camera_eye,
+            target=d.camera_target,
+            up=d.camera_up,
+            clip_near=d.camera_clip_near,
+            clip_far=d.camera_clip_far,
+            perspective=d.camera_perspective,
+            fov=d.camera_fov,
+            ortho_height=d.camera_ortho_height,
+            window_params=d.camera_window_params,
+            aspect_ratio=d.camera_aspect_ratio,
+            fov_is_height=d.camera_fov_is_height,
+            camera_flag=d.camera_flag,
+            description=d.camera_description,
+            image_width=d.camera_image_width,
+            is_2d=d.camera_is_2d,
+            scale_2d=d.camera_scale_2d,
+            center_2d=d.camera_center_2d,
         )
         self.buf += body
         return body_offset, len(body)
@@ -498,88 +700,107 @@ class _BlankArchiveBuilder:
         self._entity_preamble(pid=0)  # CRenderingOptions CEntity preamble
         ro_start = len(self.buf)
         fields: List[Tuple[int, int, bool]] = []
+        overrides = self.d.working_style_items
+
+        def style_u8(default_val: int, style_item: Optional[int] = None) -> int:
+            if style_item is not None and style_item in overrides:
+                return 1 if overrides[style_item] != 0.0 else 0
+            return default_val
+
+        def style_u32(default_val: int, style_item: Optional[int] = None) -> int:
+            if style_item is not None and style_item in overrides:
+                return int(overrides[style_item]) & 0xFFFFFFFF
+            return default_val
+
+        def style_f64(default_val: float, style_item: int) -> float:
+            if style_item in overrides:
+                return float(overrides[style_item])
+            return default_val
 
         def ro_u8(val: int, style_item: Optional[int] = None) -> None:
             if style_item is not None:
                 fields.append((style_item, len(self.buf), True))
-            self._u8(val)
+            self._u8(style_u8(val, style_item))
 
         def ro_u32(val: int, style_item: Optional[int] = None) -> None:
             if style_item is not None:
                 fields.append((style_item, len(self.buf), False))
-            self._u32(val)
+            self._u32(style_u32(val, style_item))
 
-        def ro_rgba(r: int, g: int, b: int, a: int = 255, style_item: Optional[int] = None) -> None:
+        def ro_rgba(rgba: Rgba4, style_item: Optional[int] = None) -> None:
             if style_item is not None:
                 fields.append((style_item, len(self.buf), False))
-            self._rgba(r, g, b, a)
+                if style_item in overrides:
+                    self._rgba(*_unpack_abgr(int(overrides[style_item])))
+                    return
+            self._rgba(*rgba)
 
-        ro_u32(2, style_item=2001)                  # RenderMode: ShadedWithTextures
-        ro_u8(0, style_item=2004)                   # ModelTransparency (X-ray)
-        ro_u8(1, style_item=2005)                   # MaterialTransparency
-        ro_u8(0, style_item=1012)                   # JitterEdges
-        ro_u32(1, style_item=1000)                  # EdgeDisplayMode: show edges
-        ro_rgba(0, 0, 0, 0, style_item=4000)        # BackgroundColor slot (unset until style sync)
-        ro_rgba(0, 0, 0, 0, style_item=1014)        # ForegroundColor slot (unset until style sync)
-        ro_rgba(255, 255, 0, 255, style_item=7000)  # HighlightColor
-        ro_rgba(128, 128, 128, 255, style_item=7002)  # ConstructionColor
-        ro_u8(0)                                    # DisplayShadows
-        ro_u8(0)                                    # DisplayInstanceAxes
-        ro_u8(0, style_item=7011)                   # DisplayColorByLayer (Color by Tag)
-        ro_u8(1, style_item=2007)                   # Texture
-        ro_u32(1, style_item=1002)                  # EdgeColorMode: all same
-        ro_u8(0, style_item=1004)                   # ExtendLines
-        ro_u32(8, style_item=1005)                  # LineExtension: 8 px
-        ro_u8(1, style_item=1006)                   # DrawSilhouettes (Profiles)
-        ro_u32(3, style_item=1007)                  # SilhouetteWidth: 3 px
-        ro_u8(0, style_item=1008)                   # DrawDepthQue
-        ro_u32(4, style_item=1009)                  # DepthQueWidth: 4 px
-        ro_u8(0, style_item=1010)                   # DrawLineEnds (Endpoints)
-        ro_u32(5, style_item=1011)                  # LineEndWidth: 5 px
-        ro_u8(0)                                    # DrawProfilesOnly
-        ro_u8(0, style_item=7010)                   # DrawHidden
-        self._u32(0)                                # reserved rendering-options word (0)
-        ro_rgba(225, 225, 200, 255, style_item=2002)  # FaceFrontColor
-        ro_rgba(128, 128, 200, 255, style_item=2003)  # FaceBackColor
-        self._f64(0.75)                             # InactiveFade
-        self._f64(0.5)                              # InstanceFade
-        ro_u8(0)                                    # InactiveHidden
-        ro_u8(0)                                    # InstanceHidden
-        ro_u8(0)                                    # DisplayFog
-        ro_rgba(0, 0, 0, 0)                         # FogColor
-        ro_u8(1)                                    # FogUseBkColor
-        self._f64(-1.0)                             # FogStartDist (-1 = automatic)
-        self._f64(-1.0)                             # FogEndDist (-1 = automatic)
-        self._u32(1)                                # fog / stroke mode constant (1)
-        ro_u32(0, style_item=1001)                  # EdgeType: standard strokes
-        ro_u8(1, style_item=7008)                   # DisplaySketchAxes
-        ro_u8(1)                                    # DisplayText
-        ro_u8(1)                                    # DisplayDims
-        ro_u8(0, style_item=7012)                   # HideConstructionGeometry
-        ro_rgba(140, 165, 255, 255, style_item=4001)  # SkyColor
-        ro_rgba(0, 0, 0, 0, style_item=4007)        # HorizonColor
-        ro_rgba(63, 147, 63, 255, style_item=4003)  # GroundColor
-        ro_u8(0, style_item=4002)                   # DrawHorizon
-        ro_u8(0, style_item=4004)                   # DrawGround
-        ro_u8(1, style_item=4006)                   # DrawUnderground
-        ro_u32(50, style_item=4005)                 # GroundTransparency: 50
-        ro_rgba(102, 110, 141, 255, style_item=7003)  # SectionActiveColor
-        ro_rgba(192, 192, 192, 255, style_item=7004)  # SectionInactiveColor
-        ro_rgba(255, 0, 0, 255, style_item=7005)    # SectionDefaultCutColor
-        ro_u32(4, style_item=7014)                  # SectionCutWidth: 4
-        ro_u32(3)                                   # SectionDisplayMode: planes (1) | cuts (2)
-        ro_u32(0, style_item=2006)                  # TransparencySort: faster (0)
-        ro_u8(1)                                    # edge halo flag (style item 1016)
-        self._f64(0.34906585039886595)              # 20 deg in radians (crease / halo angle)
-        ro_u8(1)                                    # ShowViewName: true
-        ro_rgba(255, 0, 0, 255, style_item=7001)    # LockedColor
-        ro_u8(1, style_item=5000)                   # DisplayWatermarks
-        self._f64(0.65)                             # transparency factor (style item 2008)
-        ro_u8(0, style_item=1015)                   # DrawBackEdges
-        ro_u8(1)                                    # Match Photo background image (item 8000)
-        self._f64(1.0)                              # Match Photo background opacity (item 8001)
-        ro_u8(1)                                    # Match Photo foreground photo (item 8002)
-        self._f64(0.8)                              # Match Photo foreground opacity (item 8003)
+        ro_u32(2, style_item=2001)                                  # RenderMode: ShadedWithTextures
+        ro_u8(0, style_item=2004)                                   # ModelTransparency (X-ray)
+        ro_u8(1, style_item=2005)                                   # MaterialTransparency
+        ro_u8(0, style_item=1012)                                   # JitterEdges
+        ro_u32(1, style_item=1000)                                  # EdgeDisplayMode: show edges
+        ro_rgba(_DEFAULT_BACKGROUND_COLOR, style_item=4000)         # BackgroundColor
+        ro_rgba(_DEFAULT_FOREGROUND_COLOR, style_item=1014)         # ForegroundColor
+        ro_rgba(_DEFAULT_HIGHLIGHT_COLOR, style_item=7000)          # HighlightColor
+        ro_rgba(_DEFAULT_CONSTRUCTION_COLOR, style_item=7002)       # ConstructionColor
+        ro_u8(0)                                                    # DisplayShadows
+        ro_u8(0)                                                    # DisplayInstanceAxes
+        ro_u8(0, style_item=7011)                                   # DisplayColorByLayer (Color by Tag)
+        ro_u8(1, style_item=2007)                                   # Texture
+        ro_u32(1, style_item=1002)                                  # EdgeColorMode: all same
+        ro_u8(0, style_item=1004)                                   # ExtendLines
+        ro_u32(4, style_item=1005)                                  # LineExtension: 4 px
+        ro_u8(1, style_item=1006)                                   # DrawSilhouettes (Profiles)
+        ro_u32(2, style_item=1007)                                  # SilhouetteWidth: 2 px
+        ro_u8(0, style_item=1008)                                   # DrawDepthQue
+        ro_u32(3, style_item=1009)                                  # DepthQueWidth: 3 px
+        ro_u8(0, style_item=1010)                                   # DrawLineEnds (Endpoints)
+        ro_u32(4, style_item=1011)                                  # LineEndWidth: 4 px
+        ro_u8(0)                                                    # DrawProfilesOnly
+        ro_u8(0, style_item=7010)                                   # DrawHidden
+        self._u32(0)                                                # reserved rendering-options word (0)
+        ro_rgba(_DEFAULT_FACE_FRONT_COLOR, style_item=2002)         # FaceFrontColor
+        ro_rgba(_DEFAULT_FACE_BACK_COLOR, style_item=2003)          # FaceBackColor
+        self._f64(0.70)                                             # InactiveFade
+        self._f64(0.50)                                             # InstanceFade
+        ro_u8(0)                                                    # InactiveHidden
+        ro_u8(0)                                                    # InstanceHidden
+        ro_u8(0)                                                    # DisplayFog
+        ro_rgba(_DEFAULT_BACKGROUND_COLOR)                          # FogColor
+        ro_u8(1)                                                    # FogUseBkColor
+        self._f64(-1.0)                                             # FogStartDist (-1 = automatic)
+        self._f64(-1.0)                                             # FogEndDist (-1 = automatic)
+        self._u32(1)                                                # fog / stroke mode constant (1)
+        ro_u32(0, style_item=1001)                                  # EdgeType: standard strokes
+        ro_u8(1, style_item=7008)                                   # DisplaySketchAxes
+        ro_u8(1)                                                    # DisplayText
+        ro_u8(1)                                                    # DisplayDims
+        ro_u8(0, style_item=7012)                                   # HideConstructionGeometry
+        ro_rgba(_DEFAULT_SKY_COLOR, style_item=4001)                # SkyColor
+        ro_rgba(_DEFAULT_HORIZON_COLOR, style_item=4007)            # HorizonColor
+        ro_rgba(_DEFAULT_GROUND_COLOR, style_item=4003)             # GroundColor
+        ro_u8(0, style_item=4002)                                   # DrawHorizon
+        ro_u8(0, style_item=4004)                                   # DrawGround
+        ro_u8(1, style_item=4006)                                   # DrawUnderground
+        ro_u32(50, style_item=4005)                                 # GroundTransparency: 50
+        ro_rgba(_DEFAULT_SECTION_ACTIVE_COLOR, style_item=7003)     # SectionActiveColor
+        ro_rgba(_DEFAULT_SECTION_INACTIVE_COLOR, style_item=7004)   # SectionInactiveColor
+        ro_rgba(_DEFAULT_SECTION_CUT_COLOR, style_item=7005)        # SectionDefaultCutColor
+        ro_u32(3, style_item=7014)                                  # SectionCutWidth: 3 px
+        self._u32(style_u32(3, style_item=7013))                    # SectionDisplayMode: planes (1) | cuts (2)
+        ro_u32(0, style_item=2006)                                  # TransparencySort: faster (0)
+        self._u8(style_u8(1, style_item=1016))                      # edge halo flag (style item 1016)
+        self._f64(_DEFAULT_CREASE_ANGLE_RAD)                        # 15 deg in radians (crease / halo angle)
+        ro_u8(1)                                                    # ShowViewName: true
+        ro_rgba(_DEFAULT_LOCKED_COLOR, style_item=7001)             # LockedColor
+        ro_u8(0, style_item=5000)                                   # DisplayWatermarks: false
+        self._f64(style_f64(0.5, 2008))                             # transparency factor (style item 2008)
+        ro_u8(0, style_item=1015)                                   # DrawBackEdges
+        self._u8(style_u8(1, style_item=8000))                      # Match Photo background image (item 8000)
+        self._f64(style_f64(1.0, 8001))                             # Match Photo background opacity (item 8001)
+        self._u8(style_u8(0, style_item=8002))                      # Match Photo foreground photo (item 8002)
+        self._f64(style_f64(0.5, 8003))                             # Match Photo foreground opacity (item 8003)
 
         ro_len = len(self.buf) - ro_start
         fields_sorted = tuple(sorted(fields, key=lambda item: item[0]))
@@ -612,12 +833,12 @@ class _BlankArchiveBuilder:
         middle_class_slot = {"CLayer": self.class_slot["CLayer"]}
         self._entity_preamble(pid=_LAYER0_PID)
         self._str("Layer0")
-        self._u8(0)                  # hidden = False
+        self._u8(1 if self.d.layer0_hidden else 0)
         self._u16(0)                 # layer flags = 0
         self._encode_pid(_LAYER0_MATERIAL_PID)
         self._str("Layer_Layer0")
         self._u16(0x0100)            # embedded layer-colour material flag (256)
-        self._rgba(255, 84, 84, 255)  # default Layer0 tag colour
+        self._rgba(*self.d.layer0_color)
         self._str("")                # empty texture path
         self._u32(0)                 # colorize mode = 0
         self._u32(0)                 # colorize flags = 0
@@ -659,31 +880,32 @@ class _BlankArchiveBuilder:
         )
 
     def write_shadow_info(self, tail_pos: int) -> Tuple[int, int, int]:
+        d = self.d
         self._u32(0)                 # root CRelationship list count = 0
         self._u16(0)                 # root component closing word = 0
         self._entity_preamble(pid=0)  # CShadowInfo CEntity preamble
 
         shadow_start = len(self.buf)
-        self._u32(_DEFAULT_SHADOW_TIME_UNIX)
-        self._u8(0)                  # DaylightSavings = False
-        self._str(_DEFAULT_CITY)
-        self._str(_DEFAULT_COUNTRY)
-        self._f64(_DEFAULT_LONGITUDE)
-        self._f64(_DEFAULT_LATITUDE)
-        self._f64(_DEFAULT_TZ_OFFSET)
-        self._f64(0.0)               # NorthAngle (degrees / sin = 0.0)
-        self._f64(1.0)               # North direction Y = cos(0) = 1.0
-        self._f64(0.0)               # North direction Z = 0.0
-        self._u8(0)                  # DisplayNorth = False
-        self._u8(1)                  # DisplayOnAllFaces = True
-        self._u8(1)                  # DisplayOnGroundPlane = True
-        self._u8(0)                  # EdgesCastShadows = False
-        self._u32(_DEFAULT_SHADOW_LIGHT)
-        self._u32(_DEFAULT_SHADOW_DARK)
+        self._u32(d.shadow_time)
+        self._u8(1 if d.daylight_savings else 0)
+        self._str(d.city)
+        self._str(d.country)
+        self._f64(d.longitude)
+        self._f64(d.latitude)
+        self._f64(d.tz_offset)
+        self._f64(d.north_angle)
+        self._f64(d.north_dir_x)
+        self._f64(d.north_dir_y)
+        self._u8(1 if d.display_north else 0)
+        self._u8(1 if d.display_on_all_faces else 0)
+        self._u8(1 if d.display_on_ground_plane else 0)
+        self._u8(1 if d.edges_cast_shadows else 0)
+        self._u32(d.shadow_light)
+        self._u32(d.shadow_dark)
         shadow_len = len(self.buf) - shadow_start
 
         page_list_tail_rel = len(self.buf) - tail_pos
-        self._u8(0)                  # UseSunForAllShading = False
+        self._u8(1 if d.use_sun_for_all_shading else 0)
         return shadow_start - tail_pos, shadow_len, page_list_tail_rel
 
     def write_page_list(self) -> None:
@@ -711,79 +933,106 @@ class _BlankArchiveBuilder:
         self._f64(1.0)               # z_axis.z
         self._zeros(68)              # empty post-axes model tables before CDimensionStyle
 
-    def _write_skfont(self, face_name: str, point_size: int, pid: int) -> int:
+    def _write_skfont(
+        self,
+        face_name: str,
+        point_size: int,
+        pid: int,
+        flags: int = 0,
+        use_world_size: bool = False,
+        world_size: float = 1.0,
+    ) -> int:
         slot = self._new_object("CSkFont", schema=1)
         self._entity_preamble(pid=pid)
         self._str(face_name)
-        self._u16(0)                 # bold/italic flags = 0
+        self._u16(flags)
         self._u32(point_size)
-        self._u8(0)                  # use_world_size = False
-        self._f64(1.0)               # world_size = 1.0 inch
+        self._u8(1 if use_world_size else 0)
+        self._f64(world_size)
         return slot
 
     def write_dimension_style(self) -> int:
+        d = self.d
         self._entity_preamble(pid=0)  # CDimensionStyle CEntity preamble
-        arial_slot = self._write_skfont("Arial", point_size=12, pid=_DIM_STYLE_FONT_PID)
+        dim_font_slot = self._write_skfont(
+            d.dim_font_name,
+            point_size=d.dim_font_point_size,
+            pid=_DIM_STYLE_FONT_PID,
+            flags=d.dim_font_flags,
+            use_world_size=d.dim_font_use_world_size,
+            world_size=d.dim_font_world_size,
+        )
         self._u8(0)                  # has_3d = False
         self._u8(1)                  # dimension text visibility / placement flag
-        self._u32(5)                 # extension_line_offset = 5
-        self._u32(10)                # extension_line_overshoot = 10
+        self._u32(4)                 # extension_line_offset = 4
+        self._u32(8)                 # extension_line_overshoot = 8
         self._u32(1)                 # line_weight = 1
         self._u32(3)                 # arrow_type = 3 (closed arrow)
-        self._u32(10)                # arrow_size = 10
+        self._u32(8)                 # arrow_size = 8
         self._u8(0)                  # highlight_non_associative = False
-        self._rgba(255, 0, 0, 255)   # highlight_non_associative_color = red
+        self._rgba(*_DEFAULT_LOCKED_COLOR)
         self._u8(1)                  # show_radial_prefix = True
         self._u8(0)                  # hide_out_of_plane = False
-        self._f64(0.6)               # hide_out_of_plane_value = 0.6
+        self._f64(0.5)               # hide_out_of_plane_value = 0.5
         self._u8(0)                  # hide_small = False
-        self._f64(10.0)              # hide_small_value = 10.0
-        self._rgba(64, 64, 64, 255)  # dimension colour = dark grey
+        self._f64(8.0)               # hide_small_value = 8.0
+        self._rgba(48, 48, 48, 255)  # dimension colour = dark charcoal
         self._u8(0)                  # use_text_color = False
         self._zeros(3)               # text alignment / flags = 0
         self._u8(1)                  # show_units = True
         self._zeros(3)               # dimension-style trailer pad
-        return arial_slot
+        return dim_font_slot
 
     def write_text_style_and_font_manager(
-        self, tail_pos: int, arial_slot: int,
+        self, tail_pos: int, dim_font_slot: int,
     ) -> Tuple[int, ...]:
+        d = self.d
         font_refs: List[int] = []
         self._entity_preamble(pid=0)  # CTextStyle CEntity preamble
 
-        # Inline CSkFont("Tahoma"): its short class-ref (0x8000|11) shifts when slots grow.
+        # Inline CSkFont for leader/screen text: its short class-ref (0x8000|11) shifts when slots grow.
         font_refs.append(len(self.buf) - tail_pos)
-        tahoma_slot = self._write_skfont("Tahoma", point_size=12, pid=_TEXT_STYLE_FONT_PID)
+        text_font_slot = self._write_skfont(
+            d.text_font_name,
+            point_size=d.text_font_point_size,
+            pid=_TEXT_STYLE_FONT_PID,
+            flags=d.text_font_flags,
+            use_world_size=d.text_font_use_world_size,
+            world_size=d.text_font_world_size,
+        )
         self._u32(2)                 # leader_type = 2 (pushpin)
         self._u32(1)                 # display_leader = 1
         self._u8(0)                  # text-style flag = 0
         self._u32(3)                 # arrow_type = 3 (closed arrow)
         self._u8(1)                  # leader visibility flag = 1
-        self._rgba(0, 0, 0, 255)     # text colour = black
-        self._rgba(0, 0, 0, 255)     # leader colour = black
+        self._rgba(32, 32, 32, 255)  # text colour = dark charcoal
+        self._rgba(32, 32, 32, 255)  # leader colour = dark charcoal
         font_refs.append(len(self.buf) - tail_pos)
-        self._backref(tahoma_slot)
+        self._backref(text_font_slot)
 
-        # CFontManager: [preamble][count = 2][Arial ref][Tahoma ref][closing u16 = 0]
+        # CFontManager: [preamble][count = 2][dim_font ref][text_font ref][closing u16 = 0]
         self._entity_preamble(pid=0)
         self._u32(2)
         font_refs.append(len(self.buf) - tail_pos)
-        self._backref(arial_slot)
+        self._backref(dim_font_slot)
         font_refs.append(len(self.buf) - tail_pos)
-        self._backref(tahoma_slot)
+        self._backref(text_font_slot)
         self._u16(0)
         return tuple(font_refs)
 
     def _write_style_properties(
-        self, properties: Sequence[Tuple[int, Optional[int], float]],
+        self,
+        properties: Sequence[Tuple[int, Optional[int], float]],
+        overrides: Dict[int, float],
     ) -> int:
         self._u32(len(properties))
         items_start = len(self.buf)
-        for key_id, kind, value in properties:
+        for key_id, kind, default_val in properties:
             self._u32(key_id)
             if kind is None:
                 self._u32(0)
                 continue
+            value = overrides.get(key_id, default_val)
             self._u32(1)
             self._u32(kind)
             if kind == _STYLE_BOOL:
@@ -799,7 +1048,13 @@ class _BlankArchiveBuilder:
         return items_start
 
     def _write_skp_style(
-        self, *, name: str, description: str, guid: str, pid: int,
+        self,
+        *,
+        name: str,
+        description: str,
+        guid: str,
+        pid: int,
+        overrides: Dict[int, float],
     ) -> Tuple[int, int, int]:
         slot = self._new_object("CSkpStyle", schema=2)
         self._entity_preamble(pid=pid)
@@ -809,21 +1064,23 @@ class _BlankArchiveBuilder:
         self._u32(3)                 # style format version = 3
         self._str(name)
         self._str(description)
-        items_offset = self._write_style_properties(_DEFAULT_STYLE_PROPERTIES)
+        items_offset = self._write_style_properties(_DEFAULT_STYLE_PROPERTIES, overrides)
         return slot, guid_offset, items_offset
 
     def write_style_manager(
         self, tail_pos: int,
     ) -> Tuple[int, Tuple[int, int], int, int, int, int, int]:
+        d = self.d
         self._entity_preamble(pid=0)  # CSkpStyleManager CEntity preamble
         self._u32(1)                 # saved style count = 1
 
         style_object_tail_rel = len(self.buf) - tail_pos
         saved_slot, saved_guid_off, saved_items_off = self._write_skp_style(
-            name="Style",
-            description="",
-            guid=_DEFAULT_SAVED_STYLE_GUID,
+            name=d.saved_style_name,
+            description=d.saved_style_description,
+            guid=d.saved_style_guid,
             pid=_SAVED_STYLE_PID,
+            overrides=d.saved_style_items,
         )
 
         selected_ref_tail_rel = len(self.buf) - tail_pos
@@ -831,13 +1088,14 @@ class _BlankArchiveBuilder:
 
         working_ref_tail_rel = len(self.buf) - tail_pos
         _, working_guid_off, working_items_off = self._write_skp_style(
-            name="Style",
-            description="",
-            guid=_DEFAULT_WORKING_STYLE_GUID,
+            name=d.working_style_name,
+            description=d.working_style_description,
+            guid=d.working_style_guid,
             pid=0,
+            overrides=d.working_style_items,
         )
 
-        self._u8(0)                  # active_style_changed = False
+        self._u8(1 if d.active_style_changed else 0)
         return (
             style_object_tail_rel,
             (selected_ref_tail_rel, working_ref_tail_rel),
@@ -849,17 +1107,19 @@ class _BlankArchiveBuilder:
         )
 
     def write_watermark_manager_and_trailer(self) -> None:
+        display_wm = self.d.working_style_items.get(5000, 0.0) != 0.0
         self._entity_preamble(pid=0)  # CWatermarkManager CEntity preamble
         self._u32(0)                 # watermark_count = 0
         self._u32(0)                 # watermark flags / selection = 0
-        self._u8(1)                  # display_watermarks = True
+        self._u8(1 if display_wm else 0)
         self._u32(0)                 # closing model trailer = 0
 
 
-def build_blank_v17() -> BlankDocument:
+def build_blank_v17(defaults: Optional[ClassicDefaults] = None) -> BlankDocument:
     """Build the empty classic SketchUp 2017 (v17) document and return its
     serialized bytes alongside every splice offset and slot index."""
-    b = _BlankArchiveBuilder()
+    d = defaults if defaults is not None else ClassicDefaults()
+    b = _BlankArchiveBuilder(d)
     model_guid_offset = b.write_file_header()
     b.write_version_map()
     pid_counter_offset = b.write_model_preamble()
@@ -887,8 +1147,8 @@ def build_blank_v17() -> BlankDocument:
     shadow_tail_rel, shadow_len, page_list_tail_rel = b.write_shadow_info(tail_pos)
     b.write_page_list()
     b.write_model_axes()
-    arial_slot = b.write_dimension_style()
-    font_tail_refs = b.write_text_style_and_font_manager(tail_pos, arial_slot)
+    dim_font_slot = b.write_dimension_style()
+    font_tail_refs = b.write_text_style_and_font_manager(tail_pos, dim_font_slot)
     (
         style_object_tail_rel,
         style_tail_refs,
@@ -941,4 +1201,444 @@ def build_blank_v17() -> BlankDocument:
         saved_style_items_tail_rel=saved_items_tail_rel,
         working_style_items_tail_rel=working_items_tail_rel,
         style_item_count=style_item_count,
+        dim_font_name=d.dim_font_name,
+        dim_font_flags=d.dim_font_flags,
+        dim_font_point_size=d.dim_font_point_size,
+        dim_font_use_world_size=d.dim_font_use_world_size,
+        dim_font_world_size=d.dim_font_world_size,
     )
+
+
+# ── classic defaults extraction for open_existing() ──────────────────────
+
+
+def _read_utf16_at(data: bytes, pos: int) -> Optional[Tuple[str, int]]:
+    if pos + 4 > len(data) or data[pos : pos + 3] != _UTF16_STRING_MARKER:
+        return None
+    count = data[pos + 3]
+    p = pos + 4
+    if count == 0xFF:
+        if p + 2 > len(data):
+            return None
+        count = struct.unpack_from("<H", data, p)[0]
+        p += 2
+        if count == 0xFFFF:
+            if p + 4 > len(data):
+                return None
+            count = struct.unpack_from("<I", data, p)[0]
+            p += 4
+    end = p + 2 * count
+    if end > len(data) or count > 16384:
+        return None
+    return data[p:end].decode("utf-16-le", errors="replace"), end
+
+
+def _skip_pid_at(data: bytes, pos: int, has_pid: bool) -> Optional[int]:
+    if not has_pid:
+        return pos
+    if pos >= len(data):
+        return None
+    mask = data[pos]
+    pos += 1
+    while mask:
+        pos += mask & 1
+        mask >>= 1
+    return pos if pos <= len(data) else None
+
+
+def _parse_skfont_body_at(
+    data: bytes, pos: int, has_pid: bool,
+) -> Optional[Tuple[str, int, int, bool, float, int]]:
+    if pos + 2 > len(data) or struct.unpack_from("<H", pos_buf := data, pos)[0] != 0:
+        return None
+    p = _skip_pid_at(pos_buf, pos + 2, has_pid)
+    if p is None:
+        return None
+    face_res = _read_utf16_at(pos_buf, p)
+    if face_res is None:
+        return None
+    face_name, p = face_res
+    if not (1 <= len(face_name) <= 128) or any(ord(ch) < 32 for ch in face_name):
+        return None
+    if p + 15 > len(pos_buf):
+        return None
+    flags, point_size, use_world_u8, world_size = struct.unpack_from("<HIBd", pos_buf, p)
+    if flags > 15 or not (1 <= point_size <= 512) or use_world_u8 > 1:
+        return None
+    if not math.isfinite(world_size) or world_size <= 0.0 or world_size > 1e6:
+        return None
+    return face_name, flags, point_size, bool(use_world_u8), world_size, p + 15
+
+
+def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> ClassicDefaults:
+    """Extract document-level defaults from a classic ``.skp`` byte buffer and
+    optional parsed :class:`~openskp.model.SkpModel`."""
+    defaults = ClassicDefaults()
+
+    s0 = _read_utf16_at(raw, 0)
+    if s0 is None or s0[0] != _FILE_MAGIC_TEXT:
+        return defaults
+    s1 = _read_utf16_at(raw, s0[1])
+    if s1 is None:
+        return defaults
+    ver_str, p = s1
+    m_ver = re.match(r"\{(\d+)\.", ver_str)
+    ver = int(m_ver.group(1)) if m_ver else 0
+    has_pid = ver >= 17
+
+    # 1. File header GUID & timestamp (present when CVersionMap follows [16B guid][utf16][u32]).
+    if p + 20 <= len(raw):
+        s_note = _read_utf16_at(raw, p + 16)
+        if s_note is not None and s_note[1] + 4 + 17 <= len(raw):
+            after_ts = s_note[1] + 4
+            if raw[after_ts : after_ts + 17] == b"\xff\xff\x00\x00\x0b\x00CVersionMap":
+                defaults.model_guid = str(uuid.UUID(bytes_le=raw[p : p + 16]))
+                defaults.has_model_guid = True
+                defaults.save_timestamp = struct.unpack_from("<I", raw, s_note[1])[0]
+
+    # 2. Model CCamera (first CCamera class declaration in the archive).
+    cam_m = re.search(rb"\xff\xff[\x01-\x05]\x00\x07\x00CCamera", raw, re.DOTALL)
+    prefix_end = cam_m.start() if cam_m else min(len(raw), 65536)
+    if cam_m is not None:
+        cam_schema = struct.unpack_from("<H", raw, cam_m.start() + 2)[0]
+        cp = cam_m.end()
+        if cp + 139 <= len(raw):
+            vals = struct.unpack_from("<3d3d3d2dB2d3ddBB", raw, cp)
+            desc_res = _read_utf16_at(raw, cp + 139)
+            floats_ok = all(
+                math.isfinite(float(v))
+                for v in vals[:11] + vals[12:18]
+            )
+            if desc_res is not None and floats_ok and vals[12] > 0.0 and vals[13] >= 0.0:
+                defaults.camera_eye = (vals[0], vals[1], vals[2])
+                defaults.camera_target = (vals[3], vals[4], vals[5])
+                defaults.camera_up = (vals[6], vals[7], vals[8])
+                defaults.camera_clip_near = vals[9]
+                defaults.camera_clip_far = vals[10]
+                defaults.camera_perspective = bool(vals[11])
+                defaults.camera_fov = vals[12]
+                defaults.camera_ortho_height = vals[13]
+                defaults.camera_window_params = (vals[14], vals[15], vals[16])
+                defaults.camera_aspect_ratio = vals[17]
+                defaults.camera_fov_is_height = bool(vals[18])
+                defaults.camera_flag = int(vals[19])
+                defaults.camera_description = desc_res[0]
+                cp2 = desc_res[1]
+                if cam_schema >= 3 and cp2 + 33 <= len(raw):
+                    iw, is2d, s2d, cx2d, cy2d = struct.unpack_from("<dB3d", raw, cp2)
+                    if all(math.isfinite(x) for x in (iw, s2d, cx2d, cy2d)):
+                        defaults.camera_image_width = iw
+                        defaults.camera_is_2d = bool(is2d)
+                        defaults.camera_scale_2d = s2d
+                        defaults.camera_center_2d = (cx2d, cy2d)
+
+    # 3. OptionsProviders in prefix before CCamera.
+    def _read_provider(pname: str) -> Dict[str, object]:
+        marker = _encode_utf16_str(pname)
+        idx = raw.find(marker, 0, prefix_end)
+        if idx < 0:
+            return {}
+        op = idx + len(marker)
+        entries: Dict[str, object] = {}
+        while op < prefix_end:
+            kr = _read_utf16_at(raw, op)
+            if kr is None:
+                return {}
+            key, op = kr
+            if key == "":
+                return entries
+            if op >= prefix_end:
+                return {}
+            tag = raw[op]
+            op += 1
+            if tag == _ATTR_BOOL and op + 1 <= prefix_end:
+                entries[key] = bool(raw[op])
+                op += 1
+            elif tag == _ATTR_INT32 and op + 4 <= prefix_end:
+                entries[key] = struct.unpack_from("<i", raw, op)[0]
+                op += 4
+            elif tag == _ATTR_DOUBLE and op + 8 <= prefix_end:
+                entries[key] = struct.unpack_from("<d", raw, op)[0]
+                op += 8
+            else:
+                return {}
+        return {}
+
+    page_opts = _read_provider("PageOptions")
+    if "ShowTransition" in page_opts:
+        defaults.show_transition = bool(page_opts["ShowTransition"])
+    if "TransitionTime" in page_opts:
+        defaults.transition_time = float(page_opts["TransitionTime"])  # type: ignore[arg-type]
+
+    slide_opts = _read_provider("SlideshowOptions")
+    if "LoopSlideshow" in slide_opts:
+        defaults.loop_slideshow = bool(slide_opts["LoopSlideshow"])
+    if "SlideTime" in slide_opts:
+        defaults.slide_time = float(slide_opts["SlideTime"])  # type: ignore[arg-type]
+
+    unit_opts = _read_provider("UnitsOptions")
+    if "LengthPrecision" in unit_opts:
+        defaults.length_precision = int(unit_opts["LengthPrecision"])  # type: ignore[arg-type]
+    if "LengthFormat" in unit_opts:
+        defaults.length_format = int(unit_opts["LengthFormat"])  # type: ignore[arg-type]
+    if "LengthUnit" in unit_opts:
+        defaults.length_unit = int(unit_opts["LengthUnit"])  # type: ignore[arg-type]
+    if "LengthSnapEnabled" in unit_opts:
+        defaults.length_snap_enabled = bool(unit_opts["LengthSnapEnabled"])
+    if "LengthSnapLength" in unit_opts:
+        defaults.length_snap_length = float(unit_opts["LengthSnapLength"])  # type: ignore[arg-type]
+    if "AnglePrecision" in unit_opts:
+        defaults.angle_precision = int(unit_opts["AnglePrecision"])  # type: ignore[arg-type]
+    if "AngleSnapEnabled" in unit_opts:
+        defaults.angle_snap_enabled = bool(unit_opts["AngleSnapEnabled"])
+    if "SnapAngle" in unit_opts:
+        defaults.snap_angle = float(unit_opts["SnapAngle"])  # type: ignore[arg-type]
+    if "SuppressUnitsDisplay" in unit_opts:
+        defaults.suppress_units_display = bool(unit_opts["SuppressUnitsDisplay"])
+    if "ForceInchDisplay" in unit_opts:
+        defaults.force_inch_display = bool(unit_opts["ForceInchDisplay"])
+    if "AreaUnit" in unit_opts:
+        defaults.area_unit = int(unit_opts["AreaUnit"])  # type: ignore[arg-type]
+    if "VolumeUnit" in unit_opts:
+        defaults.volume_unit = int(unit_opts["VolumeUnit"])  # type: ignore[arg-type]
+    if "AreaPrecision" in unit_opts:
+        defaults.area_precision = int(unit_opts["AreaPrecision"])  # type: ignore[arg-type]
+    if "VolumePrecision" in unit_opts:
+        defaults.volume_precision = int(unit_opts["VolumePrecision"])  # type: ignore[arg-type]
+
+    # 4. Parsed model properties (Layer0, root scale mask, CRenderingOptions colours / color_by_tag).
+    if model is not None:
+        root = getattr(model, "root", None)
+        no_scale = getattr(root, "no_scale_mask", None)
+        if isinstance(no_scale, int):
+            defaults.no_scale_mask = no_scale & 0xFFFFFFFF
+        for lay in getattr(model, "layers", ()):
+            if getattr(lay, "name", "") == "Layer0":
+                defaults.layer0_color = (
+                    int(lay.color_r) & 0xFF,
+                    int(lay.color_g) & 0xFF,
+                    int(lay.color_b) & 0xFF,
+                    255,
+                )
+                defaults.layer0_hidden = bool(lay.hidden)
+                break
+
+    # 5. CSkpStyle saved + working styles.
+    style_decl = re.search(rb"\xff\xff[\x01\x02]\x00\x09\x00CSkpStyle", raw, re.DOTALL)
+    if style_decl is not None:
+        style_schema = struct.unpack_from("<H", raw, style_decl.start() + 2)[0]
+
+        def _parse_style_body(sp: int) -> Optional[Tuple[Optional[str], str, str, Dict[int, float], int]]:
+            if sp + 2 > len(raw) or struct.unpack_from("<H", raw, sp)[0] != 0:
+                return None
+            sp2 = _skip_pid_at(raw, sp + 2, has_pid)
+            if sp2 is None:
+                return None
+            sp = sp2
+            sguid: Optional[str] = None
+            if style_schema >= 2 or ver >= 6:
+                if sp + 16 > len(raw):
+                    return None
+                sguid = str(uuid.UUID(bytes_le=raw[sp : sp + 16]))
+                sp += 16
+            r_path = _read_utf16_at(raw, sp)
+            if r_path is None or r_path[1] + 4 > len(raw):
+                return None
+            sp = r_path[1]
+            fmt_ver = struct.unpack_from("<I", raw, sp)[0]
+            if fmt_ver > 10:
+                return None
+            sp += 4
+            r_name = _read_utf16_at(raw, sp)
+            if r_name is None:
+                return None
+            r_desc = _read_utf16_at(raw, r_name[1])
+            if r_desc is None or r_desc[1] + 4 > len(raw):
+                return None
+            sp = r_desc[1]
+            nprops = struct.unpack_from("<I", raw, sp)[0]
+            if nprops > 256:
+                return None
+            sp += 4
+            items: Dict[int, float] = {}
+            for _ in range(nprops):
+                if sp + 8 > len(raw):
+                    return None
+                prop_id, valid = struct.unpack_from("<2I", raw, sp)
+                sp += 8
+                if valid == 0:
+                    continue
+                if sp + 4 > len(raw):
+                    return None
+                kind = struct.unpack_from("<I", raw, sp)[0]
+                sp += 4
+                if kind == _STYLE_BOOL and sp + 1 <= len(raw):
+                    items[prop_id] = 1.0 if raw[sp] != 0 else 0.0
+                    sp += 1
+                elif kind == _STYLE_UINT32 and sp + 4 <= len(raw):
+                    items[prop_id] = float(struct.unpack_from("<I", raw, sp)[0])
+                    sp += 4
+                elif kind == _STYLE_FLOAT32 and sp + 4 <= len(raw):
+                    items[prop_id] = float(struct.unpack_from("<f", raw, sp)[0])
+                    sp += 4
+                elif kind == _STYLE_FLOAT64 and sp + 8 <= len(raw):
+                    items[prop_id] = float(struct.unpack_from("<d", raw, sp)[0])
+                    sp += 8
+                else:
+                    return None
+            return sguid, r_name[0], r_desc[0], items, sp
+
+        parsed_styles: List[Tuple[Optional[str], str, str, Dict[int, float], int]] = []
+        first_st = _parse_style_body(style_decl.end())
+        if first_st is not None:
+            parsed_styles.append(first_st)
+            scan_pos = first_st[4]
+            while scan_pos + 20 < len(raw):
+                idx3 = raw.find(b"\x03\x00\x00\x00\xff\xfe\xff", scan_pos)
+                if idx3 < 0:
+                    break
+                found_next = False
+                for cand_sp in range(max(first_st[4], idx3 - 96), idx3 - 18):
+                    st_next = _parse_style_body(cand_sp)
+                    if st_next is not None and st_next[4] > idx3:
+                        parsed_styles.append(st_next)
+                        scan_pos = st_next[4]
+                        found_next = True
+                        break
+                if not found_next:
+                    scan_pos = idx3 + 4
+
+        if parsed_styles:
+            saved = parsed_styles[0]
+            working = parsed_styles[-1]
+            if saved[0]:
+                defaults.saved_style_guid = saved[0]
+            defaults.saved_style_name = saved[1]
+            defaults.saved_style_description = saved[2]
+            defaults.saved_style_items = dict(saved[3])
+
+            if working[0]:
+                defaults.working_style_guid = working[0]
+            elif saved[0]:
+                defaults.working_style_guid = saved[0]
+            defaults.working_style_name = working[1]
+            defaults.working_style_description = working[2]
+            defaults.working_style_items = dict(working[3])
+            end_working = working[4]
+            if end_working < len(raw) and raw[end_working] <= 1:
+                defaults.active_style_changed = bool(raw[end_working])
+
+    if model is not None:
+        fc = getattr(model, "face_front_color", None)
+        if fc is not None and len(fc) >= 3:
+            defaults.working_style_items[2002] = float(_pack_abgr(fc[0], fc[1], fc[2], 255))
+            defaults.saved_style_items.setdefault(2002, defaults.working_style_items[2002])
+        bc = getattr(model, "face_back_color", None)
+        if bc is not None and len(bc) >= 3:
+            defaults.working_style_items[2003] = float(_pack_abgr(bc[0], bc[1], bc[2], 255))
+            defaults.saved_style_items.setdefault(2003, defaults.working_style_items[2003])
+        cbt = getattr(model, "color_by_tag", None)
+        if isinstance(cbt, bool):
+            defaults.working_style_items[7011] = 1.0 if cbt else 0.0
+            defaults.saved_style_items.setdefault(7011, defaults.working_style_items[7011])
+
+    # 6. Model CShadowInfo (first valid CShadowInfo after prefix_end, immediately before CPageList).
+    pos = prefix_end
+    while True:
+        idx = raw.find(_UTF16_STRING_MARKER, pos)
+        if idx < 5 or idx + 70 > len(raw):
+            break
+        dst = raw[idx - 1]
+        if dst <= 1:
+            rcity = _read_utf16_at(raw, idx)
+            if rcity is not None and len(rcity[0]) <= 128:
+                rcountry = _read_utf16_at(raw, rcity[1])
+                if rcountry is not None and len(rcountry[0]) <= 128 and rcountry[1] + 63 <= len(raw):
+                    ep = rcountry[1]
+                    lon, lat, tz, na, nx, ny = struct.unpack_from("<6d", raw, ep)
+                    f0, f1, f2, f3 = raw[ep + 48 : ep + 52]
+                    light, dark = struct.unpack_from("<2I", raw, ep + 52)
+                    use_sun = raw[ep + 60]
+                    next_u16 = struct.unpack_from("<H", raw, ep + 61)[0]
+                    if (
+                        all(math.isfinite(x) for x in (lon, lat, tz, na, nx, ny))
+                        and -180.5 <= lon <= 180.5
+                        and -90.5 <= lat <= 90.5
+                        and -24.5 <= tz <= 24.5
+                        and 0.99 <= math.hypot(nx, ny) <= 1.01
+                        and max(f0, f1, f2, f3, use_sun) <= 1
+                        and light <= 100
+                        and dark <= 100
+                        and next_u16 == 0
+                    ):
+                        defaults.shadow_time = struct.unpack_from("<I", raw, idx - 5)[0]
+                        defaults.daylight_savings = bool(dst)
+                        defaults.city = rcity[0]
+                        defaults.country = rcountry[0]
+                        defaults.longitude = lon
+                        defaults.latitude = lat
+                        defaults.tz_offset = tz
+                        defaults.north_angle = na
+                        defaults.north_dir_x = nx
+                        defaults.north_dir_y = ny
+                        defaults.display_north = bool(f0)
+                        defaults.display_on_all_faces = bool(f1)
+                        defaults.display_on_ground_plane = bool(f2)
+                        defaults.edges_cast_shadows = bool(f3)
+                        defaults.shadow_light = light
+                        defaults.shadow_dark = dark
+                        defaults.use_sun_for_all_shading = bool(use_sun)
+                        break
+        pos = idx + 3
+
+    # 7. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
+    font_search_end = style_decl.start() if style_decl is not None else len(raw)
+    font_search_start = max(prefix_end, font_search_end - 1024)
+    found_fonts: List[Tuple[str, int, int, bool, float]] = []
+    fpos = font_search_start
+    while fpos + 20 <= font_search_end:
+        f_idx = raw.find(_UTF16_STRING_MARKER, fpos, font_search_end)
+        if f_idx < 2:
+            break
+        # CEntity preamble before UTF-16 face_name is 2 bytes (v3..v16) or 3..10 bytes (v17+).
+        parsed_font = None
+        for back in range(2, 11 if has_pid else 3):
+            cand = f_idx - back
+            if cand < font_search_start:
+                continue
+            pf = _parse_skfont_body_at(raw, cand, has_pid)
+            if pf is not None and pf[5] > f_idx:
+                parsed_font = pf
+                break
+        if parsed_font is not None:
+            found_fonts.append(parsed_font[:5])
+            fpos = parsed_font[5]
+        else:
+            fpos = f_idx + 3
+
+    if len(found_fonts) >= 2:
+        df, tf = found_fonts[-2], found_fonts[-1]
+        defaults.dim_font_name = df[0]
+        defaults.dim_font_flags = df[1]
+        defaults.dim_font_point_size = df[2]
+        defaults.dim_font_use_world_size = df[3]
+        defaults.dim_font_world_size = df[4]
+        defaults.text_font_name = tf[0]
+        defaults.text_font_flags = tf[1]
+        defaults.text_font_point_size = tf[2]
+        defaults.text_font_use_world_size = tf[3]
+        defaults.text_font_world_size = tf[4]
+    elif len(found_fonts) == 1:
+        df = found_fonts[0]
+        defaults.dim_font_name = df[0]
+        defaults.dim_font_flags = df[1]
+        defaults.dim_font_point_size = df[2]
+        defaults.dim_font_use_world_size = df[3]
+        defaults.dim_font_world_size = df[4]
+        defaults.text_font_name = df[0]
+        defaults.text_font_flags = df[1]
+        defaults.text_font_point_size = df[2]
+        defaults.text_font_use_world_size = df[3]
+        defaults.text_font_world_size = df[4]
+
+    return defaults
