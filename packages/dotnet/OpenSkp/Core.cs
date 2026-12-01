@@ -28,6 +28,7 @@ namespace OpenSkp
             public Dictionary<string, string> LayerLineStyles = new Dictionary<string, string>();
             public Dictionary<long, string> LayerIdToName = new Dictionary<long, string>();
             public List<RawPage> Pages = new List<RawPage>();
+            public ViewCamera? Camera = null;
             public List<RawDimension> Dimensions = new List<RawDimension>();
             public Dictionary<long, string> MaterialIdToName = new Dictionary<long, string>();
             public Dictionary<string, Geometry.RawMaterial> Materials = new Dictionary<string, Geometry.RawMaterial>();
@@ -107,6 +108,7 @@ namespace OpenSkp
             var rootBuilder = new GeometryBuilder();
             var vertexPositions = new Dictionary<string, (double X, double Y, double Z)>();
             TlvNode? pageNode = null;
+            ViewCamera? camera = null;
             var modelAttributeDicts = new Dictionary<string, Dictionary<string, object?>>();
 
             foreach (var rec in Tlv.IterTopLevelLazy(modelDat, 0, modelDat.Length, Tlv.ContainerTags))
@@ -123,6 +125,11 @@ namespace OpenSkp
                     if (pageNode == null)
                     {
                         pageNode = PagesDimensions.FindPageNode(el);
+                    }
+                    if (el.Tag == "FA01")
+                    {
+                        var cam = PagesDimensions.ParseViewCamera(el.Payload);
+                        if (cam != null) camera = cam;
                     }
                     if (el.Tag == "F601")
                     {
@@ -250,6 +257,7 @@ namespace OpenSkp
                 LayerLineStyles = layerLineStyles,
                 LayerIdToName = layerIdToName,
                 Pages = pages,
+                Camera = camera,
                 Dimensions = dimensions,
                 MaterialIdToName = materialIdToName,
                 Materials = materials,

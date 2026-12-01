@@ -234,7 +234,7 @@ void main() {
 
   group('scenes (pages)', () {
     Uint8List pageRecord(String name, bool parallel,
-        [List<int> hiddenIds = const []]) {
+        [List<int> hiddenIds = const [], Uint8List? id]) {
       final cam = concatBytes([
         tlv(0x34BD, vec3(100.0, -200.0, 50.0)), // eye
         tlv(0x34BE, vec3(0.0, 0.0, 0.0)), // target
@@ -247,8 +247,12 @@ void main() {
         for (final i in hiddenIds) Uint8List.fromList([1, i])
       ];
       final hidden = concatBytes(hiddenParts);
+      final nameBytes = Uint8List.fromList(utf8.encode(name));
+      final head = id != null
+          ? concatBytes([tlv(0x05DC, tlv(0x05DE, id)), tlv(0x6F55, nameBytes)])
+          : tlv(0x6F55, nameBytes);
       final body = concatBytes([
-        tlv(0x6F54, tlv(0x6F55, Uint8List.fromList(utf8.encode(name)))),
+        tlv(0x6F54, head),
         tlv(0x714A, tlv(0x34BC, cam)),
         tlv(0x7150, hidden),
       ]);
@@ -277,6 +281,31 @@ void main() {
       expect(planta.hiddenLayerIds, [2]);
       expect(pages[1].parallel, isFalse);
       expect(pages[1].fov, 35.0);
+      expect(pages[0].selected, isFalse);
+      expect(pages[1].selected, isFalse);
+    });
+
+    test('marks the selected scene from 6D62', () {
+      final payload = tlv(
+        0x6D60,
+        concatBytes([
+          tlv(
+            0x6D61,
+            concatBytes([
+              pageRecord('Plan', true, const [], Uint8List.fromList([0x38, 0x02])),
+              pageRecord('3D', false, const [], Uint8List.fromList([0x39, 0x02])),
+            ]),
+          ),
+          tlv(0x6D62, Uint8List.fromList([0x39, 0x02])),
+        ]),
+      );
+      final node = TlvNode(
+          offset: 0, tag: '0702', size: payload.length, payload: payload);
+      final pages = parsePages(node);
+      expect(pages.map((p) => (p.name, p.selected)).toList(), [
+        ('Plan', false),
+        ('3D', true),
+      ]);
     });
 
     test('is empty when absent', () {

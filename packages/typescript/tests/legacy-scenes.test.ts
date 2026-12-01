@@ -34,6 +34,50 @@ describe('gondola_v20.skp', () => {
     expect(p.parallel).toBe(true);
     expect(p.orthoHeight).toBeCloseTo(180.650232984, 6);
     expect(p.hiddenLayers).toEqual([]);
+    expect(p.selected).toBe(true);
+  });
+});
+
+function expectTheThreeClassicScenes(model: ReturnType<typeof parseSkp>): void {
+  expect(model.pages.map((p) => p.name)).toEqual(['Side', 'Top', 'Corner']);
+  expect(model.pages[0].eye).toEqual([50, -300, 20]);
+  expect(model.pages[0].parallel).toBe(true);
+  expect(model.pages[0].orthoHeight).toBeCloseTo(120, 9);
+  expect(model.pages[2].eye).toEqual([300, -250, 200]);
+  expect(model.pages[2].parallel).toBe(false);
+  expect(model.pages[0].hiddenLayers).toEqual(['Notes', 'Plans']);
+  expect(model.pages[1].hiddenLayers).toEqual([]);
+  expect(model.pages[2].hiddenLayers).toEqual(['Plans']);
+  expect(model.pages.map((p) => p.selected)).toEqual([false, true, false]);
+}
+
+describe('classic_scenes_2018.skp', () => {
+  it('marks the selected scene', () => {
+    expectTheThreeClassicScenes(parseSkp(load('classic_scenes_2018.skp')));
+  });
+
+  it('reads a schema-12 list written in the compact layout', () => {
+    const bytes = new Uint8Array(load('classic_scenes_2018.skp'));
+    const decl = Buffer.from('\xff\xff\x0f\x00\x09\x00CViewPage', 'binary');
+    let found = -1;
+    for (let i = 0; i + decl.length <= bytes.length; i++) {
+      let ok = true;
+      for (let j = 0; j < decl.length; j++) {
+        if (bytes[i + j] !== decl[j]) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        found = i;
+        break;
+      }
+    }
+    expect(found).toBeGreaterThanOrEqual(0);
+    bytes[found + 2] = 0x0c;
+    expectTheThreeClassicScenes(
+      parseSkp(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
+    );
   });
 });
 

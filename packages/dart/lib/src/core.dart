@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'errors.dart';
 import 'geometry.dart';
 import 'legacy.dart';
+import 'model.dart';
 import 'observability.dart';
 import 'pages_dimensions.dart';
 import 'tlv.dart';
@@ -26,6 +27,7 @@ class RawParsed {
   final Map<String, String> layerLineStyles = {};
   final Map<int, String> layerIdToName = {};
   final List<RawPage> pages = [];
+  ViewCamera? camera;
   final List<RawDimension> dimensions = [];
   final Map<int, String> materialIdToName = {};
   final Map<String, RawMaterial> materials = {};
@@ -111,6 +113,7 @@ class Core {
     final rootBuilder = GeometryBuilder();
     final vertexPositions = <String, (double, double, double)>{};
     TlvNode? pageNode;
+    ViewCamera? camera;
     var modelAttributeDicts = <String, Map<String, Object?>>{};
 
     for (final (index, total, el) in Tlv.iterTopLevelLazy(
@@ -123,6 +126,10 @@ class Core {
         Geometry.collectDefs([el], defsDictRaw);
         scanVertexPositions(el, vertexPositions);
         pageNode ??= findPageNode(el);
+        if (el.tag == 'FA01') {
+          final cam = parseViewCamera(el.payload);
+          if (cam != null) camera = cam;
+        }
         if (el.tag == 'F601') {
           Geometry.extractGeometryFromNodes(el.children, rootBuilder);
           modelAttributeDicts =
@@ -253,6 +260,7 @@ class Core {
       ..layerLineStyles.addAll(layerLineStyles)
       ..layerIdToName.addAll(layerIdToName)
       ..pages.addAll(pages)
+      ..camera = camera
       ..dimensions.addAll(dimensions)
       ..materialIdToName.addAll(materialIdToName)
       ..materials.addAll(materials)

@@ -29,6 +29,7 @@ import {
   InstanceNode,
   MeshMetadata,
   ParsedRawData,
+  ViewCamera,
   buildModelFromParsed,
   buildSceneFromParsed,
   SceneOptions,
@@ -38,6 +39,7 @@ import {
   scanVertexPositions,
   findPageNode,
   parsePages,
+  parseViewCamera,
   assignVffAnnotations,
   RawDimension,
 } from './pages-dimensions';
@@ -286,6 +288,7 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
   const layerStyles = new Map<string, number>();
   const lineStyles = new Map<number, string>();
   let pageNode: TlvNode | null = null;
+  let camera: ViewCamera | null = null;
   let modelAttributeDictionaries: Record<string, Record<string, VffAttrValue>> = {};
 
   for (const { index, total, node: el } of iterTopLevelLazy(modelData, 0, modelData.length)) {
@@ -297,6 +300,10 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
       scanVertexPositions(el, vertexPositions);
       if (pageNode === null) {
         pageNode = findPageNode(el);
+      }
+      if (el.tag === 'FA01') {
+        const cam = parseViewCamera(el.payload);
+        if (cam !== null) camera = cam;
       }
       if (el.tag === 'F601') {
         extractGeometryFromNodes(el.children, rootBuilder, options);
@@ -384,6 +391,7 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
     layerLineStyles,
     layerIdToName,
     pages: parsePages(pageNode),
+    camera,
     dimensions: vffDimensions,
     materialIdToName,
     materialsMap,

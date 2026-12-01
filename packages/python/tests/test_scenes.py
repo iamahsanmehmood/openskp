@@ -189,6 +189,53 @@ def test_reads_the_scene_of_a_real_sketchup_2020_file():
     assert scene.up == pytest.approx((-0.23570226, -0.23570226, 0.94280904))
     assert scene.parallel is True and scene.ortho_height == pytest.approx(180.650233)
     assert scene.hidden_layers == []
+    assert scene.selected is True
+
+
+def _expect_the_three_classic_scenes(model):
+    assert [p.name for p in model.pages] == ["Side", "Top", "Corner"]
+    assert model.pages[0].eye == pytest.approx((50.0, -300.0, 20.0))
+    assert model.pages[0].parallel is True
+    assert model.pages[0].ortho_height == pytest.approx(120.0)
+    assert model.pages[2].eye == pytest.approx((300.0, -250.0, 200.0))
+    assert model.pages[2].parallel is False
+    assert model.pages[0].hidden_layers == ["Notes", "Plans"]
+    assert model.pages[1].hidden_layers == []
+    assert model.pages[2].hidden_layers == ["Plans"]
+    assert [p.selected for p in model.pages] == [False, True, False]
+
+
+def test_the_selected_scene_is_marked():
+    model = SkpFile.open(str(FIXTURES / "classic_scenes_2018.skp")).parse()
+    _expect_the_three_classic_scenes(model)
+
+
+def test_a_schema12_list_in_the_compact_layout_is_read(tmp_path):
+    raw = bytearray((FIXTURES / "classic_scenes_2018.skp").read_bytes())
+    decl = b"\xff\xff\x0f\x00\x09\x00CViewPage"
+    pos = raw.find(decl)
+    assert pos >= 0
+    raw[pos + 2] = 0x0C
+    _expect_the_three_classic_scenes(_parse(tmp_path, bytes(raw)))
+
+
+def test_vff_selected_scene_is_marked():
+    from openskp import _core
+
+    def tlv(tag: int, body: bytes) -> bytes:
+        return struct.pack("<HI", tag, len(body)) + body
+
+    def page_rec(name: str, eid: bytes) -> bytes:
+        head = tlv(0x6F54, tlv(0x05DC, tlv(0x05DE, eid)) + tlv(0x6F55, name.encode("utf-8")))
+        return tlv(0x7148, head)
+
+    payload = tlv(
+        0x6D60,
+        tlv(0x6D61, page_rec("Plan", b"\x38\x02") + page_rec("3D", b"\x39\x02"))
+        + tlv(0x6D62, b"\x39\x02"),
+    )
+    pages = _core._parse_pages({"tag": "0702", "payload": payload, "children": []})
+    assert [(p["name"], p["selected"]) for p in pages] == [("Plan", False), ("3D", True)]
 
 
 # ── reader: schema 12 (SketchUp 2015 and older) ──────────────────────────
