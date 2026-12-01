@@ -463,5 +463,101 @@ namespace OpenSkp.Tests
                 if (File.Exists(srcPath)) File.Delete(srcPath);
             }
         }
+
+        [Fact]
+        public void OpenExistingPreservesOpenedFileDefaults()
+        {
+            // 1. Real classic v17 fixture preserves its own face colours, Layer0 colour,
+            // camera, geo-location, fonts, and style instead of OpenSKP's blank defaults.
+            string capPath = FixturePath("capilla_quiroz_v17.skp");
+            byte[] capRaw = File.ReadAllBytes(capPath);
+            var capOrig = SkpFile.Parse(capRaw);
+            var capOrigDef = BlankDocumentBuilder.ExtractClassicDefaults(capRaw, capOrig);
+
+            var capEdited = SkpEdit.OpenExisting(capPath);
+            byte[] capOut = capEdited.Builder.ToBytes();
+            var capRebuilt = SkpFile.Parse(capOut);
+            var capRebuiltDef = BlankDocumentBuilder.ExtractClassicDefaults(capOut, capRebuilt);
+
+            Assert.Equal(capOrig.FaceFrontColor, capRebuilt.FaceFrontColor);
+            Assert.Equal(capOrig.FaceBackColor, capRebuilt.FaceBackColor);
+            Assert.Equal(capOrigDef.Layer0Color, capRebuiltDef.Layer0Color);
+            Assert.Equal(capOrigDef.City, capRebuiltDef.City);
+            Assert.Equal(capOrigDef.Country, capRebuiltDef.Country);
+            Assert.Equal(capOrigDef.Latitude, capRebuiltDef.Latitude, 6);
+            Assert.Equal(capOrigDef.Longitude, capRebuiltDef.Longitude, 6);
+            Assert.Equal(capOrigDef.SavedStyleName, capRebuiltDef.SavedStyleName);
+            Assert.Equal(capOrigDef.DimFontName, capRebuiltDef.DimFontName);
+            Assert.Equal(capOrigDef.TextFontName, capRebuiltDef.TextFontName);
+            Assert.Equal(capOrigDef.CameraEye.X, capRebuiltDef.CameraEye.X, 6);
+            Assert.Equal(capOrigDef.CameraEye.Y, capRebuiltDef.CameraEye.Y, 6);
+            Assert.Equal(capOrigDef.CameraEye.Z, capRebuiltDef.CameraEye.Z, 6);
+            Assert.Equal(capOrigDef.CameraPerspective, capRebuiltDef.CameraPerspective);
+
+            // 2. Synthetic classic file with custom non-OpenSKP defaults keeps them on reopen.
+            var custom = new ClassicDefaults
+            {
+                City = "Zurich",
+                Country = "Switzerland",
+                Latitude = 47.3769,
+                Longitude = 8.5417,
+                TzOffset = 1.0,
+                ShadowTime = 1700000000u,
+                CameraEye = (42.0, -84.0, 63.0),
+                CameraTarget = (1.0, 2.0, 3.0),
+                CameraPerspective = false,
+                CameraOrthoHeight = 88.0,
+                Layer0Color = (33, 66, 99, 255),
+                DimFontName = "Courier New",
+                DimFontPointSize = 14u,
+                TextFontName = "Georgia",
+                TextFontPointSize = 11u,
+                SavedStyleName = "Custom Blueprint",
+                SavedStyleDescription = "Preserved across OpenExisting.",
+                WorkingStyleName = "Custom Blueprint",
+                WorkingStyleDescription = "Preserved across OpenExisting.",
+            };
+            custom.SavedStyleItems[2002] = BlankDocumentBuilder.PackAbgr(210, 220, 230, 255);
+            custom.WorkingStyleItems[2002] = BlankDocumentBuilder.PackAbgr(210, 220, 230, 255);
+            custom.SavedStyleItems[2003] = BlankDocumentBuilder.PackAbgr(40, 50, 60, 255);
+            custom.WorkingStyleItems[2003] = BlankDocumentBuilder.PackAbgr(40, 50, 60, 255);
+
+            var customBuilder = new SkpBuilder(BlankDocumentBuilder.BuildBlankV17(custom));
+            customBuilder.AddFace(new (double, double, double)[] { (0, 0, 0), (20, 0, 0), (20, 20, 0), (0, 20, 0) });
+            string tmpPath = Path.Combine(Path.GetTempPath(), "openskp_edit_defaults_" + Guid.NewGuid() + ".skp");
+            File.WriteAllBytes(tmpPath, customBuilder.ToBytes());
+            try
+            {
+                var reopened = SkpEdit.OpenExisting(tmpPath);
+                byte[] outBytes = reopened.Builder.ToBytes();
+                var outModel = SkpFile.Parse(outBytes);
+                var outDef = BlankDocumentBuilder.ExtractClassicDefaults(outBytes, outModel);
+
+                Assert.Equal((210, 220, 230), outModel.FaceFrontColor);
+                Assert.Equal((40, 50, 60), outModel.FaceBackColor);
+                Assert.Equal((byte)33, outDef.Layer0Color.R);
+                Assert.Equal((byte)66, outDef.Layer0Color.G);
+                Assert.Equal((byte)99, outDef.Layer0Color.B);
+                Assert.Equal("Zurich", outDef.City);
+                Assert.Equal("Switzerland", outDef.Country);
+                Assert.Equal(47.3769, outDef.Latitude, 6);
+                Assert.Equal(8.5417, outDef.Longitude, 6);
+                Assert.Equal(1.0, outDef.TzOffset, 6);
+                Assert.Equal(1700000000u, outDef.ShadowTime);
+                Assert.Equal("Courier New", outDef.DimFontName);
+                Assert.Equal(14u, outDef.DimFontPointSize);
+                Assert.Equal("Georgia", outDef.TextFontName);
+                Assert.Equal(11u, outDef.TextFontPointSize);
+                Assert.Equal("Custom Blueprint", outDef.SavedStyleName);
+                Assert.Equal("Preserved across OpenExisting.", outDef.SavedStyleDescription);
+                Assert.False(outDef.CameraPerspective);
+                Assert.Equal(88.0, outDef.CameraOrthoHeight, 6);
+                Assert.Equal((42.0, -84.0, 63.0), outDef.CameraEye);
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
+        }
     }
 }

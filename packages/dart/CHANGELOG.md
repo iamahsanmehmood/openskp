@@ -5,6 +5,15 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **OpenSKP defaults for the classic v17 blank document:** `buildBlankV17()` and
+  `create()` now build the `6,068`-byte classic `{17.0.1}` blank document with
+  OpenSKP's own defaults (`"OpenSKP Default"` plain white style with
+  `(242, 242, 242)` / `(148, 166, 184)` face shading, `(90, -120, 80)` `35°`
+  perspective start camera, `"Verdana"` `10` pt annotation font, unlocated
+  equinox shadow settings, decimal units, and deterministic OpenSKP style GUIDs),
+  while `openExisting()` extracts and preserves the opened file's own defaults;
+  removed `test/fixtures/blank_v17.skp` (**Changed results** for newly written
+  classic `.skp` start view and style) (#559).
 - **Text label `leader` vector in writer and reader:** `SkpBuilder.addText()`
   and `ComponentDefinitionBuilder.addText()` now write `leader` directly into
   the `CText` leader slot instead of `point + leader` (matching

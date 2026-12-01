@@ -8,6 +8,7 @@ import {
   parseSkp,
   SkpFile,
 } from '../src/index';
+import { buildBlankV17 } from '../src/blank-document';
 
 /**
  * Two things a catalogue or asset browser needs and previously had to
@@ -28,7 +29,6 @@ const LEGACY_FIXTURES = [
   'gondola_v20.skp',
   'capilla_quiroz_v17.skp',
   'single_material_v17.skp',
-  'blank_v17.skp',
 ];
 
 describe('extractThumbnail', () => {
@@ -148,12 +148,16 @@ describe('scene bounds', () => {
   }
 
   it('is null for a model with no geometry', () => {
-    // blank_v17 has no faces, so an empty scene must be distinguishable
-    // from one sitting at the origin.
-    const scene = buildScene(readFixture('blank_v17.skp'));
+    const blankData = buildBlankV17().data;
+    const blankAb = blankData.buffer.slice(
+      blankData.byteOffset,
+      blankData.byteOffset + blankData.byteLength
+    ) as ArrayBuffer;
+    expect(extractThumbnail(blankAb)).toBeNull();
+    const scene = buildScene(blankAb);
     expect(scene.glbPrimitives.length).toBe(0);
     expect(scene.bounds).toBeNull();
-    expect(buildInstancedScene(readFixture('blank_v17.skp')).bounds).toBeNull();
+    expect(buildInstancedScene(blankAb).bounds).toBeNull();
   });
 
   it('reports a usable model size', () => {

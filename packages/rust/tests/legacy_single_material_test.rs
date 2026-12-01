@@ -31,7 +31,9 @@ fn parses_a_zero_material_legacy_file() {
     // No CMaterial record anywhere in this file - exercises the CLayer-pattern
     // fallback for locating the walk's start position, not just the bootstrap
     // trick itself.
-    let model = parse("blank_v17.skp");
+    let model = SkpFile::from_buffer(openskp::create::build_blank_v17().data)
+        .parse(&ParseOptions::default())
+        .unwrap();
     assert_eq!(model.version, "{17.0.1}");
     assert!(model.materials.is_empty());
     assert_eq!(model.layers.len(), 1);

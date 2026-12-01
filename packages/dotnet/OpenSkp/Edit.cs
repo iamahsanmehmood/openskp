@@ -95,15 +95,8 @@ namespace OpenSkp
         /// exact, itemized scope and fidelity gaps.</summary>
         public static OpenExistingResult OpenExisting(string path)
         {
-            byte[] head;
-            using (var f = File.OpenRead(path))
-            {
-                var buf = new byte[0x200];
-                int total = 0, n;
-                while (total < buf.Length && (n = f.Read(buf, total, buf.Length - total)) > 0) total += n;
-                head = total == buf.Length ? buf : buf.Take(total).ToArray();
-            }
-            if (!Legacy.IsLegacy(head))
+            byte[] raw = File.ReadAllBytes(path);
+            if (!Legacy.IsLegacy(raw))
             {
                 throw new SkpWriteException(
                     $"'{path}' is not a legacy-format (SketchUp 2013-2020) .skp file - "
@@ -112,9 +105,10 @@ namespace OpenSkp
                     + "for why an arbitrary existing file can't simply be patched)");
             }
 
-            var model = SkpFile.Open(path);
+            var model = SkpFile.Parse(raw);
+            var defaults = BlankDocumentBuilder.ExtractClassicDefaults(raw, model);
             var warnings = new List<string>();
-            var builder = SkpCreate.NewFile();
+            var builder = new SkpBuilder(BlankDocumentBuilder.BuildBlankV17(defaults));
 
             var materialSlots = ReplayMaterials(builder, model, warnings);
             var layerSlots = new Dictionary<string, int>();

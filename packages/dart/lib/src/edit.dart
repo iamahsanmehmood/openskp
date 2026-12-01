@@ -69,6 +69,7 @@ library;
 import 'dart:io';
 import 'dart:math';
 
+import 'blank_document.dart';
 import 'create.dart';
 import 'face_groups.dart' show computeFaceUv, faceUvBasis;
 import 'legacy.dart';
@@ -94,11 +95,8 @@ class OpenExistingResult {
 ///
 /// Throws [SkpWriteError] if [path] isn't a legacy-format file.
 OpenExistingResult openExisting(String path) {
-  final raf = File(path).openSync();
-  final headLen = min(raf.lengthSync(), 0x200);
-  final head = raf.readSync(headLen);
-  raf.closeSync();
-  if (!Legacy.isLegacy(head)) {
+  final raw = File(path).readAsBytesSync();
+  if (!Legacy.isLegacy(raw)) {
     throw SkpWriteError(
       "'$path' is not a legacy-format (SketchUp 2013-2020) .skp file - "
       'openskp.create only ever writes that format, so only a legacy-format '
@@ -106,9 +104,10 @@ OpenExistingResult openExisting(String path) {
       "comment for why an arbitrary existing file can't simply be patched)",
     );
   }
-  final model = SkpFile.open(path).parse();
+  final model = SkpFile.fromBuffer(raw).parse();
+  final defaults = extractClassicDefaults(raw, model);
   final warnings = <String>[];
-  final builder = create();
+  final builder = SkpBuilder(buildBlankV17(defaults));
 
   final materialSlots = _replayMaterials(builder, model, warnings);
   final layerSlots = <String, int>{

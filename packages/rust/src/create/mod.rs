@@ -14,8 +14,10 @@
 //! attribute dictionaries; true `CArcCurve` circles/arcs and `CCurve` polylines; Image entities;
 //! free linear dimensions, leader texts, construction lines/points and section planes.
 //!
-//! Coordinates are in **inches**, SketchUp's native internal unit. Every file opens to the
-//! standard "Iso" view (parallel projection, from the (1, -1, 1) octant).
+//! Coordinates are in **inches**, SketchUp's native internal unit. Every file opens to OpenSKP's
+//! default perspective three-quarter start view (`eye = (90, -120, 80)`, `target = (0, 0, 0)`,
+//! `fov = 35` degrees) and the `"OpenSKP Default"` style (plain white background, neutral
+//! front/back face shading, sky and ground disabled).
 //!
 //! **Empty-document construction.** `blank_document::build_blank_v17` synthesizes the entire
 //! classic v17 empty document field by field in Rust and returns both the serialized bytes and the
@@ -52,11 +54,11 @@ use archive::{
     archive_uuid, detect_image_subtype, shift_ref, write_u32_at, ArcCurveParams, ArchiveWriter,
     AttributeDictList, EdgeFlags, FaceSpec, IdSource, Placement, PutLe, TextureSource, Topology,
 };
-use blank_document::uuid_to_bytes_le;
+use blank_document::pack_skfont_body;
 #[doc(hidden)]
 pub use blank_document::{
-    build_blank_v17, pack_camera_body, BlankDocument, CameraBodyParams, SCAFFOLD_SHA256,
-    VERSION_MAP_V17,
+    build_blank_v17, build_blank_v17_with_defaults, extract_classic_defaults, pack_camera_body,
+    BlankDocument, CameraBodyParams, ClassicDefaults, SCAFFOLD_SHA256, VERSION_MAP_V17,
 };
 use geometry::{
     arc_points, circle_basis, circle_points, is_coplanar, newell_plane, normalize3,
@@ -66,41 +68,6 @@ use geometry::{
 pub(super) fn blank_doc() -> &'static BlankDocument {
     static DOC: OnceLock<BlankDocument> = OnceLock::new();
     DOC.get_or_init(build_blank_v17)
-}
-
-struct IsoOverrides {
-    camera_prefix_offset: usize,
-    camera_prefix_patch: Vec<u8>,
-    saved_style_guid: [u8; 16],
-    working_style_guid_prefix: [u8; 15],
-}
-
-fn iso_overrides() -> &'static IsoOverrides {
-    static ISO: OnceLock<IsoOverrides> = OnceLock::new();
-    ISO.get_or_init(|| {
-        let doc = blank_doc();
-        let body = pack_camera_body(&CameraBodyParams {
-            eye: [100.0, -100.0, 100.0],
-            target: [0.0, 0.0, 0.0],
-            up: [-0.4082482904638631, 0.4082482904638631, 0.8164965809277261],
-            clip_near: 1.0,
-            clip_far: 1000.0,
-            perspective: false,
-            fov: 30.0,
-            ortho_height: 92.82032302755093,
-            ..CameraBodyParams::default()
-        });
-        let saved = uuid_to_bytes_le("6169a8d0-443c-472d-99a4-667d1adfa836");
-        let working_full = uuid_to_bytes_le("44c8534e-0277-4692-bba9-5827bba7e261");
-        let mut working_prefix = [0u8; 15];
-        working_prefix.copy_from_slice(&working_full[..15]);
-        IsoOverrides {
-            camera_prefix_offset: doc.camera_body_offset + 6,
-            camera_prefix_patch: body[6..104].to_vec(),
-            saved_style_guid: saved,
-            working_style_guid_prefix: working_prefix,
-        }
-    })
 }
 
 /// A 3D point (x, y, z) in inches.
@@ -701,6 +668,8 @@ static NEXT_BUILDER_ID: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug)]
 pub struct SkpBuilder {
     id: u64,
+    doc: Cow<'static, BlankDocument>,
+    dim_font_payload: Vec<u8>,
     materials_by_name: BTreeMap<String, i32>,
     layers_by_name: BTreeMap<String, i32>,
     ids: IdSource,
@@ -921,7 +890,7 @@ fn add_circle_to(
         xaxis: [radius * u[0], radius * u[1], radius * u[2]],
         start_angle: 0.0,
         end_angle: 2.0 * PI,
-        radius,
+        yaxis: [radius * w[0], radius * w[1], radius * w[2]],
         num_segments: options.num_segments,
     };
     let points = circle_points(center, radius, options.num_segments, u, w);
@@ -982,14 +951,14 @@ fn add_arc_to(
     }
     let n = normalize3(normal)?;
     let basis = circle_basis(n)?;
-    let u = basis.0;
+    let (u, w) = basis;
     let params = ArcCurveParams {
         center,
         normal: n,
         xaxis: [radius * u[0], radius * u[1], radius * u[2]],
         start_angle,
         end_angle,
-        radius,
+        yaxis: [radius * w[0], radius * w[1], radius * w[2]],
         num_segments: options.num_segments,
     };
     let points = arc_points(
@@ -1029,19 +998,39 @@ fn add_polyline_to(
 impl SkpBuilder {
     /// An empty builder. See also [`create`].
     pub fn new() -> Self {
-        let doc = blank_doc();
+        Self::from_cow_doc(Cow::Borrowed(blank_doc()), None)
+    }
+
+    pub(crate) fn with_blank_document(doc: BlankDocument, model_guid: Option<[u8; 16]>) -> Self {
+        Self::from_cow_doc(Cow::Owned(doc), model_guid)
+    }
+
+    fn from_cow_doc(doc: Cow<'static, BlankDocument>, model_guid: Option<[u8; 16]>) -> Self {
         let mut ids = IdSource::Random;
-        let model_guid = Some(archive_uuid("", &mut ids).expect("empty guid is valid"));
+        let resolved_guid =
+            model_guid.or_else(|| Some(archive_uuid("", &mut ids).expect("empty guid is valid")));
+        let dim_font_payload = pack_skfont_body(
+            &doc.dim_font_name,
+            doc.dim_font_point_size,
+            doc.dim_font_flags,
+            doc.dim_font_use_world_size,
+            doc.dim_font_world_size,
+        );
+        let material_writer = ArchiveWriter::with_doc(
+            doc.material_base_slot,
+            HashMap::new(),
+            doc.next_pid,
+            &doc,
+            dim_font_payload.clone(),
+        );
         SkpBuilder {
             id: NEXT_BUILDER_ID.fetch_add(1, Ordering::Relaxed),
+            doc,
+            dim_font_payload,
             materials_by_name: BTreeMap::new(),
             layers_by_name: BTreeMap::new(),
             ids,
-            material_writer: ArchiveWriter::new(
-                doc.material_base_slot,
-                HashMap::new(),
-                doc.next_pid,
-            ),
+            material_writer,
             material_count: 0,
             applied_sizes: HashMap::new(),
             layer_writer: None,
@@ -1058,7 +1047,7 @@ impl SkpBuilder {
             new_entity_count: 0,
             face_count: 0,
             document_options: None,
-            model_guid,
+            model_guid: resolved_guid,
         }
     }
 
@@ -1078,7 +1067,7 @@ impl SkpBuilder {
     #[doc(hidden)]
     pub fn use_deterministic_ids(&mut self, timestamp: u32) {
         self.ids = IdSource::Deterministic { next: 0, timestamp };
-        self.model_guid = None;
+        self.model_guid = Some(archive_uuid("", &mut self.ids).expect("empty guid is valid"));
     }
 
     /// Set the file/model UUID (also its identity when imported as a component). Accepts 32 hex
@@ -1159,12 +1148,12 @@ impl SkpBuilder {
     }
 
     fn material_shift(&self) -> i32 {
-        self.material_writer.next_slot - blank_doc().material_base_slot
+        self.material_writer.next_slot - self.doc.material_base_slot
     }
 
     fn material_shifted_class_slot(&self) -> HashMap<&'static str, i32> {
         let shift = self.material_shift();
-        blank_doc()
+        self.doc
             .scaffold_class_slot
             .iter()
             .map(|(&cls, &slot)| (cls, slot + shift))
@@ -1227,7 +1216,7 @@ impl SkpBuilder {
                 self.definitions[open].name
             )));
         }
-        let start = blank_doc().scaffold_next_slot
+        let start = self.doc.scaffold_next_slot
             + self.material_shift()
             + self.layer_shift()
             + self.definition_shift();
@@ -1238,9 +1227,13 @@ impl SkpBuilder {
             .as_ref()
             .or(self.layer_writer.as_ref())
             .map_or(self.material_writer.next_pid, |w| w.next_pid);
-        let writer = self
-            .geometry_writer
-            .insert(ArchiveWriter::new(start, class_slot, next_pid));
+        let writer = self.geometry_writer.insert(ArchiveWriter::with_doc(
+            start,
+            class_slot,
+            next_pid,
+            &self.doc,
+            self.dim_font_payload.clone(),
+        ));
         // Flush groups that closed earlier, in creation order - deferred until now so closing one
         // group doesn't lock in root slot numbering before a later add_group/
         // add_component_definition call has run.
@@ -1371,11 +1364,13 @@ impl SkpBuilder {
             return Ok(slot);
         }
         if self.layer_writer.is_none() {
-            self.layer_writer_start = blank_doc().layer_writer_base_slot + self.material_shift();
-            self.layer_writer = Some(ArchiveWriter::new(
+            self.layer_writer_start = self.doc.layer_writer_base_slot + self.material_shift();
+            self.layer_writer = Some(ArchiveWriter::with_doc(
                 self.layer_writer_start,
                 self.material_shifted_class_slot(),
                 self.material_writer.next_pid,
+                &self.doc,
+                self.dim_font_payload.clone(),
             ));
         }
         let dicts: AttributeDictList = options
@@ -1408,15 +1403,17 @@ impl SkpBuilder {
         }
         if self.definition_writer.is_none() {
             self.definition_writer_start =
-                blank_doc().scaffold_next_slot + self.material_shift() + self.layer_shift();
+                self.doc.scaffold_next_slot + self.material_shift() + self.layer_shift();
             let next_pid = self
                 .layer_writer
                 .as_ref()
                 .map_or(self.material_writer.next_pid, |w| w.next_pid);
-            self.definition_writer = Some(ArchiveWriter::new(
+            self.definition_writer = Some(ArchiveWriter::with_doc(
                 self.definition_writer_start,
                 self.post_layer_class_slot(),
                 next_pid,
+                &self.doc,
+                self.dim_font_payload.clone(),
             ));
         }
         let writer = self.definition_writer.as_mut().expect("created above");
@@ -1458,11 +1455,8 @@ impl SkpBuilder {
         name: &str,
         options: &DefinitionOptions,
     ) -> Result<ComponentDefinitionBuilder<'_>, SkpWriteError> {
-        let guid = if !options.guid.is_empty() || matches!(self.ids, IdSource::Random) {
-            Some(archive_uuid(&options.guid, &mut self.ids)?)
-        } else {
-            None
-        };
+        let parsed = archive_uuid(&options.guid, &mut self.ids)?;
+        let guid = (!options.guid.is_empty()).then_some(parsed);
         let dicts = resolve_attribute_dicts(
             &options.attributes,
             &options.attribute_dict_name,
@@ -1877,8 +1871,7 @@ impl SkpBuilder {
         }
         let geometry = self.geometry_writer.as_ref().expect("root geometry exists");
 
-        let doc = blank_doc();
-        let iso_cfg = iso_overrides();
+        let doc: &BlankDocument = &self.doc;
         let mshift = self.material_shift();
         let lshift = self.layer_shift();
         let dshift = self.definition_shift();
@@ -1897,9 +1890,6 @@ impl SkpBuilder {
         }
         let pid_at = doc.pid_counter_offset;
         out[pid_at..pid_at + 8].copy_from_slice(&geometry.next_pid.to_le_bytes());
-        let iso = iso_cfg.camera_prefix_offset;
-        out[iso..iso + iso_cfg.camera_prefix_patch.len()]
-            .copy_from_slice(&iso_cfg.camera_prefix_patch);
         out.put_u32(self.material_count as u32);
         out.extend_from_slice(&self.material_writer.buf);
 
@@ -1934,9 +1924,9 @@ impl SkpBuilder {
         out.extend_from_slice(&data[doc.root_count_pos + 4..doc.tail_pos]);
         out.extend_from_slice(&geometry.buf);
 
-        // The tail-ref shifts and iso-camera patches both index this tail. A shift that widens
-        // to the 6-byte escape form grows it, pushing every later position forward, so all are
-        // applied in ascending original offset while tracking that growth.
+        // A shift that widens to the 6-byte escape form grows the tail buffer, pushing every
+        // later position forward, so all are applied in ascending original offset while tracking
+        // that growth.
         let mut tail = data[doc.tail_pos..].to_vec();
         if let Some(options) = &self.document_options {
             patch_style_items(
@@ -1953,31 +1943,12 @@ impl SkpBuilder {
             );
         }
         let total_tail_shift = mshift + lshift + dshift + geometry_shift;
-        let iso_tail_patches: [(usize, &[u8]); 2] = [
-            (doc.saved_style_guid_tail_rel, &iso_cfg.saved_style_guid),
-            (
-                doc.working_style_guid_tail_rel,
-                &iso_cfg.working_style_guid_prefix,
-            ),
-        ];
-        let mut actions: Vec<(usize, Option<&[u8]>)> = doc
-            .tail_ref_positions
-            .iter()
-            .map(|&pos| (pos, None))
-            .chain(
-                iso_tail_patches
-                    .iter()
-                    .map(|&(pos, bytes)| (pos, Some(bytes))),
-            )
-            .collect();
-        actions.sort_by_key(|&(pos, _)| pos);
+        let mut actions: Vec<usize> = doc.tail_ref_positions.clone();
+        actions.sort_unstable();
         let mut growth = 0;
-        for (pos, patch) in actions {
+        for pos in actions {
             let here = pos + growth;
-            match patch {
-                None => growth += shift_ref(&mut tail, here, total_tail_shift),
-                Some(bytes) => tail[here..here + bytes.len()].copy_from_slice(bytes),
-            }
+            growth += shift_ref(&mut tail, here, total_tail_shift);
         }
         out.extend_from_slice(&tail);
         Ok(out)
@@ -2416,10 +2387,7 @@ impl ComponentDefinitionBuilder<'_> {
         );
         let guid = match def.guid {
             Some(g) => g,
-            None => match skp.ids {
-                IdSource::Random => archive_uuid("", &mut skp.ids)?,
-                IdSource::Deterministic { .. } => skp.ids.guid(),
-            },
+            None => archive_uuid("", &mut skp.ids)?,
         };
         let is_group = def.group_placement.is_some();
         let flag_pos = writer.write_definition_tail(

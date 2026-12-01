@@ -153,13 +153,13 @@ fn persistent_ids_are_document_wide() {
         true,
     );
     let bytes = builder.to_bytes().unwrap();
-    // Reserved ids [0,18), material 18, layer 19/20, definition 21, vertices/edges/face 22..28
-    // and root instance 29. The SketchUp-native header is a u64.
-    assert_eq!(uint_le(&bytes, 1987, 8), 30);
+    // Reserved ids [0,6), material 6, layer 7/8, definition 9, vertices/edges/face 10..16
+    // and root instance 17. The SketchUp-native header is a u64.
+    assert_eq!(uint_le(&bytes, 1987, 8), 18);
     let name = b"CComponentInstance";
     let pos = locate(&bytes, name) + name.len() + 7;
     assert_eq!(bytes[pos], 1);
-    assert_eq!(bytes[pos + 1], 29);
+    assert_eq!(bytes[pos + 1], 17);
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn persistent_id_counter_does_not_truncate_at_16_bits() {
             )
             .unwrap();
     }
-    assert_eq!(uint_le(&builder.to_bytes().unwrap(), 1987, 8), 70_018);
+    assert_eq!(uint_le(&builder.to_bytes().unwrap(), 1987, 8), 70_006);
 }
 
 #[test]
