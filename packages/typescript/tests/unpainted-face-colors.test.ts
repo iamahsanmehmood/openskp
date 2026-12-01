@@ -414,9 +414,9 @@ describe('Unpainted face colours in scenes and exports (#533)', () => {
 
     const builder = create();
     const texFront = builder.addTextureMaterial('TexFront', pngBytes, 'tex.png', 10, 10);
-    const plainBack = builder.addMaterial('PlainBack', [255, 255, 255, 255]);
+    const plainBack = builder.addMaterial('PlainBack', [140, 140, 95, 255]);
     const plainBlue = builder.addMaterial('PlainBlue', [40, 90, 200, 255]);
-    const tagWhite = builder.addLayer('TagWhite', { color: [255, 255, 255] });
+    const tagWhite = builder.addLayer('TagWhite', { color: [140, 140, 95] });
     const tagGreen = builder.addLayer('TagGreen', { color: [50, 170, 80] });
     const comp = builder.addComponentDefinition('PaintedComp', (def) => {
       def.addFace(quad(40));
@@ -435,7 +435,7 @@ describe('Unpainted face colours in scenes and exports (#533)', () => {
       builder.save(filePath);
       const skp = SkpFile.open(filePath);
       const model = skp.parse();
-      const white: Rgb = [255, 255, 255];
+      const white: Rgb = [140, 140, 95];
       const blue: Rgb = [40, 90, 200];
       const green: Rgb = [50, 170, 80];
 

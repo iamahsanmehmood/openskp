@@ -727,11 +727,7 @@ fn matches_sketchup_ground_truth_across_2017_2020_2021_and_writer_files(
     ];
 
     for (label, skp) in &sources {
-        let brick_rgba = if *label == "writer" {
-            [255, 255, 255, 255]
-        } else {
-            [184, 102, 84, 255]
-        };
+        let brick_rgba = [184, 102, 84, 255];
         let textured_parts: Vec<PartTuple> = vec![
             (
                 "BrickTex".to_owned(),

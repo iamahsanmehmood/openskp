@@ -461,9 +461,9 @@ namespace OpenSkp.Tests
                 File.WriteAllBytes(pngPath, pngBytes);
                 var builder = SkpCreate.NewFile();
                 int texFront = builder.AddTextureMaterial("TexFront", pngPath, appliedHeight: 10.0, appliedWidth: 10.0);
-                int plainBack = builder.AddMaterial("PlainBack", (255, 255, 255, 255));
+                int plainBack = builder.AddMaterial("PlainBack", (140, 140, 95, 255));
                 int plainBlue = builder.AddMaterial("PlainBlue", (40, 90, 200, 255));
-                int tagWhite = builder.AddLayer("TagWhite", color: (255, 255, 255));
+                int tagWhite = builder.AddLayer("TagWhite", color: (140, 140, 95));
                 int tagGreen = builder.AddLayer("TagGreen", color: (50, 170, 80));
                 ComponentDefinitionBuilder comp;
                 using (comp = builder.AddComponentDefinition("PaintedComp"))
@@ -480,7 +480,7 @@ namespace OpenSkp.Tests
 
                 builder.Save(skpPath);
                 var model = SkpFile.Open(skpPath);
-                var white = (255, 255, 255);
+                var white = (140, 140, 95);
                 var blue = (40, 90, 200);
                 var green = (50, 170, 80);
 

@@ -499,8 +499,7 @@ TEST(ClassicInstancePaint, MatchesSketchUpGroundTruthAcross2017_2020_2021AndWrit
 
   for (const auto& [label, skp] : sources) {
     SCOPED_TRACE(label);
-    const std::array<int, 4> brick_rgba = label == "writer" ? std::array<int, 4>{255, 255, 255, 255}
-                                                            : std::array<int, 4>{184, 102, 84, 255};
+    const std::array<int, 4> brick_rgba{184, 102, 84, 255};
     const std::vector<PartTuple> textured_parts{
         {"BrickTex", brick_rgba, true, {0, 10000, 0, 10000}},
         {"OwnGold", {230, 180, 30, 255}, false, {0, 100000, 300000, 500000}},
