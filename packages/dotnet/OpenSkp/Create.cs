@@ -1077,6 +1077,38 @@ namespace OpenSkp
         /// (rather than sitting next to it) so an existing positional call
         /// passing appliedHeight as the 5th argument keeps meaning what it
         /// always meant.</summary>
+        private static (byte R, byte G, byte B, byte A) AverageTextureRgba(byte[] imageBytes, int subtype)
+        {
+            if (subtype != 4) return (255, 255, 255, 255);
+            try
+            {
+                var (width, height, rgba) = GlbTextures.DecodePngRgba(imageBytes);
+                ulong count = (ulong)width * (ulong)height;
+                if (count == 0 || (ulong)rgba.Length != count * 4UL)
+                {
+                    return (255, 255, 255, 255);
+                }
+                ulong sr = 0, sg = 0, sb = 0, sa = 0;
+                for (int i = 0; i < rgba.Length; i += 4)
+                {
+                    sr += rgba[i];
+                    sg += rgba[i + 1];
+                    sb += rgba[i + 2];
+                    sa += rgba[i + 3];
+                }
+                return (
+                    (byte)(sr / count),
+                    (byte)(sg / count),
+                    (byte)(sb / count),
+                    (byte)(sa / count)
+                );
+            }
+            catch
+            {
+                return (255, 255, 255, 255);
+            }
+        }
+
         internal int WriteTexturedMaterial(
             string name, byte[] imageBytes, string texturePath, int subtype,
             double? appliedHeight = null, double? appliedWidth = null, double? opacity = null)
@@ -1105,10 +1137,10 @@ namespace OpenSkp
             AddF64(appliedWidth ?? 1.0);
             AddF64(appliedHeight ?? 1.0);
             WriteStr(texturePath);
-            // avg color (RGBA + pad + RGBA repeated) - neutral opaque white
-            // (alpha=255 in both color slots, matching SketchUp's C SDK;
+            var (avgR, avgG, avgB, avgA) = AverageTextureRgba(imageBytes, subtype);
+            // Image average RGBA, 0x00 separator, then material paint RGBA (alpha 255;
             // colorization is gated on the u32 material-type field below).
-            AddRaw(new byte[] { 255, 255, 255, 255, 0, 255, 255, 255, 255 });
+            AddRaw(new byte[] { avgR, avgG, avgB, avgA, 0, avgR, avgG, avgB, 255 });
             WriteStr(""); // second name field - empty in ground truth
             AddU32(1); AddU32(0); // blob (colorize-related, ground truth: 1, 0)
             // Opacity, and the u8 that GATES it. The stored f64 is

@@ -437,7 +437,8 @@ describe('Classic instance paint and tag (#596)', () => {
     ];
 
     for (const [label, ab] of sources) {
-      const brickRgba = label === 'writer' ? [255, 255, 255, 255] : [184, 102, 84, 255];
+      void label;
+      const brickRgba = [184, 102, 84, 255];
       const texturedParts = [
         ['BrickTex', brickRgba, true, [0, 1, 0, 1]],
         ['OwnGold', [230, 180, 30, 255], false, [0, 10, 30, 50]],

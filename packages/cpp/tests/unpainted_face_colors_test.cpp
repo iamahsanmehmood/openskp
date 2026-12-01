@@ -519,10 +519,10 @@ TEST(UnpaintedFaceColors, DifferentMaterialsWithSameColourStaySeparate) {
 
   auto builder = create();
   const int tex_front = builder->add_texture_material("TexFront", png_path, 10.0, 10.0);
-  const int plain_back = builder->add_material("PlainBack", Color4{255, 255, 255, 255});
+  const int plain_back = builder->add_material("PlainBack", Color4{140, 140, 95, 255});
   const int plain_blue = builder->add_material("PlainBlue", Color4{40, 90, 200, 255});
   LayerOptions lo_white;
-  lo_white.color = Color4{255, 255, 255, 255};
+  lo_white.color = Color4{140, 140, 95, 255};
   const int tag_white = builder->add_layer("TagWhite", lo_white);
   LayerOptions lo_green;
   lo_green.color = Color4{50, 170, 80, 255};
@@ -565,7 +565,7 @@ TEST(UnpaintedFaceColors, DifferentMaterialsWithSameColourStaySeparate) {
   const auto model = skp.parse();
   ASSERT_TRUE(model.face_front_color.has_value());
   ASSERT_TRUE(model.face_back_color.has_value());
-  const Color3 white{255, 255, 255};
+  const Color3 white{140, 140, 95};
   const Color3 blue{40, 90, 200};
   const Color3 green{50, 170, 80};
 

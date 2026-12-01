@@ -75,11 +75,7 @@ def _build_colorize_quads_skp(
     tex_png_path.write_bytes(orig_model.materials[0].texture.data)
 
     builder = openskp.create()
-    default_tail = (
-        bytes([255, 255, 255, 255, 0, 255, 255, 255, 255])
-        + b"\xff\xfe\xff\x00"
-        + struct.pack("<II", 1, 0)
-    )
+    tail_marker = b"\xff\xfe\xff\x00" + struct.pack("<II", 1, 0)
     handles: Dict[str, int] = {}
     for src_m in orig_model.materials:
         before_len = len(builder._material_writer.buf)
@@ -88,14 +84,15 @@ def _build_colorize_quads_skp(
             src_m.name, str(tex_png_path), filename="base_2x1.png", opacity=opacity
         )
         mbuf = builder._material_writer.buf
-        j = bytes(mbuf).index(default_tail, before_len)
+        j = len(mbuf) - 30
+        assert j > before_len and bytes(mbuf[j + 9 : j + 21]) == tail_marker
         cr, cg, cb_v, ca = src_m.color
         replacement = (
             bytes([120, 40, 120, 255, 0, cr, cg, cb_v, ca])
             + b"\xff\xfe\xff\x00"
             + struct.pack("<II", 2 if src_m.colorized else 1, int(src_m.colorize_type or 0))
         )
-        mbuf[j : j + len(default_tail)] = replacement
+        mbuf[j : j + 21] = replacement
 
     with builder.add_component_definition("ColorizedTile") as comp:
         comp.add_face(
@@ -280,11 +277,7 @@ def test_colorized_jpeg_stays_jpeg_and_exif_orientation_is_stripped(
     jpg_path.write_bytes(exif_jpeg)
 
     builder = openskp.create()
-    default_tail = (
-        bytes([255, 255, 255, 255, 0, 255, 255, 255, 255])
-        + b"\xff\xfe\xff\x00"
-        + struct.pack("<II", 1, 0)
-    )
+    tail_marker = b"\xff\xfe\xff\x00" + struct.pack("<II", 1, 0)
     specs = [
         ("PlainExif", False, 0, (255, 255, 255)),
         ("ShiftExif", True, 0, (200, 90, 20)),
@@ -296,9 +289,12 @@ def test_colorized_jpeg_stays_jpeg_and_exif_orientation_is_stripped(
         handles[mname] = builder.add_texture_material(mname, str(jpg_path), filename="exif6.jpg")
         if is_col:
             mbuf = builder._material_writer.buf
-            j = bytes(mbuf).index(default_tail, before_len)
-            mbuf[j : j + len(default_tail)] = (
-                bytes([255, 255, 255, 255, 0, trgb[0], trgb[1], trgb[2], 255])
+            j = len(mbuf) - 30
+            assert j > before_len and bytes(mbuf[j + 9 : j + 21]) == tail_marker
+            avg_rgba = bytes(mbuf[j : j + 4])
+            mbuf[j : j + 21] = (
+                avg_rgba
+                + bytes([0, trgb[0], trgb[1], trgb[2], 255])
                 + b"\xff\xfe\xff\x00"
                 + struct.pack("<II", 2, ctype)
             )

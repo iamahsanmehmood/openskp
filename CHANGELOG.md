@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — all six classic writers: textured-material average colour and C++20 test build (#285)
+
+- All six classic `.skp` writers (`create()` in Python, TypeScript, .NET, Dart, C++, and Rust, plus `open_existing()` and C++ `add_texture_material_bytes()`) now compute and store the image's unweighted integer-floor RGBA average `[avg_r, avg_g, avg_b, avg_a, 0, paint_r, paint_g, paint_b, 255]` in `CMaterial` using each port's existing colour-baking image decoder (`Pillow` in Python for PNG, JPEG, and TIFF; `stb_image` in C++ for PNG and JPEG; built-in PNG decoders in TypeScript, .NET, Dart, and Rust), matching `SUMaterialGetColor` and `SUTextureGetAverageColor` in `SketchUpAPI`. Formats without a built-in decoder in a given port (JPEG in TypeScript, .NET, Dart, and Rust; TIFF in TypeScript, .NET, Dart, C++, and Rust; or Python without `Pillow`), as well as undecodable or oversize (`> 178,956,970` pixels) images, keep white `(255, 255, 255, 255)`.
+- Fixed C++ test `u8"..."` literals in `packages/cpp/tests/create_test.cpp` and `packages/cpp/tests/dxf_unicode_safety_test.cpp` so `openskp_tests` builds cleanly under both C++17 and C++20 (`char8_t`, including GCC 16's C++20 default and MSVC `/std:c++20`) while keeping the `OpenSkp` library target at C++17.
+- **Changed results:** `Material.color` (`gltf_materials[].pbrMetallicRoughness.baseColorFactor` in `Scene` and `InstancedScene`) on plain textured materials written by `create()` / `open_existing()` now holds the decoded texture's floor-average RGB instead of hardcoded `(255, 255, 255)` whenever that port has a decoder for the image format.
+
 ### Fixed — all six languages: `open_existing()` classic settings preservation across SketchUp 3–2020 and verbatim TIFF textures (#559)
 
 - `open_existing` (`openExisting` / `SkpEdit.OpenExisting`) across Python (`openskp._blank_document`, `openskp.create`, `openskp.legacy`), TypeScript (`src/blank-document.ts`, `src/create.ts`, `src/legacy.ts`), .NET (`BlankDocument.cs`, `Create.cs`, `Legacy.cs`), Dart (`lib/src/blank_document.dart`, `lib/src/create.dart`, `lib/src/legacy.dart`), C++ (`src/blank_document.hpp`, `src/create.cpp`, `src/edit.cpp`, `src/legacy.cpp`), and Rust (`src/create/blank_document.rs`, `src/create/archive.rs`, `src/edit.rs`, `src/legacy/mod.rs`) now preserves five groups of classic `.skp` settings that were previously lost or rejected when re-saving a classic model:

@@ -22,6 +22,7 @@
 #include <openskp/create.hpp>
 
 #include "blank_document.hpp"
+#include "glb_textures.hpp"
 
 namespace openskp {
 namespace detail {
@@ -1143,6 +1144,31 @@ class ArchiveWriter {
     return slot;
   }
 
+  static Color4 average_texture_rgba(const ByteBuffer& image_bytes, int subtype) {
+    if (subtype != 1 && subtype != 4) return {255, 255, 255, 255};
+    const auto decoded = decode_texture_rgba(image_bytes);
+    if (!decoded || decoded->width <= 0 || decoded->height <= 0 || !decoded->pixels) {
+      return {255, 255, 255, 255};
+    }
+    const std::uint64_t count =
+        static_cast<std::uint64_t>(decoded->width) * static_cast<std::uint64_t>(decoded->height);
+    const unsigned char* px = decoded->pixels.get();
+    std::uint64_t sr = 0, sg = 0, sb = 0, sa = 0;
+    const std::size_t total_bytes = static_cast<std::size_t>(count) * 4u;
+    for (std::size_t i = 0; i < total_bytes; i += 4u) {
+      sr += px[i];
+      sg += px[i + 1u];
+      sb += px[i + 2u];
+      sa += px[i + 3u];
+    }
+    return {
+        static_cast<std::uint8_t>(sr / count),
+        static_cast<std::uint8_t>(sg / count),
+        static_cast<std::uint8_t>(sb / count),
+        static_cast<std::uint8_t>(sa / count),
+    };
+  }
+
   // `subtype` is CDib's image format tag (4 for PNG, 1 for JPEG - see detect_image_subtype).
   //
   // Tile width/height default to 1 inch. Pass the material's actual tile size for
@@ -1167,9 +1193,13 @@ class ArchiveWriter {
     append_f64(buf, options.width > 0.0 ? options.width : 1.0);
     append_f64(buf, options.height.value_or(1.0));
     write_str(texture_path);
-    // The first color is the image average; the second is the material's paint/tint color.
-    const std::uint8_t avg[9] = {options.color[0], options.color[1], options.color[2], 255, 0,
-                                 options.color[0], options.color[1], options.color[2], 255};
+    // The first color is the image average RGBA; the second is the material's paint/tint RGB
+    // with alpha 255 (equal to the image average RGB unless colorized).
+    const Color4 img_avg = average_texture_rgba(image_bytes, subtype);
+    const Color3 paint_rgb =
+        options.colorized ? options.color : Color3{img_avg[0], img_avg[1], img_avg[2]};
+    const std::uint8_t avg[9] = {img_avg[0],   img_avg[1],   img_avg[2],   img_avg[3], 0,
+                                 paint_rgb[0], paint_rgb[1], paint_rgb[2], 255};
     append_bytes(buf, avg, sizeof(avg));
     write_str("");  // second name field - empty in ground truth
     // Native CMaterial stores material type (1=textured, 2=colorized texture), then

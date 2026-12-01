@@ -1069,6 +1069,33 @@ class _ArchiveWriter:
         self.buf.append(0 if opacity is None else 1)  # use_opacity gates it
         return slot
 
+    @staticmethod
+    def _average_texture_rgba(image_bytes: bytes) -> Tuple[int, int, int, int]:
+        """Unweighted integer-floor RGBA average via Pillow, else opaque white."""
+        try:
+            import io
+
+            from PIL import Image
+        except Exception:
+            return (255, 255, 255, 255)
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as picture:
+                w, h = picture.size
+                count = w * h
+                if count <= 0 or count > 178_956_970:
+                    return (255, 255, 255, 255)
+                data = picture.convert("RGBA").tobytes()
+            if len(data) != count * 4:
+                return (255, 255, 255, 255)
+            return (
+                sum(data[0::4]) // count,
+                sum(data[1::4]) // count,
+                sum(data[2::4]) // count,
+                sum(data[3::4]) // count,
+            )
+        except Exception:
+            return (255, 255, 255, 255)
+
     def write_textured_material(
         self, name: str, image_bytes: bytes, texture_path: str, subtype: int,
         applied_width: Optional[float] = None,
@@ -1118,14 +1145,11 @@ class _ArchiveWriter:
         self.buf += _f64(1.0 if applied_width is None else float(applied_width))
         self.buf += _f64(1.0 if applied_height is None else float(applied_height))
         self._write_str(texture_path)
-        # avg color (RGBA + pad + RGBA repeated, per legacy.py's _read_material
-        # comment) - neutral opaque white rather than a real image average,
-        # since this project doesn't depend on an image library to compute one.
-        # Ground truth confirms real SketchUp reads texture pixels directly for
-        # rendering, writes alpha=255 in both color slots, and gates
-        # colorization on the u32 material-type field below (1=textured,
+        avg_r, avg_g, avg_b, avg_a = self._average_texture_rgba(image_bytes)
+        # Image average RGBA, 0x00 separator, then material paint RGBA (alpha 255).
+        # Colorization is gated on the u32 material-type field below (1=textured,
         # 2=colorized texture).
-        self.buf += bytes([255, 255, 255, 255, 0, 255, 255, 255, 255])
+        self.buf += bytes([avg_r, avg_g, avg_b, avg_a, 0, avg_r, avg_g, avg_b, 255])
         self._write_str("")  # second name field - empty in ground truth
         self.buf += struct.pack("<I", 1) + struct.pack("<I", 0)  # blob (colorize-related, ground truth: 1, 0)
         # Opacity, and the u8 that GATES it. The stored f64 is TRANSPARENCY

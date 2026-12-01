@@ -5,6 +5,15 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Textured-material average colour in the classic writer:** `create()` and
+  `openExisting()` (`writeTexturedMaterial()`) now decode PNG textures via the
+  built-in `package:archive` PNG decoder and write SketchUp's unweighted
+  integer-floor RGBA average `[avg_r, avg_g, avg_b, avg_a, 0, avg_r, avg_g,
+  avg_b, 255]` into `CMaterial` instead of hardcoded white `(255, 255, 255)`,
+  matching `SUMaterialGetColor` and `SUTextureGetAverageColor` in `SketchUpAPI`;
+  JPEG, TIFF, and undecodable or oversize (`> 178,956,970` pixels) images keep
+  `(255, 255, 255, 255)` (**Changed results** for `Material.color` on PNG
+  textured materials written by `create()` / `openExisting()`) (#285).
 - **Classic `openExisting()` settings across SketchUp 3–2020 and TIFF textures:**
   `extractClassicDefaults()`, `buildBlankV17()`, `create()`, and `parseLegacy()`
   now derive `AreaUnit = LengthUnit`, `VolumeUnit = LengthUnit`, and
