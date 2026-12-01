@@ -121,6 +121,22 @@ async function read(file: File) {
 }
 ```
 
+## Command line
+
+The package also provides an `openskp` command (Node.js), with the same
+commands and output as the Python package's:
+
+```bash
+# Inspect version, units, counts, tags, and materials
+npx openskp info model.skp
+
+# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, or .json (inferred from extension)
+npx openskp convert model.skp output.glb
+npx openskp convert model.skp output.obj
+
+npx openskp --version
+```
+
 ## Choosing an API
 
 Three entry points, in increasing order of what they compute. Each one
