@@ -3422,9 +3422,15 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
           auto di = ar.slots.find(v->tex_dib);
           if (di != ar.slots.end() && di->second.v) t.data = di->second.v->blob;
         }
-        if (t.filename.empty())
-          t.filename =
-              v->name + (t.data && t.data->size() >= 4 && (*t.data)[0] == 0x89 ? ".png" : ".jpg");
+        if (t.filename.empty()) {
+          const bool is_png = t.data && t.data->size() >= 4 && (*t.data)[0] == 0x89;
+          const bool is_tiff = t.data && t.data->size() >= 4 &&
+                               (((*t.data)[0] == 0x49 && (*t.data)[1] == 0x49 &&
+                                 (*t.data)[2] == 0x2A && (*t.data)[3] == 0x00) ||
+                                ((*t.data)[0] == 0x4D && (*t.data)[1] == 0x4D &&
+                                 (*t.data)[2] == 0x00 && (*t.data)[3] == 0x2A));
+          t.filename = v->name + (is_png ? ".png" : (is_tiff ? ".tif" : ".jpg"));
+        }
         x->texture = std::move(t);
       }
       out.materials[x->name] = x;

@@ -104,6 +104,28 @@ namespace OpenSkp
         internal string WorkingStyleDescription { get; set; } = BlankDocumentBuilder.DefaultStyleDescription;
         internal Dictionary<int, double> WorkingStyleItems { get; set; } = new Dictionary<int, double>();
         internal bool ActiveStyleChanged { get; set; }
+
+        // Non-style CRenderingOptions fields
+        internal bool DisplayShadows { get; set; }
+        internal bool DisplayInstanceAxes { get; set; }
+        internal bool DrawProfilesOnly { get; set; }
+        internal double InactiveFade { get; set; } = 0.70;
+        internal double InstanceFade { get; set; } = 0.50;
+        internal bool InactiveHidden { get; set; }
+        internal bool InstanceHidden { get; set; }
+        internal bool DisplayFog { get; set; }
+        internal (byte R, byte G, byte B, byte A) FogColor { get; set; } = BlankDocumentBuilder.DefaultBackgroundColor;
+        internal bool FogUseBkColor { get; set; } = true;
+        internal double FogStartDist { get; set; } = -1.0;
+        internal double FogEndDist { get; set; } = -1.0;
+        internal bool DisplayText { get; set; } = true;
+        internal bool DisplayDims { get; set; } = true;
+        internal double CreaseAngleRad { get; set; } = BlankDocumentBuilder.DefaultCreaseAngleRad;
+        internal bool ShowViewName { get; set; } = true;
+
+        // Model GeoReference CAttributeNamed dictionary entries
+        internal List<(string Key, byte Tag, object Value)> GeoReferenceEntries { get; set; } =
+            new List<(string Key, byte Tag, object Value)>();
     }
 
     /// <summary>
@@ -262,14 +284,18 @@ namespace OpenSkp
 
         private static readonly byte[] Utf16StringMarker = { 0xFF, 0xFE, 0xFF };
 
-        // CAttributeNamed value-type tags used in OptionsManager providers and ModelProperties.
+        // CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
         private const byte AttrInt32 = 0x04;
         private const byte AttrDouble = 0x06;
         private const byte AttrBool = 0x07;
+        private const byte AttrTime = 0x09;
+        private const byte AttrString = 0x0A;
 
         // CSkpStyle typed-property value tags.
         private const uint StyleBool = 1;
+        private const uint StyleInt32 = 3;
         private const uint StyleUInt32 = 4;
+        private const uint StyleColor = 5;
         private const uint StyleFloat32 = 6;
         private const uint StyleFloat64 = 7;
 
@@ -329,7 +355,7 @@ namespace OpenSkp
         internal const uint DefaultFontPointSize = 10u;
 
         // Plain OpenSKP style and default layer colours (RGBA).
-        private static readonly (byte R, byte G, byte B, byte A) DefaultBackgroundColor = (255, 255, 255, 255);
+        internal static readonly (byte R, byte G, byte B, byte A) DefaultBackgroundColor = (255, 255, 255, 255);
         private static readonly (byte R, byte G, byte B, byte A) DefaultForegroundColor = (0, 0, 0, 255);
         private static readonly (byte R, byte G, byte B, byte A) DefaultFaceFrontColor = (242, 242, 242, 255);
         private static readonly (byte R, byte G, byte B, byte A) DefaultFaceBackColor = (148, 166, 184, 255);
@@ -344,7 +370,7 @@ namespace OpenSkp
         private static readonly (byte R, byte G, byte B, byte A) DefaultSectionCutColor = (32, 32, 32, 255);
         private static readonly (byte R, byte G, byte B, byte A) DefaultSectionFillColor = (48, 48, 48, 255);
         internal static readonly (byte R, byte G, byte B, byte A) DefaultLayer0Color = (120, 120, 120, 255);
-        private const double DefaultCreaseAngleRad = 0.2617993877991494; // 15 deg = pi / 12 rad
+        internal const double DefaultCreaseAngleRad = 0.2617993877991494; // 15 deg = pi / 12 rad
 
         // SketchUp 2017 CVersionMap schema table (alphabetical class name -> schema version).
         internal static readonly (string ClassName, uint Schema)[] VersionMapV17 =
@@ -779,6 +805,36 @@ namespace OpenSkp
                 return valOffset;
             }
 
+            private void WriteAttrEntry(string key, byte tag, object value)
+            {
+                Str(key);
+                U8(tag);
+                if (tag == AttrBool)
+                {
+                    U8((bool)value ? (byte)1 : (byte)0);
+                }
+                else if (tag == AttrInt32)
+                {
+                    I32((int)value);
+                }
+                else if (tag == AttrTime)
+                {
+                    U32((uint)value);
+                }
+                else if (tag == AttrDouble)
+                {
+                    F64((double)value);
+                }
+                else if (tag == AttrString)
+                {
+                    Str((string)value);
+                }
+                else
+                {
+                    throw new InvalidOperationException($"unsupported attribute tag 0x{tag:X2}");
+                }
+            }
+
             // ── document sections ────────────────────────────────────────────
 
             internal int WriteFileHeader()
@@ -978,8 +1034,8 @@ namespace OpenSkp
                 RoRgba(DefaultForegroundColor, 1014);         // ForegroundColor
                 RoRgba(DefaultHighlightColor, 7000);          // HighlightColor
                 RoRgba(DefaultConstructionColor, 7002);       // ConstructionColor
-                RoU8(0);                                      // DisplayShadows
-                RoU8(0);                                      // DisplayInstanceAxes
+                RoU8(_d.DisplayShadows ? (byte)1 : (byte)0);  // DisplayShadows
+                RoU8(_d.DisplayInstanceAxes ? (byte)1 : (byte)0); // DisplayInstanceAxes
                 RoU8(0, 7011);                                // DisplayColorByLayer (Color by Tag)
                 RoU8(1, 2007);                                // Texture
                 RoU32(1, 1002);                               // EdgeColorMode: all same
@@ -991,25 +1047,25 @@ namespace OpenSkp
                 RoU32(3, 1009);                               // DepthQueWidth: 3 px
                 RoU8(0, 1010);                                // DrawLineEnds (Endpoints)
                 RoU32(4, 1011);                               // LineEndWidth: 4 px
-                RoU8(0);                                      // DrawProfilesOnly
+                RoU8(_d.DrawProfilesOnly ? (byte)1 : (byte)0); // DrawProfilesOnly
                 RoU8(0, 7010);                                // DrawHidden
                 U32(0);                                       // reserved rendering-options word (0)
                 RoRgba(DefaultFaceFrontColor, 2002);          // FaceFrontColor
                 RoRgba(DefaultFaceBackColor, 2003);           // FaceBackColor
-                F64(0.70);                                    // InactiveFade
-                F64(0.50);                                    // InstanceFade
-                RoU8(0);                                      // InactiveHidden
-                RoU8(0);                                      // InstanceHidden
-                RoU8(0);                                      // DisplayFog
-                RoRgba(DefaultBackgroundColor);               // FogColor
-                RoU8(1);                                      // FogUseBkColor
-                F64(-1.0);                                    // FogStartDist (-1 = automatic)
-                F64(-1.0);                                    // FogEndDist (-1 = automatic)
+                F64(_d.InactiveFade);                         // InactiveFade
+                F64(_d.InstanceFade);                         // InstanceFade
+                RoU8(_d.InactiveHidden ? (byte)1 : (byte)0);  // InactiveHidden
+                RoU8(_d.InstanceHidden ? (byte)1 : (byte)0);  // InstanceHidden
+                RoU8(_d.DisplayFog ? (byte)1 : (byte)0);      // DisplayFog
+                RoRgba(_d.FogColor);                          // FogColor
+                RoU8(_d.FogUseBkColor ? (byte)1 : (byte)0);   // FogUseBkColor
+                F64(_d.FogStartDist);                         // FogStartDist (-1 = automatic)
+                F64(_d.FogEndDist);                           // FogEndDist (-1 = automatic)
                 U32(1);                                       // fog / stroke mode constant (1)
                 RoU32(0, 1001);                               // EdgeType: standard strokes
                 RoU8(1, 7008);                                // DisplaySketchAxes
-                RoU8(1);                                      // DisplayText
-                RoU8(1);                                      // DisplayDims
+                RoU8(_d.DisplayText ? (byte)1 : (byte)0);     // DisplayText
+                RoU8(_d.DisplayDims ? (byte)1 : (byte)0);     // DisplayDims
                 RoU8(0, 7012);                                // HideConstructionGeometry
                 RoRgba(DefaultSkyColor, 4001);                // SkyColor
                 RoRgba(DefaultHorizonColor, 4007);            // HorizonColor
@@ -1025,8 +1081,8 @@ namespace OpenSkp
                 U32(StyleU32Val(3, 7013));                    // SectionDisplayMode: planes (1) | cuts (2)
                 RoU32(0, 2006);                               // TransparencySort: faster (0)
                 U8(StyleU8(1, 1016));                         // edge halo flag (style item 1016)
-                F64(DefaultCreaseAngleRad);                   // 15 deg in radians (crease / halo angle)
-                RoU8(1);                                      // ShowViewName: true
+                F64(_d.CreaseAngleRad);                       // 15 deg in radians (crease / halo angle)
+                RoU8(_d.ShowViewName ? (byte)1 : (byte)0);    // ShowViewName: true
                 RoRgba(DefaultLockedColor, 7001);             // LockedColor
                 RoU8(0, 5000);                                // DisplayWatermarks: false
                 F64(StyleF64Val(0.5, 2008));                  // transparency factor (style item 2008)
@@ -1045,7 +1101,27 @@ namespace OpenSkp
             {
                 U32(0); // post-rendering-options word 0
                 U32(1); // post-rendering-options word 1
-                EntityPreamble(0); // CSketchUpModel CEntity preamble (null model attributes)
+                if (_d.GeoReferenceEntries.Count > 0)
+                {
+                    NewObject("CAttributeContainer", 0);
+                    EntityPreamble(0);
+                    NewObject("CAttributeNamed", 1);
+                    EntityPreamble(0);
+                    U32(0);
+                    Str("GeoReference");
+                    foreach (var (key, tag, val) in _d.GeoReferenceEntries)
+                    {
+                        WriteAttrEntry(key, tag, val);
+                    }
+                    Str(string.Empty);
+                    U32(0);
+                    NullRef();
+                    EncodePid(0);
+                }
+                else
+                {
+                    EntityPreamble(0); // CSketchUpModel CEntity preamble (null model attributes)
+                }
                 Zeros(3); // CComponent base header pad (offsets 0..2)
                 U8(1); // CComponent base flag 0
                 U8(1); // CComponent base flag 1
@@ -1556,6 +1632,26 @@ namespace OpenSkp
             return -1;
         }
 
+        private static int FindStyleFmtMarker(byte[] raw, int start)
+        {
+            int limit = raw.Length - 7;
+            for (int i = Math.Max(start, 0); i <= limit; i++)
+            {
+                byte b0 = raw[i];
+                if (b0 >= 1 && b0 <= 5
+                    && raw[i + 1] == 0
+                    && raw[i + 2] == 0
+                    && raw[i + 3] == 0
+                    && raw[i + 4] == 0xFF
+                    && raw[i + 5] == 0xFE
+                    && raw[i + 6] == 0xFF)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
         private static (string Text, int End)? ReadUtf16At(byte[] data, int pos)
         {
             if (pos + 4 > data.Length
@@ -1602,15 +1698,24 @@ namespace OpenSkp
         }
 
         private static (string FaceName, ushort Flags, uint PointSize, bool UseWorldSize, double WorldSize, int End)?
-            ParseSkFontBodyAt(byte[] data, int pos, bool hasPid)
+            ParseSkFontBodyAt(byte[] data, int pos, bool hasPid, bool hasPreamble = true)
         {
-            if (pos + 2 > data.Length || ReadU16Le(data, pos) != 0) return null;
-            int? p0 = SkipPidAt(data, pos + 2, hasPid);
-            if (!p0.HasValue) return null;
-            var faceRes = ReadUtf16At(data, p0.Value);
+            int p;
+            if (hasPreamble)
+            {
+                if (pos + 2 > data.Length || ReadU16Le(data, pos) != 0) return null;
+                int? p0 = SkipPidAt(data, pos + 2, hasPid);
+                if (!p0.HasValue) return null;
+                p = p0.Value;
+            }
+            else
+            {
+                p = pos;
+            }
+            var faceRes = ReadUtf16At(data, p);
             if (!faceRes.HasValue) return null;
             string faceName = faceRes.Value.Text;
-            int p = faceRes.Value.End;
+            p = faceRes.Value.End;
             if (faceName.Length < 1 || faceName.Length > 128) return null;
             for (int i = 0; i < faceName.Length; i++)
             {
@@ -1624,6 +1729,310 @@ namespace OpenSkp
             if (flags > 15 || pointSize < 1 || pointSize > 512 || useWorldU8 > 1) return null;
             if (!IsFinite(worldSize) || worldSize <= 0.0 || worldSize > 1e6) return null;
             return (faceName, flags, pointSize, useWorldU8 != 0, worldSize, p + 15);
+        }
+
+        private static bool ParseRenderingOptionsAt(
+            byte[] raw,
+            int pos,
+            int ver,
+            int roSchema,
+            bool hasPid,
+            ClassicDefaults defaults,
+            bool seedPreStyleDefaults)
+        {
+            int rp;
+            if (ver >= 6)
+            {
+                if (pos + 2 > raw.Length || ReadU16Le(raw, pos) != 0) return false;
+                int? rp0 = SkipPidAt(raw, pos + 2, hasPid);
+                if (!rp0.HasValue) return false;
+                rp = rp0.Value;
+            }
+            else
+            {
+                rp = pos;
+            }
+
+            bool Need(int n) => rp + n <= raw.Length;
+            if (!Need(45)) return false;
+
+            var styleOut = new Dictionary<int, double>();
+            if (seedPreStyleDefaults)
+            {
+                styleOut[1008] = 0.0;
+                styleOut[1009] = 4.0;
+                styleOut[1010] = 0.0;
+                styleOut[1011] = 5.0;
+                styleOut[1001] = 0.0;
+                styleOut[7008] = 1.0;
+                styleOut[7012] = 0.0;
+                styleOut[4007] = PackAbgr(0, 0, 0, 0);
+                styleOut[7001] = PackAbgr(255, 0, 0, 255);
+                styleOut[5000] = 1.0;
+                styleOut[2008] = 0.5;
+                styleOut[1015] = 0.0;
+            }
+
+            uint renderMode = ReadU32Le(raw, rp);
+            rp += 4;
+            if (renderMode > 6) return false;
+            styleOut[2001] = renderMode;
+
+            byte modelTransp = raw[rp];
+            byte matTransp = raw[rp + 1];
+            rp += 2;
+            if (modelTransp > 1 || matTransp > 1) return false;
+            styleOut[2004] = modelTransp != 0 ? 1.0 : 0.0;
+            styleOut[2005] = matTransp != 0 ? 1.0 : 0.0;
+
+            if (!Need(1)) return false;
+            byte jitter = raw[rp];
+            rp += 1;
+            if (jitter > 1) return false;
+            styleOut[1012] = jitter != 0 ? 1.0 : 0.0;
+
+            if (roSchema >= 38)
+            {
+                if (!Need(1) || raw[rp] > 1) return false;
+                rp += 1; // SectionCutDrawEdges (v19+)
+            }
+
+            if (!Need(24)) return false;
+            uint edgeDisp = ReadU32Le(raw, rp);
+            rp += 4;
+            if (edgeDisp > 4) return false;
+            styleOut[1000] = edgeDisp;
+
+            foreach (int sid in new[] { 4000, 1014, 7000, 7002 })
+            {
+                styleOut[sid] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+                rp += 4;
+            }
+
+            if (!Need(18)) return false;
+            byte dispShadows = raw[rp];
+            byte dispInstAxes = raw[rp + 1];
+            byte cbt = raw[rp + 2];
+            byte texFlag = raw[rp + 3];
+            rp += 4;
+            if (dispShadows > 1 || dispInstAxes > 1 || cbt > 1 || texFlag > 1) return false;
+            uint edgeColorMode = ReadU32Le(raw, rp);
+            rp += 4;
+            byte extendLines = raw[rp];
+            rp += 1;
+            uint lineExt = ReadU32Le(raw, rp);
+            rp += 4;
+            byte drawSil = raw[rp];
+            rp += 1;
+            uint silWidth = ReadU32Le(raw, rp);
+            rp += 4;
+            if (extendLines > 1 || drawSil > 1 || edgeColorMode > 4) return false;
+
+            styleOut[7011] = cbt != 0 ? 1.0 : 0.0;
+            styleOut[2007] = texFlag != 0 ? 1.0 : 0.0;
+            styleOut[1002] = edgeColorMode;
+            styleOut[1004] = extendLines != 0 ? 1.0 : 0.0;
+            styleOut[1005] = lineExt;
+            styleOut[1006] = drawSil != 0 ? 1.0 : 0.0;
+            styleOut[1007] = silWidth;
+
+            byte drawProfilesOnly = 0;
+            if (roSchema >= 28)
+            {
+                if (!Need(11)) return false;
+                byte dq = raw[rp];
+                uint dqW = ReadU32Le(raw, rp + 1);
+                byte le = raw[rp + 5];
+                uint leW = ReadU32Le(raw, rp + 6);
+                drawProfilesOnly = raw[rp + 10];
+                rp += 11;
+                if (dq > 1 || le > 1 || drawProfilesOnly > 1) return false;
+                styleOut[1008] = dq != 0 ? 1.0 : 0.0;
+                styleOut[1009] = dqW;
+                styleOut[1010] = le != 0 ? 1.0 : 0.0;
+                styleOut[1011] = leW;
+            }
+
+            if (!Need(1)) return false;
+            byte drawHidden = raw[rp];
+            rp += 1;
+            if (drawHidden > 1) return false;
+            byte drawHiddenObj = drawHidden;
+            if (roSchema >= 39)
+            {
+                if (!Need(1) || raw[rp] > 1) return false;
+                drawHiddenObj = raw[rp];
+                rp += 1;
+            }
+            styleOut[7010] = (drawHidden != 0 || drawHiddenObj != 0) ? 1.0 : 0.0;
+            styleOut[7017] = drawHidden != 0 ? 1.0 : 0.0;
+            styleOut[7018] = drawHiddenObj != 0 ? 1.0 : 0.0;
+
+            if (!Need(30)) return false;
+            rp += 4; // reserved u32
+            styleOut[2002] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+            rp += 4;
+            styleOut[2003] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+            rp += 4;
+            double inactiveFade = ReadF64Le(raw, rp);
+            double instanceFade = ReadF64Le(raw, rp + 8);
+            rp += 16;
+            byte inactiveHidden = raw[rp];
+            byte instanceHidden = raw[rp + 1];
+            rp += 2;
+            if (!IsFinite(inactiveFade) || !IsFinite(instanceFade)) return false;
+            if (inactiveHidden > 1 || instanceHidden > 1) return false;
+
+            byte displayFog = 0;
+            var fogColor = defaults.FogColor;
+            byte fogUseBk = 1;
+            double fogStart = -1.0;
+            double fogEnd = -1.0;
+            byte displayText = 1;
+            byte displayDims = 1;
+            if (roSchema >= 32)
+            {
+                if (!Need(34)) return false;
+                displayFog = raw[rp];
+                fogColor = (raw[rp + 1], raw[rp + 2], raw[rp + 3], raw[rp + 4]);
+                fogUseBk = raw[rp + 5];
+                fogStart = ReadF64Le(raw, rp + 6);
+                fogEnd = ReadF64Le(raw, rp + 14);
+                uint edgeType = ReadU32Le(raw, rp + 26);
+                byte dispAxes = raw[rp + 30];
+                displayText = raw[rp + 31];
+                displayDims = raw[rp + 32];
+                byte hideCgeom = raw[rp + 33];
+                rp += 34;
+                if (!IsFinite(fogStart) || !IsFinite(fogEnd)) return false;
+                if (displayFog > 1 || fogUseBk > 1 || dispAxes > 1 || displayText > 1 || displayDims > 1 || hideCgeom > 1)
+                {
+                    return false;
+                }
+                styleOut[1001] = edgeType;
+                styleOut[7008] = dispAxes != 0 ? 1.0 : 0.0;
+                styleOut[7012] = hideCgeom != 0 ? 1.0 : 0.0;
+            }
+
+            if (!Need(4)) return false;
+            styleOut[4001] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+            rp += 4;
+            if (roSchema >= 25)
+            {
+                if (!Need(4)) return false;
+                styleOut[4007] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+                rp += 4;
+            }
+
+            if (!Need(31)) return false;
+            styleOut[4003] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+            rp += 4;
+            byte drawHorizon = raw[rp];
+            byte drawGround = raw[rp + 1];
+            byte drawUnder = raw[rp + 2];
+            rp += 3;
+            if (drawHorizon > 1 || drawGround > 1 || drawUnder > 1) return false;
+            uint groundTransp = ReadU32Le(raw, rp);
+            rp += 4;
+            styleOut[4002] = drawHorizon != 0 ? 1.0 : 0.0;
+            styleOut[4004] = drawGround != 0 ? 1.0 : 0.0;
+            styleOut[4006] = drawUnder != 0 ? 1.0 : 0.0;
+            styleOut[4005] = groundTransp;
+
+            foreach (int sid in new[] { 7003, 7004, 7005 })
+            {
+                styleOut[sid] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+                rp += 4;
+            }
+            uint secCutW = ReadU32Le(raw, rp);
+            uint secDispMode = ReadU32Le(raw, rp + 4);
+            rp += 8;
+            styleOut[7014] = secCutW;
+            styleOut[7013] = secDispMode;
+
+            if (roSchema >= 37)
+            {
+                if (!Need(5)) return false;
+                styleOut[7016] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+                byte secFilled = raw[rp + 4];
+                rp += 5;
+                if (secFilled > 1) return false;
+                styleOut[7015] = secFilled != 0 ? 1.0 : 0.0;
+            }
+
+            if (!Need(14)) return false;
+            uint transpSort = ReadU32Le(raw, rp);
+            byte edgeHalo = raw[rp + 4];
+            double creaseAngle = ReadF64Le(raw, rp + 5);
+            byte showViewName = raw[rp + 13];
+            rp += 14;
+            if (edgeHalo > 1 || showViewName > 1 || !IsFinite(creaseAngle)) return false;
+            styleOut[2006] = transpSort;
+            styleOut[1016] = edgeHalo != 0 ? 1.0 : 0.0;
+
+            if (roSchema >= 28)
+            {
+                if (!Need(4)) return false;
+                styleOut[7001] = PackAbgr(raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]);
+                rp += 4;
+            }
+            if (roSchema >= 32)
+            {
+                if (!Need(1) || raw[rp] > 1) return false;
+                styleOut[5000] = raw[rp] != 0 ? 1.0 : 0.0;
+                rp += 1;
+            }
+            if (roSchema >= 35)
+            {
+                if (!Need(8)) return false;
+                double tfac = ReadF64Le(raw, rp);
+                rp += 8;
+                if (!IsFinite(tfac)) return false;
+                styleOut[2008] = tfac;
+            }
+            if (roSchema >= 36)
+            {
+                if (!Need(19)) return false;
+                byte dbe = raw[rp];
+                byte mpBg = raw[rp + 1];
+                double mpBgOp = ReadF64Le(raw, rp + 2);
+                byte mpFg = raw[rp + 10];
+                double mpFgOp = ReadF64Le(raw, rp + 11);
+                rp += 19;
+                if (dbe > 1 || mpBg > 1 || mpFg > 1 || !IsFinite(mpBgOp) || !IsFinite(mpFgOp)) return false;
+                styleOut[1015] = dbe != 0 ? 1.0 : 0.0;
+                styleOut[8000] = mpBg != 0 ? 1.0 : 0.0;
+                styleOut[8001] = mpBgOp;
+                styleOut[8002] = mpFg != 0 ? 1.0 : 0.0;
+                styleOut[8003] = mpFgOp;
+            }
+
+            defaults.DisplayShadows = dispShadows != 0;
+            defaults.DisplayInstanceAxes = dispInstAxes != 0;
+            defaults.DrawProfilesOnly = drawProfilesOnly != 0;
+            defaults.InactiveFade = inactiveFade;
+            defaults.InstanceFade = instanceFade;
+            defaults.InactiveHidden = inactiveHidden != 0;
+            defaults.InstanceHidden = instanceHidden != 0;
+            defaults.DisplayFog = displayFog != 0;
+            defaults.FogColor = fogColor;
+            defaults.FogUseBkColor = fogUseBk != 0;
+            defaults.FogStartDist = fogStart;
+            defaults.FogEndDist = fogEnd;
+            defaults.DisplayText = displayText != 0;
+            defaults.DisplayDims = displayDims != 0;
+            defaults.CreaseAngleRad = creaseAngle;
+            defaults.ShowViewName = showViewName != 0;
+
+            foreach (var kv in styleOut)
+            {
+                defaults.WorkingStyleItems[kv.Key] = kv.Value;
+                if (!defaults.SavedStyleItems.ContainsKey(kv.Key))
+                {
+                    defaults.SavedStyleItems[kv.Key] = kv.Value;
+                }
+            }
+            return true;
         }
 
         internal static ClassicDefaults ExtractClassicDefaults(byte[] raw, SkpModel? model = null)
@@ -1640,12 +2049,15 @@ namespace OpenSkp
             int ver = mVer.Success ? int.Parse(mVer.Groups[1].Value) : 0;
             bool hasPid = ver >= 17;
 
-            // 1. Header GUID & timestamp.
+            // 1. Header GUID, timestamp, and CVersionMap schema table.
             byte[] vmapDecl =
             {
                 0xFF, 0xFF, 0x00, 0x00, 0x0B, 0x00,
                 (byte)'C', (byte)'V', (byte)'e', (byte)'r', (byte)'s', (byte)'i', (byte)'o', (byte)'n', (byte)'M', (byte)'a', (byte)'p',
             };
+            var vmap = new Dictionary<string, int>();
+            int? vmapEnd = null;
+            int vmapDeclPos = FindSubarray(raw, vmapDecl, p);
             if (p + 20 <= raw.Length)
             {
                 var sNote = ReadUtf16At(raw, p + 16);
@@ -1660,10 +2072,29 @@ namespace OpenSkp
                     }
                 }
             }
+            if (vmapDeclPos >= 0)
+            {
+                int vp = vmapDeclPos + vmapDecl.Length;
+                while (vp < raw.Length)
+                {
+                    var sr = ReadUtf16At(raw, vp);
+                    if (!sr.HasValue) break;
+                    string cname = sr.Value.Text;
+                    vp = sr.Value.End;
+                    if (cname == VersionMapSentinel)
+                    {
+                        vmapEnd = vp;
+                        break;
+                    }
+                    if (vp + 4 > raw.Length) break;
+                    vmap[cname] = (int)ReadU32Le(raw, vp);
+                    vp += 4;
+                }
+            }
 
-            // 2. Model CCamera.
+            // 2. Model CCamera (CCamera class declaration in v4+, or inline SU3 camera after CVersionMap).
             int camDecl = FindClassDecl(raw, "CCamera", 1, 5);
-            int prefixEnd = camDecl >= 0 ? camDecl : Math.Min(raw.Length, 65536);
+            int? camEnd = null;
             if (camDecl >= 0)
             {
                 ushort camSchema = ReadU16Le(raw, camDecl + 2);
@@ -1711,54 +2142,128 @@ namespace OpenSkp
                         defaults.CameraFlag = cflag;
                         defaults.CameraDescription = descRes.Value.Text;
                         int cp2 = descRes.Value.End;
-                        if (camSchema >= 3 && cp2 + 33 <= raw.Length)
+                        int tailCamBytes = ver >= 6 ? 33 : 10;
+                        if (cp2 + tailCamBytes <= raw.Length)
                         {
-                            double iw = ReadF64Le(raw, cp2);
-                            byte is2d = raw[cp2 + 8];
-                            double s2d = ReadF64Le(raw, cp2 + 9);
-                            double cx2d = ReadF64Le(raw, cp2 + 17);
-                            double cy2d = ReadF64Le(raw, cp2 + 25);
-                            if (IsFinite(iw) && IsFinite(s2d) && IsFinite(cx2d) && IsFinite(cy2d))
+                            camEnd = cp2 + tailCamBytes;
+                            if (camSchema >= 3 && ver >= 6)
                             {
-                                defaults.CameraImageWidth = iw;
-                                defaults.CameraIs2d = is2d != 0;
-                                defaults.CameraScale2d = s2d;
-                                defaults.CameraCenter2d = (cx2d, cy2d);
+                                double iw = ReadF64Le(raw, cp2);
+                                byte is2d = raw[cp2 + 8];
+                                double s2d = ReadF64Le(raw, cp2 + 9);
+                                double cx2d = ReadF64Le(raw, cp2 + 17);
+                                double cy2d = ReadF64Le(raw, cp2 + 25);
+                                if (IsFinite(iw) && IsFinite(s2d) && IsFinite(cx2d) && IsFinite(cy2d))
+                                {
+                                    defaults.CameraImageWidth = iw;
+                                    defaults.CameraIs2d = is2d != 0;
+                                    defaults.CameraScale2d = s2d;
+                                    defaults.CameraCenter2d = (cx2d, cy2d);
+                                }
                             }
                         }
                     }
                 }
             }
+            else if (ver == 3 && vmapEnd.HasValue && vmapEnd.Value + 21 <= raw.Length)
+            {
+                int sp3 = vmapEnd.Value + 12; // u32(0), u32(1), u32(codepage)
+                ushort prevRef = ReadU16Le(raw, sp3);
+                sp3 += 2;
+                if (prevRef == 0xFFFF && sp3 + 12 <= raw.Length)
+                {
+                    ushort cnameLen = ReadU16Le(raw, sp3 + 2);
+                    sp3 += 4 + cnameLen;
+                    if (sp3 + 8 <= raw.Length)
+                    {
+                        uint dibLen = ReadU32Le(raw, sp3 + 4);
+                        sp3 += 8 + (int)dibLen;
+                    }
+                }
+                if (sp3 + 7 <= raw.Length)
+                {
+                    sp3 += 7; // u32(1) + 3 zero bytes
+                    var desc3 = ReadUtf16At(raw, sp3);
+                    if (desc3.HasValue && desc3.Value.End + 129 <= raw.Length)
+                    {
+                        defaults.ModelDescription = desc3.Value.Text;
+                        int cp3 = desc3.Value.End;
+                        double ex = ReadF64Le(raw, cp3);
+                        double ey = ReadF64Le(raw, cp3 + 8);
+                        double ez = ReadF64Le(raw, cp3 + 16);
+                        double dx = ReadF64Le(raw, cp3 + 24);
+                        double dy = ReadF64Le(raw, cp3 + 32);
+                        double dz = ReadF64Le(raw, cp3 + 40);
+                        double ux = ReadF64Le(raw, cp3 + 48);
+                        double uy = ReadF64Le(raw, cp3 + 56);
+                        double uz = ReadF64Le(raw, cp3 + 64);
+                        double cnear = ReadF64Le(raw, cp3 + 72);
+                        double cfar = ReadF64Le(raw, cp3 + 80);
+                        byte persp = raw[cp3 + 88];
+                        double fov = ReadF64Le(raw, cp3 + 89);
+                        double orthoH = ReadF64Le(raw, cp3 + 97);
+                        double wx = ReadF64Le(raw, cp3 + 105);
+                        double wy = ReadF64Le(raw, cp3 + 113);
+                        double wz = ReadF64Le(raw, cp3 + 121);
+                        bool floats3Ok = new[]
+                        {
+                            ex, ey, ez, dx, dy, dz, ux, uy, uz, cnear, cfar, fov, orthoH, wx, wy, wz,
+                        }.All(IsFinite);
+                        double dlen3 = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                        if (floats3Ok && dlen3 > 1e-12 && fov > 0.0 && orthoH >= 0.0)
+                        {
+                            defaults.CameraEye = (ex, ey, ez);
+                            defaults.CameraTarget = (ex + dx / dlen3, ey + dy / dlen3, ez + dz / dlen3);
+                            defaults.CameraUp = (ux, uy, uz);
+                            defaults.CameraClipNear = cnear;
+                            defaults.CameraClipFar = cfar;
+                            defaults.CameraPerspective = persp != 0;
+                            defaults.CameraFov = fov;
+                            defaults.CameraOrthoHeight = orthoH;
+                            defaults.CameraWindowParams = (wx, wy, wz);
+                            camEnd = cp3 + 129;
+                        }
+                    }
+                }
+            }
 
-            // 3. OptionsProviders in prefix before CCamera.
+            int prefixEnd = camDecl >= 0 ? camDecl : (camEnd ?? Math.Min(raw.Length, 65536));
+
+            // 3. OptionsProviders (in prefix before CCamera on v7+, or in document tail on v3..v6).
             Dictionary<string, double> ReadProvider(string pname)
             {
                 byte[] marker = EncodeUtf16Str(pname);
                 int idx = FindSubarray(raw, marker, 0, prefixEnd);
+                int limit = prefixEnd;
+                if (idx < 0)
+                {
+                    idx = FindSubarray(raw, marker, 0, raw.Length);
+                    limit = raw.Length;
+                }
                 var entries = new Dictionary<string, double>();
                 if (idx < 0) return entries;
                 int op = idx + marker.Length;
-                while (op < prefixEnd)
+                while (op < limit)
                 {
                     var kr = ReadUtf16At(raw, op);
                     if (!kr.HasValue) return new Dictionary<string, double>();
                     string key = kr.Value.Text;
                     op = kr.Value.End;
                     if (key.Length == 0) return entries;
-                    if (op >= prefixEnd) return new Dictionary<string, double>();
+                    if (op >= limit) return new Dictionary<string, double>();
                     byte tag = raw[op];
                     op += 1;
-                    if (tag == AttrBool && op + 1 <= prefixEnd)
+                    if (tag == AttrBool && op + 1 <= limit)
                     {
                         entries[key] = raw[op] != 0 ? 1.0 : 0.0;
                         op += 1;
                     }
-                    else if (tag == AttrInt32 && op + 4 <= prefixEnd)
+                    else if (tag == AttrInt32 && op + 4 <= limit)
                     {
                         entries[key] = ReadI32Le(raw, op);
                         op += 4;
                     }
-                    else if (tag == AttrDouble && op + 8 <= prefixEnd)
+                    else if (tag == AttrDouble && op + 8 <= limit)
                     {
                         entries[key] = ReadF64Le(raw, op);
                         op += 8;
@@ -1790,10 +2295,13 @@ namespace OpenSkp
             if (unitOpts.TryGetValue("SnapAngle", out double sa)) defaults.SnapAngle = sa;
             if (unitOpts.TryGetValue("SuppressUnitsDisplay", out double sud)) defaults.SuppressUnitsDisplay = sud != 0.0;
             if (unitOpts.TryGetValue("ForceInchDisplay", out double fid)) defaults.ForceInchDisplay = fid != 0.0;
-            if (unitOpts.TryGetValue("AreaUnit", out double au)) defaults.AreaUnit = (int)au;
-            if (unitOpts.TryGetValue("VolumeUnit", out double vu)) defaults.VolumeUnit = (int)vu;
-            if (unitOpts.TryGetValue("AreaPrecision", out double arp)) defaults.AreaPrecision = (int)arp;
-            if (unitOpts.TryGetValue("VolumePrecision", out double vop)) defaults.VolumePrecision = (int)vop;
+            if (unitOpts.Count > 0)
+            {
+                defaults.AreaUnit = unitOpts.TryGetValue("AreaUnit", out double au) ? (int)au : defaults.LengthUnit;
+                defaults.VolumeUnit = unitOpts.TryGetValue("VolumeUnit", out double vu) ? (int)vu : defaults.LengthUnit;
+                defaults.AreaPrecision = unitOpts.TryGetValue("AreaPrecision", out double arp) ? (int)arp : 2;
+                defaults.VolumePrecision = unitOpts.TryGetValue("VolumePrecision", out double vop) ? (int)vop : 2;
+            }
 
             // 4. Parsed model properties (Layer0).
             if (model != null)
@@ -1813,7 +2321,8 @@ namespace OpenSkp
                 }
             }
 
-            // 5. CSkpStyle saved + working styles.
+            // 5. CSkpStyle saved + working styles (v6+), or pre-style fallback ("Style" / "") on v3..v5,
+            //    followed by live CRenderingOptions (v3..v20).
             int styleDecl = FindClassDecl(raw, "CSkpStyle", 1, 2);
             if (styleDecl >= 0)
             {
@@ -1865,7 +2374,12 @@ namespace OpenSkp
                             items[(int)propId] = raw[sp] != 0 ? 1.0 : 0.0;
                             sp += 1;
                         }
-                        else if (kind == StyleUInt32 && sp + 4 <= raw.Length)
+                        else if (kind == StyleInt32 && sp + 4 <= raw.Length)
+                        {
+                            items[(int)propId] = ReadI32Le(raw, sp);
+                            sp += 4;
+                        }
+                        else if ((kind == StyleUInt32 || kind == StyleColor) && sp + 4 <= raw.Length)
                         {
                             items[(int)propId] = ReadU32Le(raw, sp);
                             sp += 4;
@@ -1893,11 +2407,10 @@ namespace OpenSkp
                 if (firstSt.HasValue)
                 {
                     parsedStyles.Add(firstSt.Value);
-                    byte[] verMarker = { 0x03, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xFF };
                     int scanPos = firstSt.Value.End;
                     while (scanPos + 20 < raw.Length)
                     {
-                        int idx3 = FindSubarray(raw, verMarker, scanPos);
+                        int idx3 = FindStyleFmtMarker(raw, scanPos);
                         if (idx3 < 0) break;
                         bool foundNext = false;
                         int startCand = Math.Max(firstSt.Value.End, idx3 - 96);
@@ -1942,8 +2455,41 @@ namespace OpenSkp
                     }
                 }
             }
+            else if (ver > 0 && ver <= 5)
+            {
+                defaults.SavedStyleName = "Style";
+                defaults.SavedStyleDescription = string.Empty;
+                defaults.WorkingStyleName = "Style";
+                defaults.WorkingStyleDescription = string.Empty;
+            }
 
-            if (model != null)
+            int defaultRoSchema = ver switch
+            {
+                3 => 22,
+                4 => 25,
+                5 => 28,
+                6 => 32,
+                7 => 35,
+                18 => 37,
+                19 => 38,
+                20 => 39,
+                _ => 36,
+            };
+            int roSchema = vmap.TryGetValue("CRenderingOptions", out int vmRo) ? vmRo : defaultRoSchema;
+            bool roOk = false;
+            if (camEnd.HasValue && ver >= 3)
+            {
+                roOk = ParseRenderingOptionsAt(
+                    raw,
+                    camEnd.Value,
+                    ver,
+                    roSchema,
+                    hasPid,
+                    defaults,
+                    seedPreStyleDefaults: styleDecl < 0 && ver <= 5);
+            }
+
+            if (!roOk && model != null)
             {
                 if (model.FaceFrontColor.HasValue)
                 {
@@ -1964,8 +2510,8 @@ namespace OpenSkp
                 if (!defaults.SavedStyleItems.ContainsKey(7011)) defaults.SavedStyleItems[7011] = cbtVal;
             }
 
-            // 6. Model CShadowInfo.
-            int pos = prefixEnd;
+            // 6. Model CShadowInfo (first valid CShadowInfo after camera, immediately before CPageList).
+            int pos = camEnd ?? prefixEnd;
             while (true)
             {
                 int idx = FindSubarray(raw, Utf16StringMarker, pos);
@@ -2029,22 +2575,92 @@ namespace OpenSkp
                 pos = idx + 3;
             }
 
-            // 7. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
+            // 7. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+            int entitySecEnd = raw.Length;
+            foreach (string clsName in new[] { "CMaterial", "CLayer", "CComponentDefinition" })
+            {
+                int cpos = FindClassDecl(raw, clsName, 0, 0xFFFF);
+                if (cpos >= 0 && cpos < entitySecEnd)
+                {
+                    entitySecEnd = cpos;
+                }
+            }
+            byte[] georefNameBytes = EncodeUtf16Str("GeoReference");
+            byte[] georefMarker = new byte[4 + georefNameBytes.Length];
+            Buffer.BlockCopy(georefNameBytes, 0, georefMarker, 4, georefNameBytes.Length);
+            int georefIdx = FindSubarray(raw, georefMarker, 0, entitySecEnd);
+            if (georefIdx >= 0)
+            {
+                int gp = georefIdx + georefMarker.Length;
+                var geoEntries = new List<(string Key, byte Tag, object Value)>();
+                while (gp < entitySecEnd)
+                {
+                    var kr = ReadUtf16At(raw, gp);
+                    if (!kr.HasValue) break;
+                    string gkey = kr.Value.Text;
+                    gp = kr.Value.End;
+                    if (gkey.Length == 0)
+                    {
+                        defaults.GeoReferenceEntries = geoEntries;
+                        break;
+                    }
+                    if (gp >= entitySecEnd) break;
+                    byte gtag = raw[gp];
+                    gp += 1;
+                    if (gtag == AttrBool && gp + 1 <= entitySecEnd)
+                    {
+                        geoEntries.Add((gkey, gtag, raw[gp] != 0));
+                        gp += 1;
+                    }
+                    else if (gtag == AttrInt32 && gp + 4 <= entitySecEnd)
+                    {
+                        geoEntries.Add((gkey, gtag, ReadI32Le(raw, gp)));
+                        gp += 4;
+                    }
+                    else if (gtag == AttrTime && gp + 4 <= entitySecEnd)
+                    {
+                        geoEntries.Add((gkey, gtag, ReadU32Le(raw, gp)));
+                        gp += 4;
+                    }
+                    else if (gtag == AttrDouble && gp + 8 <= entitySecEnd)
+                    {
+                        double gval = ReadF64Le(raw, gp);
+                        if (!IsFinite(gval)) break;
+                        geoEntries.Add((gkey, gtag, gval));
+                        gp += 8;
+                    }
+                    else if (gtag == AttrString)
+                    {
+                        var sr = ReadUtf16At(raw, gp);
+                        if (!sr.HasValue || sr.Value.End > entitySecEnd) break;
+                        geoEntries.Add((gkey, gtag, sr.Value.Text));
+                        gp = sr.Value.End;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+            }
+
+            // 8. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
             int fontSearchEnd = styleDecl >= 0 ? styleDecl : raw.Length;
             int fontSearchStart = Math.Max(prefixEnd, fontSearchEnd - 1024);
             var foundFonts = new List<(string Name, ushort Flags, uint PointSize, bool UseWorld, double WorldSize)>();
             int fpos = fontSearchStart;
+            bool hasFontPreamble = ver >= 4;
             while (fpos + 20 <= fontSearchEnd)
             {
                 int fIdx = FindSubarray(raw, Utf16StringMarker, fpos, fontSearchEnd);
-                if (fIdx < 2) break;
+                if (fIdx < 0) break;
                 (string FaceName, ushort Flags, uint PointSize, bool UseWorldSize, double WorldSize, int End)? parsedFont = null;
-                int maxBack = hasPid ? 10 : 2;
-                for (int back = 2; back <= maxBack; back++)
+                int minBack = hasFontPreamble ? 2 : 0;
+                int maxBack = hasFontPreamble ? (hasPid ? 10 : 2) : 0;
+                for (int back = minBack; back <= maxBack; back++)
                 {
                     int cand = fIdx - back;
                     if (cand < fontSearchStart) continue;
-                    var pf = ParseSkFontBodyAt(raw, cand, hasPid);
+                    var pf = ParseSkFontBodyAt(raw, cand, hasPid, hasFontPreamble);
                     if (pf.HasValue && pf.Value.End > fIdx)
                     {
                         parsedFont = pf;

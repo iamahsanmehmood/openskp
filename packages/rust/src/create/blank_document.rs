@@ -17,14 +17,18 @@ pub const SCAFFOLD_SHA256: &str =
 // MFC CArchive UTF-16LE string prefix marker.
 const UTF16_STRING_MARKER: [u8; 3] = [0xFF, 0xFE, 0xFF];
 
-// CAttributeNamed value-type tags used in OptionsManager providers and ModelProperties.
+// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
 const ATTR_INT32: u8 = 0x04;
 const ATTR_DOUBLE: u8 = 0x06;
 const ATTR_BOOL: u8 = 0x07;
+const ATTR_TIME: u8 = 0x09;
+const ATTR_STRING: u8 = 0x0A;
 
 // CSkpStyle typed-property value tags.
 const STYLE_BOOL: u32 = 1;
+const STYLE_INT32: u32 = 3;
 const STYLE_UINT32: u32 = 4;
+const STYLE_COLOR: u32 = 5;
 const STYLE_FLOAT32: u32 = 6;
 const STYLE_FLOAT64: u32 = 7;
 
@@ -459,6 +463,16 @@ const DEFAULT_STYLE_PROPERTIES: [(u32, Option<u32>, f64); 56] = [
     (8103, Some(STYLE_FLOAT32), 0.0), // AmbientOcclusionIntensity: 0.0
 ];
 
+/// Typed entry in a classic `CAttributeNamed` dictionary (`GeoReference`, `OptionsManager`, etc.).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ClassicAttrVal {
+    Bool(bool),
+    Int32(i32),
+    Time(u32),
+    Double(f64),
+    String(String),
+}
+
 /// Document-level settings extracted from an opened classic `.skp` file so `open_existing`
 /// preserves the source file's defaults.
 #[derive(Clone, Debug)]
@@ -555,6 +569,28 @@ pub struct ClassicDefaults {
     pub working_style_description: String,
     pub working_style_items: HashMap<i32, f64>,
     pub active_style_changed: bool,
+    pub parsed_rendering_options: bool,
+
+    // Non-style CRenderingOptions fields
+    pub display_shadows: bool,
+    pub display_instance_axes: bool,
+    pub draw_profiles_only: bool,
+    pub inactive_fade: f64,
+    pub instance_fade: f64,
+    pub inactive_hidden: bool,
+    pub instance_hidden: bool,
+    pub display_fog: bool,
+    pub fog_color: BlankColor4,
+    pub fog_use_bk_color: bool,
+    pub fog_start_dist: f64,
+    pub fog_end_dist: f64,
+    pub display_text: bool,
+    pub display_dims: bool,
+    pub crease_angle_rad: f64,
+    pub show_view_name: bool,
+
+    // Model GeoReference CAttributeNamed dictionary entries
+    pub geo_reference_entries: Vec<(String, ClassicAttrVal)>,
 }
 
 impl Default for ClassicDefaults {
@@ -638,6 +674,24 @@ impl Default for ClassicDefaults {
             working_style_description: DEFAULT_STYLE_DESCRIPTION.to_owned(),
             working_style_items: HashMap::new(),
             active_style_changed: false,
+            parsed_rendering_options: false,
+            display_shadows: false,
+            display_instance_axes: false,
+            draw_profiles_only: false,
+            inactive_fade: 0.70,
+            instance_fade: 0.50,
+            inactive_hidden: false,
+            instance_hidden: false,
+            display_fog: false,
+            fog_color: DEFAULT_BACKGROUND_COLOR,
+            fog_use_bk_color: true,
+            fog_start_dist: -1.0,
+            fog_end_dist: -1.0,
+            display_text: true,
+            display_dims: true,
+            crease_angle_rad: DEFAULT_CREASE_ANGLE_RAD,
+            show_view_name: true,
+            geo_reference_entries: Vec::new(),
         }
     }
 }
@@ -831,6 +885,32 @@ impl<'a> BlankArchiveBuilder<'a> {
                 let off = self.buf.len();
                 self.f64(v);
                 off
+            }
+        }
+    }
+
+    fn write_classic_attr_entry(&mut self, key: &str, value: &ClassicAttrVal) {
+        self.str(key);
+        match value {
+            ClassicAttrVal::Bool(v) => {
+                self.u8(ATTR_BOOL);
+                self.u8(u8::from(*v));
+            }
+            ClassicAttrVal::Int32(v) => {
+                self.u8(ATTR_INT32);
+                self.i32(*v);
+            }
+            ClassicAttrVal::Time(v) => {
+                self.u8(ATTR_TIME);
+                self.u32(*v);
+            }
+            ClassicAttrVal::Double(v) => {
+                self.u8(ATTR_DOUBLE);
+                self.f64(*v);
+            }
+            ClassicAttrVal::String(v) => {
+                self.u8(ATTR_STRING);
+                self.str(v);
             }
         }
     }
@@ -1048,8 +1128,8 @@ impl<'a> BlankArchiveBuilder<'a> {
         ro_rgba!(DEFAULT_FOREGROUND_COLOR, 1014); // ForegroundColor
         ro_rgba!(DEFAULT_HIGHLIGHT_COLOR, 7000); // HighlightColor
         ro_rgba!(DEFAULT_CONSTRUCTION_COLOR, 7002); // ConstructionColor
-        ro_u8!(0); // DisplayShadows
-        ro_u8!(0); // DisplayInstanceAxes
+        ro_u8!(u8::from(self.d.display_shadows)); // DisplayShadows
+        ro_u8!(u8::from(self.d.display_instance_axes)); // DisplayInstanceAxes
         ro_u8!(0, 7011); // DisplayColorByLayer (Color by Tag)
         ro_u8!(1, 2007); // Texture
         ro_u32!(1, 1002); // EdgeColorMode: all same
@@ -1061,25 +1141,25 @@ impl<'a> BlankArchiveBuilder<'a> {
         ro_u32!(3, 1009); // DepthQueWidth: 3 px
         ro_u8!(0, 1010); // DrawLineEnds (Endpoints)
         ro_u32!(4, 1011); // LineEndWidth: 4 px
-        ro_u8!(0); // DrawProfilesOnly
+        ro_u8!(u8::from(self.d.draw_profiles_only)); // DrawProfilesOnly
         ro_u8!(0, 7010); // DrawHidden
         self.u32(0); // reserved rendering-options word (0)
         ro_rgba!(DEFAULT_FACE_FRONT_COLOR, 2002); // FaceFrontColor
         ro_rgba!(DEFAULT_FACE_BACK_COLOR, 2003); // FaceBackColor
-        self.f64(0.70); // InactiveFade
-        self.f64(0.50); // InstanceFade
-        ro_u8!(0); // InactiveHidden
-        ro_u8!(0); // InstanceHidden
-        ro_u8!(0); // DisplayFog
-        ro_rgba!(DEFAULT_BACKGROUND_COLOR); // FogColor
-        ro_u8!(1); // FogUseBkColor
-        self.f64(-1.0); // FogStartDist (-1 = automatic)
-        self.f64(-1.0); // FogEndDist (-1 = automatic)
+        self.f64(self.d.inactive_fade); // InactiveFade
+        self.f64(self.d.instance_fade); // InstanceFade
+        ro_u8!(u8::from(self.d.inactive_hidden)); // InactiveHidden
+        ro_u8!(u8::from(self.d.instance_hidden)); // InstanceHidden
+        ro_u8!(u8::from(self.d.display_fog)); // DisplayFog
+        ro_rgba!(self.d.fog_color); // FogColor
+        ro_u8!(u8::from(self.d.fog_use_bk_color)); // FogUseBkColor
+        self.f64(self.d.fog_start_dist); // FogStartDist (-1 = automatic)
+        self.f64(self.d.fog_end_dist); // FogEndDist (-1 = automatic)
         self.u32(1); // fog / stroke mode constant (1)
         ro_u32!(0, 1001); // EdgeType: standard strokes
         ro_u8!(1, 7008); // DisplaySketchAxes
-        ro_u8!(1); // DisplayText
-        ro_u8!(1); // DisplayDims
+        ro_u8!(u8::from(self.d.display_text)); // DisplayText
+        ro_u8!(u8::from(self.d.display_dims)); // DisplayDims
         ro_u8!(0, 7012); // HideConstructionGeometry
         ro_rgba!(DEFAULT_SKY_COLOR, 4001); // SkyColor
         ro_rgba!(DEFAULT_HORIZON_COLOR, 4007); // HorizonColor
@@ -1095,8 +1175,8 @@ impl<'a> BlankArchiveBuilder<'a> {
         self.u32(style_u32(3, Some(7013))); // SectionDisplayMode: planes (1) | cuts (2)
         ro_u32!(0, 2006); // TransparencySort: faster (0)
         self.u8(style_u8(1, Some(1016))); // edge halo flag (style item 1016)
-        self.f64(DEFAULT_CREASE_ANGLE_RAD); // 15 deg in radians (crease / halo angle)
-        ro_u8!(1); // ShowViewName: true
+        self.f64(self.d.crease_angle_rad); // 15 deg in radians (crease / halo angle)
+        ro_u8!(u8::from(self.d.show_view_name)); // ShowViewName: true
         ro_rgba!(DEFAULT_LOCKED_COLOR, 7001); // LockedColor
         ro_u8!(0, 5000); // DisplayWatermarks: false
         self.f64(style_f64(0.5, 2008)); // transparency factor (style item 2008)
@@ -1114,7 +1194,23 @@ impl<'a> BlankArchiveBuilder<'a> {
     fn write_component_and_material_manager(&mut self) -> (usize, usize, i32) {
         self.u32(0); // post-rendering-options word 0
         self.u32(1); // post-rendering-options word 1
-        self.entity_preamble(0); // CSketchUpModel CEntity preamble (null model attributes)
+        if !self.d.geo_reference_entries.is_empty() {
+            self.new_object("CAttributeContainer", 0);
+            self.entity_preamble(0);
+            self.new_object("CAttributeNamed", 1);
+            self.entity_preamble(0);
+            self.u32(0);
+            self.str("GeoReference");
+            for (k, v) in &self.d.geo_reference_entries {
+                self.write_classic_attr_entry(k, v);
+            }
+            self.str("");
+            self.u32(0);
+            self.null_ref();
+            self.encode_pid(0);
+        } else {
+            self.entity_preamble(0); // CSketchUpModel CEntity preamble (null model attributes)
+        }
         self.zeros(3); // CComponent base header pad (offsets 0..2)
         self.u8(1); // CComponent base flag 0
         self.u8(1); // CComponent base flag 1
@@ -1604,6 +1700,24 @@ fn find_class_decl(
     None
 }
 
+fn find_style_fmt_marker(raw: &[u8], start: usize) -> Option<usize> {
+    if raw.len() < 7 || start > raw.len() - 7 {
+        return None;
+    }
+    raw[start..]
+        .windows(7)
+        .position(|w| {
+            (1..=5).contains(&w[0])
+                && w[1] == 0
+                && w[2] == 0
+                && w[3] == 0
+                && w[4] == 0xFF
+                && w[5] == 0xFE
+                && w[6] == 0xFF
+        })
+        .map(|rel| start + rel)
+}
+
 fn read_utf16_at(data: &[u8], pos: usize) -> Option<(String, usize)> {
     if pos + 4 > data.len() || data[pos..pos + 3] != UTF16_STRING_MARKER {
         return None;
@@ -1658,11 +1772,20 @@ struct ParsedSkFont {
     end: usize,
 }
 
-fn parse_skfont_body_at(data: &[u8], pos: usize, has_pid: bool) -> Option<ParsedSkFont> {
-    if pos + 2 > data.len() || read_u16_le(data, pos) != 0 {
-        return None;
-    }
-    let p0 = skip_pid_at(data, pos + 2, has_pid)?;
+fn parse_skfont_body_at(
+    data: &[u8],
+    pos: usize,
+    has_pid: bool,
+    has_preamble: bool,
+) -> Option<ParsedSkFont> {
+    let p0 = if has_preamble {
+        if pos + 2 > data.len() || read_u16_le(data, pos) != 0 {
+            return None;
+        }
+        skip_pid_at(data, pos + 2, has_pid)?
+    } else {
+        pos
+    };
     let (face_name, p) = read_utf16_at(data, p0)?;
     if face_name.is_empty()
         || face_name.len() > 128
@@ -1691,6 +1814,394 @@ fn parse_skfont_body_at(data: &[u8], pos: usize, has_pid: bool) -> Option<Parsed
     })
 }
 
+fn parse_rendering_options_at(
+    raw: &[u8],
+    pos: usize,
+    ver: i32,
+    ro_schema: i32,
+    has_pid: bool,
+    defaults: &mut ClassicDefaults,
+    seed_pre_style_defaults: bool,
+) -> bool {
+    let mut rp = if ver >= 6 {
+        if pos + 2 > raw.len() || read_u16_le(raw, pos) != 0 {
+            return false;
+        }
+        let Some(rp0) = skip_pid_at(raw, pos + 2, has_pid) else {
+            return false;
+        };
+        rp0
+    } else {
+        pos
+    };
+
+    if rp + 45 > raw.len() {
+        return false;
+    }
+
+    let mut style_out: HashMap<i32, f64> = HashMap::new();
+    if seed_pre_style_defaults {
+        style_out.insert(1008, 0.0);
+        style_out.insert(1009, 4.0);
+        style_out.insert(1010, 0.0);
+        style_out.insert(1011, 5.0);
+        style_out.insert(1001, 0.0);
+        style_out.insert(7008, 1.0);
+        style_out.insert(7012, 0.0);
+        style_out.insert(4007, f64::from(pack_abgr([0, 0, 0, 0])));
+        style_out.insert(7001, f64::from(pack_abgr([255, 0, 0, 255])));
+        style_out.insert(5000, 1.0);
+        style_out.insert(2008, 0.5);
+        style_out.insert(1015, 0.0);
+    }
+
+    let render_mode = read_u32_le(raw, rp);
+    rp += 4;
+    if render_mode > 6 {
+        return false;
+    }
+    style_out.insert(2001, f64::from(render_mode));
+
+    let model_transp = raw[rp];
+    let mat_transp = raw[rp + 1];
+    rp += 2;
+    if model_transp > 1 || mat_transp > 1 {
+        return false;
+    }
+    style_out.insert(2004, f64::from(u8::from(model_transp != 0)));
+    style_out.insert(2005, f64::from(u8::from(mat_transp != 0)));
+
+    if rp >= raw.len() {
+        return false;
+    }
+    let jitter = raw[rp];
+    rp += 1;
+    if jitter > 1 {
+        return false;
+    }
+    style_out.insert(1012, f64::from(u8::from(jitter != 0)));
+
+    if ro_schema >= 38 {
+        if rp >= raw.len() || raw[rp] > 1 {
+            return false;
+        }
+        rp += 1; // SectionCutDrawEdges (v19+)
+    }
+
+    if rp + 24 > raw.len() {
+        return false;
+    }
+    let edge_disp = read_u32_le(raw, rp);
+    rp += 4;
+    if edge_disp > 4 {
+        return false;
+    }
+    style_out.insert(1000, f64::from(edge_disp));
+
+    for sid in [4000, 1014, 7000, 7002] {
+        let c = [raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]];
+        style_out.insert(sid, f64::from(pack_abgr(c)));
+        rp += 4;
+    }
+
+    if rp + 18 > raw.len() {
+        return false;
+    }
+    let disp_shadows = raw[rp];
+    let disp_inst_axes = raw[rp + 1];
+    let cbt = raw[rp + 2];
+    let tex_flag = raw[rp + 3];
+    rp += 4;
+    if [disp_shadows, disp_inst_axes, cbt, tex_flag]
+        .iter()
+        .any(|&b| b > 1)
+    {
+        return false;
+    }
+    let edge_color_mode = read_u32_le(raw, rp);
+    rp += 4;
+    let extend_lines = raw[rp];
+    rp += 1;
+    let line_ext = read_u32_le(raw, rp);
+    rp += 4;
+    let draw_sil = raw[rp];
+    rp += 1;
+    let sil_width = read_u32_le(raw, rp);
+    rp += 4;
+    if extend_lines > 1 || draw_sil > 1 || edge_color_mode > 4 {
+        return false;
+    }
+
+    style_out.insert(7011, f64::from(u8::from(cbt != 0)));
+    style_out.insert(2007, f64::from(u8::from(tex_flag != 0)));
+    style_out.insert(1002, f64::from(edge_color_mode));
+    style_out.insert(1004, f64::from(u8::from(extend_lines != 0)));
+    style_out.insert(1005, f64::from(line_ext));
+    style_out.insert(1006, f64::from(u8::from(draw_sil != 0)));
+    style_out.insert(1007, f64::from(sil_width));
+
+    let mut draw_profiles_only = 0u8;
+    if ro_schema >= 28 {
+        if rp + 11 > raw.len() {
+            return false;
+        }
+        let dq = raw[rp];
+        let dq_w = read_u32_le(raw, rp + 1);
+        let le = raw[rp + 5];
+        let le_w = read_u32_le(raw, rp + 6);
+        draw_profiles_only = raw[rp + 10];
+        rp += 11;
+        if dq > 1 || le > 1 || draw_profiles_only > 1 {
+            return false;
+        }
+        style_out.insert(1008, f64::from(u8::from(dq != 0)));
+        style_out.insert(1009, f64::from(dq_w));
+        style_out.insert(1010, f64::from(u8::from(le != 0)));
+        style_out.insert(1011, f64::from(le_w));
+    }
+
+    if rp >= raw.len() {
+        return false;
+    }
+    let draw_hidden = raw[rp];
+    rp += 1;
+    if draw_hidden > 1 {
+        return false;
+    }
+    let mut draw_hidden_obj = draw_hidden;
+    if ro_schema >= 39 {
+        if rp >= raw.len() || raw[rp] > 1 {
+            return false;
+        }
+        draw_hidden_obj = raw[rp];
+        rp += 1;
+    }
+    style_out.insert(
+        7010,
+        f64::from(u8::from(draw_hidden != 0 || draw_hidden_obj != 0)),
+    );
+    style_out.insert(7017, f64::from(u8::from(draw_hidden != 0)));
+    style_out.insert(7018, f64::from(u8::from(draw_hidden_obj != 0)));
+
+    if rp + 30 > raw.len() {
+        return false;
+    }
+    rp += 4; // reserved u32
+    style_out.insert(
+        2002,
+        f64::from(pack_abgr([raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]])),
+    );
+    rp += 4;
+    style_out.insert(
+        2003,
+        f64::from(pack_abgr([raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]])),
+    );
+    rp += 4;
+    let inactive_fade = read_f64_le(raw, rp);
+    let instance_fade = read_f64_le(raw, rp + 8);
+    rp += 16;
+    let inactive_hidden = raw[rp];
+    let instance_hidden = raw[rp + 1];
+    rp += 2;
+    if !inactive_fade.is_finite()
+        || !instance_fade.is_finite()
+        || inactive_hidden > 1
+        || instance_hidden > 1
+    {
+        return false;
+    }
+
+    let mut display_fog = 0u8;
+    let mut fog_color = defaults.fog_color;
+    let mut fog_use_bk = 1u8;
+    let mut fog_start = -1.0;
+    let mut fog_end = -1.0;
+    let mut display_text = 1u8;
+    let mut display_dims = 1u8;
+    if ro_schema >= 32 {
+        if rp + 34 > raw.len() {
+            return false;
+        }
+        display_fog = raw[rp];
+        fog_color = [raw[rp + 1], raw[rp + 2], raw[rp + 3], raw[rp + 4]];
+        fog_use_bk = raw[rp + 5];
+        fog_start = read_f64_le(raw, rp + 6);
+        fog_end = read_f64_le(raw, rp + 14);
+        let edge_type = read_u32_le(raw, rp + 26);
+        let disp_axes = raw[rp + 30];
+        display_text = raw[rp + 31];
+        display_dims = raw[rp + 32];
+        let hide_cgeom = raw[rp + 33];
+        rp += 34;
+        if !fog_start.is_finite()
+            || !fog_end.is_finite()
+            || [
+                display_fog,
+                fog_use_bk,
+                disp_axes,
+                display_text,
+                display_dims,
+                hide_cgeom,
+            ]
+            .iter()
+            .any(|&b| b > 1)
+        {
+            return false;
+        }
+        style_out.insert(1001, f64::from(edge_type));
+        style_out.insert(7008, f64::from(u8::from(disp_axes != 0)));
+        style_out.insert(7012, f64::from(u8::from(hide_cgeom != 0)));
+    }
+
+    if rp + 4 > raw.len() {
+        return false;
+    }
+    style_out.insert(
+        4001,
+        f64::from(pack_abgr([raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]])),
+    );
+    rp += 4;
+    if ro_schema >= 25 {
+        if rp + 4 > raw.len() {
+            return false;
+        }
+        style_out.insert(
+            4007,
+            f64::from(pack_abgr([raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]])),
+        );
+        rp += 4;
+    }
+
+    if rp + 31 > raw.len() {
+        return false;
+    }
+    style_out.insert(
+        4003,
+        f64::from(pack_abgr([raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]])),
+    );
+    rp += 4;
+    let draw_horizon = raw[rp];
+    let draw_ground = raw[rp + 1];
+    let draw_under = raw[rp + 2];
+    rp += 3;
+    if draw_horizon > 1 || draw_ground > 1 || draw_under > 1 {
+        return false;
+    }
+    let ground_transp = read_u32_le(raw, rp);
+    rp += 4;
+    style_out.insert(4002, f64::from(u8::from(draw_horizon != 0)));
+    style_out.insert(4004, f64::from(u8::from(draw_ground != 0)));
+    style_out.insert(4006, f64::from(u8::from(draw_under != 0)));
+    style_out.insert(4005, f64::from(ground_transp));
+
+    for sid in [7003, 7004, 7005] {
+        let c = [raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]];
+        style_out.insert(sid, f64::from(pack_abgr(c)));
+        rp += 4;
+    }
+    let sec_cut_w = read_u32_le(raw, rp);
+    let sec_disp_mode = read_u32_le(raw, rp + 4);
+    rp += 8;
+    style_out.insert(7014, f64::from(sec_cut_w));
+    style_out.insert(7013, f64::from(sec_disp_mode));
+
+    if ro_schema >= 37 {
+        if rp + 5 > raw.len() {
+            return false;
+        }
+        let c = [raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]];
+        style_out.insert(7016, f64::from(pack_abgr(c)));
+        let sec_filled = raw[rp + 4];
+        rp += 5;
+        if sec_filled > 1 {
+            return false;
+        }
+        style_out.insert(7015, f64::from(u8::from(sec_filled != 0)));
+    }
+
+    if rp + 14 > raw.len() {
+        return false;
+    }
+    let transp_sort = read_u32_le(raw, rp);
+    let edge_halo = raw[rp + 4];
+    let crease_angle = read_f64_le(raw, rp + 5);
+    let show_view_name = raw[rp + 13];
+    rp += 14;
+    if edge_halo > 1 || show_view_name > 1 || !crease_angle.is_finite() {
+        return false;
+    }
+    style_out.insert(2006, f64::from(transp_sort));
+    style_out.insert(1016, f64::from(u8::from(edge_halo != 0)));
+
+    if ro_schema >= 28 {
+        if rp + 4 > raw.len() {
+            return false;
+        }
+        let c = [raw[rp], raw[rp + 1], raw[rp + 2], raw[rp + 3]];
+        style_out.insert(7001, f64::from(pack_abgr(c)));
+        rp += 4;
+    }
+    if ro_schema >= 32 {
+        if rp >= raw.len() || raw[rp] > 1 {
+            return false;
+        }
+        style_out.insert(5000, f64::from(u8::from(raw[rp] != 0)));
+        rp += 1;
+    }
+    if ro_schema >= 35 {
+        if rp + 8 > raw.len() {
+            return false;
+        }
+        let tfac = read_f64_le(raw, rp);
+        rp += 8;
+        if !tfac.is_finite() {
+            return false;
+        }
+        style_out.insert(2008, tfac);
+    }
+    if ro_schema >= 36 {
+        if rp + 19 > raw.len() {
+            return false;
+        }
+        let dbe = raw[rp];
+        let mp_bg = raw[rp + 1];
+        let mp_bg_op = read_f64_le(raw, rp + 2);
+        let mp_fg = raw[rp + 10];
+        let mp_fg_op = read_f64_le(raw, rp + 11);
+        if dbe > 1 || mp_bg > 1 || mp_fg > 1 || !mp_bg_op.is_finite() || !mp_fg_op.is_finite() {
+            return false;
+        }
+        style_out.insert(1015, f64::from(u8::from(dbe != 0)));
+        style_out.insert(8000, f64::from(u8::from(mp_bg != 0)));
+        style_out.insert(8001, mp_bg_op);
+        style_out.insert(8002, f64::from(u8::from(mp_fg != 0)));
+        style_out.insert(8003, mp_fg_op);
+    }
+
+    defaults.display_shadows = disp_shadows != 0;
+    defaults.display_instance_axes = disp_inst_axes != 0;
+    defaults.draw_profiles_only = draw_profiles_only != 0;
+    defaults.inactive_fade = inactive_fade;
+    defaults.instance_fade = instance_fade;
+    defaults.inactive_hidden = inactive_hidden != 0;
+    defaults.instance_hidden = instance_hidden != 0;
+    defaults.display_fog = display_fog != 0;
+    defaults.fog_color = fog_color;
+    defaults.fog_use_bk_color = fog_use_bk != 0;
+    defaults.fog_start_dist = fog_start;
+    defaults.fog_end_dist = fog_end;
+    defaults.display_text = display_text != 0;
+    defaults.display_dims = display_dims != 0;
+    defaults.crease_angle_rad = crease_angle;
+    defaults.show_view_name = show_view_name != 0;
+
+    for (sid, sval) in style_out {
+        defaults.working_style_items.insert(sid, sval);
+        defaults.saved_style_items.entry(sid).or_insert(sval);
+    }
+    true
+}
+
 /// Extract document-level classic `.skp` defaults from raw archive bytes.
 pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
     let mut defaults = ClassicDefaults::default();
@@ -1711,11 +2222,14 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
         .unwrap_or(0);
     let has_pid = ver >= 17;
 
-    // 1. Header GUID & timestamp.
+    // 1. Header GUID, timestamp, and CVersionMap schema table.
     const VMAP_DECL: [u8; 17] = [
         0xFF, 0xFF, 0x00, 0x00, 0x0B, 0x00, b'C', b'V', b'e', b'r', b's', b'i', b'o', b'n', b'M',
         b'a', b'p',
     ];
+    let mut vmap: HashMap<String, i32> = HashMap::new();
+    let mut vmap_end: Option<usize> = None;
+    let vmap_decl_pos = find_subslice(raw, &VMAP_DECL, p, raw.len());
     if p + 20 <= raw.len() {
         if let Some((_, note_end)) = read_utf16_at(raw, p + 16) {
             let after_ts = note_end + 4;
@@ -1728,10 +2242,28 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
             }
         }
     }
+    if let Some(vmap_decl_pos) = vmap_decl_pos {
+        let mut vp = vmap_decl_pos + VMAP_DECL.len();
+        while vp < raw.len() {
+            let Some((cname, next_vp)) = read_utf16_at(raw, vp) else {
+                break;
+            };
+            vp = next_vp;
+            if cname == VERSION_MAP_SENTINEL {
+                vmap_end = Some(vp);
+                break;
+            }
+            if vp + 4 > raw.len() {
+                break;
+            }
+            vmap.insert(cname, read_u32_le(raw, vp) as i32);
+            vp += 4;
+        }
+    }
 
-    // 2. Model CCamera.
+    // 2. Model CCamera (CCamera class declaration in v4+, or inline SU3 camera after CVersionMap).
     let cam_decl = find_class_decl(raw, "CCamera", 1, 5);
-    let prefix_end = cam_decl.unwrap_or_else(|| raw.len().min(65_536));
+    let mut cam_end: Option<usize> = None;
     if let Some(cam_decl) = cam_decl {
         let cam_schema = read_u16_le(raw, cam_decl + 2);
         let cp = cam_decl + 6 + 7;
@@ -1776,17 +2308,80 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
                     defaults.camera_fov_is_height = fov_h != 0;
                     defaults.camera_flag = cflag;
                     defaults.camera_description = desc;
-                    if cam_schema >= 3 && cp2 + 33 <= raw.len() {
-                        let iw = read_f64_le(raw, cp2);
-                        let is2d = raw[cp2 + 8];
-                        let s2d = read_f64_le(raw, cp2 + 9);
-                        let cx2d = read_f64_le(raw, cp2 + 17);
-                        let cy2d = read_f64_le(raw, cp2 + 25);
-                        if [iw, s2d, cx2d, cy2d].iter().all(|v| v.is_finite()) {
-                            defaults.camera_image_width = iw;
-                            defaults.camera_is_2d = is2d != 0;
-                            defaults.camera_scale_2d = s2d;
-                            defaults.camera_center_2d = [cx2d, cy2d];
+                    let tail_cam_bytes = if ver >= 6 { 33 } else { 10 };
+                    if cp2 + tail_cam_bytes <= raw.len() {
+                        cam_end = Some(cp2 + tail_cam_bytes);
+                        if cam_schema >= 3 && ver >= 6 {
+                            let iw = read_f64_le(raw, cp2);
+                            let is2d = raw[cp2 + 8];
+                            let s2d = read_f64_le(raw, cp2 + 9);
+                            let cx2d = read_f64_le(raw, cp2 + 17);
+                            let cy2d = read_f64_le(raw, cp2 + 25);
+                            if [iw, s2d, cx2d, cy2d].iter().all(|v| v.is_finite()) {
+                                defaults.camera_image_width = iw;
+                                defaults.camera_is_2d = is2d != 0;
+                                defaults.camera_scale_2d = s2d;
+                                defaults.camera_center_2d = [cx2d, cy2d];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else if ver == 3 {
+        if let Some(vmap_end) = vmap_end.filter(|&ve| ve + 21 <= raw.len()) {
+            let mut sp3 = vmap_end + 12; // u32(0), u32(1), u32(codepage)
+            let prev_ref = read_u16_le(raw, sp3);
+            sp3 += 2;
+            if prev_ref == 0xFFFF && sp3 + 12 <= raw.len() {
+                let cname_len = usize::from(read_u16_le(raw, sp3 + 2));
+                sp3 += 4 + cname_len;
+                if sp3 + 8 <= raw.len() {
+                    let dib_len = read_u32_le(raw, sp3 + 4) as usize;
+                    sp3 = sp3.saturating_add(8).saturating_add(dib_len);
+                }
+            }
+            if sp3 + 7 <= raw.len() {
+                sp3 += 7; // u32(1) + 3 zero bytes
+                if let Some((desc3, cp3)) = read_utf16_at(raw, sp3) {
+                    if cp3 + 129 <= raw.len() {
+                        defaults.model_description = desc3;
+                        let ex = read_f64_le(raw, cp3);
+                        let ey = read_f64_le(raw, cp3 + 8);
+                        let ez = read_f64_le(raw, cp3 + 16);
+                        let dx = read_f64_le(raw, cp3 + 24);
+                        let dy = read_f64_le(raw, cp3 + 32);
+                        let dz = read_f64_le(raw, cp3 + 40);
+                        let ux = read_f64_le(raw, cp3 + 48);
+                        let uy = read_f64_le(raw, cp3 + 56);
+                        let uz = read_f64_le(raw, cp3 + 64);
+                        let cnear = read_f64_le(raw, cp3 + 72);
+                        let cfar = read_f64_le(raw, cp3 + 80);
+                        let persp = raw[cp3 + 88];
+                        let fov = read_f64_le(raw, cp3 + 89);
+                        let ortho_h = read_f64_le(raw, cp3 + 97);
+                        let wx = read_f64_le(raw, cp3 + 105);
+                        let wy = read_f64_le(raw, cp3 + 113);
+                        let wz = read_f64_le(raw, cp3 + 121);
+                        let floats3_ok = [
+                            ex, ey, ez, dx, dy, dz, ux, uy, uz, cnear, cfar, fov, ortho_h, wx, wy,
+                            wz,
+                        ]
+                        .iter()
+                        .all(|v| v.is_finite());
+                        let dlen3 = (dx * dx + dy * dy + dz * dz).sqrt();
+                        if floats3_ok && dlen3 > 1e-12 && fov > 0.0 && ortho_h >= 0.0 {
+                            defaults.camera_eye = [ex, ey, ez];
+                            defaults.camera_target =
+                                [ex + dx / dlen3, ey + dy / dlen3, ez + dz / dlen3];
+                            defaults.camera_up = [ux, uy, uz];
+                            defaults.camera_clip_near = cnear;
+                            defaults.camera_clip_far = cfar;
+                            defaults.camera_perspective = persp != 0;
+                            defaults.camera_fov = fov;
+                            defaults.camera_ortho_height = ortho_h;
+                            defaults.camera_window_params = [wx, wy, wz];
+                            cam_end = Some(cp3 + 129);
                         }
                     }
                 }
@@ -1794,15 +2389,23 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
         }
     }
 
-    // 3. OptionsProviders in prefix before CCamera.
+    let prefix_end = cam_decl
+        .or(cam_end)
+        .unwrap_or_else(|| raw.len().min(65_536));
+
+    // 3. OptionsProviders (in prefix before CCamera on v7+, or in document tail on v3..v6).
     let read_provider = |pname: &str| -> HashMap<String, f64> {
         let marker = encode_utf16_str(pname);
-        let Some(idx) = find_subslice(raw, &marker, 0, prefix_end) else {
+        let (idx, limit) = if let Some(i) = find_subslice(raw, &marker, 0, prefix_end) {
+            (i, prefix_end)
+        } else if let Some(i) = find_subslice(raw, &marker, 0, raw.len()) {
+            (i, raw.len())
+        } else {
             return HashMap::new();
         };
         let mut entries = HashMap::new();
         let mut op = idx + marker.len();
-        while op < prefix_end {
+        while op < limit {
             let Some((key, next_op)) = read_utf16_at(raw, op) else {
                 return HashMap::new();
             };
@@ -1810,18 +2413,18 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
             if key.is_empty() {
                 return entries;
             }
-            if op >= prefix_end {
+            if op >= limit {
                 return HashMap::new();
             }
             let tag = raw[op];
             op += 1;
-            if tag == ATTR_BOOL && op < prefix_end {
+            if tag == ATTR_BOOL && op < limit {
                 entries.insert(key, f64::from(u8::from(raw[op] != 0)));
                 op += 1;
-            } else if tag == ATTR_INT32 && op + 4 <= prefix_end {
+            } else if tag == ATTR_INT32 && op + 4 <= limit {
                 entries.insert(key, f64::from(read_i32_le(raw, op)));
                 op += 4;
-            } else if tag == ATTR_DOUBLE && op + 8 <= prefix_end {
+            } else if tag == ATTR_DOUBLE && op + 8 <= limit {
                 entries.insert(key, read_f64_le(raw, op));
                 op += 8;
             } else {
@@ -1878,20 +2481,19 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
     if let Some(&v) = unit_opts.get("ForceInchDisplay") {
         defaults.force_inch_display = v != 0.0;
     }
-    if let Some(&v) = unit_opts.get("AreaUnit") {
-        defaults.area_unit = v as i32;
-    }
-    if let Some(&v) = unit_opts.get("VolumeUnit") {
-        defaults.volume_unit = v as i32;
-    }
-    if let Some(&v) = unit_opts.get("AreaPrecision") {
-        defaults.area_precision = v as i32;
-    }
-    if let Some(&v) = unit_opts.get("VolumePrecision") {
-        defaults.volume_precision = v as i32;
+    if !unit_opts.is_empty() {
+        defaults.area_unit = unit_opts
+            .get("AreaUnit")
+            .map_or(defaults.length_unit, |&v| v as i32);
+        defaults.volume_unit = unit_opts
+            .get("VolumeUnit")
+            .map_or(defaults.length_unit, |&v| v as i32);
+        defaults.area_precision = unit_opts.get("AreaPrecision").map_or(2, |&v| v as i32);
+        defaults.volume_precision = unit_opts.get("VolumePrecision").map_or(2, |&v| v as i32);
     }
 
-    // 4. CSkpStyle saved + working styles.
+    // 4. CSkpStyle saved + working styles (v6+), or pre-style fallback ("Style" / "") on v3..v5,
+    //    followed by live CRenderingOptions (v3..v20).
     let style_decl = find_class_decl(raw, "CSkpStyle", 1, 2);
     if let Some(style_decl) = style_decl {
         let style_schema = read_u16_le(raw, style_decl + 2);
@@ -1961,7 +2563,10 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
                 if kind == STYLE_BOOL && sp < raw.len() {
                     items.insert(prop_id, f64::from(u8::from(raw[sp] != 0)));
                     sp += 1;
-                } else if kind == STYLE_UINT32 && sp + 4 <= raw.len() {
+                } else if kind == STYLE_INT32 && sp + 4 <= raw.len() {
+                    items.insert(prop_id, f64::from(read_i32_le(raw, sp)));
+                    sp += 4;
+                } else if (kind == STYLE_UINT32 || kind == STYLE_COLOR) && sp + 4 <= raw.len() {
                     items.insert(prop_id, f64::from(read_u32_le(raw, sp)));
                     sp += 4;
                 } else if kind == STYLE_FLOAT32 && sp + 4 <= raw.len() {
@@ -1987,10 +2592,9 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
         if let Some(first_st) = parse_style_body(style_decl_end) {
             let first_end = first_st.end;
             parsed_styles.push(first_st);
-            const VER_MARKER: [u8; 7] = [0x03, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xFF];
             let mut scan_pos = first_end;
             while scan_pos + 20 < raw.len() {
-                let Some(idx3) = find_subslice(raw, &VER_MARKER, scan_pos, raw.len()) else {
+                let Some(idx3) = find_style_fmt_marker(raw, scan_pos) else {
                     break;
                 };
                 let mut found_next = false;
@@ -2035,10 +2639,42 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
                 defaults.active_style_changed = raw[working.end] != 0;
             }
         }
+    } else if (1..=5).contains(&ver) {
+        defaults.saved_style_name = "Style".to_owned();
+        defaults.saved_style_description.clear();
+        defaults.working_style_name = "Style".to_owned();
+        defaults.working_style_description.clear();
     }
 
-    // 5. Model CShadowInfo.
-    let mut pos = prefix_end;
+    let default_ro_schema = match ver {
+        3 => 22,
+        4 => 25,
+        5 => 28,
+        6 => 32,
+        7 => 35,
+        18 => 37,
+        19 => 38,
+        20 => 39,
+        _ => 36,
+    };
+    let ro_schema = vmap
+        .get("CRenderingOptions")
+        .copied()
+        .unwrap_or(default_ro_schema);
+    if let Some(cam_end) = cam_end.filter(|_| ver >= 3) {
+        defaults.parsed_rendering_options = parse_rendering_options_at(
+            raw,
+            cam_end,
+            ver,
+            ro_schema,
+            has_pid,
+            &mut defaults,
+            style_decl.is_none() && ver <= 5,
+        );
+    }
+
+    // 5. Model CShadowInfo (first valid CShadowInfo after camera, immediately before CPageList).
+    let mut pos = cam_end.unwrap_or(prefix_end);
     while let Some(idx) = find_subslice(raw, &UTF16_STRING_MARKER, pos, raw.len()) {
         if idx < 5 || idx + 70 > raw.len() {
             break;
@@ -2101,26 +2737,90 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
         pos = idx + 3;
     }
 
-    // 6. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
+    // 6. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+    let mut entity_sec_end = raw.len();
+    for cls_name in ["CMaterial", "CLayer", "CComponentDefinition"] {
+        if let Some(cpos) = find_class_decl(raw, cls_name, 0, u16::MAX) {
+            entity_sec_end = entity_sec_end.min(cpos);
+        }
+    }
+    let mut georef_marker = vec![0u8, 0, 0, 0];
+    georef_marker.extend_from_slice(&encode_utf16_str("GeoReference"));
+    if let Some(georef_idx) = find_subslice(raw, &georef_marker, 0, entity_sec_end) {
+        let mut gp = georef_idx + georef_marker.len();
+        let mut geo_entries = Vec::new();
+        while gp < entity_sec_end {
+            let Some((gkey, next_gp)) = read_utf16_at(raw, gp) else {
+                break;
+            };
+            gp = next_gp;
+            if gkey.is_empty() {
+                defaults.geo_reference_entries = geo_entries;
+                break;
+            }
+            if gp >= entity_sec_end {
+                break;
+            }
+            let gtag = raw[gp];
+            gp += 1;
+            if gtag == ATTR_BOOL && gp < entity_sec_end {
+                geo_entries.push((gkey, ClassicAttrVal::Bool(raw[gp] != 0)));
+                gp += 1;
+            } else if gtag == ATTR_INT32 && gp + 4 <= entity_sec_end {
+                geo_entries.push((gkey, ClassicAttrVal::Int32(read_i32_le(raw, gp))));
+                gp += 4;
+            } else if gtag == ATTR_TIME && gp + 4 <= entity_sec_end {
+                geo_entries.push((gkey, ClassicAttrVal::Time(read_u32_le(raw, gp))));
+                gp += 4;
+            } else if gtag == ATTR_DOUBLE && gp + 8 <= entity_sec_end {
+                let gval = read_f64_le(raw, gp);
+                if !gval.is_finite() {
+                    break;
+                }
+                geo_entries.push((gkey, ClassicAttrVal::Double(gval)));
+                gp += 8;
+            } else if gtag == ATTR_STRING {
+                let Some((sval, next_s)) = read_utf16_at(raw, gp) else {
+                    break;
+                };
+                if next_s > entity_sec_end {
+                    break;
+                }
+                geo_entries.push((gkey, ClassicAttrVal::String(sval)));
+                gp = next_s;
+            } else {
+                break;
+            }
+        }
+    }
+
+    // 7. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.
     let font_search_end = style_decl.unwrap_or(raw.len());
     let font_search_start = font_search_end.saturating_sub(1024).max(prefix_end);
     let mut found_fonts = Vec::new();
     let mut fpos = font_search_start;
+    let has_font_preamble = ver >= 4;
     while fpos + 20 <= font_search_end {
         let Some(f_idx) = find_subslice(raw, &UTF16_STRING_MARKER, fpos, font_search_end) else {
             break;
         };
-        if f_idx < 2 {
-            break;
-        }
         let mut parsed_font = None;
-        let max_back = if has_pid { 10 } else { 2 };
-        for back in 2..=max_back {
+        let min_back = if has_font_preamble { 2 } else { 0 };
+        let max_back = if has_font_preamble {
+            if has_pid {
+                10
+            } else {
+                2
+            }
+        } else {
+            0
+        };
+        for back in min_back..=max_back {
             if let Some(cand) = f_idx.checked_sub(back) {
                 if cand < font_search_start {
                     continue;
                 }
-                if let Some(pf) = parse_skfont_body_at(raw, cand, has_pid) {
+                if let Some(pf) = parse_skfont_body_at(raw, cand, has_pid, has_font_preamble) {
                     if pf.end > f_idx {
                         parsed_font = Some(pf);
                         break;

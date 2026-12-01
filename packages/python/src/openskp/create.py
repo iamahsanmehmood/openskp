@@ -672,16 +672,18 @@ def _backref_bytes(slot: int) -> bytes:
 
 
 def _detect_image_subtype(image_bytes: bytes) -> int:
-    """CDib's format tag for the two image formats this project has
-    confirmed via SDK ground truth (diffing an SDK-authored textured
-    material file for each) - PNG and JPEG, both real SketchUp encodes as
-    the source file's bytes verbatim, distinguished only by this tag."""
+    """CDib's format tag for the image formats real SketchUp embeds as the
+    source file's bytes verbatim inside a classic ``CDib`` object: PNG (4),
+    JPEG (1), and little- or big-endian TIFF (3), confirmed against
+    SDK-authored classic files."""
     if image_bytes[:8] == b"\x89PNG\r\n\x1a\n":
         return 4
     if image_bytes[:3] == b"\xff\xd8\xff":
         return 1
+    if image_bytes[:4] in (b"II*\x00", b"MM\x00*"):
+        return 3
     raise SkpWriteError(
-        "unrecognized image format - only PNG and JPEG textures are supported for now "
+        "unrecognized image format - only PNG, JPEG, and TIFF textures are supported "
         "(detected from the file's own magic bytes, not its extension)"
     )
 
@@ -2649,8 +2651,8 @@ class SkpBuilder:
         opacity: Optional[float] = None,
         filename: Optional[str] = None,
     ) -> int:
-        """Register an image-textured material from a local PNG or JPEG
-        file and return a handle to pass as `add_face`'s ``material``
+        """Register an image-textured material from a local PNG, JPEG, or
+        TIFF file and return a handle to pass as `add_face`'s ``material``
         argument.
 
         ``applied_width``/``applied_height``, if given, are the applied
@@ -2667,9 +2669,8 @@ class SkpBuilder:
         ``image_path``.
 
         The format is detected from the file's own magic bytes, not its
-        extension - PNG and JPEG are the only two this project has
-        confirmed the on-disk ``CDib`` subtype tag for via SDK ground
-        truth (4 and 1 respectively; see :meth:`_ArchiveWriter.
+        extension - PNG, JPEG, and little-/big-endian TIFF carry on-disk
+        ``CDib`` subtype tags 4, 1, and 3 respectively (see :meth:`_ArchiveWriter.
         write_textured_material`).
 
         Same ordering rules as `add_material` - must be called before any

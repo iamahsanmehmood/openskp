@@ -13,7 +13,7 @@
  * **Scope (deliberately limited for this first version, matching Python's
  * own):** faces built directly from vertex coordinates, sharing vertices
  * and edges automatically wherever coordinates coincide exactly.
- * Solid-color and PNG/JPEG-textured materials, named layers, reusable
+ * Solid-color and PNG/JPEG/TIFF-textured materials, named layers, reusable
  * component definitions with multiple positioned instances, and groups
  * are all supported. A definition can nest instances (or group instances)
  * of another, already-closed definition inside its own body. A face's
@@ -487,10 +487,10 @@ function archiveUuid(value?: string): number[] {
   return order.map((idx) => bytes[idx]);
 }
 
-/** CDib's format tag for the two image formats this project has
- * confirmed via SDK ground truth - PNG and JPEG, both real SketchUp
- * encodes as the source file's bytes verbatim, distinguished only by
- * this tag. */
+/** CDib's format tag for the image formats real SketchUp embeds as the
+ * source file's bytes verbatim inside a classic `CDib` object: PNG (4),
+ * JPEG (1), and little- or big-endian TIFF (3), confirmed against
+ * SDK-authored classic files. */
 function detectImageSubtype(imageBytes: Uint8Array): number {
   if (
     imageBytes.length >= 8 &&
@@ -502,8 +502,15 @@ function detectImageSubtype(imageBytes: Uint8Array): number {
   if (imageBytes.length >= 3 && imageBytes[0] === 0xff && imageBytes[1] === 0xd8 && imageBytes[2] === 0xff) {
     return 1;
   }
+  if (
+    imageBytes.length >= 4 &&
+    ((imageBytes[0] === 0x49 && imageBytes[1] === 0x49 && imageBytes[2] === 0x2a && imageBytes[3] === 0x00) ||
+      (imageBytes[0] === 0x4d && imageBytes[1] === 0x4d && imageBytes[2] === 0x00 && imageBytes[3] === 0x2a))
+  ) {
+    return 3;
+  }
   throw new SkpWriteError(
-    'unrecognized image format - only PNG and JPEG textures are supported for now ' +
+    'unrecognized image format - only PNG, JPEG, and TIFF textures are supported ' +
       "(detected from the file's own magic bytes, not its extension)"
   );
 }

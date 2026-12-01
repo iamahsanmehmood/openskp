@@ -535,19 +535,19 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
       break;
     }
   }
-  if (model.face_front_color) {
-    const auto fc = *model.face_front_color;
-    const double v = static_cast<double>(detail::pack_abgr(fc[0], fc[1], fc[2], 255));
-    defaults.working_style_items[2002] = v;
-    if (!defaults.saved_style_items.count(2002)) defaults.saved_style_items[2002] = v;
-  }
-  if (model.face_back_color) {
-    const auto bc = *model.face_back_color;
-    const double v = static_cast<double>(detail::pack_abgr(bc[0], bc[1], bc[2], 255));
-    defaults.working_style_items[2003] = v;
-    if (!defaults.saved_style_items.count(2003)) defaults.saved_style_items[2003] = v;
-  }
-  {
+  if (!defaults.parsed_rendering_options) {
+    if (model.face_front_color) {
+      const auto fc = *model.face_front_color;
+      const double v = static_cast<double>(detail::pack_abgr(fc[0], fc[1], fc[2], 255));
+      defaults.working_style_items[2002] = v;
+      if (!defaults.saved_style_items.count(2002)) defaults.saved_style_items[2002] = v;
+    }
+    if (model.face_back_color) {
+      const auto bc = *model.face_back_color;
+      const double v = static_cast<double>(detail::pack_abgr(bc[0], bc[1], bc[2], 255));
+      defaults.working_style_items[2003] = v;
+      if (!defaults.saved_style_items.count(2003)) defaults.saved_style_items[2003] = v;
+    }
     const double cbt = model.color_by_tag ? 1.0 : 0.0;
     defaults.working_style_items[7011] = cbt;
     if (!defaults.saved_style_items.count(7011)) defaults.saved_style_items[7011] = cbt;

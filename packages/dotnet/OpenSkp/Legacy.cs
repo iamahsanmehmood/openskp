@@ -3166,7 +3166,10 @@ namespace OpenSkp
                     }
                     bool isPng = texData != null && texData.Length >= 4
                         && texData[0] == 0x89 && texData[1] == 0x50 && texData[2] == 0x4E && texData[3] == 0x47;
-                    string ext = isPng ? ".png" : ".jpg";
+                    bool isTiff = texData != null && texData.Length >= 4
+                        && ((texData[0] == 0x49 && texData[1] == 0x49 && texData[2] == 0x2A && texData[3] == 0x00)
+                            || (texData[0] == 0x4D && texData[1] == 0x4D && texData[2] == 0x00 && texData[3] == 0x2A));
+                    string ext = isPng ? ".png" : (isTiff ? ".tif" : ".jpg");
                     string fname = v.TexFile.Length > 0 ? v.TexFile : v.Name + ext;
                     texture = new Geometry.RawTexture { Filename = fname, XScale = v.TexW, YScale = v.TexH, Data = texData };
                 }

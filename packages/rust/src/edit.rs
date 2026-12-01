@@ -961,21 +961,21 @@ pub fn open_existing(path: impl AsRef<Path>) -> Result<OpenExistingResult, OpenE
         defaults.layer0_color = [lay.color[0], lay.color[1], lay.color[2], 255];
         defaults.layer0_hidden = lay.hidden;
     }
-    if let Some(fc) = model.face_front_color {
-        let v = f64::from(crate::create::blank_document::pack_abgr([
-            fc[0], fc[1], fc[2], 255,
-        ]));
-        defaults.working_style_items.insert(2002, v);
-        defaults.saved_style_items.entry(2002).or_insert(v);
-    }
-    if let Some(bc) = model.face_back_color {
-        let v = f64::from(crate::create::blank_document::pack_abgr([
-            bc[0], bc[1], bc[2], 255,
-        ]));
-        defaults.working_style_items.insert(2003, v);
-        defaults.saved_style_items.entry(2003).or_insert(v);
-    }
-    {
+    if !defaults.parsed_rendering_options {
+        if let Some(fc) = model.face_front_color {
+            let v = f64::from(crate::create::blank_document::pack_abgr([
+                fc[0], fc[1], fc[2], 255,
+            ]));
+            defaults.working_style_items.insert(2002, v);
+            defaults.saved_style_items.entry(2002).or_insert(v);
+        }
+        if let Some(bc) = model.face_back_color {
+            let v = f64::from(crate::create::blank_document::pack_abgr([
+                bc[0], bc[1], bc[2], 255,
+            ]));
+            defaults.working_style_items.insert(2003, v);
+            defaults.saved_style_items.entry(2003).or_insert(v);
+        }
         let cbt = f64::from(u8::from(model.color_by_tag));
         defaults.working_style_items.insert(7011, cbt);
         defaults.saved_style_items.entry(7011).or_insert(cbt);
