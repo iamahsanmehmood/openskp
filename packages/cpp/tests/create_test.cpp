@@ -232,6 +232,36 @@ TEST(Create, TexturedMaterialRoundTrips) {
   EXPECT_EQ(*mat.texture->data, fake_png_bytes());
 }
 
+TEST(Create, TexturedMaterialFromBytesRoundTrips) {
+  auto builder = create();
+  TextureMaterialOptions topts;
+  topts.width = 24.0;
+  topts.height = 12.0;
+  int brick = builder->add_texture_material_bytes("Brick", fake_png_bytes(), topts);
+  EXPECT_EQ(builder->add_texture_material_bytes("Brick", fake_png_bytes()), brick);
+  FaceOptions opts;
+  opts.material = brick;
+  builder->add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, opts);
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.materials.size(), 1u);
+  const Material& mat = model.materials[0];
+  EXPECT_EQ(mat.name, "Brick");
+  ASSERT_TRUE(mat.texture.has_value());
+  ASSERT_TRUE(mat.texture->data.has_value());
+  EXPECT_EQ(*mat.texture->data, fake_png_bytes());
+  EXPECT_EQ(mat.texture->filename, "Brick.png");
+  EXPECT_DOUBLE_EQ(mat.texture->width, 24.0);
+  EXPECT_DOUBLE_EQ(mat.texture->height, 12.0);
+}
+
+TEST(Create, TexturedMaterialFromBytesRejectsEmptyAndUnknownBytes) {
+  auto builder = create();
+  EXPECT_THROW(builder->add_texture_material_bytes("Empty", ByteBuffer{}), SkpWriteError);
+  EXPECT_THROW(builder->add_texture_material_bytes("Gif", ByteBuffer{'G', 'I', 'F', '8', '9', 'a'}),
+               SkpWriteError);
+}
+
 TEST(Create, TexturedMaterialDefaultAppliedHeightIsOneNotCorrupted) {
   // Regression test for a real bug: until 2026-08-28, an omitted
   // applied_height wrote a corrupted internal sentinel byte pattern
@@ -825,6 +855,33 @@ TEST(Create, ClosedPolylineConnectsLastPointToFirst) {
   EXPECT_EQ(model.root().edges.size(), 4u);
 }
 
+TEST(Create, PolylineLayerRoundTripsOnEveryEdge) {
+  auto builder = create();
+  const int walls = builder->add_layer("Walls");
+  PolylineOptions opts;
+  opts.layer = walls;
+  builder->add_polyline({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}}, opts);
+  builder->add_polyline({{0, 20, 0}, {10, 20, 0}});
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().edges.size(), 3u);
+  int on_walls = 0;
+  int untagged = 0;
+  for (const auto& [id, edge] : model.root().edges) {
+    if (edge.layer == "Walls") ++on_walls;
+    if (edge.layer.empty() || edge.layer == "Layer0") ++untagged;
+  }
+  EXPECT_EQ(on_walls, 2);
+  EXPECT_EQ(untagged, 1);
+}
+
+TEST(Create, PolylineRejectsAForeignLayerHandle) {
+  auto builder = create();
+  PolylineOptions opts;
+  opts.layer = 42;
+  EXPECT_THROW(builder->add_polyline({{0, 0, 0}, {10, 0, 0}}, opts), SkpWriteError);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Attributes.
 // ---------------------------------------------------------------------------------------------
@@ -1113,6 +1170,20 @@ TEST(Create, SectionPlaneTextDimensionRoundTrip) {
   EXPECT_EQ(model.root().dimensions.size(), 1u);
 }
 
+TEST(Create, DimensionTextOverrideRoundTrips) {
+  auto builder = create();
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  DimensionOptions custom;
+  custom.text = "Wall A";
+  builder->add_dimension({0, 0, 0}, {10, 0, 0}, Point3{0, -5, 0}, custom);
+  builder->add_dimension({0, 0, 0}, {0, 10, 0}, Point3{-5, 0, 0}, DimensionOptions{});
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().dimensions.size(), 2u);
+  EXPECT_EQ(model.root().dimensions[0].text, "Wall A");
+  EXPECT_TRUE(model.root().dimensions[1].text.empty());
+}
+
 TEST(Create, SectionPlaneNormalizesANonUnitNormal) {
   auto builder = create();
   builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
@@ -1282,6 +1353,50 @@ TEST(Create, GuideOptionsRejectAForeignLayerHandle) {
   auto builder = create();
   builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
   EXPECT_THROW(builder->add_construction_point({1, 2, 3}, GuideOptions{42, false}), SkpWriteError);
+}
+
+TEST(Create, SectionPlaneOptionsRoundTripLayerAndHiddenFlag) {
+  auto builder = create();
+  const int cuts = builder->add_layer("Cuts");
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  SectionPlaneOptions opts;
+  opts.layer = cuts;
+  opts.hidden = true;
+  opts.locked = true;
+  builder->add_section_plane({0, 0, 5}, {0, 0, 1}, opts);
+  builder->add_section_plane({0, 5, 0}, {0, 1, 0});
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().section_planes.size(), 2u);
+  EXPECT_EQ(model.root().section_planes[0].layer, "Cuts");
+  EXPECT_TRUE(model.root().section_planes[0].hidden);
+  EXPECT_FALSE(model.root().section_planes[1].hidden);
+  EXPECT_NE(model.root().section_planes[1].layer, "Cuts");
+}
+
+TEST(Create, SectionPlaneInsideAComponentDefinition) {
+  auto builder = create();
+  auto& def = builder->add_component_definition("Room");
+  def.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  def.add_section_plane({0, 0, 3}, {0, 0, -1});
+  def.close();
+  builder->add_instance(def);
+
+  SkpModel model = round_trip(*builder);
+  std::size_t planes = 0;
+  for (const auto& [id, d] : model.definitions) {
+    if (d.name == "Room") planes += d.section_planes.size();
+  }
+  EXPECT_EQ(planes, 1u);
+  EXPECT_TRUE(model.root().section_planes.empty());
+}
+
+TEST(Create, SectionPlaneRejectsAForeignLayerHandle) {
+  auto builder = create();
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  SectionPlaneOptions opts;
+  opts.layer = 42;
+  EXPECT_THROW(builder->add_section_plane({0, 0, 0}, {0, 0, 1}, opts), SkpWriteError);
 }
 
 TEST(Create, AddSectionPlaneRejectsAZeroNormal) {

@@ -130,6 +130,17 @@ struct DimensionOptions {
   /// Layer slot (from add_layer); unset = Layer0.
   std::optional<int> layer;
   bool hidden = false;
+  /// Text shown instead of the measured length (SketchUp's Dimension#text); empty = the
+  /// auto-computed measurement.
+  std::string text;
+};
+
+/// Drawing properties for section planes.
+struct SectionPlaneOptions {
+  /// Layer slot (from add_layer); unset = Layer0.
+  std::optional<int> layer;
+  bool hidden = false;
+  bool locked = false;
 };
 
 /// Text placement and drawing properties; point/leader are in owner-local inches.
@@ -239,6 +250,8 @@ struct ArcOptions {
 struct PolylineOptions {
   /// Also connects the last point back to the first.
   bool closed = false;
+  /// Layer slot (from add_layer) for every edge of the polyline; unset = Layer0.
+  std::optional<int> layer;
   bool hidden_edges = false;
   bool soft_edges = false;
   bool smooth_edges = false;
@@ -452,6 +465,8 @@ class OPENSKP_EXPORT ComponentDefinitionBuilder {
   /// Raw normalized guide parameters, including half-bounded guides.
   void add_construction_line(Point3 point, Point3 direction, double start_param, double end_param,
                              const GuideOptions& options = {});
+  /// Add a section plane inside this component definition.
+  void add_section_plane(Point3 point, Point3 normal, const SectionPlaneOptions& options = {});
 
   /// Place one instance of another, already-closed component definition inside this one - the
   /// same nesting real SketchUp supports (an assembly definition containing instances of its own
@@ -571,6 +586,11 @@ class OPENSKP_EXPORT SkpBuilder {
                            std::optional<std::string> filename = std::nullopt);
   int add_texture_material(const std::string& name, const std::filesystem::path& image_path,
                            const TextureMaterialOptions& options);
+  /// Same as `add_texture_material`, but from PNG or JPEG bytes already in memory (an image
+  /// taken from another file, generated, or downloaded) instead of a file on disk. An empty
+  /// `options.filename` stores `name` plus ".png" or ".jpg", from the bytes' own format.
+  int add_texture_material_bytes(const std::string& name, const ByteBuffer& image_bytes,
+                                 const TextureMaterialOptions& options = {});
 
   /// Register a layer and return a handle to pass as `FaceOptions::layer`. Calling this again
   /// with a name already registered returns the same handle (`options` are ignored on a repeat
@@ -692,7 +712,7 @@ class OPENSKP_EXPORT SkpBuilder {
 
   /// Add a section plane (SketchUp's Section Plane tool) through `point` with the given `normal`
   /// (need not be unit length), matching `Entities#add_section_plane([point, normal])`.
-  void add_section_plane(Point3 point, Point3 normal);
+  void add_section_plane(Point3 point, Point3 normal, const SectionPlaneOptions& options = {});
 
   /// Return the finished file's bytes.
   ByteBuffer to_bytes();

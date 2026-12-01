@@ -1009,7 +1009,7 @@ class ArchiveWriter {
     new_of_known_class("CDimensionLinear", kDimensionLinearSchema);
     preamble();
     drawbase(0, options.layer.value_or(0), options.hidden);
-    write_str("");  // auto-computed measurement text
+    write_str(options.text);  // empty = auto-computed measurement text
     write_dim_font_ref();
     // connection 1: [u8 0][u32 0][u32 type=1][u32 4][point A], null ref
     append_zeros(buf, 5);
@@ -1173,14 +1173,14 @@ class ArchiveWriter {
   // name/short-label pair can follow on v18+ saves per the reader (legacy.cpp's
   // read_section_plane) - omitted here since this writer only ever produces v17-tagged files,
   // same scope as write_dimension/write_text/write_construction_line.
-  void write_section_plane(Point3 point, Point3 normal) {
+  void write_section_plane(Point3 point, Point3 normal, const SectionPlaneOptions& options = {}) {
     double nlen = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
     if (nlen == 0.0) throw SkpWriteError("add_section_plane: normal must be nonzero");
     double a = normal[0] / nlen, b = normal[1] / nlen, c = normal[2] / nlen;
     double d = -(a * point[0] + b * point[1] + c * point[2]);
     new_of_known_class("CSectionPlane", kSectionPlaneSchema);
     preamble();
-    drawbase();
+    drawbase(0, options.layer.value_or(0), options.hidden, false, false, options.locked);
     append_f64(buf, a);
     append_f64(buf, b);
     append_f64(buf, c);
@@ -1458,7 +1458,7 @@ class ArchiveWriter {
                                    bool smooth_edges, std::optional<ArcCurveParams> curve_params,
                                    std::optional<int> polyline_num_edges, bool locked = false,
                                    bool casts_shadows = true, bool receives_shadows = true,
-                                   const AttributeDictList& attribute_dicts = {}) {
+                                   const AttributeDictList& attribute_dicts = {}, int layer = 0) {
     auto points = input_points;
     int n = static_cast<int>(points.size());
     int pair_count = closed ? n : n - 1;
@@ -1581,7 +1581,7 @@ class ArchiveWriter {
       } else {
         preamble();
       }
-      drawbase(0, 0, hidden_edges, soft_edges, smooth_edges, locked, casts_shadows,
+      drawbase(0, layer, hidden_edges, soft_edges, smooth_edges, locked, casts_shadows,
                receives_shadows);
       for (const Point3* pt : {&p1, &p2}) {
         auto vit = vertex_slots.find(*pt);
@@ -1634,7 +1634,8 @@ class ArchiveWriter {
   int write_polyline(const std::vector<Point3>& points, std::map<Point3, int>& vertex_slots,
                      EdgeRegistry& edge_registry, bool closed, bool hidden_edges, bool soft_edges,
                      bool smooth_edges, bool locked = false, bool casts_shadows = true,
-                     bool receives_shadows = true, const AttributeDictList& attribute_dicts = {}) {
+                     bool receives_shadows = true, const AttributeDictList& attribute_dicts = {},
+                     int layer = 0) {
     int n = static_cast<int>(points.size());
     int pair_count = closed ? n : n - 1;
     // A 2-point open polyline is a lone CEdge. Passing pair_count as CCurve length
@@ -1643,7 +1644,7 @@ class ArchiveWriter {
     if (closed || pair_count > 1) curve_edges = pair_count;
     auto res = write_edge_chain(points, vertex_slots, edge_registry, closed, hidden_edges,
                                 soft_edges, smooth_edges, std::nullopt, curve_edges, locked,
-                                casts_shadows, receives_shadows, attribute_dicts);
+                                casts_shadows, receives_shadows, attribute_dicts, layer);
     return res.new_entities;
   }
 
@@ -1948,7 +1949,8 @@ int do_add_polyline(ArchiveWriter& writer, std::map<Point3, int>& vertex_slots,
                                options.hidden_edges, options.soft_edges, options.smooth_edges,
                                options.locked, options.casts_shadows, options.receives_shadows,
                                named_dicts(options.dictionaries, options.attributes,
-                                           options.attribute_dict_name, options.attribute_dicts));
+                                           options.attribute_dict_name, options.attribute_dicts),
+                               options.layer.value_or(0));
 }
 
 // A caller's front_uv/back_uv pins are in TILES of the image ((1, 0) = one full repeat
@@ -2385,6 +2387,7 @@ void ComponentDefinitionBuilder::add_arc(Point3 center, Point3 normal, double ra
 void ComponentDefinitionBuilder::add_polyline(const std::vector<Point3>& points,
                                               const PolylineOptions& options) {
   check_writable("polylines");
+  detail::check_layer_handle(*impl_->skp, options.layer);
   impl_->new_entity_count += detail::do_add_polyline(*impl_->writer, impl_->vertex_slots,
                                                      impl_->edge_registry, points, options);
 }
@@ -2429,6 +2432,14 @@ void ComponentDefinitionBuilder::add_construction_point(Point3 position,
   check_writable("construction points");
   detail::check_layer_handle(*impl_->skp, options.layer);
   impl_->writer->write_construction_point(position, options);
+  impl_->new_entity_count += 1;
+}
+
+void ComponentDefinitionBuilder::add_section_plane(Point3 point, Point3 normal,
+                                                   const SectionPlaneOptions& options) {
+  check_writable("section planes");
+  detail::check_layer_handle(*impl_->skp, options.layer);
+  impl_->writer->write_section_plane(point, normal, options);
   impl_->new_entity_count += 1;
 }
 
@@ -2587,6 +2598,32 @@ int SkpBuilder::add_texture_material(const std::string& name,
   ByteBuffer image_bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   int subtype = detail::detect_image_subtype(image_bytes);
   const std::string stored = options.filename.empty() ? image_path.string() : options.filename;
+  int slot =
+      impl_->material_writer.write_textured_material(name, image_bytes, stored, subtype, options);
+  materials_by_name[name] = slot;
+  const double applied_w = options.width > 0.0 ? options.width : 1.0;
+  const double applied_h = options.height.value_or(1.0);
+  impl_->applied_sizes[slot] = {applied_w, applied_h};
+  impl_->material_count += 1;
+  return slot;
+}
+
+int SkpBuilder::add_texture_material_bytes(const std::string& name, const ByteBuffer& image_bytes,
+                                           const TextureMaterialOptions& options) {
+  if (impl_->geometry_writer)
+    throw SkpWriteError("add_texture_material_bytes must be called before any add_face calls");
+  if (impl_->layer_writer)
+    throw SkpWriteError("add_texture_material_bytes must be called before any add_layer calls");
+  if (impl_->definition_writer) {
+    throw SkpWriteError(
+        "add_texture_material_bytes must be called before any add_component_definition calls");
+  }
+  auto it = materials_by_name.find(name);
+  if (it != materials_by_name.end()) return it->second;
+  if (image_bytes.empty()) throw SkpWriteError("empty texture image bytes for material: " + name);
+  int subtype = detail::detect_image_subtype(image_bytes);
+  const std::string stored =
+      options.filename.empty() ? name + (subtype == 1 ? ".jpg" : ".png") : options.filename;
   int slot =
       impl_->material_writer.write_textured_material(name, image_bytes, stored, subtype, options);
   materials_by_name[name] = slot;
@@ -2806,6 +2843,7 @@ void SkpBuilder::add_arc(Point3 center, Point3 normal, double radius, double sta
 }
 
 void SkpBuilder::add_polyline(const std::vector<Point3>& points, const PolylineOptions& options) {
+  detail::check_layer_handle(*this, options.layer);
   impl_->ensure_geometry_writer();
   impl_->new_entity_count += detail::do_add_polyline(*impl_->geometry_writer, impl_->vertex_slots,
                                                      impl_->edge_registry, points, options);
@@ -2868,9 +2906,11 @@ void SkpBuilder::add_construction_point(Point3 position, const GuideOptions& opt
   impl_->face_count += 1;  // reuses the "at least one root entity" check in to_bytes
 }
 
-void SkpBuilder::add_section_plane(Point3 point, Point3 normal) {
+void SkpBuilder::add_section_plane(Point3 point, Point3 normal,
+                                   const SectionPlaneOptions& options) {
+  detail::check_layer_handle(*this, options.layer);
   impl_->ensure_geometry_writer();
-  impl_->geometry_writer->write_section_plane(point, normal);
+  impl_->geometry_writer->write_section_plane(point, normal, options);
   impl_->new_entity_count += 1;
   impl_->face_count += 1;  // reuses the "at least one root entity" check in to_bytes
 }
