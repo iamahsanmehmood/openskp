@@ -1040,3 +1040,381 @@ fn preserves_pre2020_derived_units_old_versions_display_shadows_georef_and_tiff_
         b"MM\x00*"
     );
 }
+
+#[test]
+fn preserves_all_model_and_entity_attribute_dictionaries_and_all_13_typed_values() {
+    use openskp::create::{
+        build_blank_v17_with_defaults, AttributeValue, ClassicDefaults, GroupOptions,
+        MaterialOptions, OrderedAttributeDict, OrderedAttributeDictList, TextureMaterialOptions,
+    };
+
+    let all13_entries: Vec<(String, AttributeValue)> = vec![
+        ("k_null".to_owned(), AttributeValue::Null),
+        ("k_byte".to_owned(), AttributeValue::Byte(0xAB)),
+        ("k_short".to_owned(), AttributeValue::Short(-1234)),
+        ("k_int32".to_owned(), AttributeValue::Int32(-123_456)),
+        ("k_float".to_owned(), AttributeValue::Float(1.5)),
+        ("k_double_whole".to_owned(), AttributeValue::Double(25.0)),
+        ("k_double_frac".to_owned(), AttributeValue::Double(3.125)),
+        ("k_bool_true".to_owned(), AttributeValue::Bool(true)),
+        ("k_bool_false".to_owned(), AttributeValue::Bool(false)),
+        (
+            "k_color".to_owned(),
+            AttributeValue::Color([12, 34, 56, 200]),
+        ),
+        (
+            "k_time".to_owned(),
+            AttributeValue::Timestamp(1_700_123_456),
+        ),
+        (
+            "k_str".to_owned(),
+            AttributeValue::String("alpha".to_owned()),
+        ),
+        (
+            "k_str_empty".to_owned(),
+            AttributeValue::String(String::new()),
+        ),
+        (
+            "k_str_ws".to_owned(),
+            AttributeValue::String("  padded \t\n ".to_owned()),
+        ),
+        ("k_length".to_owned(), AttributeValue::Length(42.5)),
+        (
+            "k_point3d".to_owned(),
+            AttributeValue::Point3d([1.25, -2.5, 3.75]),
+        ),
+        (
+            "k_vector3d".to_owned(),
+            AttributeValue::Vector3d([0.0, 0.0, 1.0]),
+        ),
+        (
+            "k_array".to_owned(),
+            AttributeValue::Array(vec![
+                AttributeValue::Null,
+                AttributeValue::Byte(7),
+                AttributeValue::Short(-9),
+                AttributeValue::Int32(42),
+                AttributeValue::Float(-0.25),
+                AttributeValue::Double(25.0),
+                AttributeValue::Bool(true),
+                AttributeValue::Color([250, 120, 30, 255]),
+                AttributeValue::Timestamp(1_600_000_000),
+                AttributeValue::String(String::new()),
+                AttributeValue::Length(12.0),
+                AttributeValue::Point3d([4.0, 5.0, 6.0]),
+                AttributeValue::Vector3d([1.0, 0.0, 0.0]),
+                AttributeValue::Array(vec![
+                    AttributeValue::String("nested".to_owned()),
+                    AttributeValue::Int32(99),
+                ]),
+                AttributeValue::Array(vec![]),
+            ]),
+        ),
+        ("k_array_empty".to_owned(), AttributeValue::Array(vec![])),
+    ];
+
+    let model_dicts: OrderedAttributeDictList = vec![
+        OrderedAttributeDict {
+            name: "SynthModelBag".to_owned(),
+            entries: all13_entries.clone(),
+        },
+        OrderedAttributeDict {
+            name: String::new(),
+            entries: vec![(
+                "empty_name_key".to_owned(),
+                AttributeValue::String("kept".to_owned()),
+            )],
+        },
+        OrderedAttributeDict {
+            name: "EmptyBag".to_owned(),
+            entries: vec![],
+        },
+        OrderedAttributeDict {
+            name: "SecondModelBag".to_owned(),
+            entries: vec![
+                ("rev".to_owned(), AttributeValue::Int32(3)),
+                ("whole".to_owned(), AttributeValue::Double(25.0)),
+            ],
+        },
+    ];
+    let layer0_dicts: OrderedAttributeDictList = vec![OrderedAttributeDict {
+        name: "LayerZeroBag".to_owned(),
+        entries: vec![
+            (
+                "tag_role".to_owned(),
+                AttributeValue::String("base".to_owned()),
+            ),
+            ("priority".to_owned(), AttributeValue::Short(5)),
+        ],
+    }];
+
+    let src_defaults = ClassicDefaults {
+        model_attribute_dicts: model_dicts.clone(),
+        layer0_attribute_dicts: layer0_dicts.clone(),
+        ..ClassicDefaults::default()
+    };
+    let doc = build_blank_v17_with_defaults(&src_defaults);
+
+    // Note: SkpBuilder::with_blank_document is crate-private; write blank with defaults, reopen via
+    // open_existing to obtain a builder initialized with those model & Layer0 attribute dicts!
+    let seed_path = temp_skp("attr_dicts_559_seed");
+    std::fs::write(&seed_path, doc.data).unwrap();
+    let mut src_builder = open_existing(&seed_path).unwrap().builder;
+    let _ = std::fs::remove_file(&seed_path);
+
+    let solid_opts = MaterialOptions {
+        ordered_attribute_dicts: vec![OrderedAttributeDict {
+            name: "SolidMatBag".to_owned(),
+            entries: all13_entries.clone(),
+        }],
+        ..Default::default()
+    };
+    let solid_mat = src_builder
+        .add_material_with_options("SynthPaint", [180, 90, 40, 255], &solid_opts)
+        .unwrap();
+
+    let tex_opts = TextureMaterialOptions {
+        applied_height: Some(24.0),
+        applied_width: Some(12.0),
+        opacity: None,
+        filename: Some("synth_tile.png".to_owned()),
+    };
+    let tex_mat_attrs = MaterialOptions {
+        ordered_attribute_dicts: vec![OrderedAttributeDict {
+            name: "TexMatBag".to_owned(),
+            entries: vec![
+                (
+                    "finish".to_owned(),
+                    AttributeValue::String("matte".to_owned()),
+                ),
+                ("tile_len".to_owned(), AttributeValue::Length(12.0)),
+                (
+                    "tint".to_owned(),
+                    AttributeValue::Color([200, 210, 220, 255]),
+                ),
+            ],
+        }],
+        ..Default::default()
+    };
+    let tex_mat = src_builder
+        .add_texture_material_bytes(
+            "SynthTile",
+            &fake_png_bytes(),
+            &tex_opts,
+            Some(&tex_mat_attrs),
+        )
+        .unwrap();
+
+    let layer0_handle = src_builder.register_builtin_layer0().unwrap();
+    let custom_layer_opts = LayerOptions {
+        color: Some([40, 120, 200, 255]),
+        hidden: false,
+        ordered_attribute_dicts: vec![OrderedAttributeDict {
+            name: "CustomLayerBag".to_owned(),
+            entries: all13_entries.clone(),
+        }],
+        ..Default::default()
+    };
+    let custom_layer = src_builder
+        .add_layer("SynthTag", &custom_layer_opts)
+        .unwrap();
+
+    let def_opts = DefinitionOptions {
+        ordered_attribute_dicts: vec![
+            OrderedAttributeDict {
+                name: "DefBag".to_owned(),
+                entries: all13_entries.clone(),
+            },
+            OrderedAttributeDict {
+                name: "EmptyBag".to_owned(),
+                entries: vec![],
+            },
+        ],
+        ..Default::default()
+    };
+    let comp_face_opts = FaceOptions {
+        material: Some(solid_mat),
+        layer: Some(layer0_handle),
+        ordered_attribute_dicts: vec![OrderedAttributeDict {
+            name: "CompFaceBag".to_owned(),
+            entries: vec![
+                ("idx".to_owned(), AttributeValue::Int32(1)),
+                ("note".to_owned(), AttributeValue::String(String::new())),
+            ],
+        }],
+        ..Default::default()
+    };
+    let comp_def = {
+        let mut d = src_builder
+            .add_component_definition("SynthWidget", &def_opts)
+            .unwrap();
+        d.add_face(&square(10.0), &comp_face_opts).unwrap();
+        d.close().unwrap()
+    };
+
+    let grp_opts = GroupOptions {
+        name: Some("SynthEnclosure".to_owned()),
+        translation: [30.0, 0.0, 0.0],
+        layer: Some(custom_layer),
+        ordered_attribute_dicts: vec![OrderedAttributeDict {
+            name: "GroupBag".to_owned(),
+            entries: all13_entries.clone(),
+        }],
+        ..Default::default()
+    };
+    {
+        let mut grp = src_builder.add_group(&grp_opts).unwrap();
+        grp.add_face(&square(8.0), &FaceOptions::default()).unwrap();
+        grp.close().unwrap();
+    }
+
+    let inst_opts = InstanceOptions {
+        name: Some("WidgetPlacement".to_owned()),
+        translation: [60.0, 0.0, 0.0],
+        layer: Some(custom_layer),
+        ordered_attribute_dicts: vec![
+            OrderedAttributeDict {
+                name: "InstBag".to_owned(),
+                entries: all13_entries.clone(),
+            },
+            OrderedAttributeDict {
+                name: String::new(),
+                entries: vec![("blank_dict_k".to_owned(), AttributeValue::Int32(7))],
+            },
+        ],
+        ..Default::default()
+    };
+    src_builder.add_instance(comp_def, &inst_opts).unwrap();
+
+    let root_face_opts = FaceOptions {
+        material: Some(tex_mat),
+        layer: Some(custom_layer),
+        ordered_attribute_dicts: vec![OrderedAttributeDict {
+            name: "RootFaceBag".to_owned(),
+            entries: all13_entries,
+        }],
+        ..Default::default()
+    };
+    src_builder
+        .add_face(
+            &[
+                [0.0, 20.0, 0.0],
+                [20.0, 20.0, 0.0],
+                [20.0, 40.0, 0.0],
+                [0.0, 40.0, 0.0],
+            ],
+            &root_face_opts,
+        )
+        .unwrap();
+
+    let src_path = temp_skp("attr_dicts_559_all_owners");
+    src_builder.save(&src_path).unwrap();
+
+    let mut reopened = open_existing(&src_path).unwrap();
+    let _ = std::fs::remove_file(&src_path);
+    reopened
+        .builder
+        .add_face(
+            &[[100.0, 0.0, 0.0], [110.0, 0.0, 0.0], [100.0, 10.0, 0.0]],
+            &FaceOptions::default(),
+        )
+        .unwrap();
+    let rebuilt = parse(reopened.builder.to_bytes().unwrap());
+
+    // 1. Model dictionaries (order, empty name, 0-key dict, and all 13 typed values).
+    assert_eq!(rebuilt.typed_attribute_dictionaries, model_dicts);
+
+    // 2. Layers: Layer0 not duplicated, and both Layer0 and SynthTag keep their dictionaries.
+    assert_eq!(rebuilt.layers.len(), 2);
+    let layer0_count = rebuilt.layers.iter().filter(|l| l.name == "Layer0").count();
+    assert_eq!(layer0_count, 1);
+    for lay in &rebuilt.layers {
+        if lay.name == "Layer0" {
+            assert_eq!(lay.typed_attribute_dictionaries, layer0_dicts);
+        } else if lay.name == "SynthTag" {
+            assert_eq!(
+                lay.typed_attribute_dictionaries,
+                custom_layer_opts.ordered_attribute_dicts
+            );
+        }
+    }
+
+    // 3. Materials (solid + textured).
+    assert_eq!(rebuilt.materials.len(), 2);
+    let mat_dicts: std::collections::BTreeMap<_, _> = rebuilt
+        .materials
+        .iter()
+        .map(|m| (m.name.as_str(), &m.typed_attribute_dictionaries))
+        .collect();
+    assert_eq!(mat_dicts["SynthPaint"], &solid_opts.ordered_attribute_dicts);
+    assert_eq!(
+        mat_dicts["SynthTile"],
+        &tex_mat_attrs.ordered_attribute_dicts
+    );
+
+    // 4. Component definition & group definition classification + dictionaries.
+    let rebuilt_comp_def = rebuilt
+        .definitions
+        .values()
+        .find(|d| d.name == "SynthWidget")
+        .expect("SynthWidget");
+    let rebuilt_grp_def = rebuilt
+        .definitions
+        .values()
+        .find(|d| d.name == "SynthEnclosure")
+        .expect("SynthEnclosure");
+    assert!(!rebuilt_comp_def.is_group);
+    assert!(rebuilt_grp_def.is_group);
+    assert_eq!(
+        rebuilt_comp_def.typed_attribute_dictionaries,
+        def_opts.ordered_attribute_dicts
+    );
+    assert_eq!(rebuilt_comp_def.faces.len(), 1);
+    assert_eq!(
+        rebuilt_comp_def
+            .faces
+            .values()
+            .next()
+            .unwrap()
+            .typed_attribute_dictionaries,
+        comp_face_opts.ordered_attribute_dicts
+    );
+
+    // 5. Instances & groups at root.
+    assert_eq!(rebuilt.root().instances.len(), 2);
+    let rebuilt_grp = rebuilt
+        .root()
+        .instances
+        .iter()
+        .find(|i| i.name == "SynthEnclosure")
+        .expect("SynthEnclosure placement");
+    let rebuilt_inst = rebuilt
+        .root()
+        .instances
+        .iter()
+        .find(|i| i.name == "WidgetPlacement")
+        .expect("WidgetPlacement");
+    assert!(rebuilt_grp.is_group);
+    assert!(!rebuilt_inst.is_group);
+    assert_eq!(
+        rebuilt_grp.typed_attribute_dictionaries,
+        grp_opts.ordered_attribute_dicts
+    );
+    assert_eq!(
+        rebuilt_inst.typed_attribute_dictionaries,
+        inst_opts.ordered_attribute_dicts
+    );
+
+    // 6. Root textured face dictionaries (alongside UV pin replay).
+    let root_attributed: Vec<_> = rebuilt
+        .root()
+        .faces
+        .values()
+        .filter(|f| !f.typed_attribute_dictionaries.is_empty())
+        .collect();
+    assert_eq!(root_attributed.len(), 1);
+    assert_eq!(
+        root_attributed[0].typed_attribute_dictionaries,
+        root_face_opts.ordered_attribute_dicts
+    );
+}

@@ -68,6 +68,7 @@ fn definition(
         is_image: r.is_image,
         is_group: r.is_group,
         parsed_dictionaries: r.parsed_dictionaries,
+        typed_attribute_dictionaries: r.typed_dictionaries,
         ..Default::default()
     };
     for (&vid, v) in &b.vertices {
@@ -148,6 +149,8 @@ fn definition(
                 layer: f.layer,
                 layer_id: f.layer_id,
                 persistent_id,
+                attribute_dictionaries: f.attribute_dicts,
+                typed_attribute_dictionaries: f.typed_attribute_dicts,
             },
         );
     }
@@ -165,6 +168,8 @@ fn definition(
             material_id: i.material_id,
             hidden: i.hidden,
             id: i.id,
+            is_group: i.is_group,
+            typed_attribute_dictionaries: i.typed_attribute_dicts,
         })
         .collect();
     d.section_planes = b.section_planes;
@@ -182,6 +187,7 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
         version: std::mem::take(&mut p.version),
         units: p.units.take(),
         attribute_dictionaries: std::mem::take(&mut p.model_attribute_dicts),
+        typed_attribute_dictionaries: std::mem::take(&mut p.model_typed_attribute_dicts),
         ..Default::default()
     };
     let layer_names = std::mem::take(&mut p.layer_id_to_name);
@@ -204,12 +210,24 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             .get(name)
             .cloned()
             .unwrap_or_default();
+        let parsed_dictionaries = p
+            .layer_parsed_dictionaries
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
+        let typed_attribute_dictionaries = p
+            .layer_typed_dictionaries
+            .get(name)
+            .cloned()
+            .unwrap_or_default();
         m.layers.push(Layer {
             name: name.clone(),
             color,
             hidden,
             line_style,
             attribute_dictionaries,
+            parsed_dictionaries,
+            typed_attribute_dictionaries,
         });
     }
     // Pages (saved scenes): hidden layer ids resolve to names; unknown ids
@@ -233,6 +251,7 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             layer,
         });
     }
+    m.layer_names = layer_names;
 
     // Materials in name order; an id resolves through the name map first,
     // then the folder map, and only to a material the name map holds.
@@ -275,6 +294,8 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             }),
             colorized: r.colorized,
             colorize_type: r.colorize_type,
+            attribute_dictionaries: r.attribute_dicts,
+            typed_attribute_dictionaries: r.typed_attribute_dicts,
         });
     }
     for s in std::mem::take(&mut p.styles) {

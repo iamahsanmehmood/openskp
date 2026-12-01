@@ -20,20 +20,98 @@ import math
 import re
 import struct
 import uuid
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 Point3 = Tuple[float, float, float]
 Rgba4 = Tuple[int, int, int, int]
 
+
+class Point3d(NamedTuple):
+    """An attribute value written as SketchUp's ``Geom::Point3d`` type
+    (tag ``0x11``) - a position in inches. Disambiguates from
+    :class:`Vector3d` and from a plain 3-element array (tag ``0x0B``),
+    which share the same on-the-wire shape (3 floats) but a different
+    type tag."""
+
+    x: float
+    y: float
+    z: float
+
+
+class Vector3d(NamedTuple):
+    """An attribute value written as SketchUp's ``Geom::Vector3d`` type
+    (tag ``0x12``) - a direction, not a position. See :class:`Point3d`."""
+
+    x: float
+    y: float
+    z: float
+
+
+class Length(float):
+    """An attribute value written as SketchUp's ``Length`` type
+    (tag ``0x0C``, a double in inches) instead of a plain double
+    (``0x06``). Behaves exactly like a ``float`` otherwise."""
+
+    __slots__ = ()
+
+
+class Timestamp(int):
+    """An attribute value written as a ``time_t``-style 32-bit integer
+    (tag ``0x09``) instead of a plain 32-bit signed int (``0x04``).
+    Behaves exactly like an ``int`` otherwise."""
+
+    __slots__ = ()
+
+
+class AttrByte(int):
+    """An attribute value written as SketchUp's 8-bit unsigned ``Byte`` type
+    (tag ``0x02``, ``SUTypedValueType_Byte``) instead of a 32-bit int."""
+
+    __slots__ = ()
+
+
+class AttrShort(int):
+    """An attribute value written as SketchUp's 16-bit signed ``Short`` type
+    (tag ``0x03``, ``SUTypedValueType_Short``) instead of a 32-bit int."""
+
+    __slots__ = ()
+
+
+class AttrFloat(float):
+    """An attribute value written as SketchUp's 32-bit ``Float`` type
+    (tag ``0x05``, ``SUTypedValueType_Float``) instead of a 64-bit double."""
+
+    __slots__ = ()
+
+
+class AttrColor(NamedTuple):
+    """An attribute value written as SketchUp's 4-byte RGBA ``Color`` type
+    (tag ``0x08``, ``SUTypedValueType_Color``)."""
+
+    red: int
+    green: int
+    blue: int
+    alpha: int = 255
+
+
 # MFC CArchive UTF-16LE string prefix marker.
 _UTF16_STRING_MARKER = b"\xff\xfe\xff"
 
-# CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
+# CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and attribute dictionaries.
+_ATTR_NULL = 0x00
+_ATTR_BYTE = 0x02
+_ATTR_SHORT = 0x03
 _ATTR_INT32 = 0x04
+_ATTR_FLOAT = 0x05
 _ATTR_DOUBLE = 0x06
 _ATTR_BOOL = 0x07
+_ATTR_COLOR = 0x08
 _ATTR_TIME = 0x09
 _ATTR_STRING = 0x0A
+_ATTR_ARRAY = 0x0B
+_ATTR_LENGTH = 0x0C
+_ATTR_POINT3D = 0x11
+_ATTR_VECTOR3D = 0x12
 
 # CSkpStyle typed-property value tags.
 _STYLE_BOOL = 1
@@ -443,6 +521,14 @@ class ClassicDefaults:
 
     # Model-level GeoReference attribute dictionary entries: (key, attr_tag, value)
     geo_reference_entries: List[Tuple[str, int, object]] = dataclasses.field(default_factory=list)
+    # Ordered model-level attribute dictionaries: [(dict_name, [(key, attr_tag, value), ...]), ...]
+    model_attribute_dicts: List[Tuple[str, List[Tuple[str, int, object]]]] = dataclasses.field(
+        default_factory=list
+    )
+    # Ordered Layer0 attribute dictionaries when Layer0 carries custom metadata
+    layer0_attribute_dicts: List[Tuple[str, List[Tuple[str, int, object]]]] = dataclasses.field(
+        default_factory=list
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -581,24 +667,49 @@ class _BlankArchiveBuilder:
         self._null_ref()
         self._encode_pid(pid)
 
+    def _write_tagged_attr_value(self, tag: int, value: object) -> None:
+        """Write one ``(type_tag, value)`` pair for any classic ``CAttributeNamed`` value tag."""
+        self._u8(tag)
+        if tag == _ATTR_NULL:
+            return
+        if tag == _ATTR_BYTE:
+            self._u8(int(value))  # type: ignore[arg-type]
+        elif tag == _ATTR_SHORT:
+            self.buf += struct.pack("<h", int(value))  # type: ignore[arg-type]
+        elif tag == _ATTR_BOOL:
+            self._u8(1 if value else 0)
+        elif tag == _ATTR_INT32:
+            self._i32(int(value))  # type: ignore[arg-type]
+        elif tag == _ATTR_FLOAT:
+            self._f32(float(value))  # type: ignore[arg-type]
+        elif tag in (_ATTR_DOUBLE, _ATTR_LENGTH):
+            self._f64(float(value))  # type: ignore[arg-type]
+        elif tag == _ATTR_COLOR:
+            c = tuple(value)  # type: ignore[arg-type]
+            self._rgba(int(c[0]), int(c[1]), int(c[2]), int(c[3]) if len(c) > 3 else 255)
+        elif tag == _ATTR_TIME:
+            self._u32(int(value) & 0xFFFFFFFF)  # type: ignore[arg-type]
+        elif tag == _ATTR_STRING:
+            self._str(str(value))
+        elif tag in (_ATTR_POINT3D, _ATTR_VECTOR3D):
+            pts = tuple(value)  # type: ignore[arg-type]
+            self._f64(float(pts[0]))
+            self._f64(float(pts[1]))
+            self._f64(float(pts[2]))
+        elif tag == _ATTR_ARRAY:
+            items = list(value)  # type: ignore[arg-type]
+            self._u32(len(items))
+            for elem_tag, elem_val in items:
+                self._write_tagged_attr_value(int(elem_tag), elem_val)
+        else:
+            raise ValueError(f"unsupported attribute tag {tag:#x}")
+
     def _write_attr_entry(self, key: str, tag: int, value: object) -> int:
         """Write one ``(key, type_tag, value)`` option/attribute entry and return
         the byte offset of ``value``."""
         self._str(key)
-        self._u8(tag)
-        val_offset = len(self.buf)
-        if tag == _ATTR_BOOL:
-            self._u8(1 if value else 0)
-        elif tag == _ATTR_INT32:
-            self._i32(int(value))  # type: ignore[arg-type]
-        elif tag == _ATTR_TIME:
-            self._u32(int(value))  # type: ignore[arg-type]
-        elif tag == _ATTR_DOUBLE:
-            self._f64(float(value))  # type: ignore[arg-type]
-        elif tag == _ATTR_STRING:
-            self._str(str(value))
-        else:
-            raise ValueError(f"unsupported attribute tag {tag:#x}")
+        val_offset = len(self.buf) + 1
+        self._write_tagged_attr_value(tag, value)
         return val_offset
 
     # ── document sections ────────────────────────────────────────────────────
@@ -839,17 +950,21 @@ class _BlankArchiveBuilder:
     def write_component_and_material_manager(self) -> Tuple[int, int, int]:
         self._u32(0)                 # post-rendering-options word 0
         self._u32(1)                 # post-rendering-options word 1
-        if self.d.geo_reference_entries:
+        effective_model_dicts = self.d.model_attribute_dicts
+        if not effective_model_dicts and self.d.geo_reference_entries:
+            effective_model_dicts = [("GeoReference", self.d.geo_reference_entries)]
+        if effective_model_dicts:
             self._new_object("CAttributeContainer", schema=0)
             self._entity_preamble(pid=0)
-            self._new_object("CAttributeNamed", schema=1)
-            self._entity_preamble(pid=0)
-            self._u32(0)
-            self._str("GeoReference")
-            for k, tag, val in self.d.geo_reference_entries:
-                self._write_attr_entry(k, tag, val)
-            self._str("")
-            self._u32(0)
+            for dict_name, entries in effective_model_dicts:
+                self._new_object("CAttributeNamed", schema=1)
+                self._entity_preamble(pid=0)
+                self._u32(0)
+                self._str(dict_name)
+                for k, tag, val in entries:
+                    self._write_attr_entry(k, tag, val)
+                self._str("")
+                self._u32(0)
             self._null_ref()
             self._encode_pid(0)
         else:
@@ -875,7 +990,22 @@ class _BlankArchiveBuilder:
         # Default untagged layer "Layer0" (schema 3, layer pid=4, material pid=5)
         layer0_slot = self._new_object("CLayer", schema=3)
         middle_class_slot = {"CLayer": self.class_slot["CLayer"]}
-        self._entity_preamble(pid=_LAYER0_PID)
+        if self.d.layer0_attribute_dicts:
+            self._new_object("CAttributeContainer", schema=0)
+            self._entity_preamble(pid=0)
+            for dict_name, entries in self.d.layer0_attribute_dicts:
+                self._new_object("CAttributeNamed", schema=1)
+                self._entity_preamble(pid=0)
+                self._u32(0)
+                self._str(dict_name)
+                for k, tag, val in entries:
+                    self._write_attr_entry(k, tag, val)
+                self._str("")
+                self._u32(0)
+            self._null_ref()
+            self._encode_pid(_LAYER0_PID)
+        else:
+            self._entity_preamble(pid=_LAYER0_PID)
         self._str("Layer0")
         self._u8(1 if self.d.layer0_hidden else 0)
         self._u16(0)                 # layer flags = 0
@@ -1624,6 +1754,252 @@ def _parse_rendering_options_at(
     return True
 
 
+def _encode_classic_attr_value(value: object) -> Tuple[int, object]:
+    """Convert a typed Python attribute value into a ``(tag, payload)`` pair for
+    :class:`_BlankArchiveBuilder`."""
+    if value is None:
+        return (_ATTR_NULL, None)
+    if isinstance(value, bool):
+        return (_ATTR_BOOL, bool(value))
+    if isinstance(value, Point3d):
+        return (_ATTR_POINT3D, (float(value[0]), float(value[1]), float(value[2])))
+    if isinstance(value, Vector3d):
+        return (_ATTR_VECTOR3D, (float(value[0]), float(value[1]), float(value[2])))
+    if isinstance(value, AttrColor):
+        return (_ATTR_COLOR, (int(value[0]), int(value[1]), int(value[2]), int(value[3])))
+    if isinstance(value, Length):
+        return (_ATTR_LENGTH, float(value))
+    if isinstance(value, AttrFloat):
+        return (_ATTR_FLOAT, float(value))
+    if isinstance(value, AttrByte):
+        return (_ATTR_BYTE, int(value) & 0xFF)
+    if isinstance(value, AttrShort):
+        return (_ATTR_SHORT, int(value))
+    if isinstance(value, Timestamp):
+        return (_ATTR_TIME, int(value) & 0xFFFFFFFF)
+    if isinstance(value, str):
+        return (_ATTR_STRING, value)
+    if isinstance(value, int):
+        return (_ATTR_INT32, int(value))
+    if isinstance(value, float):
+        return (_ATTR_DOUBLE, float(value))
+    if isinstance(value, (list, tuple)):
+        return (_ATTR_ARRAY, [_encode_classic_attr_value(item) for item in value])
+    raise ValueError(f"unsupported classic attribute value type {type(value).__name__}")
+
+
+def encode_classic_attr_dicts(
+    attribute_dicts: Sequence[Tuple[str, Dict[str, object]]],
+) -> List[Tuple[str, List[Tuple[str, int, object]]]]:
+    """Convert ``[(dict_name, {key: value}), ...]`` into tagged
+    ``[(dict_name, [(key, tag, payload), ...]), ...]`` entries."""
+    out: List[Tuple[str, List[Tuple[str, int, object]]]] = []
+    for dict_name, entries in attribute_dicts:
+        encoded_entries: List[Tuple[str, int, object]] = []
+        for k, v in entries.items():
+            tag, payload = _encode_classic_attr_value(v)
+            encoded_entries.append((k, tag, payload))
+        out.append((dict_name, encoded_entries))
+    return out
+
+
+def _read_tagged_attr_at(
+    raw: bytes, pos: int, tag: int, limit: int, depth: int = 0
+) -> Optional[Tuple[object, int]]:
+    if tag == _ATTR_NULL:
+        return None, pos
+    if tag == _ATTR_BYTE and pos + 1 <= limit:
+        return raw[pos], pos + 1
+    if tag == _ATTR_SHORT and pos + 2 <= limit:
+        return struct.unpack_from("<h", raw, pos)[0], pos + 2
+    if tag == _ATTR_INT32 and pos + 4 <= limit:
+        return struct.unpack_from("<i", raw, pos)[0], pos + 4
+    if tag == _ATTR_FLOAT and pos + 4 <= limit:
+        return struct.unpack_from("<f", raw, pos)[0], pos + 4
+    if tag in (_ATTR_DOUBLE, _ATTR_LENGTH) and pos + 8 <= limit:
+        return struct.unpack_from("<d", raw, pos)[0], pos + 8
+    if tag == _ATTR_BOOL and pos + 1 <= limit:
+        return bool(raw[pos]), pos + 1
+    if tag == _ATTR_COLOR and pos + 4 <= limit:
+        return (raw[pos], raw[pos + 1], raw[pos + 2], raw[pos + 3]), pos + 4
+    if tag == _ATTR_TIME and pos + 4 <= limit:
+        return struct.unpack_from("<I", raw, pos)[0], pos + 4
+    if tag == _ATTR_STRING:
+        sr = _read_utf16_at(raw, pos)
+        if sr is None or sr[1] > limit:
+            return None
+        return sr[0], sr[1]
+    if tag in (_ATTR_POINT3D, _ATTR_VECTOR3D) and pos + 24 <= limit:
+        return struct.unpack_from("<3d", raw, pos), pos + 24
+    if tag == _ATTR_ARRAY and pos + 4 <= limit:
+        if depth >= 64:
+            return None
+        cnt = struct.unpack_from("<I", raw, pos)[0]
+        pos += 4
+        if cnt > 100000 or pos + cnt > limit:
+            return None
+        items: List[Tuple[int, object]] = []
+        for _ in range(cnt):
+            if pos >= limit:
+                return None
+            etag = raw[pos]
+            pos += 1
+            er = _read_tagged_attr_at(raw, pos, etag, limit, depth + 1)
+            if er is None:
+                return None
+            items.append((etag, er[0]))
+            pos = er[1]
+        return items, pos
+    return None
+
+
+def _extract_premodel_attr_dicts(
+    raw: bytes, entity_sec_end: int, ver: int, has_pid: bool
+) -> List[Tuple[str, List[Tuple[str, int, object]]]]:
+    """Extract every non-``ModelProperties`` ``CAttributeNamed`` dictionary stored
+    in the model header's ``CAttributeContainer`` records before the material/layer/
+    definition sections, preserving dictionary order, key order, and exact value tags."""
+    cls_marker = b"\x13\x00CAttributeContainer"
+    m_cont = re.search(rb"\xff\xff.." + re.escape(cls_marker), raw[:entity_sec_end], re.DOTALL)
+    if m_cont is None:
+        return []
+    cls_pos = m_cont.start()
+
+    pid_pat = rb"\x00" if has_pid else b""
+    named_counts: Dict[int, int] = {}
+    for m_nr in re.finditer(
+        rb"(?=([\x01-\xff][\x80-\xff])\x00\x00" + pid_pat + rb"....\xff\xfe\xff)",
+        raw[cls_pos:entity_sec_end],
+        re.DOTALL,
+    ):
+        ntag = int.from_bytes(m_nr.group(1), "little") & 0x7FFF
+        named_counts[ntag] = named_counts.get(ntag, 0) + 1
+    named_slot: Optional[int] = max(named_counts, key=named_counts.__getitem__) if named_counts else None
+    cslot: Optional[int] = max(named_slot - 2, 1) if named_slot is not None else None
+
+    def _parse_attr_named_body(np: int) -> Optional[Tuple[str, List[Tuple[str, int, object]], int]]:
+        if np + 2 > entity_sec_end or struct.unpack_from("<H", raw, np)[0] != 0:
+            return None
+        np2 = _skip_pid_at(raw, np + 2, has_pid)
+        if np2 is None or np2 + 4 > entity_sec_end:
+            return None
+        np = np2 + 4  # skip CAttribute flags u32
+        dn_res = _read_utf16_at(raw, np)
+        if dn_res is None or dn_res[1] > entity_sec_end:
+            return None
+        dname, np = dn_res
+        entries: List[Tuple[str, int, object]] = []
+        while np < entity_sec_end:
+            kr = _read_utf16_at(raw, np)
+            if kr is None or kr[1] > entity_sec_end:
+                return None
+            key, np = kr
+            if key == "":
+                if ver >= 7:
+                    if np + 4 > entity_sec_end:
+                        return None
+                    np += 4
+                return dname, entries, np
+            if np >= entity_sec_end:
+                return None
+            vtag = raw[np]
+            np += 1
+            vr = _read_tagged_attr_at(raw, np, vtag, entity_sec_end)
+            if vr is None:
+                return None
+            entries.append((key, vtag, vr[0]))
+            np = vr[1]
+        return None
+
+    def _parse_container_body(cp: int) -> Optional[Tuple[List[Tuple[str, List[Tuple[str, int, object]]]], int]]:
+        nonlocal named_slot
+        if cp + 2 > entity_sec_end or struct.unpack_from("<H", raw, cp)[0] != 0:
+            return None
+        cp2 = _skip_pid_at(raw, cp + 2, has_pid)
+        if cp2 is None:
+            return None
+        cp = cp2
+        dicts: List[Tuple[str, List[Tuple[str, int, object]]]] = []
+        named_decl = b"\x0f\x00CAttributeNamed"
+        while cp + 2 <= entity_sec_end:
+            ref = struct.unpack_from("<H", raw, cp)[0]
+            if ref == 0:
+                return dicts, cp + 2
+            if ref == 0xFFFF:
+                if cp + 4 + len(named_decl) > entity_sec_end:
+                    return None
+                if raw[cp + 4 : cp + 4 + len(named_decl)] != named_decl:
+                    return None
+                cp += 4 + len(named_decl)
+            elif (ref & 0x8000) != 0:
+                rslot = ref & 0x7FFF
+                if named_slot is not None and rslot != named_slot:
+                    return None
+                if named_slot is None:
+                    named_slot = rslot
+                cp += 2
+            else:
+                return None
+            nb = _parse_attr_named_body(cp)
+            if nb is None:
+                return None
+            dicts.append((nb[0], nb[1]))
+            cp = nb[2]
+        return None
+
+    all_dicts: List[Tuple[str, List[Tuple[str, int, object]]]] = []
+    first_c = _parse_container_body(m_cont.end())
+    scan_pos = m_cont.end()
+    if first_c is not None:
+        all_dicts.extend(first_c[0])
+        scan_pos = first_c[1]
+
+    if first_c is None or not first_c[0]:
+        # First container was empty, so CAttributeNamed was first declared in a later container.
+        cslot = None
+        m_nd = re.search(rb"\xff\xff..\x0f\x00CAttributeNamed", raw[scan_pos:entity_sec_end], re.DOTALL)
+        if m_nd is not None:
+            nd_abs = scan_pos + m_nd.start()
+            back = 5 if has_pid else 4
+            if nd_abs >= back:
+                cand_ref = struct.unpack_from("<H", raw, nd_abs - back)[0]
+                if (cand_ref & 0x8000) != 0 and cand_ref != 0xFFFF:
+                    cslot = cand_ref & 0x7FFF
+
+    if cslot is not None:
+        ctag = struct.pack("<H", 0x8000 | cslot)
+        p_scan = scan_pos
+        while True:
+            hit = raw.find(ctag, p_scan, entity_sec_end)
+            if hit < 0:
+                break
+            cb = _parse_container_body(hit + 2)
+            if cb is not None:
+                all_dicts.extend(cb[0])
+                p_scan = max(cb[1], hit + 1)
+            else:
+                p_scan = hit + 1
+
+    merged_order: List[str] = []
+    merged_map: Dict[str, List[Tuple[str, int, object]]] = {}
+    for dname, entries in all_dicts:
+        if dname == "ModelProperties":
+            continue
+        if dname not in merged_map:
+            merged_order.append(dname)
+            merged_map[dname] = list(entries)
+        else:
+            existing = merged_map[dname]
+            idx_by_key = {ek: idx for idx, (ek, _, _) in enumerate(existing)}
+            for ek, etag, eval_ in entries:
+                if ek in idx_by_key:
+                    existing[idx_by_key[ek]] = (ek, etag, eval_)
+                else:
+                    idx_by_key[ek] = len(existing)
+                    existing.append((ek, etag, eval_))
+    return [(dn, merged_map[dn]) for dn in merged_order]
+
+
 def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> ClassicDefaults:
     """Extract document-level defaults from a classic ``.skp`` byte buffer and
     optional parsed :class:`~openskp.model.SkpModel`."""
@@ -2032,7 +2408,7 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                         break
         pos = idx + 3
 
-    # 7. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+    # 7. Model CAttributeNamed dictionaries (before CMaterial/CLayer/CComponentDefinition, excluding ModelProperties).
     entity_sec_end = len(raw)
     for cls_bytes in (b"CMaterial", b"CLayer", b"CComponentDefinition"):
         m_cls = re.search(
@@ -2042,50 +2418,17 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
         )
         if m_cls is not None:
             entity_sec_end = min(entity_sec_end, m_cls.start())
-    georef_marker = b"\x00\x00\x00\x00" + _encode_utf16_str("GeoReference")
-    georef_idx = raw.find(georef_marker, 0, entity_sec_end)
-    if georef_idx >= 0:
-        gp = georef_idx + len(georef_marker)
-        geo_entries: List[Tuple[str, int, object]] = []
-        while gp < entity_sec_end:
-            kr = _read_utf16_at(raw, gp)
-            if kr is None:
-                geo_entries = []
-                break
-            gkey, gp = kr
-            if gkey == "":
-                defaults.geo_reference_entries = geo_entries
-                break
-            if gp >= entity_sec_end:
-                geo_entries = []
-                break
-            gtag = raw[gp]
-            gp += 1
-            if gtag == _ATTR_BOOL and gp + 1 <= entity_sec_end:
-                geo_entries.append((gkey, gtag, bool(raw[gp])))
-                gp += 1
-            elif gtag == _ATTR_INT32 and gp + 4 <= entity_sec_end:
-                geo_entries.append((gkey, gtag, struct.unpack_from("<i", raw, gp)[0]))
-                gp += 4
-            elif gtag == _ATTR_TIME and gp + 4 <= entity_sec_end:
-                geo_entries.append((gkey, gtag, struct.unpack_from("<I", raw, gp)[0]))
-                gp += 4
-            elif gtag == _ATTR_DOUBLE and gp + 8 <= entity_sec_end:
-                gval = struct.unpack_from("<d", raw, gp)[0]
-                if not math.isfinite(gval):
-                    geo_entries = []
-                    break
-                geo_entries.append((gkey, gtag, gval))
-                gp += 8
-            elif gtag == _ATTR_STRING:
-                sr = _read_utf16_at(raw, gp)
-                if sr is None or sr[1] > entity_sec_end:
-                    geo_entries = []
-                    break
-                geo_entries.append((gkey, gtag, sr[0]))
-                gp = sr[1]
-            else:
-                geo_entries = []
+    defaults.model_attribute_dicts = _extract_premodel_attr_dicts(raw, entity_sec_end, ver, has_pid)
+    for dname, dentries in defaults.model_attribute_dicts:
+        if dname == "GeoReference":
+            defaults.geo_reference_entries = list(dentries)
+            break
+    if model is not None:
+        for lay in getattr(model, "layers", ()):
+            if getattr(lay, "name", "") == "Layer0":
+                lay_dicts = getattr(lay, "attribute_dictionaries", None)
+                if lay_dicts:
+                    defaults.layer0_attribute_dicts = encode_classic_attr_dicts(list(lay_dicts.items()))
                 break
 
     # 8. CDimensionStyle & CTextStyle CSkFont records in the tail before CSkpStyleManager.

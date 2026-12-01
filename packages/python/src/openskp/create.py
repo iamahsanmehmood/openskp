@@ -95,8 +95,18 @@ import zlib
 from typing import Dict, FrozenSet, Iterator, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from ._blank_document import (
+    AttrByte,
+    AttrColor,
+    AttrFloat,
+    AttrShort,
     BlankDocument,
+    ClassicDefaults,
+    Length,
+    Point3d,
+    Timestamp,
+    Vector3d,
     build_blank_v17,
+    encode_classic_attr_dicts,
     pack_camera_body,
     pack_skfont_body,
 )
@@ -105,6 +115,7 @@ from ._face_groups import face_uv_basis
 __all__ = [
     "SkpWriteError", "DocumentOptions", "SkpBuilder", "ComponentDefinitionBuilder", "create",
     "Point3d", "Vector3d", "Length", "Timestamp",
+    "AttrByte", "AttrShort", "AttrFloat", "AttrColor",
 ]
 
 Point3 = Tuple[float, float, float]
@@ -128,44 +139,11 @@ def _is_offset_sequence(value: object) -> bool:
     return hasattr(value, "__getitem__") and getattr(value, "ndim", None) == 1
 
 
-class Point3d(NamedTuple):
-    """An attribute value written as SketchUp's ``Geom::Point3d`` type
-    (tag ``0x11``) - a position in inches. Disambiguates from
-    :class:`Vector3d` and from a plain 3-element array (tag ``0x0B``),
-    which share the same on-the-wire shape (3 floats) but a different
-    type tag - see :meth:`_ArchiveWriter.write_attribute_dict`."""
-    x: float
-    y: float
-    z: float
-
-
-class Vector3d(NamedTuple):
-    """An attribute value written as SketchUp's ``Geom::Vector3d`` type
-    (tag ``0x12``) - a direction, not a position. See :class:`Point3d`."""
-    x: float
-    y: float
-    z: float
-
-
-class Length(float):
-    """An attribute value written as SketchUp's ``Length`` type
-    (tag ``0x0C``, a double in inches) instead of a plain double
-    (``0x06``). Behaves exactly like a ``float`` otherwise."""
-    __slots__ = ()
-
-
-class Timestamp(int):
-    """An attribute value written as a ``time_t``-style unsigned 32-bit
-    integer (tag ``0x09``) instead of a plain 32-bit signed int
-    (``0x04``). Behaves exactly like an ``int`` otherwise; must be in
-    ``[0, 2**32)``."""
-    __slots__ = ()
-
-
 #: The full set of value types :meth:`_ArchiveWriter.write_attribute_dict`
 #: accepts, mirroring every type ``legacy._read_attr_named`` decodes.
 AttributeValue = Union[
     None, bool, int, float, str, Point3d, Vector3d, Length, Timestamp,
+    AttrByte, AttrShort, AttrFloat, AttrColor,
     List["AttributeValue"],
 ]
 
@@ -244,10 +222,14 @@ _IMAGE_SCHEMA = 6
 # _read_attr_named already decodes; write_attribute_dict below inverts
 # every one of them.
 _ATTR_TYPE_NULL = 0x00
+_ATTR_TYPE_BYTE = 0x02      # uint8
+_ATTR_TYPE_SHORT = 0x03     # int16
 _ATTR_TYPE_INT32 = 0x04
+_ATTR_TYPE_FLOAT = 0x05     # float32
 _ATTR_TYPE_DOUBLE = 0x06
 _ATTR_TYPE_BOOL = 0x07
-_ATTR_TYPE_TIME = 0x09       # uint32, time_t
+_ATTR_TYPE_COLOR = 0x08     # 4 x u8 RGBA
+_ATTR_TYPE_TIME = 0x09       # 32-bit time_t
 _ATTR_TYPE_STRING = 0x0A
 _ATTR_TYPE_ARRAY = 0x0B      # u32 count + that many (type-tag, value) pairs
 _ATTR_TYPE_LENGTH = 0x0C     # double, inches
@@ -834,11 +816,23 @@ class _ArchiveWriter:
             if len(value) != 3 or not all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in value):
                 raise SkpWriteError(f"attribute {key!r}: {type(value).__name__} needs exactly 3 numeric components")
             return
+        if isinstance(value, AttrColor):
+            if len(value) != 4 or not all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in value):
+                raise SkpWriteError(f"attribute {key!r}: AttrColor needs 4 integer RGBA components in 0..255")
+            return
+        if isinstance(value, AttrByte):
+            if not (0 <= int(value) <= 255):
+                raise SkpWriteError(f"attribute {key!r}: AttrByte value {int(value)} out of 0..255 range")
+            return
+        if isinstance(value, AttrShort):
+            if not (-32768 <= int(value) <= 32767):
+                raise SkpWriteError(f"attribute {key!r}: AttrShort value {int(value)} out of signed 16-bit range")
+            return
         if isinstance(value, Timestamp):
             if not (0 <= int(value) < 2**32):
                 raise SkpWriteError(f"attribute {key!r}: Timestamp value {int(value)} out of unsigned 32-bit range")
             return
-        if isinstance(value, (Length, str, float)):
+        if isinstance(value, (Length, AttrFloat, str, float)):
             return
         if isinstance(value, int):
             if not (-(2**31) <= value < 2**31):
@@ -851,7 +845,7 @@ class _ArchiveWriter:
         raise SkpWriteError(
             f"attribute {key!r}: unsupported value type {type(value).__name__} "
             "(supported: None, bool, int, float, str, Point3d, Vector3d, Length, "
-            "Timestamp, or a list of these)"
+            "Timestamp, AttrByte, AttrShort, AttrFloat, AttrColor, or a list of these)"
         )
 
     def _write_attr_value(self, value: object) -> None:
@@ -870,12 +864,24 @@ class _ArchiveWriter:
         elif isinstance(value, Vector3d):
             self.buf.append(_ATTR_TYPE_VECTOR3D)
             self.buf += b"".join(_f64(float(c)) for c in value)
+        elif isinstance(value, AttrColor):
+            self.buf.append(_ATTR_TYPE_COLOR)
+            self.buf += bytes((int(value[0]), int(value[1]), int(value[2]), int(value[3])))
         elif isinstance(value, Length):
             self.buf.append(_ATTR_TYPE_LENGTH)
             self.buf += _f64(float(value))
+        elif isinstance(value, AttrFloat):
+            self.buf.append(_ATTR_TYPE_FLOAT)
+            self.buf += struct.pack("<f", float(value))
+        elif isinstance(value, AttrByte):
+            self.buf.append(_ATTR_TYPE_BYTE)
+            self.buf.append(int(value) & 0xFF)
+        elif isinstance(value, AttrShort):
+            self.buf.append(_ATTR_TYPE_SHORT)
+            self.buf += struct.pack("<h", int(value))
         elif isinstance(value, Timestamp):
             self.buf.append(_ATTR_TYPE_TIME)
-            self.buf += _u32(int(value))
+            self.buf += _u32(int(value) & 0xFFFFFFFF)
         elif isinstance(value, str):
             self.buf.append(_ATTR_TYPE_STRING)
             self._write_str(value)
@@ -1054,11 +1060,21 @@ class _ArchiveWriter:
             header = b"\xff\xfe\xff\xff\xff\xff" + struct.pack("<I", n)
         self.buf += header + encoded
 
-    def write_material(self, name: str, rgba: Tuple[int, int, int, int],
-                       opacity: Optional[float] = None) -> int:
+    def write_material(
+        self,
+        name: str,
+        rgba: Tuple[int, int, int, int],
+        opacity: Optional[float] = None,
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
+    ) -> int:
         """Write one solid-color ``CMaterial`` record and return its slot."""
+        for _dn, entries in attribute_dicts:
+            self._validate_attribute_entries(entries)
         slot = self._new_of_known_class("CMaterial", schema=_MATERIAL_SCHEMA)
-        self._preamble()
+        if attribute_dicts:
+            self._preamble_with_real_attrs(attribute_dicts=attribute_dicts)
+        else:
+            self._preamble()
         self._write_str(name)
         self.buf += struct.pack("<H", 0)  # texflag: solid color, no texture
         self.buf += bytes(rgba)
@@ -1101,6 +1117,7 @@ class _ArchiveWriter:
         applied_width: Optional[float] = None,
         applied_height: Optional[float] = None,
         opacity: Optional[float] = None,
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Write one image-textured ``CMaterial`` record (embedding
         ``image_bytes`` verbatim inside a ``CDib`` sub-object) and return
@@ -1120,8 +1137,13 @@ class _ArchiveWriter:
         the material's applied width/height, for a default-projected face
         exactly as much as a `front_uv`/`back_uv`-positioned one.
         """
+        for _dn, entries in attribute_dicts:
+            self._validate_attribute_entries(entries)
         slot = self._new_of_known_class("CMaterial", schema=_MATERIAL_SCHEMA)
-        self._preamble()
+        if attribute_dicts:
+            self._preamble_with_real_attrs(attribute_dicts=attribute_dicts)
+        else:
+            self._preamble()
         self._write_str(name)
         self.buf += struct.pack("<H", 1)  # texflag: textured
         self.buf += bytes(2)  # texture-flag pad (v17+)
@@ -1169,6 +1191,7 @@ class _ArchiveWriter:
         with_pids: bool = True,
         hidden: bool = False,
         rgba: Optional[Tuple[int, int, int, int]] = None,
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Write one ``CLayer`` record and return its slot. CLayer is
         always already declared (the scaffold's Layer0 guarantees it), so
@@ -1188,8 +1211,13 @@ class _ArchiveWriter:
         ``None`` keeps the previous default of all-zero bytes here,
         unchanged from before this parameter existed.
         """
+        for _dn, entries in attribute_dicts:
+            self._validate_attribute_entries(entries)
         slot = self._new_of_known_class("CLayer", schema=_LAYER_SCHEMA)
-        self._preamble(pid=None if with_pids else 0)
+        if attribute_dicts:
+            self._preamble_with_real_attrs(attribute_dicts=attribute_dicts, pid=None if with_pids else 0)
+        else:
+            self._preamble(pid=None if with_pids else 0)
         self._write_str(name)
         pid2 = self._alloc_pid() if with_pids else 0
         # byte 0 is the hidden flag, bytes 1-2 are always zero (ground truth)
@@ -2070,6 +2098,7 @@ class ComponentDefinitionBuilder:
         #: Offset of this definition's group flag in the definition buffer, set when
         #: it closes; `add_group_instance` flags it as a group's definition.
         self._group_flag_pos: Optional[int] = None
+        self._is_group: bool = False
         self._count_patch_pos = count_patch_pos
         self._vertex_slots: Dict[Point3, int] = {}
         self._edge_registry: Dict[FrozenSet[int], Tuple[int, int]] = {}
@@ -2345,7 +2374,7 @@ class ComponentDefinitionBuilder:
         matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         self._new_entity_count += self._skp._definition_writer.write_group(
-            definition.slot, name or definition.name, translation, matrix3x3, material or 0, layer or 0,
+            definition.slot, name if name is not None else definition.name, translation, matrix3x3, material or 0, layer or 0,
             attribute_dicts=resolved_attribute_dicts, hidden=hidden,
         )
         # the definition behind a group is a group's definition to SketchUp: flag it (it closed
@@ -2461,7 +2490,7 @@ class ComponentDefinitionBuilder:
         writer = self._skp._definition_writer
         struct.pack_into("<I", writer.buf, self._count_patch_pos, self._new_entity_count)
         self._group_flag_pos = writer.write_definition_tail(
-            self.name, behavior=self.behavior, is_group=self._group_placement is not None,
+            self.name, behavior=self.behavior, is_group=self._is_group or (self._group_placement is not None),
             guid=self._guid)
         self._closed = True
         self._skp._open_definition = None
@@ -2635,8 +2664,15 @@ class SkpBuilder:
         self._ensure_geometry_writer()
         yield self
 
-    def add_material(self, name: str, rgba: Sequence[int],
-                     opacity: Optional[float] = None) -> int:
+    def add_material(
+        self,
+        name: str,
+        rgba: Sequence[int],
+        opacity: Optional[float] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
+    ) -> int:
         """Register a solid-color material and return a handle to pass as
         `add_face`'s ``material`` argument. ``rgba`` is ``(r, g, b)`` or
         ``(r, g, b, a)``, each 0-255; alpha defaults to 255 (opaque).
@@ -2663,7 +2699,10 @@ class SkpBuilder:
             rgba = (*rgba, 255)
         if len(rgba) != 4 or not all(isinstance(c, int) and 0 <= c <= 255 for c in rgba):
             raise SkpWriteError("rgba must be 3 or 4 integers in 0-255")
-        slot = self._material_writer.write_material(name, tuple(rgba), opacity=opacity)
+        resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
+        slot = self._material_writer.write_material(
+            name, tuple(rgba), opacity=opacity, attribute_dicts=resolved_attribute_dicts
+        )
         self.materials_by_name[name] = slot
         self._material_count += 1
         return slot
@@ -2674,6 +2713,9 @@ class SkpBuilder:
         applied_height: Optional[float] = None,
         opacity: Optional[float] = None,
         filename: Optional[str] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Register an image-textured material from a local PNG, JPEG, or
         TIFF file and return a handle to pass as `add_face`'s ``material``
@@ -2708,6 +2750,7 @@ class SkpBuilder:
             raise SkpWriteError("add_texture_material must be called before any add_component_definition calls")
         if name in self.materials_by_name:
             return self.materials_by_name[name]
+        resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         with open(image_path, "rb") as f:
             image_bytes = f.read()
         subtype = _detect_image_subtype(image_bytes)
@@ -2715,7 +2758,7 @@ class SkpBuilder:
         slot = self._material_writer.write_textured_material(
             name, image_bytes, stored_path, subtype=subtype,
             applied_width=applied_width, applied_height=applied_height,
-            opacity=opacity,
+            opacity=opacity, attribute_dicts=resolved_attribute_dicts,
         )
         self.materials_by_name[name] = slot
         self._applied_sizes[slot] = (
@@ -2730,6 +2773,9 @@ class SkpBuilder:
         name: str,
         color: Optional[Sequence[int]] = None,
         hidden: bool = False,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Register a layer and return a handle to pass as `add_face`'s
         ``layer`` argument.
@@ -2763,6 +2809,7 @@ class SkpBuilder:
             if len(color) != 4 or not all(isinstance(c, int) and 0 <= c <= 255 for c in color):
                 raise SkpWriteError("color must be 3 or 4 integers in 0-255")
             rgba = tuple(color)
+        resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         if self._layer_writer is None:
             material_shift = self._material_writer.next_slot - self._base
             self._layer_writer_start = self._layer_writer_base + material_shift
@@ -2777,7 +2824,9 @@ class SkpBuilder:
                 next_slot=self._layer_writer_start, class_slot=self._material_shifted_class_slot(),
                 next_pid=self._material_writer.next_pid,
             )
-        slot = self._layer_writer.write_layer(name, hidden=hidden, rgba=rgba)
+        slot = self._layer_writer.write_layer(
+            name, hidden=hidden, rgba=rgba, attribute_dicts=resolved_attribute_dicts
+        )
         self.layers_by_name[name] = slot
         self._layer_count += 1
         return slot
@@ -2869,6 +2918,7 @@ class SkpBuilder:
         always_faces_camera: bool = False,
         shadows_face_sun: bool = False,
         guid: Optional[str] = None,
+        is_group: bool = False,
     ) -> "ComponentDefinitionBuilder":
         """Start a new reusable component definition. Use the returned
         object as a context manager, adding its geometry via `.add_face`
@@ -2904,6 +2954,7 @@ class SkpBuilder:
         db = self._start_definition(name, "add_component_definition", attribute_dicts=resolved_attribute_dicts)
         db.behavior = (1 if always_faces_camera else 0) | (2 if shadows_face_sun else 0)
         db._guid = resolved_guid
+        db._is_group = bool(is_group)
         return db
 
     def add_group(
@@ -3033,6 +3084,45 @@ class SkpBuilder:
             material or 0, layer or 0, resolved_attribute_dicts, hidden,
         )
         self._face_count += 1  # reuses the "at least one root entity" check in to_bytes
+
+    def add_group_instance(
+        self,
+        definition: "ComponentDefinitionBuilder",
+        name: Optional[str] = None,
+        translation: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        matrix3x3: Optional[Tuple[float, float, float, float, float, float, float, float, float]] = None,
+        rotation: Optional[Tuple[Tuple[float, float, float], float]] = None,
+        material: Optional[int] = None,
+        layer: Optional[int] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
+        hidden: bool = False,
+    ) -> None:
+        """Place one root-level ``CGroup`` referencing ``definition`` (already
+        closed) and mark ``definition`` as a group definition."""
+        self._check_material_handle(material, "material")
+        self._check_layer_handle(layer)
+        if definition._skp is not self:
+            raise SkpWriteError(
+                f"component definition {definition.name!r} belongs to a different "
+                "builder (a different create() call) - its slot number is meaningless here"
+            )
+        if not definition._closed:
+            raise SkpWriteError(
+                f"component definition {definition.name!r} is still open - "
+                "exit its `with` block before calling add_group_instance"
+            )
+        matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
+        self._ensure_geometry_writer()
+        resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
+        if definition._group_flag_pos is not None:
+            struct.pack_into("<I", self._definition_writer.buf, definition._group_flag_pos, 1)
+        self._new_entity_count += self._geometry_writer.write_group(
+            definition.slot, name if name is not None else definition.name, translation, matrix3x3,
+            material or 0, layer or 0, attribute_dicts=resolved_attribute_dicts, hidden=hidden,
+        )
+        self._face_count += 1
 
     def add_image(
         self,
@@ -4061,7 +4151,12 @@ class SkpBuilder:
             f.write(self.to_bytes())
 
 
-def create() -> SkpBuilder:
+def create(
+    *,
+    attributes: Optional[Dict[str, object]] = None,
+    attribute_dict_name: str = "attributes",
+    attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
+) -> SkpBuilder:
     """Start building a new legacy-format (v17) ``.skp`` file from scratch.
 
     >>> builder = create()
@@ -4073,4 +4168,11 @@ def create() -> SkpBuilder:
     See the :mod:`openskp.create` module docstring for the current scope
     and limitations (no inline-declared nested groups; inches only).
     """
+    resolved = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
+    if resolved:
+        validator = _ArchiveWriter(next_slot=1, class_slot={})
+        for _dn, entries in resolved:
+            validator._validate_attribute_entries(entries)
+        defaults = ClassicDefaults(model_attribute_dicts=encode_classic_attr_dicts(resolved))
+        return SkpBuilder(_doc=build_blank_v17(defaults))
     return SkpBuilder()

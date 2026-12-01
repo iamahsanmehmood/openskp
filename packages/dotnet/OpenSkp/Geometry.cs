@@ -21,6 +21,9 @@ namespace OpenSkp
         public bool Hidden;
         public long PersistentId;
         public long? LayerId;
+        public Dictionary<string, Dictionary<string, object?>> AttributeDicts =
+            new Dictionary<string, Dictionary<string, object?>>();
+        public List<AttributeDict> TypedAttributeDicts = new List<AttributeDict>();
     }
 
     internal sealed class GeometryBuilderInstance
@@ -34,6 +37,7 @@ namespace OpenSkp
         public List<double> Matrix = new List<double>();
         public long? MaterialId;
         public bool Hidden;
+        public bool IsGroup;
         public List<TlvNode> Children = new List<TlvNode>();
         /// <summary>This instance's own explicit layer override (unresolved
         /// numeric TLV ID), or null when it has none - an instance without
@@ -53,6 +57,7 @@ namespace OpenSkp
         /// above covers - see Geometry.ExtractAttributeDictionaries and
         /// LegacyReaders.ExtractLegacyAttributeDictionaries.</summary>
         public Dictionary<string, Dictionary<string, object?>>? AttributeDicts;
+        public List<AttributeDict> TypedAttributeDicts = new List<AttributeDict>();
     }
 
     /// <summary>Accumulates the raw geometry extracted for one component
@@ -604,6 +609,7 @@ namespace OpenSkp
                         double[]? uvFront = null;
                         double[]? uvBack = null;
                         bool faceHidden = false;
+                        Dictionary<string, Dictionary<string, object?>>? faceAttrDicts = null;
                         var d007 = el.Children.FirstOrDefault(c => c.Tag == "D007");
                         if (d007 != null)
                         {
@@ -622,6 +628,7 @@ namespace OpenSkp
                             {
                                 (uvFront, uvBack) = ExtractUvTransforms(dc05.Payload);
                             }
+                            faceAttrDicts = ExtractAttributeDictionaries(d007);
                             // D307 = display flags, same record edges already
                             // read (base 0x06, +0x01 hidden) - faces carry the
                             // identical tag under their own D007 container.
@@ -649,6 +656,7 @@ namespace OpenSkp
                             UvTransformBack = uvBack,
                             Hidden = faceHidden,
                             LayerId = faceLayerId,
+                            AttributeDicts = faceAttrDicts ?? new Dictionary<string, Dictionary<string, object?>>(),
                         };
                     }
                 }
@@ -981,6 +989,7 @@ namespace OpenSkp
             public bool IsGroup;
             public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries =
                 new Dictionary<string, Dictionary<string, object?>>();
+            public List<AttributeDict> TypedAttributeDictionaries = new List<AttributeDict>();
             public GeometryBuilder Builder = new GeometryBuilder();
         }
 
@@ -1083,6 +1092,9 @@ namespace OpenSkp
             public bool Colorized;
             public int ColorizeType;
             public RawTexture? Texture;
+            public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries =
+                new Dictionary<string, Dictionary<string, object?>>();
+            public List<AttributeDict> TypedAttributeDictionaries = new List<AttributeDict>();
         }
 
         internal sealed class RawStyle

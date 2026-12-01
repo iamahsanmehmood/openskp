@@ -124,6 +124,13 @@ namespace OpenSkp
         /// <summary>Name of the layer (tag) this face is assigned to, or "" when the face carries no
         /// explicit layer reference (default layer).</summary>
         public string Layer { get; set; } = "";
+
+        /// <summary>Attribute dictionaries attached directly to this face, keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to this face, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
     /// <summary>A SketchUp layer (tag), carrying a display colour and default visibility.</summary>
@@ -143,6 +150,13 @@ namespace OpenSkp
 
         /// <summary>Name of the tag's line style (such as <c>"Dash"</c> or <c>"Dot"</c>), or <c>""</c> when the tag has no line style.</summary>
         public string LineStyle { get; set; } = "";
+
+        /// <summary>Attribute dictionaries attached directly to this layer (tag), keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to this layer, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
     /// <summary>A SketchUp visual style bundled inside the model.</summary>
@@ -201,6 +215,11 @@ namespace OpenSkp
         public bool Colorized { get; set; }
         /// <summary>Colour-tinting mode (<c>0</c> = shift, <c>1</c> = tint) when <see cref="Colorized"/> is <c>true</c>.</summary>
         public int ColorizeType { get; set; }
+        /// <summary>Attribute dictionaries attached directly to this material, keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+        /// <summary>Lossless ordered attribute dictionaries attached to this material, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
     /// <summary>A placement of a <see cref="Definition"/> (component instance or group) inside a parent definition or model root.</summary>
@@ -237,6 +256,16 @@ namespace OpenSkp
         /// on this specific component/group placement, not a layer/tag
         /// visibility toggle).</summary>
         public bool Hidden { get; set; }
+
+        /// <summary><c>true</c> when this placement was serialized as a <c>CGroup</c> rather than a <c>CComponentInstance</c>.</summary>
+        public bool IsGroup { get; set; }
+
+        /// <summary>Every attribute dictionary attached directly to this placement, keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to this placement, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
     /// <summary>A SketchUp section plane (<c>ax + by + cz + d = 0</c> in owner-local inches).</summary>
@@ -612,6 +641,8 @@ namespace OpenSkp
         /// <summary>Native definition attribute dictionaries from VFF and classic pre-2021 files, preserving typed values.</summary>
         public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
             new Dictionary<string, Dictionary<string, object?>>();
+        /// <summary>Lossless ordered attribute dictionaries attached to this definition, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
 
         /// <summary>Groups this definition's LOOSE edges (edges no face uses)
         /// into ordered polyline runs, using the file's own <c>Edge#curve</c>
@@ -693,6 +724,9 @@ namespace OpenSkp
         /// and shared on <c>Root.AttributeDictionaries</c>.</summary>
         public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
             new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to the model itself, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
 
         /// <summary>How many top-level entities of a classic (pre-2021) file
         /// the reader couldn't read. It keeps what it read before the first

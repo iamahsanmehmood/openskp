@@ -25,6 +25,16 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   guards null tags (`0x0000`) during slot-base candidate probing (**Changed
   results** for classic scene lists, `Page.selected`, nested vertex label
   points, and `SkpModel.camera`) (#754).
+- **Model and entity attribute dictionaries in `openExisting()`:**
+  `extractClassicDefaults()`, `buildBlankV17()`, `create()`, `openExisting()`,
+  and `parseLegacy()` now preserve every non-`ModelProperties` model attribute
+  dictionary (not only `GeoReference`, including empty `""` names and 0-key
+  dictionaries) and typed entity attribute dictionaries across component and
+  group definitions (`isGroup`), component instances, groups (`addGroupInstance`),
+  faces, solid and textured materials, and `Layer0` plus custom tags across all
+  13 classic `CAttributeNamed` value types (`Null`, `Byte`, `Short`, `Int32`,
+  `Float`, `Double`, `Bool`, `Color`, `Time`, `String`, `Array`, `Length`,
+  `Point3d`, `Vector3d`) (#559).
 - **Classic `openExisting()` settings across SketchUp 3–2020 and TIFF textures:**
   `extractClassicDefaults()`, `buildBlankV17()`, `create()`, and `parseLegacy()`
   now derive `AreaUnit = LengthUnit`, `VolumeUnit = LengthUnit`, and

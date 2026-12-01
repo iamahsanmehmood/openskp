@@ -1,4 +1,5 @@
 import { TlvNode, readF64, readI32, readU32, parseVarInt, parseTlvRecursive } from './parser';
+import { TypedAttributeValue } from './blank-document';
 import { ParseOptions, emitLog } from './observability';
 import { EdgeFlagStore } from './edge-flags';
 import { DefaultVertexStore, type VertexStore } from './vertex-store';
@@ -17,6 +18,7 @@ export interface GeometryBuilderInstance {
    * used for scene-graph layer inheritance, not part of the public API. */
   layerId?: number | null;
   hidden?: boolean;
+  isGroup?: boolean;
   children: TlvNode[];
   /** Dynamic Component properties precomputed for legacy (pre-2021 MFC)
    * instances (see legacy.ts's extractLegacyDynamicProperties) - VFF
@@ -26,6 +28,7 @@ export interface GeometryBuilderInstance {
   /** Every attribute dictionary precomputed for legacy (pre-2021 MFC)
    * instances (see legacy.ts's extractLegacyAttributeDictionaries). */
   attributeDicts?: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDicts?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
 }
 
 export interface GeometryBuilderFace {
@@ -41,6 +44,8 @@ export interface GeometryBuilderFace {
   persistentId?: number;
   /** Layer ID this face belongs to (VFF D007 -> D207, or classic drawbase), or null. */
   layerId?: number | null;
+  attributeDicts?: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDicts?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
 }
 
 /** The analytic frame of a Curve that is one arc: the points
@@ -134,6 +139,7 @@ export interface ParsedDefinition {
   alwaysFacesCamera: boolean;
   shadowsFaceSun?: boolean;
   attributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
   sectionPlanes?: { plane: [number, number, number, number]; name: string; label: string; hidden: boolean }[];
   texts?: {
     text: string;
@@ -876,7 +882,14 @@ export function extractDynamicProperties(d007: TlvNode, options?: ParseOptions):
 // flat 3-tuple (B438 Point3d / B538 Vector3d), a recursively-decoded
 // array (AE38), or null (an unrecognized tag, or an A438 with no value
 // child at all).
-export type VffAttrValue = string | number | boolean | [number, number, number] | VffAttrValue[] | null;
+export type VffAttrValue =
+  | string
+  | number
+  | boolean
+  | [number, number, number]
+  | [number, number, number, number]
+  | VffAttrValue[]
+  | null;
 
 // AF38 (Length) and A938 (plain Float) both encode as a flat 8-byte
 // float64 but are genuinely different tags - real SketchUp/FrameBuilder

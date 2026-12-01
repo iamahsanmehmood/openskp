@@ -57,12 +57,8 @@ module's own docstring for why):
 * Per-face material/layer painting: only a face's front/back *material*
   is replayed - this project's reader doesn't expose a per-face layer
   assignment at all (only instances carry an explicit layer).
-* Every placed thing (originally a group or a component instance alike)
-  is replayed as a plain component instance - structurally simpler, and
-  visually identical, but no longer shows as a "Group" in SketchUp's
-  Outliner afterward.
 * Section planes, text entities, and dimensions aren't carried over on
-  replay - `_replay_body` replays faces, instances, and construction guides
+  replay - `_replay_body` replays faces, instances, groups, and construction guides
   (`ConstructionPoint` and bounded or unbounded `ConstructionLine` records;
   half-bounded or zero-length guide lines are skipped). The writer itself can
   *create* new section planes (`add_section_plane`), text (`add_text`), and
@@ -72,15 +68,18 @@ module's own docstring for why):
   lost - this project's reader doesn't preserve that grouping in its
   public :class:`~openskp.model.Face`/:class:`~openskp.model.Edge` model,
   so a round-tripped circle becomes an ordinary straight-edged face.
-* Definition-level and face-level custom attributes aren't reproduced -
-  the reader's public model doesn't expose either (only an instance's own
-  ``properties`` are).
+* Standalone per-edge custom attribute dictionaries aren't replayed -
+  :mod:`openskp.create` builds edges implicitly via polygon ``add_face``
+  calls rather than standalone ``add_edge`` records. Custom attribute
+  dictionaries on the model, component definitions, instances, groups,
+  faces, materials, and layers are preserved with their typed values.
 """
 from __future__ import annotations
 
 import math
 import os
 import pathlib
+import struct
 import tempfile
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -143,12 +142,22 @@ def open_existing(
     builder = SkpBuilder(_doc=build_blank_v17(defaults))
 
     material_slots = _replay_materials(builder, model, warnings)
-    layer_slots = {
-        layer.name: builder.add_layer(
-            layer.name, color=(layer.color_r, layer.color_g, layer.color_b), hidden=layer.hidden,
+    material_shift = builder._material_writer.next_slot - builder._base
+    layer0_slot = (
+        struct.unpack_from("<H", builder._data, builder._doc.active_layer_ref_pos)[0]
+        + material_shift
+    )
+    builder.layers_by_name["Layer0"] = layer0_slot
+    layer_slots: Dict[str, int] = {"Layer0": layer0_slot}
+    for layer in model.layers:
+        if layer.name == "Layer0":
+            continue
+        layer_slots[layer.name] = builder.add_layer(
+            layer.name,
+            color=(layer.color_r, layer.color_g, layer.color_b),
+            hidden=layer.hidden,
+            attribute_dicts=list(layer.attribute_dictionaries.items()),
         )
-        for layer in model.layers
-    }
 
     def_builders: Dict[int, ComponentDefinitionBuilder] = {}
     for def_id in _definition_order(model):
@@ -165,8 +174,10 @@ def open_existing(
         # _replay_instance's own name handling below.
         with builder.add_component_definition(
                 defn.name,
+                attribute_dicts=list(defn.attribute_dictionaries.items()),
                 always_faces_camera=getattr(defn, "always_faces_camera", False),
-                shadows_face_sun=getattr(defn, "shadows_face_sun", False)) as db:
+                shadows_face_sun=getattr(defn, "shadows_face_sun", False),
+                is_group=getattr(defn, "is_group", False)) as db:
             _replay_body(db, defn, model, material_slots, layer_slots, warnings, context, def_builders)
         def_builders[def_id] = db
 
@@ -201,6 +212,7 @@ def _replay_materials(builder: SkpBuilder, model: SkpModel, warnings: List[str])
                     applied_width=mat.texture.width or 1.0,
                     applied_height=mat.texture.height or 1.0,
                     filename=mat.texture.filename or "",
+                    attribute_dicts=list(mat.attribute_dictionaries.items()),
                 )
             finally:
                 os.unlink(tmp_path)
@@ -209,7 +221,11 @@ def _replay_materials(builder: SkpBuilder, model: SkpModel, warnings: List[str])
         else:
             if mat.texture is not None:
                 warnings.append(f"material {mat.name!r}: texture image data missing - replayed as solid color")
-            slot = builder.add_material(mat.name, mat.color)
+            slot = builder.add_material(
+                mat.name,
+                mat.color,
+                attribute_dicts=list(mat.attribute_dictionaries.items()),
+            )
         slots[id(mat)] = slot
     return slots
 
@@ -372,6 +388,7 @@ def _replay_face(
             material=material, back_material=back_material,
             hidden=face.hidden, soft_edges=soft_edges, smooth_edges=smooth_edges, hidden_edges=hidden_edges,
             front_uv=front_uv, back_uv=back_uv,
+            attribute_dicts=list(face.attribute_dictionaries.items()),
             holes=holes,
         )
     except SkpWriteError as exc:
@@ -464,6 +481,17 @@ def _replay_instance(
     translation = tuple(inst.matrix[9:12]) if len(inst.matrix) >= 12 else (0.0, 0.0, 0.0)
     material = _material_slot(inst.material_id, model, material_slots)
     layer = layer_slots.get(inst.layer) if inst.layer else None
+    inst_attr_dicts = (
+        list(inst.attribute_dictionaries.items())
+        if inst.attribute_dictionaries
+        else ([("dynamic_attributes", dict(inst.properties))] if inst.properties else [])
+    )
+    ref_defn = model.definitions.get(inst.ref_idx)
+    place = (
+        target.add_group_instance
+        if (getattr(inst, "is_group", False) or (ref_defn is not None and getattr(ref_defn, "is_group", False)))
+        else target.add_instance
+    )
     try:
         # name=inst.name, not `inst.name or None` - an explicit empty
         # string is a real, valid instance name (SketchUp itself stores it
@@ -472,10 +500,10 @@ def _replay_instance(
         # `or None` would let add_instance's own `name if name is not None
         # else definition.name` fallback silently replace it with the
         # definition's name instead.
-        target.add_instance(
+        place(
             def_builder, name=inst.name, translation=translation, matrix3x3=matrix3x3,
             material=material, layer=layer, hidden=inst.hidden,
-            attributes=inst.properties or None, attribute_dict_name="dynamic_attributes",
+            attribute_dicts=inst_attr_dicts,
         )
     except SkpWriteError as exc:
         warnings.append(f"{context}: instance {inst.name!r} skipped ({exc})")

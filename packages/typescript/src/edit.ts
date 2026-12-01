@@ -64,24 +64,22 @@
  *   *material* is replayed - this package's reader doesn't expose a
  *   per-face layer assignment at all (only instances carry an explicit
  *   layer).
- * - Every placed thing (originally a group or a component instance
- *   alike) is replayed as a plain component instance - structurally
- *   simpler, and visually identical, but no longer shows as a "Group" in
- *   SketchUp's Outliner afterward.
  * - Section planes, text entities, and dimensions aren't carried over on
- *   replay (only faces, instances, and replayable construction guides are).
+ *   replay (only faces, instances, groups, and replayable construction guides are).
  * - A circle/arc/polyline's original CArcCurve/CCurve grouping is lost -
  *   this package's reader doesn't preserve that grouping in its public
  *   Face/Edge model, so a round-tripped circle becomes an ordinary
  *   straight-edged face.
- * - Definition-level and face-level custom attributes aren't
- *   reproduced - the reader's public model doesn't expose either (only
- *   an instance's own `properties` are).
+ * - Standalone per-edge custom attribute dictionaries aren't replayed -
+ *   `create.ts` builds edges implicitly via polygon `addFace` calls rather
+ *   than standalone `addEdge` records. Custom attribute dictionaries on the
+ *   model, component definitions, instances, groups, faces, materials, and
+ *   layers are preserved with their typed values.
  */
 import { BinaryInput, toUint8ArrayView } from './binary-input';
-import { buildBlankV17, extractClassicDefaults } from './blank-document';
+import { TypedAttributeValue, buildBlankV17, encodeClassicAttrDicts, extractClassicDefaults } from './blank-document';
 import { isLegacy } from './legacy';
-import { reconstructLoopVertices } from './geometry';
+import { reconstructLoopVertices, VffAttrValue } from './geometry';
 import { faceUvBasis, computeFaceUv, SkpModel, Definition, Face, Instance } from './model';
 import { parseSkp } from './index';
 import {
@@ -91,8 +89,10 @@ import {
   Point3,
   Matrix3x3,
   UvPair,
+  AttributeDict,
   AddFaceOptions,
   AddInstanceOptions,
+  AddGroupInstanceOptions,
 } from './create';
 import { nodeFs } from './node-builtins';
 
@@ -101,7 +101,7 @@ import { nodeFs } from './node-builtins';
 // are declared `any` here rather than pulled in via @types/node.
 declare const process: any;
 
-/** The shared addFace/addInstance surface `SkpBuilder` and
+/** The shared addFace/addInstance/addGroupInstance surface `SkpBuilder` and
  * `ComponentDefinitionBuilder` both expose - replay works generically
  * against either, matching Python's `_replay_body`'s own `target`
  * parameter (a builder for the root, a definition builder for a nested
@@ -109,8 +109,26 @@ declare const process: any;
 interface ReplayTarget {
   addFace(points: readonly Point3[], options?: AddFaceOptions): void;
   addInstance(definition: ComponentDefinitionBuilder, options?: AddInstanceOptions): void;
+  addGroupInstance(definition: ComponentDefinitionBuilder, options?: AddGroupInstanceOptions): void;
   addConstructionLine(point: Point3, options?: { point2?: Point3; direction?: Point3; layer?: number; hidden?: boolean }): void;
   addConstructionPoint(position: Point3, options?: { layer?: number; hidden?: boolean }): void;
+}
+
+function resolveReplayAttributeDicts(
+  typedDicts?: ReadonlyArray<readonly [string, Record<string, TypedAttributeValue>]>,
+  plainDicts?: Record<string, Record<string, VffAttrValue>>
+): Array<[string, AttributeDict]> {
+  if (typedDicts && typedDicts.length > 0) {
+    return typedDicts.map(([dname, entries]) => [dname, { ...entries }]);
+  }
+  if (plainDicts && Object.keys(plainDicts).length > 0) {
+    return encodeClassicAttrDicts(Object.entries(plainDicts)).map(([dname, entries]) => {
+      const rec: AttributeDict = {};
+      for (const [k, v] of entries) rec[k] = v;
+      return [dname, rec];
+    });
+  }
+  return [];
 }
 
 function readFileToBytes(path: string): Uint8Array {
@@ -176,9 +194,18 @@ export function openExisting(
   const builder = new SkpBuilder(buildBlankV17(defaults));
 
   const materialSlots = replayMaterials(builder, model, warnings);
-  const layerSlots = new Map<string, number>();
+  const layer0Slot = builder._registerBuiltInLayer0();
+  const layerSlots = new Map<string, number>([['Layer0', layer0Slot]]);
   for (const layer of model.layers) {
-    layerSlots.set(layer.name, builder.addLayer(layer.name, { color: [layer.color.r, layer.color.g, layer.color.b], hidden: layer.hidden }));
+    if (layer.name === 'Layer0') continue;
+    layerSlots.set(
+      layer.name,
+      builder.addLayer(layer.name, {
+        color: [layer.color.r, layer.color.g, layer.color.b],
+        hidden: layer.hidden,
+        attributeDicts: resolveReplayAttributeDicts(layer.typedAttributeDictionaries, layer.attributeDictionaries),
+      })
+    );
   }
 
   const defBuilders = new Map<number, ComponentDefinitionBuilder>();
@@ -195,9 +222,18 @@ export function openExisting(
     // Components, which SketchUp auto-names), so an empty name is common
     // in real files - same reasoning as replayInstance's own name
     // handling below.
-    const db = builder.addComponentDefinition(defn.name, (d) => {
-      replayBody(d, defn, model, materialSlots, layerSlots, warnings, context, defBuilders);
-    });
+    const db = builder.addComponentDefinition(
+      defn.name,
+      (d) => {
+        replayBody(d, defn, model, materialSlots, layerSlots, warnings, context, defBuilders);
+      },
+      {
+        attributeDicts: resolveReplayAttributeDicts(defn.typedAttributeDictionaries, defn.attributeDictionaries),
+        isGroup: defn.isGroup,
+        alwaysFacesCamera: defn.alwaysFacesCamera,
+        shadowsFaceSun: defn.shadowsFaceSun,
+      }
+    );
     defBuilders.set(defId, db);
   }
 
@@ -214,6 +250,7 @@ export function openExisting(
 function replayMaterials(builder: SkpBuilder, model: SkpModel, warnings: string[]): Map<object, number> {
   const slots = new Map<object, number>();
   for (const mat of model.materials) {
+    const attributeDicts = resolveReplayAttributeDicts(mat.typedAttributeDictionaries, mat.attributeDictionaries);
     let slot: number;
     if (mat.texture !== null && mat.texture.data !== null) {
       // The source's real applied size travels with the material, and the
@@ -222,7 +259,9 @@ function replayMaterials(builder: SkpBuilder, model: SkpModel, warnings: string[
       // back on the same UV.
       const appH = mat.texture.height || 1.0;
       const appW = mat.texture.width || 1.0;
-      slot = builder.addTextureMaterial(mat.name, mat.texture.data, mat.texture.filename, appH, appW);
+      slot = builder.addTextureMaterial(mat.name, mat.texture.data, mat.texture.filename, appH, appW, undefined, {
+        attributeDicts,
+      });
       if (mat.colorized) {
         warnings.push(`material ${JSON.stringify(mat.name)}: colorized tint not reproduced (base texture only)`);
       }
@@ -230,7 +269,9 @@ function replayMaterials(builder: SkpBuilder, model: SkpModel, warnings: string[
       if (mat.texture !== null) {
         warnings.push(`material ${JSON.stringify(mat.name)}: texture image data missing - replayed as solid color`);
       }
-      slot = builder.addMaterial(mat.name, [mat.color.r, mat.color.g, mat.color.b, mat.color.a]);
+      slot = builder.addMaterial(mat.name, [mat.color.r, mat.color.g, mat.color.b, mat.color.a], {
+        attributeDicts,
+      });
     }
     slots.set(mat, slot);
   }
@@ -429,6 +470,7 @@ function replayFace(
       frontUv,
       backUv,
       holes,
+      attributeDicts: resolveReplayAttributeDicts(face.typedAttributeDictionaries, face.attributeDictionaries),
     });
   } catch (exc) {
     if (exc instanceof SkpWriteError) {
@@ -519,23 +561,32 @@ function replayInstance(
   const translation: Point3 = inst.matrix.length >= 12 ? (inst.matrix.slice(9, 12) as Point3) : [0, 0, 0];
   const material = materialSlot(inst.materialId, model, materialSlots);
   const layer = inst.layer ? layerSlots.get(inst.layer) : undefined;
+  let attributeDicts = resolveReplayAttributeDicts(inst.typedAttributeDictionaries, inst.attributeDictionaries);
+  if (attributeDicts.length === 0 && Object.keys(inst.properties).length > 0) {
+    attributeDicts = [['dynamic_attributes', { ...inst.properties }]];
+  }
+  const isGroup = Boolean(inst.isGroup || model.definitions.get(inst.refIdx)?.isGroup);
+  const placementOpts = {
+    // inst.name unconditionally, not `inst.name || undefined` - an
+    // explicit empty string is a real, valid instance name (SketchUp
+    // shows the definition's own name in the Outliner as a UI-level
+    // fallback only, without storing it) - `|| undefined` would omit
+    // it, letting addInstance's own default silently substitute the
+    // definition's name instead.
+    name: inst.name,
+    translation,
+    matrix3x3,
+    material,
+    layer,
+    hidden: inst.hidden,
+    attributeDicts,
+  };
   try {
-    target.addInstance(defBuilder, {
-      // inst.name unconditionally, not `inst.name || undefined` - an
-      // explicit empty string is a real, valid instance name (SketchUp
-      // shows the definition's own name in the Outliner as a UI-level
-      // fallback only, without storing it) - `|| undefined` would omit
-      // it, letting addInstance's own default silently substitute the
-      // definition's name instead.
-      name: inst.name,
-      translation,
-      matrix3x3,
-      material,
-      layer,
-      hidden: inst.hidden,
-      attributes: Object.keys(inst.properties).length > 0 ? inst.properties : undefined,
-      attributeDictName: 'dynamic_attributes',
-    });
+    if (isGroup) {
+      target.addGroupInstance(defBuilder, placementOpts);
+    } else {
+      target.addInstance(defBuilder, placementOpts);
+    }
   } catch (exc) {
     if (exc instanceof SkpWriteError) {
       warnings.push(`${context}: instance ${JSON.stringify(inst.name)} skipped (${exc.message})`);

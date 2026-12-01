@@ -17,6 +17,23 @@
 
 import { RawPage } from './pages-dimensions';
 import {
+  TypedAttributeValue,
+  attrArray,
+  attrBool,
+  attrByte,
+  attrColor,
+  attrDouble,
+  attrFloat,
+  attrInt32,
+  attrLength,
+  attrNull,
+  attrPoint3d,
+  attrShort,
+  attrString,
+  attrTime,
+  attrVector3d,
+} from './blank-document';
+import {
   ArcFrame,
   GeometryBuilder,
   GeometryBuilderFace,
@@ -257,6 +274,12 @@ export class R {
     return v;
   }
 
+  i16(): number {
+    const v = this.view.getInt16(this.pos, true);
+    this.pos += 2;
+    return v;
+  }
+
   u32(): number {
     const v = this.view.getUint32(this.pos, true);
     this.pos += 4;
@@ -265,6 +288,12 @@ export class R {
 
   i32(): number {
     const v = this.view.getInt32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+
+  f32(): number {
+    const v = this.view.getFloat32(this.pos, true);
     this.pos += 4;
     return v;
   }
@@ -949,14 +978,48 @@ function readAttrNamed(ar: Archive, r: R): any {
   r.raw(4);
   const dictname = r.utf16();
 
-  function readTyped(t: number, depth = 0): any {
-    if (t === 0x00) return null;
-    if (t === 0x04) return r.i32();
-    if (t === 0x06) return r.f64();
-    if (t === 0x07) return r.u8();
-    if (t === 0x09) return r.u32(); // time_t
-    if (t === 0x0a) return r.utf16();
-    if (t === 0x0c) return r.f64(); // Length (a double, inches)
+  function readTyped(t: number, depth = 0): [any, TypedAttributeValue] {
+    if (t === 0x00) return [null, attrNull()];
+    if (t === 0x02) {
+      const v = r.u8();
+      return [v, attrByte(v)];
+    }
+    if (t === 0x03) {
+      const v = r.i16();
+      return [v, attrShort(v)];
+    }
+    if (t === 0x04) {
+      const v = r.i32();
+      return [v, attrInt32(v)];
+    }
+    if (t === 0x05) {
+      const v = r.f32();
+      return [v, attrFloat(v)];
+    }
+    if (t === 0x06) {
+      const v = r.f64();
+      return [v, attrDouble(v)];
+    }
+    if (t === 0x07) {
+      const v = r.u8();
+      return [v, attrBool(v !== 0)];
+    }
+    if (t === 0x08) {
+      const c = r.raw(4);
+      return [[c[0], c[1], c[2], c[3]], attrColor(c[0], c[1], c[2], c[3])];
+    }
+    if (t === 0x09) {
+      const v = r.u32(); // time_t
+      return [v, attrTime(v)];
+    }
+    if (t === 0x0a) {
+      const v = r.utf16();
+      return [v, attrString(v)];
+    }
+    if (t === 0x0c) {
+      const v = r.f64(); // Length (a double, inches)
+      return [v, attrLength(v)];
+    }
     if (t === 0x0b) {
       if (depth >= MAX_LEGACY_DEPTH) {
         throw new SkpParseError(
@@ -969,19 +1032,33 @@ function readAttrNamed(ar: Archive, r: R): any {
         throw new LegacyParseError(`implausible attr array count ${r.ctx()}`);
       }
       const arr: any[] = [];
-      for (let i = 0; i < n; i++) arr.push(readTyped(r.u8(), depth + 1));
-      return arr;
+      const typedArr: TypedAttributeValue[] = [];
+      for (let i = 0; i < n; i++) {
+        const [pv, tv] = readTyped(r.u8(), depth + 1);
+        arr.push(pv);
+        typedArr.push(tv);
+      }
+      return [arr, attrArray(typedArr)];
     }
-    if (t === 0x11) return r.f64s(3); // 3D point (Geom::Point3d)
-    if (t === 0x12) return r.f64s(3); // 3D vector (Geom::Vector3d)
+    if (t === 0x11) {
+      const p = r.f64s(3); // 3D point (Geom::Point3d)
+      return [p, attrPoint3d(p[0], p[1], p[2])];
+    }
+    if (t === 0x12) {
+      const p = r.f64s(3); // 3D vector (Geom::Vector3d)
+      return [p, attrVector3d(p[0], p[1], p[2])];
+    }
     throw new LegacyParseError(`unknown attribute value type 0x${t.toString(16)} ${r.ctx()}`);
   }
 
   const entries: Record<string, any> = {};
+  const typedEntries: Array<[string, TypedAttributeValue]> = [];
   while (true) {
     const key = r.utf16();
     if (key === '') break;
-    entries[key] = readTyped(r.u8());
+    const [plainVal, typedVal] = readTyped(r.u8());
+    entries[key] = plainVal;
+    typedEntries.push([key, typedVal]);
   }
   // CAttributeNamed's own trailing u32 is a v7+ addition: a real SketchUp 6
   // file ends the record at the empty-key terminator with nothing after it.
@@ -991,7 +1068,7 @@ function readAttrNamed(ar: Archive, r: R): any {
   // observed (it is learned from the unwalked pre-model region), so the
   // file's version is the only signal available.
   if (ar.ver >= 7) r.u32();
-  return { k: 'dict', name: dictname, entries };
+  return { k: 'dict', name: dictname, entries, typedEntries };
 }
 
 // SketchUp's Dynamic Components extension stores its data in an attribute
@@ -1045,13 +1122,35 @@ export function extractLegacyAttributeDictionaries(attrs: any): Record<string, R
     if (!value || typeof value !== 'object') continue;
     const name = value.name;
     if (typeof name !== 'string') continue;
-    out[name] = { ...(value.entries || {}) };
+    out[name] = { ...(out[name] || {}), ...(value.entries || {}) };
+  }
+  return out;
+}
+
+export function extractLegacyTypedAttributeDictionaries(
+  attrs: any
+): Array<[string, Record<string, TypedAttributeValue>]> {
+  const out: Array<[string, Record<string, TypedAttributeValue>]> = [];
+  const byName = new Map<string, number>();
+  if (!attrs || typeof attrs !== 'object') return out;
+  for (const [, value] of attrs.children || []) {
+    if (!value || typeof value !== 'object' || typeof value.name !== 'string') continue;
+    let idx = byName.get(value.name);
+    if (idx === undefined) {
+      idx = out.length;
+      byName.set(value.name, idx);
+      out.push([value.name, {}]);
+    }
+    const target = out[idx][1];
+    for (const [k, tv] of (value.typedEntries || []) as Array<[string, TypedAttributeValue]>) {
+      target[k] = tv;
+    }
   }
   return out;
 }
 
 function readLayer(ar: Archive, r: R): any {
-  earlyPreamble(ar, r);
+  const pre = earlyPreamble(ar, r);
   const name = r.utf16();
   const mid: number[] = [];
   while (mid.length < 8 && !bytesEqual(r.peek(3), STR_MARKER)) {
@@ -1070,7 +1169,7 @@ function readLayer(ar: Archive, r: R): any {
     r.raw(4); // trailing u32
     const lineStyle = ar.readClayerLineStyle(r);
     ar.skipClayerParentRef(ar.currentObjSlot);
-    return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: tex.rgba, lineStyle };
+    return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: tex.rgba, lineStyle, attrs: pre.attrs };
   }
   const rgba = r.raw(4);
   r.utf16();
@@ -1078,7 +1177,7 @@ function readLayer(ar: Archive, r: R): any {
   const lineStyle = ar.readClayerLineStyle(r);
   ar.skipClayerColourExt();
   ar.skipClayerParentRef(ar.currentObjSlot);
-  return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: Array.from(rgba), lineStyle };
+  return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: Array.from(rgba), lineStyle, attrs: pre.attrs };
 }
 
 /** A tag's line style (SketchUp 2019 and 2020, "Dash", "Solid Basic", ...).
@@ -1179,10 +1278,10 @@ function textureBlock(
 }
 
 function readMaterial(ar: Archive, r: R): any {
-  earlyPreamble(ar, r);
+  const pre = earlyPreamble(ar, r);
   const name = r.utf16();
   const texflag = r.u16();
-  const out: Record<string, any> = { k: 'material', name };
+  const out: Record<string, any> = { k: 'material', name, attrs: pre.attrs };
   if (texflag === 0) {
     const rgba = r.raw(4);
     r.utf16(); // texture path (empty)
@@ -2067,7 +2166,7 @@ export const READERS: Record<string, (ar: Archive, r: R) => any> = {
   CComponentDefinition: readDefinition,
   CImage: readImage,
   CComponentInstance: readInstance,
-  CGroup: readInstance,
+  CGroup: (ar, r) => ({ ...readInstance(ar, r), is_group: true }),
   CFaceTextureCoords: readFtc,
   CConstructionLine: readConstructionLine,
   CConstructionPoint: readConstructionPoint,
@@ -3340,6 +3439,8 @@ function fillBuilder(
         layerId: v.db.layer || null,
       };
       const attrs = v.attrs;
+      face.attributeDicts = extractLegacyAttributeDictionaries(attrs);
+      face.typedAttributeDicts = extractLegacyTypedAttributeDictionaries(attrs);
       if (attrs && typeof attrs === 'object') {
         for (const [, cv] of attrs.children || []) {
           if (cv && typeof cv === 'object' && cv.k === 'ftc') {
@@ -3362,9 +3463,11 @@ function fillBuilder(
         materialId: v.db.mat || null,
         layerId: v.db.layer || null,
         hidden: Boolean(v.db.hidden),
+        isGroup: Boolean(v.is_group),
         children: [],
         properties: extractLegacyDynamicProperties(v.attrs),
         attributeDicts: extractLegacyAttributeDictionaries(v.attrs),
+        typedAttributeDicts: extractLegacyTypedAttributeDictionaries(v.attrs),
       });
     } else if (k === 'image') {
       // Placed exactly like an ordinary component instance - same
@@ -3486,8 +3589,9 @@ function findBytesRange(hay: Uint8Array, needle: Uint8Array, from: number, to: n
 function premodelAttributeDictionaries(
   data: Uint8Array,
   ver: number
-): Record<string, Record<string, VffAttrValue>> {
+): [Record<string, Record<string, VffAttrValue>>, Array<[string, Record<string, TypedAttributeValue>]>] {
   const out: Record<string, Record<string, VffAttrValue>> = {};
+  const typedOut: Array<[string, Record<string, TypedAttributeValue>]> = [];
 
   let end = data.length;
   for (const clsName of ['CMaterial', 'CLayer', 'CComponentDefinition']) {
@@ -3522,7 +3626,7 @@ function premodelAttributeDictionaries(
     }
     cls = findBytesRange(data, newClassTag, cls + 1, end);
   }
-  if (cls < 0) return out;
+  if (cls < 0) return [out, typedOut];
 
   const gap = ver >= 17 ? 5 : 4;
   const counts = new Map<number, number>();
@@ -3530,6 +3634,7 @@ function premodelAttributeDictionaries(
     const ok =
       data[i] !== 0 &&
       (data[i + 1] & 0x80) !== 0 &&
+      !(data[i] === 0xff && data[i + 1] === 0xff) &&
       data[i + 2] === 0 &&
       data[i + 3] === 0 &&
       (ver < 17 || data[i + 4] === 0) &&
@@ -3562,10 +3667,37 @@ function premodelAttributeDictionaries(
     const [, cname, val] = ar.readObject(ar.r);
     if (cname === 'CAttributeContainer' && val) containers.push(val);
   } catch {
-    return out;
+    return [out, typedOut];
   }
 
-  const cslot = ar.classSlot.get('CAttributeContainer');
+  let cslot = ar.classSlot.get('CAttributeContainer');
+  if (!(containers.length > 0 && Array.isArray(containers[0].children) && containers[0].children.length > 0)) {
+    const namedTail = new Uint8Array(2 + 15);
+    namedTail[0] = 0x0f;
+    namedTail[1] = 0x00;
+    for (let i = 0; i < 15; i++) namedTail[2 + i] = 'CAttributeNamed'.charCodeAt(i);
+    let ndFrom = ar.r.pos;
+    while (true) {
+      const ndAt = findBytesRange(data, namedTail, ndFrom + 4, end);
+      if (ndAt < 0) break;
+      if (data[ndAt - 4] === 0xff && data[ndAt - 3] === 0xff) {
+        const ndAbs = ndAt - 4;
+        const back = ver >= 17 ? 5 : 4;
+        if (ndAbs >= back) {
+          const candRef = data[ndAbs - back] | (data[ndAbs - back + 1] << 8);
+          if ((candRef & 0x8000) !== 0 && candRef !== 0xffff) {
+            cslot = candRef & 0x7fff;
+            ar.classSlot.set('CAttributeContainer', cslot);
+            ar.slots.set(cslot, ['class', 'CAttributeContainer', 0]);
+            if (counts.size > 0) ar.nextSlot = Math.max(named - 1, cslot + 1);
+          }
+        }
+        break;
+      }
+      ndFrom = ndAt - 3;
+    }
+  }
+
   if (cslot !== undefined && (0x8000 | cslot) <= 0xffff) {
     const tagVal = 0x8000 | cslot;
     const tagBytes = new Uint8Array([tagVal & 0xff, (tagVal >> 8) & 0xff]);
@@ -3586,17 +3718,28 @@ function premodelAttributeDictionaries(
     }
   }
 
+  const typedByName = new Map<string, number>();
   for (const c of containers) {
     const dicts = extractLegacyAttributeDictionaries(c);
     for (const dictName of Object.keys(dicts)) {
       if (!out[dictName]) out[dictName] = {};
       Object.assign(out[dictName], dicts[dictName]);
     }
+    for (const [dictName, tEntries] of extractLegacyTypedAttributeDictionaries(c)) {
+      if (dictName === 'ModelProperties') continue;
+      let idx = typedByName.get(dictName);
+      if (idx === undefined) {
+        idx = typedOut.length;
+        typedByName.set(dictName, idx);
+        typedOut.push([dictName, {}]);
+      }
+      Object.assign(typedOut[idx][1], tEntries);
+    }
   }
   // `ModelProperties` (Name, Description, IsDynamic, ...) is SketchUp's own
   // model-info record, not listed by `Sketchup::Model#attribute_dictionaries`.
   delete out['ModelProperties'];
-  return out;
+  return [out, typedOut];
 }
 
 export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): ParsedRawData {
@@ -3684,6 +3827,8 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
       texture,
       colorized,
       colorizeType: v.colorize_type ?? 0,
+      attributeDictionaries: extractLegacyAttributeDictionaries(v.attrs),
+      typedAttributeDictionaries: extractLegacyTypedAttributeDictionaries(v.attrs),
     };
     materialsMap.set(v.name, matObj);
     materialIdToName.set(s, v.name);
@@ -3693,6 +3838,8 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
   const layerColors = new Map<string, [number, number, number]>();
   const layerHidden = new Map<string, boolean>();
   const layerLineStyles = new Map<string, string>();
+  const layerAttributeDictionaries = new Map<string, Record<string, Record<string, VffAttrValue>>>();
+  const layerTypedAttributeDictionaries = new Map<string, Array<[string, Record<string, TypedAttributeValue>]>>();
   const layerIdToName = new Map<number, string>();
   for (const [s, v] of layers) {
     const rgba: number[] = v.rgba || [136, 136, 136, 255];
@@ -3701,6 +3848,10 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     if (v.lineStyle) {
       layerLineStyles.set(v.name, v.lineStyle);
     }
+    const ldicts = extractLegacyAttributeDictionaries(v.attrs);
+    if (Object.keys(ldicts).length > 0) layerAttributeDictionaries.set(v.name, ldicts);
+    const ltdicts = extractLegacyTypedAttributeDictionaries(v.attrs);
+    if (ltdicts.length > 0) layerTypedAttributeDictionaries.set(v.name, ltdicts);
     layerIdToName.set(s, v.name);
   }
   if (!layerColors.has('Layer0')) {
@@ -3742,6 +3893,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
           alwaysFacesCamera: d.faces_camera || false,
           shadowsFaceSun: d.shadows_face_sun || false,
           attributeDictionaries: extractLegacyAttributeDictionaries(d.attrs),
+          typedAttributeDictionaries: extractLegacyTypedAttributeDictionaries(d.attrs),
           builder: b,
         });
         processed++;
@@ -3770,10 +3922,12 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     });
   }
   let modelAttributeDictionaries: Record<string, Record<string, VffAttrValue>>;
+  let modelTypedAttributeDictionaries: Array<[string, Record<string, TypedAttributeValue>]>;
   try {
-    modelAttributeDictionaries = premodelAttributeDictionaries(data, ar.ver);
+    [modelAttributeDictionaries, modelTypedAttributeDictionaries] = premodelAttributeDictionaries(data, ar.ver);
   } catch {
     modelAttributeDictionaries = {};
+    modelTypedAttributeDictionaries = [];
   }
 
   defsDict.set('ROOT', {
@@ -3784,6 +3938,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     alwaysFacesCamera: false,
     shadowsFaceSun: false,
     attributeDictionaries: modelAttributeDictionaries,
+    typedAttributeDictionaries: modelTypedAttributeDictionaries,
     builder: rootBuilder,
   });
 
@@ -3829,6 +3984,8 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     layerColors,
     layerHidden,
     layerLineStyles,
+    layerAttributeDictionaries,
+    layerTypedAttributeDictionaries,
     layerIdToName,
     // Scenes come from the scene list in the document tail (see readPageList).
     // Classic files carry no model-level linear dimensions - they surface as
@@ -3844,6 +4001,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     faceColors,
     colorByTag,
     modelAttributeDictionaries,
+    modelTypedAttributeDictionaries,
     defsDict,
     unreadRootEntities: ar.unreadRootEntities,
   };

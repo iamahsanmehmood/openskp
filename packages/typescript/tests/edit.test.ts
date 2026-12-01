@@ -833,4 +833,200 @@ describe('Real-world fixtures (non-writer-authored)', () => {
     expect(beMat.filename).toBe('custom_be.tiff');
     expect(Array.from((beMat.data as Uint8Array).slice(0, 4))).toEqual([0x4d, 0x4d, 0x00, 0x2a]);
   }, 30000);
+
+  it('preserves all attribute dictionaries and all 13 typed-value kinds across all 7 owner kinds', async () => {
+    const {
+      SkpBuilder,
+      attrNull,
+      attrByte,
+      attrShort,
+      attrInt32,
+      attrFloat,
+      attrDouble,
+      attrBool,
+      attrColor,
+      attrTime,
+      attrString,
+      attrArray,
+      attrLength,
+      attrPoint3d,
+      attrVector3d,
+    } = await import('../src/create');
+    const { buildBlankV17, encodeClassicAttrDicts } = await import('../src/blank-document');
+
+    const png = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde,
+      0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92, 0xef,
+      0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ]);
+
+    const studioDict = {
+      null_v: attrNull(),
+      byte_v: attrByte(42),
+      short_v: attrShort(-1234),
+      int_v: attrInt32(-123456789),
+      float_v: attrFloat(3.25),
+      double_v: attrDouble(-42.125),
+      whole_double: attrDouble(25.0),
+      bool_t: attrBool(true),
+      bool_f: attrBool(false),
+      color_v: attrColor(12, 34, 56, 200),
+      time_v: attrTime(1700000123),
+      str_v: attrString('made-up-text'),
+      empty_str: attrString(''),
+      len_v: attrLength(18.5),
+      pt_v: attrPoint3d(1.0, 2.0, 3.0),
+      vec_v: attrVector3d(0.0, -1.0, 0.5),
+      nested_arr: attrArray([
+        attrInt32(1),
+        attrString('two'),
+        attrArray([attrBool(true), attrColor(1, 2, 3, 255)]),
+      ]),
+      empty_arr: attrArray([]),
+    };
+
+    const doc = buildBlankV17({
+      modelAttributeDicts: encodeClassicAttrDicts([
+        ['StudioConfig', studioDict],
+        ['RenderPreset', { quality: attrString('draft'), samples: attrInt32(16) }],
+        ['', { unnamed_dict_key: attrString('present') }],
+        ['EmptyBag', {}],
+      ]),
+      layer0AttributeDicts: encodeClassicAttrDicts([
+        ['BaseTagInfo', { default_zone: attrString('core'), locked_flag: attrBool(false) }],
+      ]),
+    });
+
+    const src = new SkpBuilder(doc);
+    const matSolid = src.addMaterial('PaintA', [180, 90, 40], {
+      attributeDicts: [['FinishSpec', { coat: 'matte', layers: 2, tint: attrColor(180, 90, 40, 255) }]],
+    });
+    const matTex = src.addTextureMaterial('TileB', png, 'tile_b.png', 10.0, 10.0, undefined, {
+      attributeDicts: [['TileSpec', { grout_mm: attrFloat(2.5), sealed: attrBool(true) }]],
+    });
+    const tagZone = src.addLayer('ZoneNorth', {
+      color: [30, 120, 200],
+      attributeDicts: [['ZoneMeta', { code: attrShort(7), label: 'north' }]],
+    });
+
+    const widgetDef = src.addComponentDefinition(
+      'WidgetDef',
+      (def) => {
+        def.addFace(SQUARE, {
+          material: matSolid,
+          attributeDicts: [['CompFaceMeta', { panel_index: attrByte(3) }]],
+        });
+      },
+      {
+        attributeDicts: [
+          ['PartCatalog', { sku: 'WDG-01', mass_kg: attrDouble(4.0), origin: attrPoint3d(0.0, 0.0, 1.0) }],
+          ['PartAudit', { checked: attrBool(true), stamp: attrTime(1710000000) }],
+        ],
+      }
+    );
+
+    src.addGroup(
+      (grp) => {
+        grp.addFace(SQUARE, { material: matTex });
+      },
+      {
+        name: 'CrateGroup',
+        translation: [0.0, 150.0, 0.0],
+        attributeDicts: [
+          ['GroupNote', { role: 'crate', axis: attrVector3d(1.0, 0.0, 0.0) }],
+          ['GroupExtra', { tags: attrArray([attrString('fragile'), attrString('top')]) }],
+        ],
+      }
+    );
+
+    src.addInstance(widgetDef, {
+      name: 'WidgetPlacement',
+      translation: [120.0, 0.0, 0.0],
+      layer: tagZone,
+      attributeDicts: [['InstanceNote', { bay: 'B2', active: attrBool(true), offset: attrLength(6.0) }]],
+    });
+
+    src.addFace(
+      [[0.0, -120.0, 0.0], [80.0, -120.0, 0.0], [80.0, -40.0, 0.0], [0.0, -40.0, 0.0]],
+      {
+        material: matTex,
+        frontUv: [
+          [[0.0, -120.0, 0.0], [0.0, 0.0]],
+          [[80.0, -120.0, 0.0], [2.0, 0.0]],
+          [[0.0, -40.0, 0.0], [0.0, 2.0]],
+        ],
+        attributeDicts: [['RootFaceMeta', { uv_pinned: attrBool(true), area_hint: attrDouble(6400.0) }]],
+      }
+    );
+
+    const { builder: rebBuilder, warnings } = openExisting(toBuffer(src.toBytes()));
+    expect(warnings).toEqual([]);
+    rebBuilder.addFace([[300, 0, 0], [320, 0, 0], [320, 20, 0], [300, 20, 0]]);
+    const rebuilt = parseSkp(toBuffer(rebBuilder.toBytes()));
+
+    // 1. Model attribute dictionaries & exact typed-value kinds.
+    const modelTyped = new Map(rebuilt.typedAttributeDictionaries ?? []);
+    expect([...modelTyped.keys()]).toEqual(['StudioConfig', 'RenderPreset', '', 'EmptyBag']);
+    expect(modelTyped.get('StudioConfig')).toEqual(studioDict);
+    expect(modelTyped.get('StudioConfig')!.whole_double).toEqual(attrDouble(25.0));
+    expect(modelTyped.get('RenderPreset')).toEqual({ quality: attrString('draft'), samples: attrInt32(16) });
+    expect(modelTyped.get('')).toEqual({ unnamed_dict_key: attrString('present') });
+    expect(modelTyped.get('EmptyBag')).toEqual({});
+
+    // 2. Layers (single Layer0 + ZoneNorth, both preserving dictionaries).
+    expect(rebuilt.layers.map((l) => l.name)).toEqual(['Layer0', 'ZoneNorth']);
+    const layer0 = rebuilt.layers.find((l) => l.name === 'Layer0')!;
+    const zoneNorth = rebuilt.layers.find((l) => l.name === 'ZoneNorth')!;
+    expect(layer0.typedAttributeDictionaries).toEqual([
+      ['BaseTagInfo', { default_zone: attrString('core'), locked_flag: attrBool(false) }],
+    ]);
+    expect(zoneNorth.typedAttributeDictionaries).toEqual([
+      ['ZoneMeta', { code: attrShort(7), label: attrString('north') }],
+    ]);
+
+    // 3. Materials (solid and textured).
+    const paintA = rebuilt.materials.find((m) => m.name === 'PaintA')!;
+    const tileB = rebuilt.materials.find((m) => m.name === 'TileB')!;
+    expect(paintA.typedAttributeDictionaries).toEqual([
+      ['FinishSpec', { coat: attrString('matte'), layers: attrInt32(2), tint: attrColor(180, 90, 40, 255) }],
+    ]);
+    expect(tileB.typedAttributeDictionaries).toEqual([
+      ['TileSpec', { grout_mm: attrFloat(2.5), sealed: attrBool(true) }],
+    ]);
+
+    // 4. Component definition + nested face.
+    const wdef = [...rebuilt.definitions.values()].find((d) => d.name === 'WidgetDef')!;
+    expect(wdef.isGroup).toBe(false);
+    expect(wdef.typedAttributeDictionaries).toEqual([
+      ['PartCatalog', { sku: attrString('WDG-01'), mass_kg: attrDouble(4.0), origin: attrPoint3d(0.0, 0.0, 1.0) }],
+      ['PartAudit', { checked: attrBool(true), stamp: attrTime(1710000000) }],
+    ]);
+    expect(wdef.faces[0].typedAttributeDictionaries).toEqual([
+      ['CompFaceMeta', { panel_index: attrByte(3) }],
+    ]);
+
+    // 5. Component instance vs group instance.
+    const widgetInst = rebuilt.root.instances.find((i) => i.name === 'WidgetPlacement')!;
+    const crateInst = rebuilt.root.instances.find((i) => i.name === 'CrateGroup')!;
+    expect(widgetInst.isGroup).toBe(false);
+    expect(widgetInst.typedAttributeDictionaries).toEqual([
+      ['InstanceNote', { bay: attrString('B2'), active: attrBool(true), offset: attrLength(6.0) }],
+    ]);
+    expect(crateInst.isGroup).toBe(true);
+    expect(rebuilt.definitions.get(crateInst.refIdx)!.isGroup).toBe(true);
+    expect(crateInst.typedAttributeDictionaries).toEqual([
+      ['GroupNote', { role: attrString('crate'), axis: attrVector3d(1.0, 0.0, 0.0) }],
+      ['GroupExtra', { tags: attrArray([attrString('fragile'), attrString('top')]) }],
+    ]);
+
+    // 6. Root textured face with frontUv + attributes.
+    const attributedRootFaces = rebuilt.root.faces.filter(
+      (f) => (f.typedAttributeDictionaries ?? []).length > 0
+    );
+    expect(attributedRootFaces.map((f) => f.typedAttributeDictionaries)).toEqual([
+      [['RootFaceMeta', { uv_pinned: attrBool(true), area_hint: attrDouble(6400.0) }]],
+    ]);
+  });
 });

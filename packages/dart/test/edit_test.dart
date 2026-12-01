@@ -875,5 +875,226 @@ void main() {
         tmpDir.deleteSync(recursive: true);
       }
     }, timeout: const Timeout.factor(4));
+
+    test('preserves all model and entity attribute dictionaries and all 13 typed values across openExisting', () {
+      const allThirteenEntries = <(String, Object)>[
+        ('k_null', AttrNull()),
+        ('k_byte', AttrByte(200)),
+        ('k_short', AttrShort(-1234)),
+        ('k_int32', AttrInt32(-100000)),
+        ('k_float', AttrFloat(1.25)),
+        ('k_double', AttrDouble(25.0)),
+        ('k_bool_t', AttrBool(true)),
+        ('k_bool_f', AttrBool(false)),
+        ('k_color', AttrColor(12, 34, 56, 200)),
+        ('k_time', AttrTimestamp(1700000123)),
+        ('k_str', AttrString('hello world')),
+        ('k_str_empty', AttrString('')),
+        ('k_len', AttrLength(42.5)),
+        ('k_pt', AttrPoint3d(1.5, -2.5, 3.5)),
+        ('k_vec', AttrVector3d(0.0, 0.0, 1.0)),
+        (
+          'k_arr',
+          AttrArray([
+            AttrNull(),
+            AttrByte(7),
+            AttrShort(-9),
+            AttrInt32(42),
+            AttrFloat(0.5),
+            AttrDouble(3.0),
+            AttrBool(true),
+            AttrColor(1, 2, 3, 4),
+            AttrTimestamp(99),
+            AttrString('nested'),
+            AttrLength(12.0),
+            AttrPoint3d(4.0, 5.0, 6.0),
+            AttrVector3d(1.0, 0.0, 0.0),
+            AttrArray([AttrString('inner'), AttrArray([])]),
+          ]),
+        ),
+      ];
+
+      final tmpDir = Directory.systemTemp.createTempSync('openskp_edit_attrs_559_');
+      try {
+        final pngPath = '${tmpDir.path}/synth_tex.png';
+        File(pngPath).writeAsBytesSync([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]);
+
+        final customDefaults = ClassicDefaults()
+          ..modelAttributeDicts = [
+            const TypedAttributeDict('SyntheticSuite', allThirteenEntries),
+            const TypedAttributeDict('', [('blank_dict_key', AttrString('kept'))]),
+            const TypedAttributeDict('EmptyBag', []),
+            const TypedAttributeDict('GeoReference', [
+              ('Latitude', AttrDouble(35.0)),
+              ('LocationSource', AttrString('SyntheticMap')),
+              ('UsesGeoReferencing', AttrBool(true)),
+            ]),
+          ]
+          ..layer0AttributeDicts = [
+            const TypedAttributeDict('Layer0Meta', [
+              ('builtin_tag', AttrBool(true)),
+              ('weight', AttrLength(1.5)),
+            ]),
+          ];
+
+        final src = SkpBuilder(buildBlankV17(customDefaults));
+        final solidMat = src.addMaterial(
+          'SynthSolid',
+          [80, 120, 160, 255],
+          typedAttributeDicts: const [
+            TypedAttributeDict('MatDictA', [
+              ('roughness', AttrFloat(0.375)),
+              ('tint', AttrColor(80, 120, 160, 255)),
+            ]),
+            TypedAttributeDict('MatEmpty', []),
+          ],
+        );
+        final texMat = src.addTextureMaterial(
+          'SynthTex',
+          pngPath,
+          filename: 'synth_tex.png',
+          typedAttributeDicts: const [
+            TypedAttributeDict('TexDict', [
+              ('uv_scale', AttrLength(18.0)),
+              ('repeat', AttrByte(4)),
+            ]),
+          ],
+        );
+        final customLayer = src.addLayer(
+          'SynthTag',
+          color: [220, 90, 40],
+          typedAttributeDicts: const [
+            TypedAttributeDict('TagDict', [
+              ('discipline', AttrString('structural')),
+              ('code', AttrShort(301)),
+            ]),
+          ],
+        );
+
+        final compDef = src.addComponentDefinition(
+          'SynthWidget',
+          (def) {
+            def.addFace(
+              square,
+              material: solidMat,
+              typedAttributeDicts: const [
+                TypedAttributeDict('DefFaceDict', [
+                  ('panel_id', AttrInt32(101)),
+                  ('normal_vec', AttrVector3d(0.0, 0.0, 1.0)),
+                ]),
+              ],
+            );
+          },
+          typedAttributeDicts: const [
+            TypedAttributeDict('DefDict', allThirteenEntries),
+            TypedAttributeDict('DefSecond', [('rev', AttrByte(2))]),
+          ],
+        );
+
+        src.addGroup(
+          (grp) {
+            grp.addFace(square, material: texMat);
+          },
+          name: 'SynthGroup',
+          translation: (150.0, 0.0, 0.0),
+          layer: customLayer,
+          typedAttributeDicts: const [
+            TypedAttributeDict('GroupDict', [
+              ('zone', AttrString('north')),
+              ('anchor', AttrPoint3d(150.0, 0.0, 0.0)),
+              ('locked_flag', AttrBool(false)),
+            ]),
+          ],
+        );
+
+        src.addInstance(
+          compDef,
+          name: 'SynthInst',
+          translation: (300.0, 0.0, 0.0),
+          layer: customLayer,
+          typedAttributeDicts: const [
+            TypedAttributeDict('InstDict', allThirteenEntries),
+            TypedAttributeDict('dynamic_attributes', [
+              ('_name', AttrString('SynthWidget')),
+              ('lenx', AttrLength(25.0)),
+            ]),
+          ],
+        );
+
+        src.addFace(
+          [(0.0, 200.0, 0.0), (80.0, 200.0, 0.0), (80.0, 280.0, 0.0), (0.0, 280.0, 0.0)],
+          material: solidMat,
+          typedAttributeDicts: const [
+            TypedAttributeDict('RootFaceDict', allThirteenEntries),
+          ],
+        );
+
+        final srcPath = saveToTempFile(src, tmpDir, 'attr_owners_src.skp');
+        final orig = SkpFile.open(srcPath).parse();
+        final reopened = openExisting(srcPath);
+        final rebuiltBytes = reopened.builder.toBytes();
+        final rebuilt = SkpFile.fromBuffer(rebuiltBytes).parse();
+
+        // 1. Model attribute dictionaries (all 13 typed values + "" name + 0-key EmptyBag + GeoReference)
+        expect(rebuilt.typedAttributeDictionaries, orig.typedAttributeDictionaries);
+        expect(rebuilt.typedAttributeDictionaries.map((d) => d.name).toList(), [
+          'SyntheticSuite',
+          '',
+          'EmptyBag',
+          'GeoReference',
+        ]);
+
+        // 2. Layers: Layer0 is not duplicated, and both Layer0 and SynthTag preserve their dictionaries
+        expect(rebuilt.layers.where((l) => l.name == 'Layer0'), hasLength(1));
+        final rebuiltLayer0 = rebuilt.layers.singleWhere((l) => l.name == 'Layer0');
+        final rebuiltTag = rebuilt.layers.singleWhere((l) => l.name == 'SynthTag');
+        expect(rebuiltLayer0.typedAttributeDictionaries, customDefaults.layer0AttributeDicts);
+        expect(
+          rebuiltTag.typedAttributeDictionaries,
+          orig.layers.singleWhere((l) => l.name == 'SynthTag').typedAttributeDictionaries,
+        );
+
+        // 3. Solid and textured materials preserve their attribute dictionaries
+        expect(
+          rebuilt.materials.singleWhere((m) => m.name == 'SynthSolid').typedAttributeDictionaries,
+          orig.materials.singleWhere((m) => m.name == 'SynthSolid').typedAttributeDictionaries,
+        );
+        expect(
+          rebuilt.materials.singleWhere((m) => m.name == 'SynthTex').typedAttributeDictionaries,
+          orig.materials.singleWhere((m) => m.name == 'SynthTex').typedAttributeDictionaries,
+        );
+
+        // 4. Component definition and its inner face preserve their attribute dictionaries
+        final origComp = orig.definitions.values.singleWhere((d) => d.name == 'SynthWidget');
+        final rebuiltComp = rebuilt.definitions.values.singleWhere((d) => d.name == 'SynthWidget');
+        expect(rebuiltComp.isGroup, isFalse);
+        expect(rebuiltComp.typedAttributeDictionaries, origComp.typedAttributeDictionaries);
+        expect(
+          rebuiltComp.faces.values.single.typedAttributeDictionaries,
+          origComp.faces.values.single.typedAttributeDictionaries,
+        );
+
+        // 5. Group remains a true CGroup (isGroup == true on both instance and backing definition)
+        final origGrp = orig.root.instances.singleWhere((i) => i.name == 'SynthGroup');
+        final rebuiltGrp = rebuilt.root.instances.singleWhere((i) => i.name == 'SynthGroup');
+        expect(rebuiltGrp.isGroup, isTrue);
+        expect(rebuilt.definitions[rebuiltGrp.refIdx]!.isGroup, isTrue);
+        expect(rebuiltGrp.typedAttributeDictionaries, origGrp.typedAttributeDictionaries);
+
+        // 6. Component instance preserves all 13 typed values and dynamic_attributes
+        final origInst = orig.root.instances.singleWhere((i) => i.name == 'SynthInst');
+        final rebuiltInst = rebuilt.root.instances.singleWhere((i) => i.name == 'SynthInst');
+        expect(rebuiltInst.isGroup, isFalse);
+        expect(rebuiltInst.typedAttributeDictionaries, origInst.typedAttributeDictionaries);
+
+        // 7. Root face preserves all 13 typed values
+        expect(
+          rebuilt.root.faces.values.single.typedAttributeDictionaries,
+          orig.root.faces.values.single.typedAttributeDictionaries,
+        );
+      } finally {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
   });
 }
