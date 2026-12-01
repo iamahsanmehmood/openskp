@@ -62,6 +62,7 @@ namespace OpenSkp
         // Layer0
         internal (byte R, byte G, byte B, byte A) Layer0Color { get; set; } = BlankDocumentBuilder.DefaultLayer0Color;
         internal bool Layer0Hidden { get; set; }
+        internal List<AttributeDict> Layer0AttributeDicts { get; set; } = new List<AttributeDict>();
 
         // CShadowInfo
         internal uint ShadowTime { get; set; } = BlankDocumentBuilder.DefaultShadowTimeUnix;
@@ -123,7 +124,8 @@ namespace OpenSkp
         internal double CreaseAngleRad { get; set; } = BlankDocumentBuilder.DefaultCreaseAngleRad;
         internal bool ShowViewName { get; set; } = true;
 
-        // Model GeoReference CAttributeNamed dictionary entries
+        // Model CAttributeNamed dictionaries (all non-ModelProperties dictionaries)
+        internal List<AttributeDict> ModelAttributeDicts { get; set; } = new List<AttributeDict>();
         internal List<(string Key, byte Tag, object Value)> GeoReferenceEntries { get; set; } =
             new List<(string Key, byte Tag, object Value)>();
     }
@@ -284,12 +286,21 @@ namespace OpenSkp
 
         private static readonly byte[] Utf16StringMarker = { 0xFF, 0xFE, 0xFF };
 
-        // CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
-        private const byte AttrInt32 = 0x04;
-        private const byte AttrDouble = 0x06;
-        private const byte AttrBool = 0x07;
-        private const byte AttrTime = 0x09;
-        private const byte AttrString = 0x0A;
+        // CAttributeNamed value-type tags across classic CAttributeNamed records.
+        private const byte TagNull = 0x00;
+        private const byte TagByte = 0x02;
+        private const byte TagShort = 0x03;
+        private const byte TagInt32 = 0x04;
+        private const byte TagFloat = 0x05;
+        private const byte TagDouble = 0x06;
+        private const byte TagBool = 0x07;
+        private const byte TagColor = 0x08;
+        private const byte TagTime = 0x09;
+        private const byte TagString = 0x0A;
+        private const byte TagArray = 0x0B;
+        private const byte TagLength = 0x0C;
+        private const byte TagPoint3d = 0x11;
+        private const byte TagVector3d = 0x12;
 
         // CSkpStyle typed-property value tags.
         private const uint StyleBool = 1;
@@ -781,7 +792,7 @@ namespace OpenSkp
             private int WriteAttrBool(string key, bool value)
             {
                 Str(key);
-                U8(AttrBool);
+                U8(TagBool);
                 int valOffset = Buf.Count;
                 U8(value ? (byte)1 : (byte)0);
                 return valOffset;
@@ -790,7 +801,7 @@ namespace OpenSkp
             private int WriteAttrInt32(string key, int value)
             {
                 Str(key);
-                U8(AttrInt32);
+                U8(TagInt32);
                 int valOffset = Buf.Count;
                 I32(value);
                 return valOffset;
@@ -799,33 +810,169 @@ namespace OpenSkp
             private int WriteAttrDouble(string key, double value)
             {
                 Str(key);
-                U8(AttrDouble);
+                U8(TagDouble);
                 int valOffset = Buf.Count;
                 F64(value);
                 return valOffset;
+            }
+
+            private void WriteTypedAttrValue(object? value)
+            {
+                if (value == null || value is AttrNull)
+                {
+                    U8(TagNull);
+                }
+                else if (value is AttrByte ab)
+                {
+                    U8(TagByte);
+                    U8(ab.Value);
+                }
+                else if (value is AttrShort ash)
+                {
+                    U8(TagShort);
+                    U16(unchecked((ushort)ash.Value));
+                }
+                else if (value is AttrInt32 ai)
+                {
+                    U8(TagInt32);
+                    I32(ai.Value);
+                }
+                else if (value is int iv)
+                {
+                    U8(TagInt32);
+                    I32(iv);
+                }
+                else if (value is AttrFloat af)
+                {
+                    U8(TagFloat);
+                    F32(af.Value);
+                }
+                else if (value is AttrDouble ad)
+                {
+                    U8(TagDouble);
+                    F64(ad.Value);
+                }
+                else if (value is double dv)
+                {
+                    U8(TagDouble);
+                    F64(dv);
+                }
+                else if (value is float fv)
+                {
+                    U8(TagDouble);
+                    F64(fv);
+                }
+                else if (value is AttrBool abo)
+                {
+                    U8(TagBool);
+                    U8(abo.Value ? (byte)1 : (byte)0);
+                }
+                else if (value is bool bv)
+                {
+                    U8(TagBool);
+                    U8(bv ? (byte)1 : (byte)0);
+                }
+                else if (value is AttrColor ac)
+                {
+                    U8(TagColor);
+                    Rgba(ac.R, ac.G, ac.B, ac.A);
+                }
+                else if (value is AttrTimestamp ats)
+                {
+                    U8(TagTime);
+                    U32(ats.Value);
+                }
+                else if (value is AttrString ast)
+                {
+                    U8(TagString);
+                    Str(ast.Value);
+                }
+                else if (value is string s)
+                {
+                    U8(TagString);
+                    Str(s);
+                }
+                else if (value is AttrArray aa)
+                {
+                    U8(TagArray);
+                    U32((uint)aa.Items.Count);
+                    foreach (var item in aa.Items) WriteTypedAttrValue(item);
+                }
+                else if (value is IReadOnlyList<object?> roList)
+                {
+                    U8(TagArray);
+                    U32((uint)roList.Count);
+                    foreach (var item in roList) WriteTypedAttrValue(item);
+                }
+                else if (value is AttrLength al)
+                {
+                    U8(TagLength);
+                    F64(al.Inches);
+                }
+                else if (value is AttrPoint3d ap)
+                {
+                    U8(TagPoint3d);
+                    F64(ap.X);
+                    F64(ap.Y);
+                    F64(ap.Z);
+                }
+                else if (value is AttrVector3d av)
+                {
+                    U8(TagVector3d);
+                    F64(av.X);
+                    F64(av.Y);
+                    F64(av.Z);
+                }
+                else
+                {
+                    throw new SkpWriteException($"unsupported attribute value type {value.GetType().Name}");
+                }
+            }
+
+            private void WriteAttrDictsContainer(IReadOnlyList<AttributeDict> dicts, long pid)
+            {
+                NewObject("CAttributeContainer", 0);
+                EntityPreamble(0);
+                foreach (var dict in dicts)
+                {
+                    ArchiveWriter.ValidateAttributeDict(dict);
+                    NewObject("CAttributeNamed", 1);
+                    EntityPreamble(0);
+                    U32(0);
+                    Str(dict.DictName);
+                    foreach (var kv in dict.GetEntries())
+                    {
+                        Str(kv.Key);
+                        WriteTypedAttrValue(kv.Value);
+                    }
+                    Str(string.Empty);
+                    U32(0);
+                }
+                NullRef();
+                EncodePid(pid);
             }
 
             private void WriteAttrEntry(string key, byte tag, object value)
             {
                 Str(key);
                 U8(tag);
-                if (tag == AttrBool)
+                if (tag == TagBool)
                 {
                     U8((bool)value ? (byte)1 : (byte)0);
                 }
-                else if (tag == AttrInt32)
+                else if (tag == TagInt32)
                 {
                     I32((int)value);
                 }
-                else if (tag == AttrTime)
+                else if (tag == TagTime)
                 {
                     U32((uint)value);
                 }
-                else if (tag == AttrDouble)
+                else if (tag == TagDouble)
                 {
                     F64((double)value);
                 }
-                else if (tag == AttrString)
+                else if (tag == TagString)
                 {
                     Str((string)value);
                 }
@@ -1101,7 +1248,11 @@ namespace OpenSkp
             {
                 U32(0); // post-rendering-options word 0
                 U32(1); // post-rendering-options word 1
-                if (_d.GeoReferenceEntries.Count > 0)
+                if (_d.ModelAttributeDicts.Count > 0)
+                {
+                    WriteAttrDictsContainer(_d.ModelAttributeDicts, 0);
+                }
+                else if (_d.GeoReferenceEntries.Count > 0)
                 {
                     NewObject("CAttributeContainer", 0);
                     EntityPreamble(0);
@@ -1151,7 +1302,14 @@ namespace OpenSkp
                 // Default untagged layer "Layer0" (schema 3, layer pid=4, material pid=5)
                 int layer0Slot = NewObject("CLayer", 3);
                 var middleClassSlot = new Dictionary<string, int> { ["CLayer"] = ClassSlot["CLayer"] };
-                EntityPreamble(Layer0Pid);
+                if (_d.Layer0AttributeDicts.Count > 0)
+                {
+                    WriteAttrDictsContainer(_d.Layer0AttributeDicts, Layer0Pid);
+                }
+                else
+                {
+                    EntityPreamble(Layer0Pid);
+                }
                 Str("Layer0");
                 U8(_d.Layer0Hidden ? (byte)1 : (byte)0);
                 U16(0); // layer flags = 0
@@ -2253,17 +2411,17 @@ namespace OpenSkp
                     if (op >= limit) return new Dictionary<string, double>();
                     byte tag = raw[op];
                     op += 1;
-                    if (tag == AttrBool && op + 1 <= limit)
+                    if (tag == TagBool && op + 1 <= limit)
                     {
                         entries[key] = raw[op] != 0 ? 1.0 : 0.0;
                         op += 1;
                     }
-                    else if (tag == AttrInt32 && op + 4 <= limit)
+                    else if (tag == TagInt32 && op + 4 <= limit)
                     {
                         entries[key] = ReadI32Le(raw, op);
                         op += 4;
                     }
-                    else if (tag == AttrDouble && op + 8 <= limit)
+                    else if (tag == TagDouble && op + 8 <= limit)
                     {
                         entries[key] = ReadF64Le(raw, op);
                         op += 8;
@@ -2316,6 +2474,10 @@ namespace OpenSkp
                             (byte)(lay.ColorB & 0xFF),
                             255);
                         defaults.Layer0Hidden = lay.Hidden;
+                        if (lay.TypedAttributeDictionaries.Count > 0)
+                        {
+                            defaults.Layer0AttributeDicts = new List<AttributeDict>(lay.TypedAttributeDictionaries);
+                        }
                         break;
                     }
                 }
@@ -2575,7 +2737,7 @@ namespace OpenSkp
                 pos = idx + 3;
             }
 
-            // 7. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+            // 7. All model CAttributeNamed dictionaries (before CMaterial/CLayer/CComponentDefinition).
             int entitySecEnd = raw.Length;
             foreach (string clsName in new[] { "CMaterial", "CLayer", "CComponentDefinition" })
             {
@@ -2585,61 +2747,24 @@ namespace OpenSkp
                     entitySecEnd = cpos;
                 }
             }
-            byte[] georefNameBytes = EncodeUtf16Str("GeoReference");
-            byte[] georefMarker = new byte[4 + georefNameBytes.Length];
-            Buffer.BlockCopy(georefNameBytes, 0, georefMarker, 4, georefNameBytes.Length);
-            int georefIdx = FindSubarray(raw, georefMarker, 0, entitySecEnd);
-            if (georefIdx >= 0)
+            defaults.ModelAttributeDicts = ExtractPremodelAttrDicts(raw, ver, entitySecEnd);
+            foreach (var dict in defaults.ModelAttributeDicts)
             {
-                int gp = georefIdx + georefMarker.Length;
-                var geoEntries = new List<(string Key, byte Tag, object Value)>();
-                while (gp < entitySecEnd)
+                if (dict.DictName == "GeoReference")
                 {
-                    var kr = ReadUtf16At(raw, gp);
-                    if (!kr.HasValue) break;
-                    string gkey = kr.Value.Text;
-                    gp = kr.Value.End;
-                    if (gkey.Length == 0)
+                    var geoEntries = new List<(string Key, byte Tag, object Value)>();
+                    foreach (var kv in dict.GetEntries())
                     {
-                        defaults.GeoReferenceEntries = geoEntries;
-                        break;
+                        if (kv.Value is AttrBool abo) geoEntries.Add((kv.Key, TagBool, abo.Value));
+                        else if (kv.Value is AttrInt32 ai) geoEntries.Add((kv.Key, TagInt32, ai.Value));
+                        else if (kv.Value is int iv) geoEntries.Add((kv.Key, TagInt32, iv));
+                        else if (kv.Value is AttrTimestamp ats) geoEntries.Add((kv.Key, TagTime, ats.Value));
+                        else if (kv.Value is AttrDouble ad) geoEntries.Add((kv.Key, TagDouble, ad.Value));
+                        else if (kv.Value is double dv) geoEntries.Add((kv.Key, TagDouble, dv));
+                        else if (kv.Value is AttrString ast) geoEntries.Add((kv.Key, TagString, ast.Value));
+                        else if (kv.Value is string sv) geoEntries.Add((kv.Key, TagString, sv));
                     }
-                    if (gp >= entitySecEnd) break;
-                    byte gtag = raw[gp];
-                    gp += 1;
-                    if (gtag == AttrBool && gp + 1 <= entitySecEnd)
-                    {
-                        geoEntries.Add((gkey, gtag, raw[gp] != 0));
-                        gp += 1;
-                    }
-                    else if (gtag == AttrInt32 && gp + 4 <= entitySecEnd)
-                    {
-                        geoEntries.Add((gkey, gtag, ReadI32Le(raw, gp)));
-                        gp += 4;
-                    }
-                    else if (gtag == AttrTime && gp + 4 <= entitySecEnd)
-                    {
-                        geoEntries.Add((gkey, gtag, ReadU32Le(raw, gp)));
-                        gp += 4;
-                    }
-                    else if (gtag == AttrDouble && gp + 8 <= entitySecEnd)
-                    {
-                        double gval = ReadF64Le(raw, gp);
-                        if (!IsFinite(gval)) break;
-                        geoEntries.Add((gkey, gtag, gval));
-                        gp += 8;
-                    }
-                    else if (gtag == AttrString)
-                    {
-                        var sr = ReadUtf16At(raw, gp);
-                        if (!sr.HasValue || sr.Value.End > entitySecEnd) break;
-                        geoEntries.Add((gkey, gtag, sr.Value.Text));
-                        gp = sr.Value.End;
-                    }
-                    else
-                    {
-                        break;
-                    }
+                    defaults.GeoReferenceEntries = geoEntries;
                 }
             }
 
@@ -2710,6 +2835,318 @@ namespace OpenSkp
             }
 
             return defaults;
+        }
+
+        private static (object Value, int End)? ParseTypedAttrValueAt(byte[] data, byte tag, int pos, int limit, int depth = 0)
+        {
+            if (depth > 64) return null;
+            if (tag == TagNull) return (AttrNull.Instance, pos);
+            if (tag == TagByte)
+            {
+                if (pos + 1 > limit) return null;
+                return (new AttrByte(data[pos]), pos + 1);
+            }
+            if (tag == TagShort)
+            {
+                if (pos + 2 > limit) return null;
+                short v = unchecked((short)ReadU16Le(data, pos));
+                return (new AttrShort(v), pos + 2);
+            }
+            if (tag == TagInt32)
+            {
+                if (pos + 4 > limit) return null;
+                return (new AttrInt32(ReadI32Le(data, pos)), pos + 4);
+            }
+            if (tag == TagFloat)
+            {
+                if (pos + 4 > limit) return null;
+                float fv = ReadF32Le(data, pos);
+                if (float.IsNaN(fv) || float.IsInfinity(fv)) return null;
+                return (new AttrFloat(fv), pos + 4);
+            }
+            if (tag == TagDouble)
+            {
+                if (pos + 8 > limit) return null;
+                double dv = ReadF64Le(data, pos);
+                if (!IsFinite(dv)) return null;
+                return (new AttrDouble(dv), pos + 8);
+            }
+            if (tag == TagBool)
+            {
+                if (pos + 1 > limit) return null;
+                return (new AttrBool(data[pos] != 0), pos + 1);
+            }
+            if (tag == TagColor)
+            {
+                if (pos + 4 > limit) return null;
+                return (new AttrColor(data[pos], data[pos + 1], data[pos + 2], data[pos + 3]), pos + 4);
+            }
+            if (tag == TagTime)
+            {
+                if (pos + 4 > limit) return null;
+                return (new AttrTimestamp(ReadU32Le(data, pos)), pos + 4);
+            }
+            if (tag == TagString)
+            {
+                var sr = ReadUtf16At(data, pos);
+                if (!sr.HasValue || sr.Value.End > limit) return null;
+                return (new AttrString(sr.Value.Text), sr.Value.End);
+            }
+            if (tag == TagLength)
+            {
+                if (pos + 8 > limit) return null;
+                double lv = ReadF64Le(data, pos);
+                if (!IsFinite(lv)) return null;
+                return (new AttrLength(lv), pos + 8);
+            }
+            if (tag == TagPoint3d)
+            {
+                if (pos + 24 > limit) return null;
+                double x = ReadF64Le(data, pos);
+                double y = ReadF64Le(data, pos + 8);
+                double z = ReadF64Le(data, pos + 16);
+                if (!IsFinite(x) || !IsFinite(y) || !IsFinite(z)) return null;
+                return (new AttrPoint3d(x, y, z), pos + 24);
+            }
+            if (tag == TagVector3d)
+            {
+                if (pos + 24 > limit) return null;
+                double x = ReadF64Le(data, pos);
+                double y = ReadF64Le(data, pos + 8);
+                double z = ReadF64Le(data, pos + 16);
+                if (!IsFinite(x) || !IsFinite(y) || !IsFinite(z)) return null;
+                return (new AttrVector3d(x, y, z), pos + 24);
+            }
+            if (tag == TagArray)
+            {
+                if (pos + 4 > limit) return null;
+                uint n = ReadU32Le(data, pos);
+                if (n > 100000u) return null;
+                int p = pos + 4;
+                var items = new List<object>((int)n);
+                for (uint i = 0; i < n; i++)
+                {
+                    if (p >= limit) return null;
+                    byte elemTag = data[p];
+                    p += 1;
+                    var parsed = ParseTypedAttrValueAt(data, elemTag, p, limit, depth + 1);
+                    if (!parsed.HasValue) return null;
+                    items.Add(parsed.Value.Value);
+                    p = parsed.Value.End;
+                }
+                return (new AttrArray(items), p);
+            }
+            return null;
+        }
+
+        private static (AttributeDict Dict, int End)? ParseAttrNamedBodyAt(byte[] data, int pos, int ver, bool hasPid, int limit)
+        {
+            if (pos + 2 > limit || ReadU16Le(data, pos) != 0) return null;
+            int? p0 = SkipPidAt(data, pos + 2, hasPid);
+            if (!p0.HasValue || p0.Value + 4 > limit) return null;
+            int p = p0.Value + 4; // CAttribute u32 flags
+            var nr = ReadUtf16At(data, p);
+            if (!nr.HasValue || nr.Value.End > limit) return null;
+            string dictName = nr.Value.Text;
+            p = nr.Value.End;
+            var entries = new List<KeyValuePair<string, object>>();
+            while (p < limit)
+            {
+                var kr = ReadUtf16At(data, p);
+                if (!kr.HasValue || kr.Value.End > limit) return null;
+                string key = kr.Value.Text;
+                p = kr.Value.End;
+                if (key.Length == 0)
+                {
+                    if (ver >= 7)
+                    {
+                        if (p + 4 > limit) return null;
+                        p += 4;
+                    }
+                    return (new AttributeDict(dictName, entries), p);
+                }
+                if (p >= limit) return null;
+                byte vtag = data[p];
+                p += 1;
+                var vr = ParseTypedAttrValueAt(data, vtag, p, limit);
+                if (!vr.HasValue) return null;
+                entries.Add(new KeyValuePair<string, object>(key, vr.Value.Value));
+                p = vr.Value.End;
+            }
+            return null;
+        }
+
+        private static (List<AttributeDict> Dicts, int End, int? LearnedNamedSlot)? ParseAttrContainerBodyAt(
+            byte[] data,
+            int pos,
+            int ver,
+            bool hasPid,
+            int limit,
+            int? namedSlot)
+        {
+            if (pos + 2 > limit || ReadU16Le(data, pos) != 0) return null;
+            int? p0 = SkipPidAt(data, pos + 2, hasPid);
+            if (!p0.HasValue) return null;
+            int p = p0.Value;
+            int? curNamedSlot = namedSlot;
+            var dicts = new List<AttributeDict>();
+            while (p + 2 <= limit)
+            {
+                ushort ctag = ReadU16Le(data, p);
+                if (ctag == 0)
+                {
+                    return (dicts, p + 2, curNamedSlot);
+                }
+                if (ctag == 0xFFFF)
+                {
+                    const string ncls = "CAttributeNamed";
+                    if (p + 6 + ncls.Length > limit || ReadU16Le(data, p + 4) != ncls.Length) return null;
+                    for (int k = 0; k < ncls.Length; k++)
+                    {
+                        if (data[p + 6 + k] != (byte)ncls[k]) return null;
+                    }
+                    p += 6 + ncls.Length;
+                }
+                else if (curNamedSlot.HasValue && ctag == (ushort)(0x8000 | curNamedSlot.Value))
+                {
+                    p += 2;
+                }
+                else
+                {
+                    return null;
+                }
+                var dr = ParseAttrNamedBodyAt(data, p, ver, hasPid, limit);
+                if (!dr.HasValue) return null;
+                dicts.Add(dr.Value.Dict);
+                p = dr.Value.End;
+            }
+            return null;
+        }
+
+        private static List<AttributeDict> ExtractPremodelAttrDicts(byte[] raw, int ver, int end)
+        {
+            var result = new List<AttributeDict>();
+            int cls = FindClassDecl(raw, "CAttributeContainer", 0, 0xFFFF);
+            if (cls < 0 || cls >= end) return result;
+
+            bool hasPid = ver >= 17;
+            int gap = hasPid ? 5 : 4;
+            var counts = new List<(ushort Tag, int Count)>();
+            for (int i = cls; i + 4 + gap + 3 <= end; i++)
+            {
+                bool ok = raw[i] != 0
+                    && (raw[i + 1] & 0x80) != 0
+                    && raw[i + 2] == 0
+                    && raw[i + 3] == 0
+                    && (!hasPid || raw[i + 4] == 0)
+                    && raw[i + 4 + gap] == 0xFF
+                    && raw[i + 4 + gap + 1] == 0xFE
+                    && raw[i + 4 + gap + 2] == 0xFF;
+                if (ok)
+                {
+                    ushort tag = (ushort)(ReadU16Le(raw, i) & 0x7FFF);
+                    int idx = counts.FindIndex(c => c.Tag == tag);
+                    if (idx >= 0) counts[idx] = (tag, counts[idx].Count + 1);
+                    else counts.Add((tag, 1));
+                }
+            }
+
+            int? nslot = null;
+            int bestCount = 0;
+            foreach (var (tag, count) in counts)
+            {
+                if (count > bestCount)
+                {
+                    bestCount = count;
+                    nslot = tag;
+                }
+            }
+
+            int hdrEnd = cls + 6 + "CAttributeContainer".Length;
+            int preLen = hasPid ? 3 : 2;
+            int namedDecl = FindClassDecl(raw, "CAttributeNamed", 0, 0xFFFF);
+            int cslot;
+            if (namedDecl >= 0 && namedDecl < end && namedDecl > hdrEnd + preLen + 2)
+            {
+                // First CAttributeContainer was empty; CAttributeNamed was declared inside a later container.
+                int contTagPos = namedDecl - preLen - 2;
+                if (contTagPos >= cls && (ReadU16Le(raw, contTagPos) & 0x8000) != 0)
+                {
+                    cslot = ReadU16Le(raw, contTagPos) & 0x7FFF;
+                }
+                else
+                {
+                    cslot = 2;
+                }
+            }
+            else if (nslot.HasValue)
+            {
+                cslot = Math.Max(nslot.Value - 2, 1);
+            }
+            else
+            {
+                cslot = 2;
+            }
+
+            var allDicts = new List<AttributeDict>();
+            int scanPos = hdrEnd;
+            var first = ParseAttrContainerBodyAt(raw, hdrEnd, ver, hasPid, end, nslot);
+            if (first.HasValue)
+            {
+                allDicts.AddRange(first.Value.Dicts);
+                scanPos = first.Value.End;
+                nslot = first.Value.LearnedNamedSlot;
+            }
+
+            if (cslot > 0 && cslot < 0x7FFF)
+            {
+                ushort ctagVal = (ushort)(0x8000 | cslot);
+                byte[] tagBytes = { (byte)(ctagVal & 0xFF), (byte)((ctagVal >> 8) & 0xFF) };
+                int pos = scanPos;
+                while (pos + 2 <= end)
+                {
+                    int at = FindSubarray(raw, tagBytes, pos, end);
+                    if (at < 0) break;
+                    var next = ParseAttrContainerBodyAt(raw, at + 2, ver, hasPid, end, nslot);
+                    if (next.HasValue)
+                    {
+                        allDicts.AddRange(next.Value.Dicts);
+                        nslot = next.Value.LearnedNamedSlot;
+                        pos = Math.Max(next.Value.End, at + 2);
+                    }
+                    else
+                    {
+                        pos = at + 1;
+                    }
+                }
+            }
+
+            var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+            var orderedNames = new List<string>();
+            var mergedEntries = new List<List<KeyValuePair<string, object>>>();
+            foreach (var d in allDicts)
+            {
+                if (d.DictName == "ModelProperties") continue;
+                if (!indexByName.TryGetValue(d.DictName, out int idx))
+                {
+                    idx = orderedNames.Count;
+                    indexByName[d.DictName] = idx;
+                    orderedNames.Add(d.DictName);
+                    mergedEntries.Add(new List<KeyValuePair<string, object>>());
+                }
+                var target = mergedEntries[idx];
+                foreach (var kv in d.GetEntries())
+                {
+                    int existingIdx = target.FindIndex(e => e.Key == kv.Key);
+                    if (existingIdx >= 0) target[existingIdx] = kv;
+                    else target.Add(kv);
+                }
+            }
+            for (int i = 0; i < orderedNames.Count; i++)
+            {
+                result.Add(new AttributeDict(orderedNames[i], mergedEntries[i]));
+            }
+            return result;
         }
     }
 }

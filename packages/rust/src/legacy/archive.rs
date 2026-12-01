@@ -917,7 +917,7 @@ impl<'a> Archive<'a> {
                 self.seen_line_style = true;
             }
             "CComponentDefinition" => self.read_definition(v)?,
-            "CComponentInstance" | "CGroup" => self.read_instance(v)?,
+            "CComponentInstance" | "CGroup" => self.read_instance(n == "CGroup", v)?,
             _ => return Err(Error::runtime(format!("no legacy reader for {n}"))),
         }
         Ok(())
@@ -1015,8 +1015,9 @@ impl<'a> Archive<'a> {
                 break;
             }
             let t = self.r.u8()?;
-            let value = self.r.attr_value(t)?;
-            v.entries.insert(key, value);
+            let (pval, tval) = self.r.attr_value_pair(t)?;
+            v.entries.insert(key.clone(), pval);
+            v.typed_entries.push((key, tval));
         }
         // Trailing u32 is a v7+ addition - a real SketchUp 6 file ends
         // the record at the empty-key terminator with nothing after
@@ -1067,7 +1068,7 @@ impl<'a> Archive<'a> {
 
     #[inline(never)]
     fn read_material(&mut self, v: &mut LegacyValue) -> Result<()> {
-        self.early_preamble()?;
+        v.attrs = self.early_preamble()?;
         v.k = LegacyKind::Material;
         v.name = self.r.utf16()?;
         let flag = self.r.u16()?;
@@ -1408,10 +1409,11 @@ impl<'a> Archive<'a> {
     }
 
     #[inline(never)]
-    fn read_instance(&mut self, v: &mut LegacyValue) -> Result<()> {
+    fn read_instance(&mut self, is_group: bool, v: &mut LegacyValue) -> Result<()> {
         let (attrs, lead_cls) = self.preamble_cls()?;
         v.attrs = attrs;
         v.k = LegacyKind::Instance;
+        v.is_group = is_group;
         self.draw(v)?;
         if self.ver < FIRST_V4 && &*lead_cls == "CMaterial" {
             if let Some(a) = v.attrs {

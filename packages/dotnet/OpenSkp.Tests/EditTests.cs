@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
@@ -758,6 +759,198 @@ namespace OpenSkp.Tests
                 if (File.Exists(su8Tmp)) File.Delete(su8Tmp);
                 if (File.Exists(leTif)) File.Delete(leTif);
                 if (File.Exists(beTif)) File.Delete(beTif);
+            }
+        }
+
+        [Fact]
+        public void PreservesAllAttributeDictionariesTypedValuesAndOwnersAcrossOpenExisting()
+        {
+            static AttributeDict MakeAll13Dict(string dictName, string prefix) =>
+                new AttributeDict(dictName, new[]
+                {
+                    new KeyValuePair<string, object>($"{prefix}_null", AttrNull.Instance),
+                    new KeyValuePair<string, object>($"{prefix}_byte", new AttrByte(214)),
+                    new KeyValuePair<string, object>($"{prefix}_short", new AttrShort(-12345)),
+                    new KeyValuePair<string, object>($"{prefix}_int32", new AttrInt32(-987654)),
+                    new KeyValuePair<string, object>($"{prefix}_float", new AttrFloat(3.25)),
+                    new KeyValuePair<string, object>($"{prefix}_double_whole", new AttrDouble(25.0)),
+                    new KeyValuePair<string, object>($"{prefix}_bool_t", new AttrBool(true)),
+                    new KeyValuePair<string, object>($"{prefix}_bool_f", new AttrBool(false)),
+                    new KeyValuePair<string, object>($"{prefix}_color", new AttrColor(17, 68, 136, 204)),
+                    new KeyValuePair<string, object>($"{prefix}_time", new AttrTimestamp(1735689600u)),
+                    new KeyValuePair<string, object>($"{prefix}_str", new AttrString("  alpha\tbeta  ")),
+                    new KeyValuePair<string, object>($"{prefix}_empty_str", new AttrString("")),
+                    new KeyValuePair<string, object>($"{prefix}_len", new AttrLength(42.5)),
+                    new KeyValuePair<string, object>($"{prefix}_pt", new AttrPoint3d(1.5, -2.5, 3.75)),
+                    new KeyValuePair<string, object>($"{prefix}_vec", new AttrVector3d(0.0, 1.0, -1.0)),
+                    new KeyValuePair<string, object>($"{prefix}_arr", new AttrArray(new object[]
+                    {
+                        AttrNull.Instance,
+                        new AttrByte(9),
+                        new AttrShort(-7),
+                        new AttrInt32(99),
+                        new AttrFloat(0.5),
+                        new AttrDouble(25.0),
+                        new AttrBool(true),
+                        new AttrColor(1, 2, 3, 4),
+                        new AttrTimestamp(4000000000u),
+                        new AttrString("nested"),
+                        new AttrLength(12.0),
+                        new AttrPoint3d(4.0, 5.0, 6.0),
+                        new AttrVector3d(7.0, 8.0, 9.0),
+                        new AttrArray(new object[] { new AttrString("inner"), new AttrInt32(7) }),
+                        new AttrArray(Array.Empty<object>()),
+                    })),
+                });
+
+            static void AssertDictListEqual(IReadOnlyList<AttributeDict> expected, IReadOnlyList<AttributeDict> actual)
+            {
+                Assert.Equal(expected.Count, actual.Count);
+                for (int i = 0; i < expected.Count; i++)
+                {
+                    Assert.Equal(expected[i].DictName, actual[i].DictName);
+                    var expEntries = expected[i].GetEntries().ToList();
+                    var actEntries = actual[i].GetEntries().ToList();
+                    Assert.Equal(expEntries.Count, actEntries.Count);
+                    for (int j = 0; j < expEntries.Count; j++)
+                    {
+                        Assert.Equal(expEntries[j].Key, actEntries[j].Key);
+                        Assert.Equal(expEntries[j].Value, actEntries[j].Value);
+                    }
+                }
+            }
+
+            var modelDicts = new[]
+            {
+                MakeAll13Dict("MadeUpStudio_ModelConfig", "mdl"),
+                new AttributeDict("MadeUpStudio_SecondBag", new[]
+                {
+                    new KeyValuePair<string, object>("label", new AttrString("model-second")),
+                    new KeyValuePair<string, object>("revision", new AttrInt32(7)),
+                }),
+                new AttributeDict("", new[]
+                {
+                    new KeyValuePair<string, object>("blank_dict_key", new AttrString("kept")),
+                }),
+                new AttributeDict("EmptyBag", Array.Empty<KeyValuePair<string, object>>()),
+            };
+            var layer0Dicts = new[]
+            {
+                new AttributeDict("MadeUpStudio_Layer0Meta", new[]
+                {
+                    new KeyValuePair<string, object>("origin_tag", new AttrBool(true)),
+                    new KeyValuePair<string, object>("weight", new AttrLength(1.25)),
+                }),
+            };
+
+            var defaults = new ClassicDefaults
+            {
+                ModelAttributeDicts = modelDicts.ToList(),
+                Layer0AttributeDicts = layer0Dicts.ToList(),
+            };
+            var src = new SkpBuilder(BlankDocumentBuilder.BuildBlankV17(defaults));
+
+            var matSolidDicts = new[] { MakeAll13Dict("MadeUpStudio_MatSolid", "ms") };
+            var matTexDicts = new[]
+            {
+                new AttributeDict("MadeUpStudio_MatTex", new[]
+                {
+                    new KeyValuePair<string, object>("roughness", new AttrFloat(0.375)),
+                    new KeyValuePair<string, object>("tint", new AttrColor(12, 34, 56, 255)),
+                }),
+            };
+            string pngTmp = Path.Combine(Path.GetTempPath(), "openskp_attr_tex_" + Guid.NewGuid() + ".png");
+            string srcTmp = Path.Combine(Path.GetTempPath(), "openskp_attr_src_" + Guid.NewGuid() + ".skp");
+            File.WriteAllBytes(pngTmp, Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+            try
+            {
+                int mSolid = src.AddMaterial("PaintedCedar", (180, 90, 40, 255), attributeDicts: matSolidDicts);
+                int mTex = src.AddTextureMaterial("TexturedSlate", pngTmp, appliedHeight: 12.0, appliedWidth: 24.0, filename: "slate.png", attributeDicts: matTexDicts);
+                var customLayerDicts = new[] { MakeAll13Dict("MadeUpStudio_LayerCustom", "ly") };
+                int lCustom = src.AddLayer("SyntheticFraming", (40, 120, 200), attributeDicts: customLayerDicts);
+
+                var defDicts = new[] { MakeAll13Dict("MadeUpStudio_DefSpec", "df") };
+                var defFaceDicts = new[]
+                {
+                    new AttributeDict("MadeUpStudio_DefFace", new[]
+                    {
+                        new KeyValuePair<string, object>("panel_index", new AttrShort(12)),
+                        new KeyValuePair<string, object>("panel_span", new AttrLength(18.0)),
+                    }),
+                };
+                ComponentDefinitionBuilder panelDef;
+                using (panelDef = src.AddComponentDefinition("SyntheticPanel", attributeDicts: defDicts))
+                {
+                    panelDef.AddFace(
+                        new (double, double, double)[] { (0, 0, 0), (18, 0, 0), (18, 12, 0), (0, 12, 0) },
+                        material: mSolid,
+                        attributeDicts: defFaceDicts);
+                }
+
+                var grpDicts = new[] { MakeAll13Dict("MadeUpStudio_GroupPlacement", "gp") };
+                using (var grp = src.AddGroup("SyntheticCrate", translation: (40, 0, 0), layer: lCustom, attributeDicts: grpDicts))
+                {
+                    grp.AddFace(new (double, double, double)[] { (0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0) }, material: mTex);
+                }
+
+                var instDicts = new[] { MakeAll13Dict("MadeUpStudio_InstPlacement", "in") };
+                src.AddInstance(panelDef, name: "PanelNorth", translation: (0, 30, 0), layer: lCustom, attributeDicts: instDicts);
+
+                var rootFaceDicts = new[] { MakeAll13Dict("MadeUpStudio_RootFace", "rf") };
+                src.AddFace(
+                    new (double, double, double)[] { (0, 0, 0), (24, 0, 0), (24, 24, 0), (0, 24, 0) },
+                    material: mTex,
+                    backMaterial: mSolid,
+                    attributeDicts: rootFaceDicts);
+
+                File.WriteAllBytes(srcTmp, src.ToBytes());
+
+                var reopened = SkpEdit.OpenExisting(srcTmp);
+                byte[] copyBytes = reopened.Builder.ToBytes();
+                var copyModel = SkpFile.Parse(copyBytes);
+
+                // 1. Model attribute dictionaries (all 13 typed-value kinds + "" name + 0-key EmptyBag).
+                AssertDictListEqual(modelDicts, copyModel.TypedAttributeDictionaries);
+
+                // 2. Layers: Layer0 not duplicated, and both Layer0 and custom layer keep their dictionaries.
+                Assert.Equal(1, copyModel.Layers.Count(l => l.Name == "Layer0"));
+                var copyLayer0 = copyModel.Layers.Single(l => l.Name == "Layer0");
+                AssertDictListEqual(layer0Dicts, copyLayer0.TypedAttributeDictionaries);
+                var copyCustomLayer = copyModel.Layers.Single(l => l.Name == "SyntheticFraming");
+                AssertDictListEqual(customLayerDicts, copyCustomLayer.TypedAttributeDictionaries);
+
+                // 3. Materials (solid and textured).
+                var copySolid = copyModel.Materials.Single(m => m.Name == "PaintedCedar");
+                AssertDictListEqual(matSolidDicts, copySolid.TypedAttributeDictionaries);
+                var copyTex = copyModel.Materials.Single(m => m.Name == "TexturedSlate");
+                AssertDictListEqual(matTexDicts, copyTex.TypedAttributeDictionaries);
+
+                // 4. Component definition and its inner face.
+                var copyPanelDef = copyModel.Definitions.Values.Single(d => d.Name == "SyntheticPanel");
+                Assert.False(copyPanelDef.IsGroup);
+                AssertDictListEqual(defDicts, copyPanelDef.TypedAttributeDictionaries);
+                var copyDefFace = Assert.Single(copyPanelDef.Faces.Values);
+                AssertDictListEqual(defFaceDicts, copyDefFace.TypedAttributeDictionaries);
+
+                // 5. Group definition + CGroup placement vs CComponentInstance placement.
+                var copyCrateInst = copyModel.Root.Instances.Single(i => i.Name == "SyntheticCrate");
+                Assert.True(copyCrateInst.IsGroup);
+                Assert.True(copyModel.Definitions[copyCrateInst.RefIdx!.Value].IsGroup);
+                AssertDictListEqual(grpDicts, copyCrateInst.TypedAttributeDictionaries);
+
+                var copyPanelInst = copyModel.Root.Instances.Single(i => i.Name == "PanelNorth");
+                Assert.False(copyPanelInst.IsGroup);
+                AssertDictListEqual(instDicts, copyPanelInst.TypedAttributeDictionaries);
+
+                // 6. Root textured face keeps both UV mapping and all 13 typed attribute values.
+                var copyRootFace = Assert.Single(copyModel.Root.Faces.Values);
+                AssertDictListEqual(rootFaceDicts, copyRootFace.TypedAttributeDictionaries);
+            }
+            finally
+            {
+                if (File.Exists(pngTmp)) File.Delete(pngTmp);
+                if (File.Exists(srcTmp)) File.Delete(srcTmp);
             }
         }
     }

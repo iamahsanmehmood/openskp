@@ -23,12 +23,125 @@ export const SCAFFOLD_SHA256 = '2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a9
 // MFC CArchive UTF-16LE string prefix marker.
 const UTF16_STRING_MARKER = [0xff, 0xfe, 0xff] as const;
 
-// CAttributeNamed value-type tags used in OptionsManager providers, ModelProperties, and GeoReference.
-const ATTR_INT32 = 0x04;
-const ATTR_DOUBLE = 0x06;
-const ATTR_BOOL = 0x07;
-const ATTR_TIME = 0x09;
-const ATTR_STRING = 0x0a;
+// CAttributeNamed value-type tags in classic CArchive attribute dictionaries.
+export const ATTR_NULL = 0x00;
+export const ATTR_BYTE = 0x02;
+export const ATTR_SHORT = 0x03;
+export const ATTR_INT32 = 0x04;
+export const ATTR_FLOAT = 0x05;
+export const ATTR_DOUBLE = 0x06;
+export const ATTR_BOOL = 0x07;
+export const ATTR_COLOR = 0x08;
+export const ATTR_TIME = 0x09;
+export const ATTR_STRING = 0x0a;
+export const ATTR_ARRAY = 0x0b;
+export const ATTR_LENGTH = 0x0c;
+export const ATTR_POINT3D = 0x11;
+export const ATTR_VECTOR3D = 0x12;
+
+/**
+ * Lossless tagged attribute value covering all 13 classic `CAttributeNamed`
+ * wire tags (`0x00`..`0x12`), disambiguating e.g. `double(25.0)` vs `int32(25)`
+ * vs `float(25.0)` vs `length(25.0)` vs `time(25)` in JavaScript.
+ */
+export type TypedAttributeValue =
+  | { readonly __openskpAttr: true; readonly kind: 'null' }
+  | { readonly __openskpAttr: true; readonly kind: 'byte'; readonly value: number }
+  | { readonly __openskpAttr: true; readonly kind: 'short'; readonly value: number }
+  | { readonly __openskpAttr: true; readonly kind: 'int32'; readonly value: number }
+  | { readonly __openskpAttr: true; readonly kind: 'float'; readonly value: number }
+  | { readonly __openskpAttr: true; readonly kind: 'double'; readonly value: number }
+  | { readonly __openskpAttr: true; readonly kind: 'bool'; readonly value: boolean }
+  | { readonly __openskpAttr: true; readonly kind: 'color'; readonly value: BlankRgba4 }
+  | { readonly __openskpAttr: true; readonly kind: 'time'; readonly value: number }
+  | { readonly __openskpAttr: true; readonly kind: 'string'; readonly value: string }
+  | { readonly __openskpAttr: true; readonly kind: 'array'; readonly items: readonly TypedAttributeValue[] }
+  | { readonly __openskpAttr: true; readonly kind: 'length'; readonly value: number }
+  | { readonly __openskpAttr: true; readonly kind: 'point3d'; readonly value: BlankPoint3 }
+  | { readonly __openskpAttr: true; readonly kind: 'vector3d'; readonly value: BlankPoint3 };
+
+export type ClassicAttrEntry = readonly [string, TypedAttributeValue];
+export type ClassicAttrDict = readonly [string, ReadonlyArray<ClassicAttrEntry>];
+
+export function isTypedAttributeValue(value: unknown): value is TypedAttributeValue {
+  return typeof value === 'object' && value !== null && (value as { __openskpAttr?: unknown }).__openskpAttr === true;
+}
+
+export function attrNull(): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'null' };
+}
+export function attrByte(value: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'byte', value };
+}
+export function attrShort(value: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'short', value };
+}
+export function attrInt32(value: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'int32', value };
+}
+export function attrFloat(value: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'float', value };
+}
+export function attrDouble(value: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'double', value };
+}
+export function attrBool(value: boolean): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'bool', value: Boolean(value) };
+}
+export function attrColor(r: number, g: number, b: number, a = 255): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'color', value: [r, g, b, a] };
+}
+export function attrTime(value: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'time', value };
+}
+export function attrString(value: string): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'string', value };
+}
+export function attrArray(items: readonly TypedAttributeValue[]): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'array', items: [...items] };
+}
+export function attrLength(value: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'length', value };
+}
+export function attrPoint3d(x: number, y: number, z: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'point3d', value: [x, y, z] };
+}
+export function attrVector3d(x: number, y: number, z: number): TypedAttributeValue {
+  return { __openskpAttr: true, kind: 'vector3d', value: [x, y, z] };
+}
+
+function coerceToTypedAttrValue(value: unknown): TypedAttributeValue {
+  if (isTypedAttributeValue(value)) return value;
+  if (value === null || value === undefined) return attrNull();
+  if (typeof value === 'boolean') return attrBool(value);
+  if (typeof value === 'string') return attrString(value);
+  if (typeof value === 'number') {
+    if (Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31) {
+      return attrInt32(value);
+    }
+    return attrDouble(value);
+  }
+  if (Array.isArray(value)) {
+    return attrArray(value.map(coerceToTypedAttrValue));
+  }
+  throw new Error(`unsupported classic attribute value: ${String(value)}`);
+}
+
+export function encodeClassicAttrDicts(
+  dicts: ReadonlyArray<readonly [string, Record<string, unknown> | ReadonlyArray<readonly [string, unknown]>]>
+): ClassicAttrDict[] {
+  const out: ClassicAttrDict[] = [];
+  for (const [dname, entries] of dicts) {
+    const list: ClassicAttrEntry[] = [];
+    if (Array.isArray(entries)) {
+      for (const [k, v] of entries) list.push([k, coerceToTypedAttrValue(v)]);
+    } else {
+      for (const [k, v] of Object.entries(entries)) list.push([k, coerceToTypedAttrValue(v)]);
+    }
+    out.push([dname, list]);
+  }
+  return out;
+}
 
 // CSkpStyle typed-property value tags.
 const STYLE_BOOL = 1;
@@ -520,6 +633,8 @@ export interface ClassicDefaults {
   showViewName: boolean;
 
   geoReferenceEntries: Array<readonly [string, number, number | boolean | string]>;
+  modelAttributeDicts: ClassicAttrDict[];
+  layer0AttributeDicts: ClassicAttrDict[];
 }
 
 export function defaultClassicDefaults(): ClassicDefaults {
@@ -619,6 +734,8 @@ export function defaultClassicDefaults(): ClassicDefaults {
     creaseAngleRad: DEFAULT_CREASE_ANGLE_RAD,
     showViewName: true,
     geoReferenceEntries: [],
+    modelAttributeDicts: [],
+    layer0AttributeDicts: [],
   };
 }
 
@@ -725,6 +842,10 @@ class BlankArchiveBuilder {
     this.buf[this.len++] = (v >>> 24) & 0xff;
   }
 
+  private i16(value: number): void {
+    this.u16(value & 0xffff);
+  }
+
   private i32(value: number): void {
     this.u32(value >>> 0);
   }
@@ -818,6 +939,86 @@ class BlankArchiveBuilder {
   private entityPreamble(pid = 0): void {
     this.nullRef();
     this.encodePid(pid);
+  }
+
+  private writeTypedAttrValue(v: TypedAttributeValue): void {
+    switch (v.kind) {
+      case 'null':
+        this.u8(ATTR_NULL);
+        break;
+      case 'byte':
+        this.u8(ATTR_BYTE);
+        this.u8(v.value & 0xff);
+        break;
+      case 'short':
+        this.u8(ATTR_SHORT);
+        this.i16(v.value);
+        break;
+      case 'int32':
+        this.u8(ATTR_INT32);
+        this.i32(v.value);
+        break;
+      case 'float':
+        this.u8(ATTR_FLOAT);
+        this.f32(v.value);
+        break;
+      case 'double':
+        this.u8(ATTR_DOUBLE);
+        this.f64(v.value);
+        break;
+      case 'bool':
+        this.u8(ATTR_BOOL);
+        this.u8(v.value ? 1 : 0);
+        break;
+      case 'color':
+        this.u8(ATTR_COLOR);
+        this.rgba(v.value[0], v.value[1], v.value[2], v.value[3]);
+        break;
+      case 'time':
+        this.u8(ATTR_TIME);
+        this.u32(v.value >>> 0);
+        break;
+      case 'string':
+        this.u8(ATTR_STRING);
+        this.str(v.value);
+        break;
+      case 'array':
+        this.u8(ATTR_ARRAY);
+        this.u32(v.items.length);
+        for (const item of v.items) {
+          this.writeTypedAttrValue(item);
+        }
+        break;
+      case 'length':
+        this.u8(ATTR_LENGTH);
+        this.f64(v.value);
+        break;
+      case 'point3d':
+        this.u8(ATTR_POINT3D);
+        this.f64(v.value[0]);
+        this.f64(v.value[1]);
+        this.f64(v.value[2]);
+        break;
+      case 'vector3d':
+        this.u8(ATTR_VECTOR3D);
+        this.f64(v.value[0]);
+        this.f64(v.value[1]);
+        this.f64(v.value[2]);
+        break;
+    }
+  }
+
+  private writeTypedAttrDict(dictName: string, entries: ReadonlyArray<ClassicAttrEntry>): void {
+    this.newObject('CAttributeNamed', 1);
+    this.entityPreamble(0);
+    this.u32(0);
+    this.str(dictName);
+    for (const [k, val] of entries) {
+      this.str(k);
+      this.writeTypedAttrValue(val);
+    }
+    this.str('');
+    this.u32(0);
   }
 
   private writeAttrEntry(key: string, tag: number, value: number | boolean | string): number {
@@ -1081,7 +1282,15 @@ class BlankArchiveBuilder {
   writeComponentAndMaterialManager(): [number, number, number] {
     this.u32(0); // post-rendering-options word 0
     this.u32(1); // post-rendering-options word 1
-    if (this.d.geoReferenceEntries.length > 0) {
+    if (this.d.modelAttributeDicts.length > 0) {
+      this.newObject('CAttributeContainer', 0);
+      this.entityPreamble(0);
+      for (const [dname, dentries] of this.d.modelAttributeDicts) {
+        this.writeTypedAttrDict(dname, dentries);
+      }
+      this.nullRef();
+      this.encodePid(0);
+    } else if (this.d.geoReferenceEntries.length > 0) {
       this.newObject('CAttributeContainer', 0);
       this.entityPreamble(0);
       this.newObject('CAttributeNamed', 1);
@@ -1120,7 +1329,17 @@ class BlankArchiveBuilder {
     // Default untagged layer "Layer0" (schema 3, layer pid=4, material pid=5)
     const layer0Slot = this.newObject('CLayer', 3);
     const middleClassSlot: Record<string, number> = { CLayer: this.classSlot.CLayer };
-    this.entityPreamble(LAYER0_PID);
+    if (this.d.layer0AttributeDicts.length > 0) {
+      this.newObject('CAttributeContainer', 0);
+      this.entityPreamble(0);
+      for (const [dname, dentries] of this.d.layer0AttributeDicts) {
+        this.writeTypedAttrDict(dname, dentries);
+      }
+      this.nullRef();
+      this.encodePid(LAYER0_PID);
+    } else {
+      this.entityPreamble(LAYER0_PID);
+    }
     this.str('Layer0');
     this.u8(this.d.layer0Hidden ? 1 : 0);
     this.u16(0); // layer flags = 0
@@ -1917,8 +2136,281 @@ function findStyleFmtMarker(raw: Uint8Array, start: number): number {
   return -1;
 }
 
+function readTypedAttrValueAt(
+  raw: Uint8Array,
+  dv: DataView,
+  pos: number,
+  limit: number,
+  depth = 0
+): [TypedAttributeValue, number] | null {
+  if (depth > 64 || pos >= limit) return null;
+  const tag = raw[pos++];
+  if (tag === ATTR_NULL) return [attrNull(), pos];
+  if (tag === ATTR_BYTE) {
+    if (pos + 1 > limit) return null;
+    return [attrByte(raw[pos]), pos + 1];
+  }
+  if (tag === ATTR_SHORT) {
+    if (pos + 2 > limit) return null;
+    return [attrShort(dv.getInt16(pos, true)), pos + 2];
+  }
+  if (tag === ATTR_INT32) {
+    if (pos + 4 > limit) return null;
+    return [attrInt32(dv.getInt32(pos, true)), pos + 4];
+  }
+  if (tag === ATTR_FLOAT) {
+    if (pos + 4 > limit) return null;
+    const fv = dv.getFloat32(pos, true);
+    if (!Number.isFinite(fv)) return null;
+    return [attrFloat(fv), pos + 4];
+  }
+  if (tag === ATTR_DOUBLE) {
+    if (pos + 8 > limit) return null;
+    const dv64 = dv.getFloat64(pos, true);
+    if (!Number.isFinite(dv64)) return null;
+    return [attrDouble(dv64), pos + 8];
+  }
+  if (tag === ATTR_BOOL) {
+    if (pos + 1 > limit) return null;
+    return [attrBool(raw[pos] !== 0), pos + 1];
+  }
+  if (tag === ATTR_COLOR) {
+    if (pos + 4 > limit) return null;
+    return [attrColor(raw[pos], raw[pos + 1], raw[pos + 2], raw[pos + 3]), pos + 4];
+  }
+  if (tag === ATTR_TIME) {
+    if (pos + 4 > limit) return null;
+    return [attrTime(dv.getUint32(pos, true)), pos + 4];
+  }
+  if (tag === ATTR_STRING) {
+    const sr = readUtf16At(raw, dv, pos);
+    if (sr === null || sr[1] > limit) return null;
+    return [attrString(sr[0]), sr[1]];
+  }
+  if (tag === ATTR_ARRAY) {
+    if (pos + 4 > limit) return null;
+    const count = dv.getUint32(pos, true);
+    if (count > 100000) return null;
+    let p = pos + 4;
+    const items: TypedAttributeValue[] = [];
+    for (let i = 0; i < count; i++) {
+      if (p >= limit) return null;
+      const elem = readTypedAttrValueAt(raw, dv, p, limit, depth + 1);
+      if (elem === null) return null;
+      items.push(elem[0]);
+      p = elem[1];
+    }
+    return [attrArray(items), p];
+  }
+  if (tag === ATTR_LENGTH) {
+    if (pos + 8 > limit) return null;
+    const lv = dv.getFloat64(pos, true);
+    if (!Number.isFinite(lv)) return null;
+    return [attrLength(lv), pos + 8];
+  }
+  if (tag === ATTR_POINT3D || tag === ATTR_VECTOR3D) {
+    if (pos + 24 > limit) return null;
+    const x = dv.getFloat64(pos, true);
+    const y = dv.getFloat64(pos + 8, true);
+    const z = dv.getFloat64(pos + 16, true);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    return [tag === ATTR_POINT3D ? attrPoint3d(x, y, z) : attrVector3d(x, y, z), pos + 24];
+  }
+  return null;
+}
+
+function extractPremodelAttrDicts(
+  raw: Uint8Array,
+  dv: DataView,
+  entitySecEnd: number,
+  ver: number,
+  hasPid: boolean
+): ClassicAttrDict[] {
+  const sub = raw.subarray(0, entitySecEnd);
+  const cls = findClassDecl(sub, 'CAttributeContainer', 0, 0xffff);
+  if (cls < 0) return [];
+
+  const gap = hasPid ? 5 : 4;
+  const counts = new Map<number, number>();
+  for (let i = cls; i + 4 + gap + 3 <= entitySecEnd; i++) {
+    const ok =
+      raw[i] !== 0 &&
+      (raw[i + 1] & 0x80) !== 0 &&
+      !(raw[i] === 0xff && raw[i + 1] === 0xff) &&
+      raw[i + 2] === 0 &&
+      raw[i + 3] === 0 &&
+      (!hasPid || raw[i + 4] === 0) &&
+      raw[i + 4 + gap] === 0xff &&
+      raw[i + 4 + gap + 1] === 0xfe &&
+      raw[i + 4 + gap + 2] === 0xff;
+    if (ok) {
+      const tag = (raw[i] | (raw[i + 1] << 8)) & 0x7fff;
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  let namedGuess = 3;
+  let bestCount = 0;
+  for (const [t, c] of counts.entries()) {
+    if (c > bestCount) {
+      bestCount = c;
+      namedGuess = t;
+    }
+  }
+  let nextSlot = Math.max(namedGuess - 2, 1);
+  let cslot: number | null = null;
+  let nslot: number | null = null;
+
+  const parseAttrNamedBody = (pos: number): [string, ClassicAttrEntry[], number] | null => {
+    if (pos + 2 > entitySecEnd || dv.getUint16(pos, true) !== 0) return null;
+    let p = skipPidAt(raw, pos + 2, hasPid);
+    if (p === null || p + 4 > entitySecEnd) return null;
+    p += 4; // CAttribute flags u32
+    const nr = readUtf16At(raw, dv, p);
+    if (nr === null || nr[1] > entitySecEnd) return null;
+    const dictName = nr[0];
+    p = nr[1];
+    const entries: ClassicAttrEntry[] = [];
+    while (p < entitySecEnd) {
+      const kr = readUtf16At(raw, dv, p);
+      if (kr === null) return null;
+      const [key, nextP] = kr;
+      p = nextP;
+      if (key === '') {
+        if (ver >= 7) {
+          if (p + 4 > entitySecEnd) return null;
+          p += 4;
+        }
+        return [dictName, entries, p];
+      }
+      const vr = readTypedAttrValueAt(raw, dv, p, entitySecEnd);
+      if (vr === null) return null;
+      entries.push([key, vr[0]]);
+      p = vr[1];
+    }
+    return null;
+  };
+
+  const parseContainerAt = (startPos: number, isDecl: boolean): [Array<[string, ClassicAttrEntry[]]>, number] | null => {
+    let p = startPos;
+    if (isDecl) {
+      if (p + 25 > entitySecEnd) return null;
+      p += 25; // 0xFFFF + schema(2) + len(2) + "CAttributeContainer"(19)
+      cslot = nextSlot++;
+      nextSlot++; // container object slot
+    } else {
+      if (p + 2 > entitySecEnd) return null;
+      p += 2;
+      nextSlot++;
+    }
+    if (p + 2 > entitySecEnd || dv.getUint16(p, true) !== 0) return null;
+    const pAfterPid = skipPidAt(raw, p + 2, hasPid);
+    if (pAfterPid === null) return null;
+    p = pAfterPid;
+    const dicts: Array<[string, ClassicAttrEntry[]]> = [];
+    while (p + 2 <= entitySecEnd) {
+      const tag = dv.getUint16(p, true);
+      if (tag === 0) {
+        return [dicts, p + 2];
+      }
+      if (tag === 0xffff) {
+        if (p + 21 > entitySecEnd) return null;
+        const nlen = dv.getUint16(p + 4, true);
+        if (nlen !== 15) return null;
+        for (let k = 0; k < 15; k++) {
+          if (raw[p + 6 + k] !== 'CAttributeNamed'.charCodeAt(k)) return null;
+        }
+        nslot = nextSlot++;
+        nextSlot++;
+        const nb = parseAttrNamedBody(p + 21);
+        if (nb === null) return null;
+        dicts.push([nb[0], nb[1]]);
+        p = nb[2];
+      } else if ((tag & 0x8000) !== 0) {
+        const refSlot = tag & 0x7fff;
+        if (nslot !== null && refSlot !== nslot) return null;
+        if (nslot === null) nslot = refSlot;
+        nextSlot++;
+        const nb = parseAttrNamedBody(p + 2);
+        if (nb === null) return null;
+        dicts.push([nb[0], nb[1]]);
+        p = nb[2];
+      } else {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const allDicts: Array<[string, ClassicAttrEntry[]]> = [];
+  const savedSlot0 = nextSlot;
+  const firstRes = parseContainerAt(cls, true);
+  if (firstRes === null) {
+    nextSlot = savedSlot0;
+    return [];
+  }
+  allDicts.push(...firstRes[0]);
+  const scanPos = firstRes[1];
+
+  if (firstRes[0].length === 0) {
+    const ndRel = findClassDecl(raw.subarray(scanPos, entitySecEnd), 'CAttributeNamed', 0, 0xffff);
+    if (ndRel >= 0) {
+      const ndAbs = scanPos + ndRel;
+      const back = hasPid ? 5 : 4;
+      if (ndAbs >= back) {
+        const candRef = dv.getUint16(ndAbs - back, true);
+        if ((candRef & 0x8000) !== 0 && candRef !== 0xffff) {
+          cslot = candRef & 0x7fff;
+          if (counts.size > 0) nextSlot = Math.max(namedGuess - 1, cslot + 1);
+        }
+      }
+    }
+  }
+
+  if (cslot !== null && (0x8000 | cslot) < 0xffff) {
+    const tagVal = 0x8000 | cslot;
+    const tagNeedle = [tagVal & 0xff, (tagVal >>> 8) & 0xff];
+    let pos = scanPos;
+    while (pos + 2 <= entitySecEnd) {
+      const at = findSubarray(raw, tagNeedle, pos, entitySecEnd);
+      if (at < 0) break;
+      const savedSlot: number = nextSlot;
+      const savedNslot: number | null = nslot;
+      const subRes = parseContainerAt(at, false);
+      if (subRes !== null) {
+        allDicts.push(...subRes[0]);
+        pos = Math.max(subRes[1], at + 1);
+      } else {
+        nextSlot = savedSlot;
+        nslot = savedNslot;
+        pos = at + 1;
+      }
+    }
+  }
+
+  const mergedIndex = new Map<string, number>();
+  const merged: Array<[string, Map<string, TypedAttributeValue>]> = [];
+  for (const [dname, dentries] of allDicts) {
+    if (dname === 'ModelProperties') continue;
+    let idx = mergedIndex.get(dname);
+    if (idx === undefined) {
+      idx = merged.length;
+      mergedIndex.set(dname, idx);
+      merged.push([dname, new Map()]);
+    }
+    const map = merged[idx][1];
+    for (const [k, v] of dentries) map.set(k, v);
+  }
+  return merged.map(([dname, map]) => [dname, Array.from(map.entries())]);
+}
+
 export interface ClassicParsedModelHint {
-  layers?: ReadonlyArray<{ name: string; color: { r: number; g: number; b: number }; hidden: boolean }>;
+  layers?: ReadonlyArray<{
+    name: string;
+    color: { r: number; g: number; b: number };
+    hidden: boolean;
+    attributeDictionaries?: Record<string, Record<string, unknown>>;
+    typedAttributeDictionaries?: ReadonlyArray<readonly [string, Record<string, TypedAttributeValue>]>;
+  }>;
   faceFrontColor?: readonly [number, number, number] | null;
   faceBackColor?: readonly [number, number, number] | null;
   colorByTag?: boolean;
@@ -2154,6 +2646,11 @@ export function extractClassicDefaults(
       if (lay.name === 'Layer0') {
         defaults.layer0Color = [lay.color.r & 0xff, lay.color.g & 0xff, lay.color.b & 0xff, 255];
         defaults.layer0Hidden = Boolean(lay.hidden);
+        if (lay.typedAttributeDictionaries && lay.typedAttributeDictionaries.length > 0) {
+          defaults.layer0AttributeDicts = encodeClassicAttrDicts(lay.typedAttributeDictionaries);
+        } else if (lay.attributeDictionaries && Object.keys(lay.attributeDictionaries).length > 0) {
+          defaults.layer0AttributeDicts = encodeClassicAttrDicts(Object.entries(lay.attributeDictionaries));
+        }
         break;
       }
     }
@@ -2359,12 +2856,13 @@ export function extractClassicDefaults(
     pos = idx + 3;
   }
 
-  // 7. Model GeoReference CAttributeNamed dictionary (before CMaterial/CLayer/CComponentDefinition).
+  // 7. Model CAttributeNamed dictionaries (all model attribute dictionaries before CMaterial/CLayer/CComponentDefinition).
   let entitySecEnd = raw.length;
   for (const clsName of ['CMaterial', 'CLayer', 'CComponentDefinition']) {
     const cpos = findClassDecl(raw, clsName, 0, 0xffff);
     if (cpos >= 0 && cpos < entitySecEnd) entitySecEnd = cpos;
   }
+  defaults.modelAttributeDicts = extractPremodelAttrDicts(raw, dv, entitySecEnd, ver, hasPid);
   const georefStr = encodeUtf16Str('GeoReference');
   const georefMarker = new Uint8Array(4 + georefStr.length);
   georefMarker.set(georefStr, 4);

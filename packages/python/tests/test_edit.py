@@ -1055,3 +1055,210 @@ class TestTextureFilenamePreservation:
                 m.name: m.texture.filename for m in cap_orig.materials if m.texture is not None
             }
 
+
+class TestAttributeDictionaryPreservation:
+    """Verify open_existing() preserves every custom attribute dictionary, key,
+    value, and typed-value tag across model, definitions, instances, groups,
+    faces, materials, and layers (including Layer0) on a writer-built fixture
+    using made-up dictionaries only."""
+
+    def test_open_existing_preserves_all_owners_and_typed_values(self, tmp_path):
+        from openskp._blank_document import (
+            ClassicDefaults,
+            build_blank_v17,
+            encode_classic_attr_dicts,
+        )
+        from openskp.create import (
+            AttrByte,
+            AttrColor,
+            AttrFloat,
+            AttrShort,
+            Length,
+            Point3d,
+            SkpBuilder,
+            Timestamp,
+            Vector3d,
+        )
+
+        png_path = tmp_path / "swatch.png"
+        png_path.write_bytes(_make_test_png())
+
+        studio_dict = {
+            "null_v": None,
+            "byte_v": AttrByte(42),
+            "short_v": AttrShort(-1234),
+            "int_v": -123456789,
+            "float_v": AttrFloat(3.25),
+            "double_v": -42.125,
+            "whole_double": 25.0,
+            "bool_t": True,
+            "bool_f": False,
+            "color_v": AttrColor(12, 34, 56, 200),
+            "time_v": Timestamp(1700000123),
+            "str_v": "made-up-text",
+            "empty_str": "",
+            "len_v": Length(18.5),
+            "pt_v": Point3d(1.0, 2.0, 3.0),
+            "vec_v": Vector3d(0.0, -1.0, 0.5),
+            "nested_arr": [1, "two", [True, AttrColor(1, 2, 3, 255)]],
+            "empty_arr": [],
+        }
+        model_dicts = [
+            ("StudioConfig", studio_dict),
+            ("RenderPreset", {"quality": "draft", "samples": 16}),
+            ("", {"unnamed_dict_key": "present"}),
+            ("EmptyBag", {}),
+        ]
+        layer0_dicts = [("BaseTagInfo", {"default_zone": "core", "locked_flag": False})]
+
+        doc = build_blank_v17(
+            ClassicDefaults(
+                model_attribute_dicts=encode_classic_attr_dicts(model_dicts),
+                layer0_attribute_dicts=encode_classic_attr_dicts(layer0_dicts),
+            )
+        )
+        src_b = SkpBuilder(_doc=doc)
+        mat_solid = src_b.add_material(
+            "PaintA",
+            (180, 90, 40),
+            attribute_dicts=[("FinishSpec", {"coat": "matte", "layers": 2, "tint": AttrColor(180, 90, 40, 255)})],
+        )
+        mat_tex = src_b.add_texture_material(
+            "TileB",
+            str(png_path),
+            filename="tile_b.png",
+            attribute_dicts=[("TileSpec", {"grout_mm": AttrFloat(2.5), "sealed": True})],
+        )
+        tag_zone = src_b.add_layer(
+            "ZoneNorth",
+            color=(30, 120, 200),
+            attribute_dicts=[("ZoneMeta", {"code": AttrShort(7), "label": "north"})],
+        )
+        with src_b.add_component_definition(
+            "WidgetDef",
+            attribute_dicts=[
+                ("PartCatalog", {"sku": "WDG-01", "mass_kg": 4.0, "origin": Point3d(0.0, 0.0, 1.0)}),
+                ("PartAudit", {"checked": True, "stamp": Timestamp(1710000000)}),
+            ],
+        ) as comp_def:
+            comp_def.add_face(
+                SQUARE,
+                material=mat_solid,
+                attribute_dicts=[("CompFaceMeta", {"panel_index": AttrByte(3)})],
+            )
+        with src_b.add_group(
+            "CrateGroup",
+            translation=(0.0, 150.0, 0.0),
+            attribute_dicts=[
+                ("GroupNote", {"role": "crate", "axis": Vector3d(1.0, 0.0, 0.0)}),
+                ("GroupExtra", {"tags": ["fragile", "top"]}),
+            ],
+        ) as grp:
+            grp.add_face(SQUARE, material=mat_tex)
+        src_b.add_instance(
+            comp_def,
+            name="WidgetPlacement",
+            translation=(120.0, 0.0, 0.0),
+            layer=tag_zone,
+            attribute_dicts=[("InstanceNote", {"bay": "B2", "active": True, "offset": Length(6.0)})],
+        )
+        src_b.add_face(
+            [(0.0, -120.0, 0.0), (80.0, -120.0, 0.0), (80.0, -40.0, 0.0), (0.0, -40.0, 0.0)],
+            material=mat_tex,
+            front_uv=[
+                ((0.0, -120.0, 0.0), (0.0, 0.0)),
+                ((80.0, -120.0, 0.0), (2.0, 0.0)),
+                ((0.0, -40.0, 0.0), (0.0, 2.0)),
+            ],
+            attribute_dicts=[("RootFaceMeta", {"uv_pinned": True, "area_hint": 6400.0})],
+        )
+
+        src_path = tmp_path / "made_up_attrs_src.skp"
+        src_b.save(str(src_path))
+
+        re_b, warnings, _ = edit.open_existing(str(src_path))
+        assert warnings == []
+        re_b.add_face([(300.0, 0.0, 0.0), (320.0, 0.0, 0.0), (320.0, 20.0, 0.0), (300.0, 20.0, 0.0)])
+        out_path = tmp_path / "made_up_attrs_rebuilt.skp"
+        re_b.save(str(out_path))
+
+        rebuilt = SkpFile.open(str(out_path)).parse()
+
+        # 1. Model attribute dictionaries (all 4 dicts + exact types).
+        assert set(rebuilt.attribute_dictionaries.keys()) == {
+            "StudioConfig",
+            "RenderPreset",
+            "",
+            "EmptyBag",
+        }
+        sc = rebuilt.attribute_dictionaries["StudioConfig"]
+        assert sc["null_v"] is None
+        assert isinstance(sc["byte_v"], AttrByte) and int(sc["byte_v"]) == 42
+        assert isinstance(sc["short_v"], AttrShort) and int(sc["short_v"]) == -1234
+        assert type(sc["int_v"]) is int and sc["int_v"] == -123456789
+        assert isinstance(sc["float_v"], AttrFloat) and float(sc["float_v"]) == pytest.approx(3.25)
+        assert type(sc["double_v"]) is float and sc["double_v"] == pytest.approx(-42.125)
+        assert type(sc["whole_double"]) is float and sc["whole_double"] == 25.0
+        assert sc["bool_t"] is True
+        assert sc["bool_f"] is False
+        assert sc["color_v"] == AttrColor(12, 34, 56, 200)
+        assert isinstance(sc["time_v"], Timestamp) and int(sc["time_v"]) == 1700000123
+        assert sc["str_v"] == "made-up-text"
+        assert sc["empty_str"] == ""
+        assert isinstance(sc["len_v"], Length) and float(sc["len_v"]) == pytest.approx(18.5)
+        assert sc["pt_v"] == Point3d(1.0, 2.0, 3.0)
+        assert sc["vec_v"] == Vector3d(0.0, -1.0, 0.5)
+        assert sc["nested_arr"] == [1, "two", [True, AttrColor(1, 2, 3, 255)]]
+        assert sc["empty_arr"] == []
+        assert rebuilt.attribute_dictionaries["RenderPreset"] == {"quality": "draft", "samples": 16}
+        assert rebuilt.attribute_dictionaries[""] == {"unnamed_dict_key": "present"}
+        assert rebuilt.attribute_dictionaries["EmptyBag"] == {}
+
+        # 2. Layers (no duplicate Layer0, both Layer0 and ZoneNorth dictionaries preserved).
+        assert [lay.name for lay in rebuilt.layers] == ["Layer0", "ZoneNorth"]
+        layers_by_name = {lay.name: lay for lay in rebuilt.layers}
+        assert layers_by_name["Layer0"].attribute_dictionaries == {
+            "BaseTagInfo": {"default_zone": "core", "locked_flag": False}
+        }
+        assert layers_by_name["ZoneNorth"].attribute_dictionaries == {
+            "ZoneMeta": {"code": AttrShort(7), "label": "north"}
+        }
+
+        # 3. Materials (solid and textured).
+        mats_by_name = {m.name: m for m in rebuilt.materials}
+        assert mats_by_name["PaintA"].attribute_dictionaries == {
+            "FinishSpec": {"coat": "matte", "layers": 2, "tint": AttrColor(180, 90, 40, 255)}
+        }
+        assert mats_by_name["TileB"].attribute_dictionaries == {
+            "TileSpec": {"grout_mm": AttrFloat(2.5), "sealed": True}
+        }
+
+        # 4. Component definition + nested face.
+        wdef = next(d for d in rebuilt.definitions.values() if d.name == "WidgetDef")
+        assert wdef.is_group is False
+        assert wdef.attribute_dictionaries == {
+            "PartCatalog": {"sku": "WDG-01", "mass_kg": 4.0, "origin": Point3d(0.0, 0.0, 1.0)},
+            "PartAudit": {"checked": True, "stamp": Timestamp(1710000000)},
+        }
+        assert type(wdef.attribute_dictionaries["PartCatalog"]["mass_kg"]) is float
+        comp_face = next(iter(wdef.faces.values()))
+        assert comp_face.attribute_dictionaries == {"CompFaceMeta": {"panel_index": AttrByte(3)}}
+
+        # 5. Component instance vs group instance.
+        inst_by_name = {i.name: i for i in rebuilt.root.instances}
+        assert inst_by_name["WidgetPlacement"].is_group is False
+        assert inst_by_name["WidgetPlacement"].attribute_dictionaries == {
+            "InstanceNote": {"bay": "B2", "active": True, "offset": Length(6.0)}
+        }
+        assert inst_by_name["CrateGroup"].is_group is True
+        assert rebuilt.definitions[inst_by_name["CrateGroup"].ref_idx].is_group is True
+        assert inst_by_name["CrateGroup"].attribute_dictionaries == {
+            "GroupNote": {"role": "crate", "axis": Vector3d(1.0, 0.0, 0.0)},
+            "GroupExtra": {"tags": ["fragile", "top"]},
+        }
+
+        # 6. Root textured face with front_uv + attributes (and added face without attributes).
+        root_face_dicts = [f.attribute_dictionaries for f in rebuilt.root.faces.values() if f.attribute_dictionaries]
+        assert root_face_dicts == [{"RootFaceMeta": {"uv_pinned": True, "area_hint": 6400.0}}]
+
+

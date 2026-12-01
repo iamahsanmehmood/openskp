@@ -973,10 +973,19 @@ struct Archive {
       v->k = "dict";
       r.raw(4);
       v->name = r.utf16();
+      std::map<std::string, std::size_t> key_index;
       while (true) {
         auto key = r.utf16();
         if (key.empty()) break;
-        v->entries[key] = typed(r.u8());
+        auto [pval, tval] = typed_pair(r.u8());
+        v->entries[key] = std::move(pval);
+        auto it = key_index.find(key);
+        if (it != key_index.end()) {
+          v->typed_entries[it->second].second = std::move(tval);
+        } else {
+          key_index[key] = v->typed_entries.size();
+          v->typed_entries.emplace_back(key, std::move(tval));
+        }
       }
       // Trailing u32 is a v7+ addition - a real SketchUp 6 file ends the
       // record at the empty-key terminator with nothing after it. Reading
@@ -1020,7 +1029,7 @@ struct Archive {
         skip_clayer_parent_ref(self);
       }
     } else if (n == "CMaterial") {
-      early_preamble(v.get());
+      v->attrs = early_preamble(v.get());
       v->k = "material";
       v->name = r.utf16();
       auto flag = r.u16();
@@ -1513,6 +1522,7 @@ struct Archive {
       std::string lead_cls;
       v->attrs = preamble(v.get(), &lead_cls);
       v->k = "instance";
+      v->is_group = (n == "CGroup");
       draw(*v);
       if (ver < kFirstV4 && v->attrs && lead_cls == "CMaterial") {
         v->mat = int(*v->attrs);
@@ -1542,25 +1552,61 @@ struct Archive {
     return v;
   }
 
-  // Reads one typed CAttributeNamed value off the stream. Matches Python's
-  // `_read_attr_named.read_typed` - int/float/str/None/3-tuple/list, not a
-  // stringified view. `properties` still stringifies via stringify_attr_dict.
-  ParsedAttribute typed(uint8_t t, std::size_t attr_depth = 0) {
+  // Reads one typed CAttributeNamed value off the stream across all 13 classic
+  // tags (0x00 Empty/Null, 0x02 Byte, 0x03 Short, 0x04 Int32, 0x05 Float,
+  // 0x06 Double, 0x07 Bool, 0x08 Color, 0x09 Time, 0x0A String, 0x0B Array,
+  // 0x0C Length, 0x11 Point3d, 0x12 Vector3d), returning both the existing
+  // ParsedAttribute view and the lossless AttributeValue representation.
+  std::pair<ParsedAttribute, AttributeValue> typed_pair(uint8_t t, std::size_t attr_depth = 0) {
     switch (t) {
       case 0:
-        return ParsedAttribute::null();
-      case 4:
-        return ParsedAttribute::from_integer(read_i32(r.raw(4), 0));
-      case 6:
-        return ParsedAttribute::from_float(r.f64());
-      case 7:
-        return ParsedAttribute::from_boolean(r.u8() != 0);
-      case 9:
-        return ParsedAttribute::from_integer(static_cast<std::int64_t>(r.u32()));
-      case 10:
-        return ParsedAttribute::from_string(r.utf16());
-      case 12:
-        return ParsedAttribute::from_length(r.f64());  // Length (a double, inches)
+        return {ParsedAttribute::null(), AttributeNull{}};
+      case 2: {
+        const std::uint8_t b = r.u8();
+        return {ParsedAttribute::from_integer(b), AttributeByte{b}};
+      }
+      case 3: {
+        const std::int16_t s = static_cast<std::int16_t>(r.u16());
+        return {ParsedAttribute::from_integer(s), AttributeShort{s}};
+      }
+      case 4: {
+        const std::int32_t i = read_i32(r.raw(4), 0);
+        return {ParsedAttribute::from_integer(i), i};
+      }
+      case 5: {
+        const std::uint32_t bits = r.u32();
+        float f = 0.0f;
+        std::memcpy(&f, &bits, sizeof(f));
+        return {ParsedAttribute::from_float(static_cast<double>(f)), AttributeFloat{f}};
+      }
+      case 6: {
+        const double dv = r.f64();
+        return {ParsedAttribute::from_float(dv), dv};
+      }
+      case 7: {
+        const bool bv = r.u8() != 0;
+        return {ParsedAttribute::from_boolean(bv), AttributeBool{bv}};
+      }
+      case 8: {
+        const auto c = r.raw(4);
+        return {ParsedAttribute::from_array(
+                    {ParsedAttribute::from_integer(c[0]), ParsedAttribute::from_integer(c[1]),
+                     ParsedAttribute::from_integer(c[2]), ParsedAttribute::from_integer(c[3])}),
+                AttributeColor{{c[0], c[1], c[2], c[3]}}};
+      }
+      case 9: {
+        const std::uint32_t tv = r.u32();
+        return {ParsedAttribute::from_integer(static_cast<std::int64_t>(tv)),
+                AttributeTimestamp{tv}};
+      }
+      case 10: {
+        std::string sv = r.utf16();
+        return {ParsedAttribute::from_string(sv), sv};
+      }
+      case 12: {
+        const double lv = r.f64();
+        return {ParsedAttribute::from_length(lv), AttributeLength{lv}};
+      }
       case 11: {
         if (attr_depth >= kMaxLegacyDepth) {
           throw SkpParseError("legacy attribute array nesting exceeds maximum depth (" +
@@ -1569,18 +1615,26 @@ struct Archive {
         }
         auto n = r.u32();
         if (n > 100000) throw std::runtime_error("attr array too large");
-        std::vector<ParsedAttribute> items;
-        items.reserve(n);
-        while (n--) items.push_back(typed(r.u8(), attr_depth + 1));
-        return ParsedAttribute::from_array(std::move(items));
+        std::vector<ParsedAttribute> pitems;
+        std::vector<AttributeValue> titems;
+        pitems.reserve(n);
+        titems.reserve(n);
+        while (n--) {
+          auto [pi, ti] = typed_pair(r.u8(), attr_depth + 1);
+          pitems.push_back(std::move(pi));
+          titems.push_back(std::move(ti));
+        }
+        return {ParsedAttribute::from_array(std::move(pitems)), AttributeArray{std::move(titems)}};
       }
       case 17: {  // 3D point (Geom::Point3d)
         auto v = r.f64s(3);
-        return ParsedAttribute::from_vec({v[0], v[1], v[2]});
+        return {ParsedAttribute::from_vec({v[0], v[1], v[2]}),
+                AttributePoint3d{{v[0], v[1], v[2]}}};
       }
       case 18: {  // 3D vector (Geom::Vector3d)
         auto v = r.f64s(3);
-        return ParsedAttribute::from_vec({v[0], v[1], v[2]});
+        return {ParsedAttribute::from_vec({v[0], v[1], v[2]}),
+                AttributeVector3d{{v[0], v[1], v[2]}}};
       }
       default:
         throw std::runtime_error("unknown legacy attribute type");
@@ -1924,6 +1978,39 @@ WalkResult walk_model(const ByteBuffer& data, int ver, size_t start, uint32_t ma
   }
 }
 
+void merge_ordered_attribute_dict(OrderedAttributeDictList& dst, const std::string& dict_name,
+                                  const std::vector<OrderedAttributeEntry>& entries) {
+  for (auto& existing : dst) {
+    if (existing.name == dict_name) {
+      for (const auto& [k, val] : entries) {
+        auto it = std::find_if(existing.entries.begin(), existing.entries.end(),
+                               [&](const auto& e) { return e.first == k; });
+        if (it != existing.entries.end()) {
+          it->second = val;
+        } else {
+          existing.entries.emplace_back(k, val);
+        }
+      }
+      return;
+    }
+  }
+  dst.push_back(OrderedAttributeDict{dict_name, entries});
+}
+
+OrderedAttributeDictList extract_legacy_typed_attribute_dictionaries(
+    std::optional<uint64_t> attrs_slot, const std::unordered_map<uint64_t, Entry>& slots) {
+  OrderedAttributeDictList out;
+  if (!attrs_slot) return out;
+  auto ai = slots.find(*attrs_slot);
+  if (ai == slots.end() || !ai->second.v) return out;
+  for (auto& ent : ai->second.v->ents) {
+    auto& ev = std::get<2>(ent);
+    if (!ev || ev->k != "dict") continue;
+    merge_ordered_attribute_dict(out, ev->name, ev->typed_entries);
+  }
+  return out;
+}
+
 ParsedAttrDictionaries extract_legacy_attribute_dictionaries(
     std::optional<uint64_t> attrs_slot, const std::unordered_map<uint64_t, Entry>& slots) {
   ParsedAttrDictionaries out;
@@ -2123,6 +2210,7 @@ void fill(GeometryBuilder& b,
       f.casts_shadows = v->casts_shadows;
       f.receives_shadows = v->receives_shadows;
       f.attribute_dictionaries = extract_legacy_attribute_dictionaries(v->attrs, slots);
+      f.typed_attribute_dictionaries = extract_legacy_typed_attribute_dictionaries(v->attrs, slots);
       if (v->layer) f.layer = std::to_string(v->layer);
       for (auto& lp : v->loops) {
         std::vector<CoEdge> co;
@@ -2174,10 +2262,12 @@ void fill(GeometryBuilder& b,
       if (v->mat) i.material_id = v->mat;
       if (v->layer) i.layer = std::to_string(v->layer);
       i.hidden = v->hidden != 0;
+      i.is_group = v->is_group;
       auto dicts = extract_legacy_attribute_dictionaries(v->attrs, slots);
       auto dc = dicts.find("dynamic_attributes");
       if (dc != dicts.end()) i.properties = stringify_attr_dict(dc->second);
       i.attribute_dicts = std::move(dicts);
+      i.typed_attribute_dictionaries = extract_legacy_typed_attribute_dictionaries(v->attrs, slots);
       b.instances.push_back(std::move(i));
     } else if (v->k == "image") {
       // Placed exactly like an ordinary component instance - same
@@ -2961,8 +3051,10 @@ std::optional<ViewCamera> read_model_camera(const ByteBuffer& data, size_t end) 
 // The MODEL's own attribute dictionaries of a classic file (Python's
 // `_premodel_attribute_dictionaries`, #532). They sit in the model header
 // region before the material manager, layer list, and definitions.
-ParsedAttrDictionaries premodel_attribute_dictionaries(const ByteBuffer& data, int ver) {
+std::pair<ParsedAttrDictionaries, OrderedAttributeDictList> premodel_attribute_dictionaries_pair(
+    const ByteBuffer& data, int ver) {
   ParsedAttrDictionaries out;
+  OrderedAttributeDictList typed_out;
 
   std::size_t end = data.size();
   for (const char* name : {"CMaterial", "CLayer", "CComponentDefinition"}) {
@@ -2994,15 +3086,15 @@ ParsedAttrDictionaries premodel_attribute_dictionaries(const ByteBuffer& data, i
     }
     cls = find_bytes_range(data, kNewClassTag, 2, *cls + 1, end);
   }
-  if (!cls) return out;
+  if (!cls) return {std::move(out), std::move(typed_out)};
 
   const std::size_t gap = ver >= 17 ? 5 : 4;
   std::vector<std::pair<std::uint16_t, std::size_t>> counts;
   for (std::size_t i = *cls; i + 2 + 2 + gap + 3 <= end; ++i) {
-    const bool ok = data[i] != 0 && (data[i + 1] & 0x80) != 0 && data[i + 2] == 0 &&
-                    data[i + 3] == 0 && (ver < 17 || data[i + 4] == 0) &&
-                    data[i + 4 + gap] == 0xFF && data[i + 4 + gap + 1] == 0xFE &&
-                    data[i + 4 + gap + 2] == 0xFF;
+    const bool ok =
+        data[i] != 0 && (data[i + 1] & 0x80) != 0 && !(data[i] == 0xFF && data[i + 1] == 0xFF) &&
+        data[i + 2] == 0 && data[i + 3] == 0 && (ver < 17 || data[i + 4] == 0) &&
+        data[i + 4 + gap] == 0xFF && data[i + 4 + gap + 1] == 0xFE && data[i + 4 + gap + 2] == 0xFF;
     if (ok) {
       const std::uint16_t tag = static_cast<std::uint16_t>(read_u16(data, i) & 0x7FFFu);
       auto found = std::find_if(counts.begin(), counts.end(),
@@ -3029,18 +3121,48 @@ ParsedAttrDictionaries premodel_attribute_dictionaries(const ByteBuffer& data, i
   ar.next = base;
   ar.base = base;
   std::vector<std::uint64_t> containers;
+  bool first_empty = false;
   ar.r.p = *cls;
   try {
     auto [slot, cname, val] = ar.object();
-    if (cname == "CAttributeContainer" && val) containers.push_back(slot);
+    if (cname == "CAttributeContainer" && val) {
+      containers.push_back(slot);
+      first_empty = val->ents.empty();
+    }
   } catch (const std::bad_alloc&) {
     throw;
   } catch (...) {
-    return out;
+    return {std::move(out), std::move(typed_out)};
+  }
+
+  if (first_empty) {
+    static constexpr std::uint8_t kNamedDecl[] = {
+        0x0F, 0x00, 'C', 'A', 't', 't', 'r', 'i', 'b', 'u', 't', 'e', 'N', 'a', 'm', 'e', 'd',
+    };
+    std::size_t nd_from = ar.r.p;
+    while (auto nd = find_bytes_range(data, kNamedDecl, sizeof(kNamedDecl), nd_from + 4, end)) {
+      if (data[*nd - 4] == 0xFF && data[*nd - 3] == 0xFF) {
+        const std::size_t nd_abs = *nd - 4;
+        const std::size_t back = ver >= 17 ? 5 : 4;
+        if (nd_abs >= back) {
+          const std::uint16_t cand_ref = read_u16(data, nd_abs - back);
+          if ((cand_ref & 0x8000u) != 0 && cand_ref != 0xFFFFu) {
+            const std::uint64_t real_cslot = cand_ref & 0x7FFFu;
+            ar.class_slot["CAttributeContainer"] = real_cslot;
+            ar.slots[real_cslot] = {true, "CAttributeContainer", 0, {}};
+            if (!counts.empty()) {
+              ar.next = std::max<std::uint64_t>(named >= 1 ? named - 1 : 1, real_cslot + 1);
+            }
+          }
+        }
+        break;
+      }
+      nd_from = *nd - 3;
+    }
   }
 
   auto cit = ar.class_slot.find("CAttributeContainer");
-  if (cit != ar.class_slot.end() && (0x8000u | cit->second) <= 0xFFFFu) {
+  if (cit != ar.class_slot.end() && (0x8000u | cit->second) < 0xFFFFu) {
     const std::uint16_t tag_val = static_cast<std::uint16_t>(0x8000u | cit->second);
     const std::uint8_t tag_bytes[2] = {
         static_cast<std::uint8_t>(tag_val & 0xFFu),
@@ -3068,11 +3190,15 @@ ParsedAttrDictionaries premodel_attribute_dictionaries(const ByteBuffer& data, i
       auto& dst = out[dict_name];
       for (auto& [k, v] : entries) dst[k] = std::move(v);
     }
+    for (const auto& dict : extract_legacy_typed_attribute_dictionaries(slot, ar.slots)) {
+      if (dict.name == "ModelProperties") continue;
+      merge_ordered_attribute_dict(typed_out, dict.name, dict.entries);
+    }
   }
   // `ModelProperties` (Name, Description, IsDynamic, ...) is SketchUp's own
   // model-info record, not listed by `Sketchup::Model#attribute_dictionaries`.
   out.erase("ModelProperties");
-  return out;
+  return {std::move(out), std::move(typed_out)};
 }
 
 // ── model styles ─────────────────────────────────────────────────────────
@@ -3411,6 +3537,9 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
       x->transparency = std::clamp(1.0 - v->opacity, 0.0, 1.0);
       x->colorized = v->colorized;
       x->colorize_type = v->colorize_type;
+      x->attribute_dictionaries = extract_legacy_attribute_dictionaries(v->attrs, ar.slots);
+      x->typed_attribute_dictionaries =
+          extract_legacy_typed_attribute_dictionaries(v->attrs, ar.slots);
       if (v->tex_dib || v->inline_tex) {
         RawTexture t;
         t.filename = v->tex_file;
@@ -3448,14 +3577,26 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
       if (!l.second->line_style.empty())
         out.layer_line_styles[l.second->name] = l.second->line_style;
       auto dicts = extract_legacy_attribute_dictionaries(l.second->attrs, ar.slots);
-      out.layer_parsed_dictionaries[l.second->name] = dicts;
+      for (auto& [dname, dentries] : dicts) {
+        auto& dst = out.layer_parsed_dictionaries[l.second->name][dname];
+        for (auto& [k, kv] : dentries) dst[k] = kv;
+      }
+      for (const auto& tdict :
+           extract_legacy_typed_attribute_dictionaries(l.second->attrs, ar.slots)) {
+        merge_ordered_attribute_dict(out.layer_typed_dictionaries[l.second->name], tdict.name,
+                                     tdict.entries);
+      }
       // Layer::attribute_dictionaries stays string-typed by design (matches
       // Instance's own pre-#368 contract for the model-level scene/JSON/IFC
       // consumers PR #369 wired it into) - the shared extraction above
       // returns typed ParsedAttrDictionaries now, so stringify here rather
       // than keeping a second, near-duplicate string-typed extractor.
-      if (!dicts.empty())
-        out.layer_attribute_dictionaries[l.second->name] = stringify_attr_dictionaries(dicts);
+      if (!dicts.empty()) {
+        for (auto& [dname, dentries] : stringify_attr_dictionaries(dicts)) {
+          auto& dst = out.layer_attribute_dictionaries[l.second->name][dname];
+          for (auto& [k, kv] : dentries) dst[k] = std::move(kv);
+        }
+      }
     }
     if (!out.layer_colors.count("Layer0")) {
       out.layer_order.push_back("Layer0");
@@ -3480,6 +3621,8 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
         d.hidden = s.second.v->hidden != 0;
         d.thumbnail_camera = s.second.v->camera;
         d.parsed_dictionaries = extract_legacy_attribute_dictionaries(s.second.v->attrs, ar.slots);
+        d.typed_attribute_dictionaries =
+            extract_legacy_typed_attribute_dictionaries(s.second.v->attrs, ar.slots);
         d.name = s.second.v->name;
         d.guid = s.second.v->guid;
         d.always_faces_camera = s.second.v->faces_camera;
@@ -3507,13 +3650,18 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
       out.color_by_tag = false;
     }
     try {
-      out.model_attribute_dicts = premodel_attribute_dictionaries(data, ar.ver);
+      auto [mdicts, mtyped] = premodel_attribute_dictionaries_pair(data, ar.ver);
+      out.model_attribute_dicts = std::move(mdicts);
+      out.model_typed_attribute_dicts = std::move(mtyped);
       out.root.parsed_dictionaries = out.model_attribute_dicts;
+      out.root.typed_attribute_dictionaries = out.model_typed_attribute_dicts;
     } catch (const std::bad_alloc&) {
       throw;
     } catch (...) {
       out.model_attribute_dicts.clear();
+      out.model_typed_attribute_dicts.clear();
       out.root.parsed_dictionaries.clear();
+      out.root.typed_attribute_dictionaries.clear();
     }
     try {
       // whole scene records first; the narrow scan only when the full reader gives up on one

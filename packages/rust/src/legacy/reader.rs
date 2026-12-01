@@ -2,7 +2,7 @@
 //! `struct R`).
 
 use crate::internal::{read_f64, read_i32, read_u16, read_u32, Error, Result};
-use crate::model::ParsedAttribute;
+use crate::model::{AttributeValue, ParsedAttribute};
 
 /// A read cursor over the whole file: every read is bounds-checked and fails
 /// with `out_of_range` ("legacy archive truncated") past the end.
@@ -110,21 +110,92 @@ impl<'a> R<'a> {
 
     /// One typed `CAttributeNamed` value (`Archive::typed`). Every SketchUp
     /// value type keeps its own kind here (the Python reader's
-    /// `read_typed`): `Time` (9), `Length` (12), `Point3d` (17), `Vector3d`
-    /// (18), nested `Array` (11).
+    /// `read_typed`): `Byte` (2), `Short` (3), `Int32` (4), `Float` (5),
+    /// `Double` (6), `Bool` (7), `Color` (8), `Time` (9), `String` (10),
+    /// nested `Array` (11), `Length` (12), `Point3d` (17), `Vector3d` (18).
     pub fn attr_value(&mut self, t: u8) -> Result<ParsedAttribute> {
-        self.attr_value_depth(t, 0)
+        Ok(self.attr_value_pair_depth(t, 0)?.0)
     }
 
-    fn attr_value_depth(&mut self, t: u8, depth: usize) -> Result<ParsedAttribute> {
+    pub fn attr_value_pair(&mut self, t: u8) -> Result<(ParsedAttribute, AttributeValue)> {
+        self.attr_value_pair_depth(t, 0)
+    }
+
+    fn attr_value_pair_depth(
+        &mut self,
+        t: u8,
+        depth: usize,
+    ) -> Result<(ParsedAttribute, AttributeValue)> {
         Ok(match t {
-            0 => ParsedAttribute::Null,
-            4 => ParsedAttribute::Integer(i64::from(read_i32(self.raw(4)?, 0)?)),
-            6 => ParsedAttribute::Float(self.f64()?),
-            7 => ParsedAttribute::Boolean(self.u8()? != 0),
-            9 => ParsedAttribute::Time(i64::from(self.u32()?)), // time_t
-            10 => ParsedAttribute::String(self.utf16()?),
-            12 => ParsedAttribute::Length(self.f64()?), // Length (a double, inches)
+            0 => (ParsedAttribute::Null, AttributeValue::Null),
+            2 => {
+                let b = self.u8()?;
+                (
+                    ParsedAttribute::Integer(i64::from(b)),
+                    AttributeValue::Byte(b),
+                )
+            }
+            3 => {
+                let raw = self.raw(2)?;
+                let s = i16::from_le_bytes([raw[0], raw[1]]);
+                (
+                    ParsedAttribute::Integer(i64::from(s)),
+                    AttributeValue::Short(s),
+                )
+            }
+            4 => {
+                let v = read_i32(self.raw(4)?, 0)?;
+                (
+                    ParsedAttribute::Integer(i64::from(v)),
+                    AttributeValue::Int32(v),
+                )
+            }
+            5 => {
+                let raw = self.raw(4)?;
+                let f = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                (
+                    ParsedAttribute::Float(f64::from(f)),
+                    AttributeValue::Float(f),
+                )
+            }
+            6 => {
+                let v = self.f64()?;
+                (ParsedAttribute::Float(v), AttributeValue::Double(v))
+            }
+            7 => {
+                let b = self.u8()? != 0;
+                (ParsedAttribute::Boolean(b), AttributeValue::Bool(b))
+            }
+            8 => {
+                let raw = self.raw(4)?;
+                let rgba = [raw[0], raw[1], raw[2], raw[3]];
+                let packed = i64::from(rgba[0])
+                    | (i64::from(rgba[1]) << 8)
+                    | (i64::from(rgba[2]) << 16)
+                    | (i64::from(rgba[3]) << 24);
+                (
+                    ParsedAttribute::Integer(packed),
+                    AttributeValue::Color(rgba),
+                )
+            }
+            9 => {
+                let ts = self.u32()?;
+                (
+                    ParsedAttribute::Time(i64::from(ts)),
+                    AttributeValue::Timestamp(ts),
+                )
+            }
+            10 => {
+                let s = self.utf16()?;
+                (
+                    ParsedAttribute::String(s.clone()),
+                    AttributeValue::String(s),
+                )
+            }
+            12 => {
+                let v = self.f64()?;
+                (ParsedAttribute::Length(v), AttributeValue::Length(v))
+            }
             11 => {
                 if depth >= super::archive::MAX_LEGACY_DEPTH {
                     return Err(Error::depth_limit(
@@ -138,16 +209,29 @@ impl<'a> R<'a> {
                 if (n as usize) > self.d.len().saturating_sub(self.p) {
                     return Err(Error::out_of_range("legacy archive truncated"));
                 }
-                let mut items = Vec::with_capacity((n as usize).min(1024));
+                let cap = (n as usize).min(1024);
+                let mut p_items = Vec::with_capacity(cap);
+                let mut t_items = Vec::with_capacity(cap);
                 while n > 0 {
                     n -= 1;
                     let tag = self.u8()?;
-                    items.push(self.attr_value_depth(tag, depth + 1)?);
+                    let (pv, tv) = self.attr_value_pair_depth(tag, depth + 1)?;
+                    p_items.push(pv);
+                    t_items.push(tv);
                 }
-                ParsedAttribute::Array(items)
+                (
+                    ParsedAttribute::Array(p_items),
+                    AttributeValue::Array(t_items),
+                )
             }
-            17 => ParsedAttribute::Point3d(self.vec3()?), // Geom::Point3d
-            18 => ParsedAttribute::Vector3d(self.vec3()?), // Geom::Vector3d
+            17 => {
+                let v = self.vec3()?;
+                (ParsedAttribute::Point3d(v), AttributeValue::Point3d(v))
+            }
+            18 => {
+                let v = self.vec3()?;
+                (ParsedAttribute::Vector3d(v), AttributeValue::Vector3d(v))
+            }
             _ => return Err(Error::runtime("unknown legacy attribute type")),
         })
     }

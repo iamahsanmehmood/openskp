@@ -255,6 +255,15 @@ namespace OpenSkp
             return v;
         }
 
+        public short I16() => unchecked((short)U16());
+
+        public float F32()
+        {
+            var b = Raw(4);
+            if (!BitConverter.IsLittleEndian) Array.Reverse(b);
+            return BitConverter.ToSingle(b, 0);
+        }
+
         public uint U32()
         {
             uint v = Tlv.ReadU32(Data, Pos);
@@ -770,8 +779,20 @@ namespace OpenSkp
         public AttrsRec? Attrs;
     }
     internal sealed class AttrsRec { public List<(string? Name, object? Value)> Children = new List<(string?, object?)>(); }
-    internal sealed class DictRec { public string Name = ""; public Dictionary<string, object?> Entries = new Dictionary<string, object?>(); }
-    internal sealed class LayerRec { public string Name = ""; public int Hidden; public byte[] Rgba = new byte[4]; public string LineStyle = ""; }
+    internal sealed class DictRec
+    {
+        public string Name = "";
+        public Dictionary<string, object?> Entries = new Dictionary<string, object?>();
+        public List<KeyValuePair<string, object>> TypedEntries = new List<KeyValuePair<string, object>>();
+    }
+    internal sealed class LayerRec
+    {
+        public string Name = "";
+        public int Hidden;
+        public byte[] Rgba = new byte[4];
+        public string LineStyle = "";
+        public AttrsRec? Attrs;
+    }
     internal sealed class TextureBlockRec
     {
         public byte[] Rgba = new byte[4];
@@ -799,6 +820,7 @@ namespace OpenSkp
         public bool Colorized;
         public int ColorizeType;
         public bool HasTexture;
+        public AttrsRec? Attrs;
     }
     internal sealed class DibRec { public uint Subtype; public byte[] Data = Array.Empty<byte>(); }
     internal sealed class FtcRec
@@ -871,6 +893,7 @@ namespace OpenSkp
         public string Name = "";
         public string Guid = "";
         public AttrsRec? Attrs;
+        public bool IsGroup;
     }
 
     internal static class LegacyReaders
@@ -1206,15 +1229,59 @@ namespace OpenSkp
             return new AttrsRec { Children = children };
         }
 
-        private static object? ReadTyped(LR r, int t, int depth = 0)
+        private static (object? Plain, object Typed) ReadTypedPair(LR r, int t, int depth = 0)
         {
-            if (t == 0x00) return null;
-            if (t == 0x04) return r.I32();
-            if (t == 0x06) return r.F64();
-            if (t == 0x07) return r.U8();
-            if (t == 0x09) return r.U32();
-            if (t == 0x0a) return r.Utf16();
-            if (t == 0x0c) return r.F64();           // Length (a double, inches)
+            if (t == 0x00) return (null, AttrNull.Instance);
+            if (t == 0x02)
+            {
+                byte b = r.U8();
+                return (b, new AttrByte(b));
+            }
+            if (t == 0x03)
+            {
+                short sh = r.I16();
+                return (sh, new AttrShort(sh));
+            }
+            if (t == 0x04)
+            {
+                int iv = r.I32();
+                return (iv, new AttrInt32(iv));
+            }
+            if (t == 0x05)
+            {
+                float fv = r.F32();
+                return (fv, new AttrFloat(fv));
+            }
+            if (t == 0x06)
+            {
+                double dv = r.F64();
+                return (dv, new AttrDouble(dv));
+            }
+            if (t == 0x07)
+            {
+                byte bv = r.U8();
+                return (bv, new AttrBool(bv != 0));
+            }
+            if (t == 0x08)
+            {
+                byte[] rgba = r.Raw(4);
+                return (rgba, new AttrColor(rgba[0], rgba[1], rgba[2], rgba[3]));
+            }
+            if (t == 0x09)
+            {
+                uint tv = r.U32();
+                return (tv, new AttrTimestamp(tv));
+            }
+            if (t == 0x0a)
+            {
+                string sv = r.Utf16();
+                return (sv, new AttrString(sv));
+            }
+            if (t == 0x0c)
+            {
+                double lv = r.F64();
+                return (lv, new AttrLength(lv));
+            }
             if (t == 0x0b)
             {
                 if (depth >= Archive.MaxLegacyDepth)
@@ -1229,12 +1296,26 @@ namespace OpenSkp
                 {
                     throw new LegacyParseError($"implausible attr array count {r.Ctx()}");
                 }
-                var arr = new List<object?>();
-                for (int i = 0; i < n; i++) arr.Add(ReadTyped(r, r.U8(), depth + 1));
-                return arr;
+                var plainArr = new List<object?>((int)n);
+                var typedArr = new List<object>((int)n);
+                for (int i = 0; i < n; i++)
+                {
+                    var (p, ty) = ReadTypedPair(r, r.U8(), depth + 1);
+                    plainArr.Add(p);
+                    typedArr.Add(ty);
+                }
+                return (plainArr, new AttrArray(typedArr));
             }
-            if (t == 0x11) return r.F64s(3);         // 3D point (Geom::Point3d)
-            if (t == 0x12) return r.F64s(3);         // 3D vector (Geom::Vector3d)
+            if (t == 0x11)
+            {
+                var p = r.F64s(3);
+                return (p, new AttrPoint3d(p[0], p[1], p[2]));
+            }
+            if (t == 0x12)
+            {
+                var v = r.F64s(3);
+                return (v, new AttrVector3d(v[0], v[1], v[2]));
+            }
             throw new LegacyParseError($"unknown attribute value type 0x{t:x} {r.Ctx()}");
         }
 
@@ -1244,11 +1325,16 @@ namespace OpenSkp
             r.Raw(4);
             string dictname = r.Utf16();
             var entries = new Dictionary<string, object?>();
+            var typedEntries = new List<KeyValuePair<string, object>>();
             while (true)
             {
                 string key = r.Utf16();
                 if (key == "") break;
-                entries[key] = ReadTyped(r, r.U8());
+                var (plainVal, typedVal) = ReadTypedPair(r, r.U8());
+                entries[key] = plainVal;
+                int existingIdx = typedEntries.FindIndex(kv => kv.Key == key);
+                if (existingIdx >= 0) typedEntries[existingIdx] = new KeyValuePair<string, object>(key, typedVal);
+                else typedEntries.Add(new KeyValuePair<string, object>(key, typedVal));
             }
             // CAttributeNamed's own trailing u32 is a v7+ addition: a real
             // SketchUp 6 file ends the record at the empty-key terminator
@@ -1259,12 +1345,13 @@ namespace OpenSkp
             // (it is learned from the unwalked pre-model region), so the
             // file's version is the only signal available.
             if (ar.Ver >= 7) r.U32();
-            return new DictRec { Name = dictname, Entries = entries };
+            return new DictRec { Name = dictname, Entries = entries, TypedEntries = typedEntries };
         }
 
         public static object ReadLayer(Archive ar, LR r)
         {
-            EarlyPreamble(ar, r);
+            var pre = EarlyPreamble(ar, r);
+            var attrs = pre.Attrs as AttrsRec;
             string name = r.Utf16();
             var mid = new List<byte>();
             while (mid.Count < 8 && !LegacyBytes.BytesEqual(r.Peek(3), 0, LegacyBytes.StrMarker))
@@ -1286,7 +1373,7 @@ namespace OpenSkp
                 r.Raw(4);                    // trailing u32
                 string texLineStyle = ar.ReadClayerLineStyle(r);
                 ar.SkipClayerParentRef(ar.CurrentObjSlot);
-                return new LayerRec { Name = name, Hidden = mid.Count > 0 ? mid[0] : 0, Rgba = tex.Rgba, LineStyle = texLineStyle };
+                return new LayerRec { Name = name, Hidden = mid.Count > 0 ? mid[0] : 0, Rgba = tex.Rgba, LineStyle = texLineStyle, Attrs = attrs };
             }
             var rgba = r.Raw(4);
             r.Utf16();
@@ -1294,7 +1381,7 @@ namespace OpenSkp
             string lineStyle = ar.ReadClayerLineStyle(r);
             ar.SkipClayerColourExt();
             ar.SkipClayerParentRef(ar.CurrentObjSlot);
-            return new LayerRec { Name = name, Hidden = mid.Count > 0 ? mid[0] : 0, Rgba = rgba, LineStyle = lineStyle };
+            return new LayerRec { Name = name, Hidden = mid.Count > 0 ? mid[0] : 0, Rgba = rgba, LineStyle = lineStyle, Attrs = attrs };
         }
 
         /// <summary>A tag's line style (SketchUp 2019 and 2020, "Dash", "Solid
@@ -1396,10 +1483,10 @@ namespace OpenSkp
 
         public static object ReadMaterial(Archive ar, LR r)
         {
-            EarlyPreamble(ar, r);
+            var pre = EarlyPreamble(ar, r);
             string name = r.Utf16();
             ushort texflag = r.U16();
-            var outRec = new MaterialRec { Name = name };
+            var outRec = new MaterialRec { Name = name, Attrs = pre.Attrs as AttrsRec };
             if (texflag == 0)
             {
                 var rgba = r.Raw(4);
@@ -2320,7 +2407,16 @@ namespace OpenSkp
             byte[] guid = ar.Ver >= 14 ? r.Raw(16) : Array.Empty<byte>();
             string guidHex = guid.Length == 16 ? Geometry.GuidFromWindowsBytes(guid) : LegacyBytes.ToHex(guid);
 
-            return new InstanceRec { Db = db, Def = ds, Xf = xf, Name = name, Guid = guidHex, Attrs = attrs };
+            return new InstanceRec
+            {
+                Db = db,
+                Def = ds,
+                Xf = xf,
+                Name = name,
+                Guid = guidHex,
+                Attrs = attrs,
+                IsGroup = ar.CurrentClass == "CGroup",
+            };
         }
 
         // SketchUp's Dynamic Components extension stores its data in an
@@ -2384,8 +2480,47 @@ namespace OpenSkp
             {
                 if (value is DictRec dict && dict.Name != null)
                 {
-                    result[dict.Name] = new Dictionary<string, object?>(dict.Entries);
+                    if (!result.TryGetValue(dict.Name, out var dst))
+                    {
+                        dst = new Dictionary<string, object?>();
+                        result[dict.Name] = dst;
+                    }
+                    foreach (var kv in dict.Entries) dst[kv.Key] = kv.Value;
                 }
+            }
+            return result;
+        }
+
+        public static List<AttributeDict> ExtractLegacyTypedAttributeDictionaries(AttrsRec? attrs)
+        {
+            var result = new List<AttributeDict>();
+            if (attrs == null) return result;
+            var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+            var names = new List<string>();
+            var entriesByIdx = new List<List<KeyValuePair<string, object>>>();
+            foreach (var (_, value) in attrs.Children)
+            {
+                if (value is DictRec dict && dict.Name != null)
+                {
+                    if (!indexByName.TryGetValue(dict.Name, out int idx))
+                    {
+                        idx = names.Count;
+                        indexByName[dict.Name] = idx;
+                        names.Add(dict.Name);
+                        entriesByIdx.Add(new List<KeyValuePair<string, object>>());
+                    }
+                    var dst = entriesByIdx[idx];
+                    foreach (var kv in dict.TypedEntries)
+                    {
+                        int existing = dst.FindIndex(e => e.Key == kv.Key);
+                        if (existing >= 0) dst[existing] = kv;
+                        else dst.Add(kv);
+                    }
+                }
+            }
+            for (int i = 0; i < names.Count; i++)
+            {
+                result.Add(new AttributeDict(names[i], entriesByIdx[i]));
             }
             return result;
         }
@@ -3029,6 +3164,8 @@ namespace OpenSkp
                                 face.UvProjectedBack = ftc.BackProjected;
                             }
                         }
+                        face.AttributeDicts = LegacyReaders.ExtractLegacyAttributeDictionaries(attrs);
+                        face.TypedAttributeDicts = LegacyReaders.ExtractLegacyTypedAttributeDictionaries(attrs);
                     }
                     builder.Faces[s] = face;
                 }
@@ -3044,10 +3181,12 @@ namespace OpenSkp
                         Matrix = instRec.Xf.ToList(),
                         MaterialId = instRec.Db.Mat != 0 ? instRec.Db.Mat : (long?)null,
                         Hidden = instRec.Db.Hidden != 0,
+                        IsGroup = instRec.IsGroup,
                         LayerId = instRec.Db.Layer != 0 ? instRec.Db.Layer : (long?)null,
                         Children = new List<TlvNode>(),
                         Properties = LegacyReaders.ExtractLegacyDynamicProperties(instRec.Attrs),
                         AttributeDicts = LegacyReaders.ExtractLegacyAttributeDictionaries(instRec.Attrs),
+                        TypedAttributeDicts = LegacyReaders.ExtractLegacyTypedAttributeDictionaries(instRec.Attrs),
                     });
                 }
                 else if (v is ImageRec imgRec)
@@ -3247,6 +3386,8 @@ namespace OpenSkp
                     Colorized = colorized,
                     ColorizeType = v.ColorizeType,
                     Texture = texture,
+                    AttributeDictionaries = LegacyReaders.ExtractLegacyAttributeDictionaries(v.Attrs),
+                    TypedAttributeDictionaries = LegacyReaders.ExtractLegacyTypedAttributeDictionaries(v.Attrs),
                 };
                 materialsMap[v.Name] = matObj;
                 materialIdToName[s] = v.Name;
@@ -3255,6 +3396,8 @@ namespace OpenSkp
             var layerColors = new Dictionary<string, (int, int, int)>();
             var layerHidden = new Dictionary<string, bool>();
             var layerLineStyles = new Dictionary<string, string>();
+            var layerAttrDicts = new Dictionary<string, Dictionary<string, Dictionary<string, object?>>>();
+            var layerTypedAttrDicts = new Dictionary<string, List<AttributeDict>>();
             var layerIdToName = new Dictionary<long, string>();
             foreach (var (s, vObj) in walkResult.Layers)
             {
@@ -3265,6 +3408,11 @@ namespace OpenSkp
                 if (v.LineStyle.Length > 0)
                 {
                     layerLineStyles[v.Name] = v.LineStyle;
+                }
+                if (v.Attrs != null)
+                {
+                    layerAttrDicts[v.Name] = LegacyReaders.ExtractLegacyAttributeDictionaries(v.Attrs);
+                    layerTypedAttrDicts[v.Name] = LegacyReaders.ExtractLegacyTypedAttributeDictionaries(v.Attrs);
                 }
                 layerIdToName[s] = v.Name;
             }
@@ -3312,6 +3460,7 @@ namespace OpenSkp
                             AlwaysFacesCamera = d.FacesCamera,
                             ShadowsFaceSun = d.ShadowsFaceSun,
                             AttributeDictionaries = LegacyReaders.ExtractLegacyAttributeDictionaries(d.Attrs),
+                            TypedAttributeDictionaries = LegacyReaders.ExtractLegacyTypedAttributeDictionaries(d.Attrs),
                             Builder = ToGeometryBuilder(b),
                         };
                         processed++;
@@ -3392,14 +3541,16 @@ namespace OpenSkp
             }
 
             Dictionary<string, Dictionary<string, object?>> modelAttributeDicts;
+            List<AttributeDict> modelTypedAttributeDicts;
             try
             {
-                modelAttributeDicts = PremodelAttributeDictionaries(data, ar.Ver);
+                (modelAttributeDicts, modelTypedAttributeDicts) = PremodelAttributeDictionaries(data, ar.Ver);
             }
             catch (Exception e) when (!(e is OutOfMemoryException))
             {
                 Observability.Log(options, SkpLogLevel.Debug, $"Failed to read legacy model attribute dictionaries: {e.Message}");
                 modelAttributeDicts = new Dictionary<string, Dictionary<string, object?>>();
+                modelTypedAttributeDicts = new List<AttributeDict>();
             }
 
             return new Core.RawParsed
@@ -3415,6 +3566,8 @@ namespace OpenSkp
                 LayerColors = layerColors,
                 LayerHidden = layerHidden,
                 LayerLineStyles = layerLineStyles,
+                LayerAttributeDictionaries = layerAttrDicts,
+                LayerTypedAttributeDictionaries = layerTypedAttrDicts,
                 LayerIdToName = layerIdToName,
                 MaterialIdToName = materialIdToName,
                 Materials = materialsMap,
@@ -3423,6 +3576,7 @@ namespace OpenSkp
                 FaceColors = faceColors,
                 ColorByTag = colorByTag,
                 ModelAttributeDictionaries = modelAttributeDicts,
+                ModelTypedAttributeDictionaries = modelTypedAttributeDicts,
                 DefsDict = defsDict,
                 UnreadRootEntities = ar.UnreadRootEntities,
                 Root = new Geometry.RawDefinition
@@ -3432,6 +3586,7 @@ namespace OpenSkp
                     IsImage = false,
                     AlwaysFacesCamera = false,
                     AttributeDictionaries = modelAttributeDicts,
+                    TypedAttributeDictionaries = modelTypedAttributeDicts,
                     Builder = ToGeometryBuilder(rootBuilder),
                 },
             };
@@ -3634,9 +3789,10 @@ namespace OpenSkp
             return -1;
         }
 
-        private static Dictionary<string, Dictionary<string, object?>> PremodelAttributeDictionaries(byte[] data, int ver)
+        private static (Dictionary<string, Dictionary<string, object?>> Plain, List<AttributeDict> Typed) PremodelAttributeDictionaries(byte[] data, int ver)
         {
             var result = new Dictionary<string, Dictionary<string, object?>>();
+            var typedResult = new List<AttributeDict>();
 
             int end = data.Length;
             foreach (var clsName in new[] { "CMaterial", "CLayer", "CComponentDefinition" })
@@ -3673,7 +3829,7 @@ namespace OpenSkp
                 }
                 cls = FindBytesRange(data, newClassTag, cls + 1, end);
             }
-            if (cls < 0) return result;
+            if (cls < 0) return (result, typedResult);
 
             int gap = ver >= 17 ? 5 : 4;
             var counts = new List<(ushort Tag, int Count)>();
@@ -3702,7 +3858,7 @@ namespace OpenSkp
                 }
             }
 
-            int named = 3;
+            int? named = null;
             int bestCount = 0;
             foreach (var (tag, count) in counts)
             {
@@ -3712,7 +3868,50 @@ namespace OpenSkp
                     named = tag;
                 }
             }
-            int baseSlot = Math.Max(named - 2, 1);
+
+            var namedTail = new byte[2 + 15];
+            namedTail[0] = 0x0F;
+            namedTail[1] = 0x00;
+            for (int i = 0; i < 15; i++) namedTail[2 + i] = (byte)"CAttributeNamed"[i];
+            int namedDecl = -1;
+            {
+                int from = cls;
+                while (true)
+                {
+                    int at = FindBytesRange(data, namedTail, from + 4, end);
+                    if (at < 0) break;
+                    if (data[at - 4] == 0xFF && data[at - 3] == 0xFF)
+                    {
+                        namedDecl = at - 4;
+                        break;
+                    }
+                    from = at - 3;
+                }
+            }
+
+            int preLen = ver >= 17 ? 3 : 2;
+            int hdrEnd = cls + 6 + 19;
+            int baseSlot;
+            if (namedDecl >= 0 && namedDecl > hdrEnd + preLen + 2)
+            {
+                int contTagPos = namedDecl - preLen - 2;
+                if (contTagPos >= cls && (Tlv.ReadU16(data, contTagPos) & 0x8000) != 0)
+                {
+                    baseSlot = Tlv.ReadU16(data, contTagPos) & 0x7FFF;
+                }
+                else
+                {
+                    baseSlot = 2;
+                }
+            }
+            else if (named.HasValue)
+            {
+                baseSlot = Math.Max(named.Value - 2, 1);
+            }
+            else
+            {
+                baseSlot = 2;
+            }
 
             var ar = new Archive(data, ver);
             foreach (var kv in LegacyReaders.Readers) ar.Readers[kv.Key] = kv.Value;
@@ -3730,7 +3929,7 @@ namespace OpenSkp
             }
             catch (Exception e) when (!(e is OutOfMemoryException))
             {
-                return result;
+                return (result, typedResult);
             }
 
             if (ar.ClassSlot.TryGetValue("CAttributeContainer", out int cslot) && (0x8000 | cslot) <= 0xFFFF)
@@ -3743,6 +3942,11 @@ namespace OpenSkp
                     int at = FindBytesRange(data, tagBytes, pos, end);
                     if (at < 0) break;
                     int saved = ar.NextSlot;
+                    if (named.HasValue && !ar.ClassSlot.ContainsKey("CAttributeNamed") && namedDecl >= at)
+                    {
+                        // Ensure first 0xFFFF CAttributeNamed inside a later container allocates `named`.
+                        ar.NextSlot = named.Value - 1;
+                    }
                     ar.R.Pos = at;
                     try
                     {
@@ -3761,10 +3965,17 @@ namespace OpenSkp
                 }
             }
 
+            var combinedAttrs = new AttrsRec();
             foreach (var container in containers)
             {
+                foreach (var child in container.Children)
+                {
+                    if (child.Value is DictRec dr && dr.Name == "ModelProperties") continue;
+                    combinedAttrs.Children.Add(child);
+                }
                 foreach (var kv in LegacyReaders.ExtractLegacyAttributeDictionaries(container))
                 {
+                    if (kv.Key == "ModelProperties") continue;
                     if (!result.TryGetValue(kv.Key, out var dst))
                     {
                         dst = new Dictionary<string, object?>();
@@ -3773,10 +3984,8 @@ namespace OpenSkp
                     foreach (var entry in kv.Value) dst[entry.Key] = entry.Value;
                 }
             }
-            // `ModelProperties` (Name, Description, IsDynamic, ...) is SketchUp's own
-            // model-info record, not listed by `Sketchup::Model#attribute_dictionaries`.
-            result.Remove("ModelProperties");
-            return result;
+            typedResult = LegacyReaders.ExtractLegacyTypedAttributeDictionaries(combinedAttrs);
+            return (result, typedResult);
         }
 
         private static bool ModelColorByTag(byte[] data, int ver)
