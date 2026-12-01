@@ -225,6 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `openskp.export.dae` writes a baked `Scene` as COLLADA 1.4.1: one geometry per material, Z-up metres, per-vertex normals, texture coordinates and the texture images (written to `textures/` next to the document). Double-sided materials carry Google Earth's `GOOGLEEARTH/double_sided` extra. An optional `include(primitive, mesh_metadata)` filter picks what is written.
 - `openskp.export.kmz` wraps it as a KMZ placed on the globe from the model's SketchUp geo-location (`GeoReference`: latitude/longitude of the origin, and the heading derived from `GeoReferenceNorthAngle`). A model that is not geo-located raises `ValueError` unless a `GeoLocation` is passed. By default it leaves out SketchUp's imported location ground (`Location Terrain` / `Location Snapshot`, formerly `Google Earth Terrain` / `Google Earth Snapshot`) and anything on a hidden tag.
 - `openskp convert` accepts `.dae` and `.kmz`, with `--latitude` / `--longitude` / `--heading` for models that are not geo-located.
+
 ### Added — TypeScript: `npx openskp info` and `npx openskp convert` on the command line (#571)
 
 - The npm package has an `openskp` command (`bin` → `dist/cli.js`) with the same `info`, `convert`, `--version` and `openskp FILE` forms and the same output as the Python command; `convert` writes GLB, OBJ, STL, PLY, DXF, IFC or JSON, picked from the extension. Arguments are parsed with Node's `util.parseArgs`, so there is no new dependency.
