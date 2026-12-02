@@ -898,7 +898,7 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 | 4626 (`0x1212`) | 13 | default | Saved `CSkpStyle` property 4006: DrawUnderground (`bool = True`) | Geometry below `Z = 0` remains visible from below when ground is shown. |
 | 4639 (`0x121f`) | 16 | default | Saved `CSkpStyle` property 4007: HorizonColor (`0x00ffffff`, RGBA `(255, 255, 255, 0)`) | Transparent white horizon blend matching the white background. |
 | 4655 (`0x122f`) | 13 | default | Saved `CSkpStyle` property 5000: DisplayWatermarks (`bool = False`) | No watermark overlay on plain OpenSKP documents. |
-| 4668 (`0x123c`) | 8 | default | Saved `CSkpStyle` property 5001: WatermarkList (`count = 0`) | Zero embedded watermark images in the blank style. |
+| 4668 (`0x123c`) | 8 | default | Saved `CSkpStyle` property 5001: WatermarkList (`count = 0`; when `>= 1`, followed by `count` MFC `CWatermark` / null `<MODEL SPACE>` object refs storing `info_found`, `info_filename` UTF-16LE source path, 29-byte display block, `name`, and `CDib` ref) | Zero embedded watermark images in the blank style. |
 | 4676 (`0x1244`) | 16 | default | Saved `CSkpStyle` property 7000: HighlightColor (`0xffd77800`, RGBA `(0, 120, 215, 255)`) | Accessible medium blue selection highlight distinct from geometry. |
 | 4692 (`0x1254`) | 16 | default | Saved `CSkpStyle` property 7001: LockedColor (`0xff2828c8`, RGBA `(200, 40, 40, 255)`) | Muted crimson bounding-box indicator for locked groups/instances. |
 | 4708 (`0x1264`) | 16 | default | Saved `CSkpStyle` property 7002: ConstructionColor (`0xff707070`, RGBA `(112, 112, 112, 255)`) | Mid-grey construction guides visually subordinate to black model edges. |
@@ -992,7 +992,7 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 | 6055 (`0x17a7`) | 4 | format | `CWatermarkManager.watermark_count` (`u32 = 0`) | Non-zero count with zero `CWatermark` objects reads EOF as a watermark (`SU_ERROR_MODEL_INVALID (12)`). |
 | 6059 (`0x17ab`) | 4 | format | `CWatermarkManager` selection/flags (`u32 = 0`) | Zero selection index when `watermark_count == 0`. |
 | 6063 (`0x17af`) | 1 | default | `CWatermarkManager.display_watermarks` (`u8 = 0`) | Matches `CRenderingOptions.DisplayWatermarks = False` (style item 5000). |
-| 6064 (`0x17b0`) | 4 | format | Closing `CSketchUpModel` trailer (`u32 = 0`) | Truncating the 4-byte `CSketchUpModel` trailer triggers unexpected-EOF (`SU_ERROR_MODEL_INVALID (12)`). |
+| 6064 (`0x17b0`) | 4 | format | Loaded classification schema count (`u32 = 0` when none; when `>= 1`, followed by `count` MFC `CSchemaZipFile` / `CSchemaFile` objects storing `dir_path` UTF-16LE source folder without `.skc`, `schema_name` UTF-16LE e.g. `'IFC 2x3'`, `zip_len: u32`, and raw `.skc` ZIP bytes) | Truncating the 4-byte schema-count word triggers unexpected-EOF (`SU_ERROR_MODEL_INVALID (12)`). |
 
 
 ---
@@ -1071,13 +1071,13 @@ Python's 2021+ VFF writer (`openskp._blank_document_vff.build_blank_vff()`) cons
 
 ### 9.4 Table-Driven XML Entries (`material.xml` and `style.xml`)
 
-- **`materials/Layer_Layer0/material.xml` (`995` bytes)**: UTF-8 XML 1.0 document (`standalone="no"`, LF newlines) with root `<materialDocument>` in namespace `http://sketchup.google.com/schemas/sketchup/1.0/material`. `serialize_material_xml_from_table()` emits `<mat:material>` attributes (`name="Layer_Layer0"`, `type="0"`, `workflow="0"`, `colorRed="255"`, `colorGreen="255"`, `colorBlue="255"`, `colorizeType="0"`, `trans="1"`, `useTrans="0"`, `pbrPromoState="0"`, `hasTexture="0"` — `name`, `type`, `workflow`, `pbrPromoState`, `hasTexture` are `format` for a solid tag-owned material; RGB and opacity settings are `default`) and `<mat:pbrMR xScale="1" yScale="1">` child elements (`enable_metalness=0`, `enable_roughness=0`, `enable_normal=0`, `enable_occlusion=0`, `metallicFactor=1`, `roughnessFactor=1`, `normalMapStyle=1`, `normalScale=1`, `occlusionStrength=1`, `baseColorFactor=4294967295`, all `default`).
+- **`materials/Layer_Layer0/material.xml` (`995` bytes)**: UTF-8 XML 1.0 document (`standalone="no"`, LF newlines) with root `<materialDocument>` in namespace `http://sketchup.google.com/schemas/sketchup/1.0/material`. `serialize_material_xml_from_table()` emits `<mat:material>` attributes (`name="Layer_Layer0"`, `type="0"`, `workflow="0"`, `colorRed="255"`, `colorGreen="255"`, `colorBlue="255"`, `colorizeType="0"`, `trans="1"`, `useTrans="0"`, `pbrPromoState="0"`, `hasTexture="0"` — `name`, `type`, `workflow`, `pbrPromoState`, `hasTexture` are `format` for a solid tag-owned material; RGB and opacity settings are `default`) and `<mat:pbrMR xScale="1" yScale="1">` child elements (`enable_metalness=0`, `enable_roughness=0`, `enable_normal=0`, `enable_occlusion=0`, `metallicFactor=1`, `roughnessFactor=1`, `normalMapStyle=1`, `normalScale=1`, `occlusionStrength=1`, `baseColorFactor=4294967295`, all `default`). When a `SUMaterial` carries custom or plugin attribute dictionaries, SketchUp serializes them inside `<mat:material>` as `<n0:AttributeDictionaries count="N"><n0:AttributeDictionary name="..." count="K"><n0:Attribute key="..." type="T">...</n0:Attribute></n0:AttributeDictionary></n0:AttributeDictionaries>` (`n0="http://sketchup.google.com/schemas/1.0/types"`, `type="10"` string, `type="11"` `<value>` array, etc.) rather than in `model.dat`.
 - **`styles/[Simple Style]/style.xml` and `styles/[Simple Style]_1/style.xml` (`5,238` bytes each)**: identical UTF-8 XML 1.0 documents (`standalone="no"`, LF newlines) for the saved style and active working copy, with root `<styleDocument>` in namespace `http://sketchup.google.com/schemas/sketchup/1.0/style`. `serialize_style_xml_from_table()` emits `<sty:style name="[Simple Style]" desc="[Default face colors. Blue sky and gray background color.]">` (`default`) followed by `57` `<sty:item id="...">` elements (`id` and `<t:variant type="...">` wrapper are `format`; each setting value is `default`):
   - `type="1"`: boolean (`0` or `1`) — style items 1004, 1006, 1008, 1010, 1012, 1015, 1016, 2004, 2005, 2007, 4002, 4004, 4006, 5000, 7008, 7010, 7011, 7012, 7015, 7017, 7018, 8000, 8002, 8100, and 8101.
   - `type="4"`: signed 32-bit integer or signed 32-bit ABGR colour (`0xAABBGGRR` interpreted as two's-complement `int32`) — style items 1000, 1001, 1002, 1005, 1007, 1009, 1011, 1014, 2001, 2002 (`rgba(255,255,255,255)` = `-1`), 2003 (`rgba(162,183,198,255)` = `-3754078`), 2006, 4000, 4001, 4003, 4005, 4007, 7000, 7001, 7002, 7003, 7004, 7005, 7013, 7014, and 7016.
   - `type="6"`: 32-bit float (`%.9g`) — style items 8102 (`10`) and 8103 (`0`).
   - `type="7"`: 64-bit IEEE-754 double (`%.17g`, `DBL_DECIMAL_DIG`) — style items 2008 (`0.65000000000000002`), 8001 (`1`), and 8003 (`0.80000000000000004`).
-  - `type="13"`: watermark list in namespace `http://sketchup.google.com/schemas/sketchup/1.0/wmlist` — style item 5001 (`<n0:wmlist count="0"/>`).
+  - `type="13"`: watermark list in namespace `http://sketchup.google.com/schemas/sketchup/1.0/wmlist` — style item 5001 (`<n0:wmlist count="0"/>` when empty; when watermarks are present, `<n0:screenimages><n0:screenimage name="..." info_filename="..." ...><n0:images><n0:image id="..." path="..."/></n0:images></n0:screenimage></n0:screenimages>`).
 
 ### 9.5 Complete `model.dat` Record-by-Record Specification (`0 .. 5,282`)
 
@@ -1581,7 +1581,7 @@ Every TLV record in the `5,282`-byte empty `model.dat` is listed below in exact 
 | 5188 (`0x1444`) | 18 | `0702` | format | ↳ `CPageList` scenes top-level section (`1` child `606D`) |
 | 5194 (`0x144a`) | 12 | `606D` | format | ↳ ↳ Page-list wrapper (`1` child `616D`) |
 | 5200 (`0x1450`) | 6 | `616D` | format | ↳ ↳ ↳ Scene items list (`empty`; `add_scene` appends `4871` pages here) |
-| 5206 (`0x1456`) | 6 | `0502` | format | ↳ Model watermarks section (`empty`) |
+| 5206 (`0x1456`) | 6 | `0502` | format | ↳ Loaded classification schemas list (`empty`; each `SUClassificationsLoadSchema` entry adds `8467` containing `8567` source directory path, `8667` schema name e.g. `'IFC 2x3'`, and `8767` archive member path `'classifications/<Name>.skc'`) |
 | 5212 (`0x145c`) | 60 | `0E02` | format | ↳ Root `CComponentBehavior` section (`1` child `581B`) |
 | 5218 (`0x1462`) | 54 | `581B` | format | ↳ ↳ `CComponentBehavior` container (`6` child records) |
 | 5224 (`0x1468`) | 10 | `591B` | default | ↳ ↳ ↳ Root `snap_to` plane mode (`u32 = 0`) |
