@@ -2166,10 +2166,13 @@ struct SkpBuilder::Impl {
     }
     if (custom_camera) {
       const ByteBuffer cam_body = detail::pack_camera_body(*custom_camera);
-      if (cam_body.size() == doc.camera_body_len) {
-        std::copy(cam_body.begin(), cam_body.end(),
-                  prefix.begin() + static_cast<std::ptrdiff_t>(doc.camera_body_offset));
+      if (cam_body.size() != doc.camera_body_len) {
+        throw SkpWriteError("packed camera body size (" + std::to_string(cam_body.size()) +
+                            ") does not match blank document (" +
+                            std::to_string(doc.camera_body_len) + ")");
       }
+      std::copy(cam_body.begin(), cam_body.end(),
+                prefix.begin() + static_cast<std::ptrdiff_t>(doc.camera_body_offset));
     }
 
     struct SceneBlock {
@@ -2198,13 +2201,13 @@ struct SkpBuilder::Impl {
       const std::uint8_t* style_ptr = patched_tail.data() + doc.style_object_tail_rel;
       const std::size_t style_len = doc.style_tail_refs[0] - doc.style_object_tail_rel;
 
-      // Minimal valid 1x1 light-gray RGB PNG; SketchUp re-renders scene thumbnails itself.
+      // Minimal valid 1x1 light-gray RGB PNG (211, 211, 211); SketchUp re-renders scene thumbnails itself.
       static constexpr std::uint8_t kSceneThumbPng[69] = {
           0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
           0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
           0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x78,
-          0x9C, 0x63, 0xE8, 0x98, 0x99, 0x01, 0x00, 0x02, 0xB4, 0x01, 0x89, 0x5C, 0x4F, 0x67,
-          0xE5, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+          0xDA, 0x63, 0xB8, 0x7C, 0xF9, 0x32, 0x00, 0x04, 0xF6, 0x02, 0x7A, 0xB3, 0x00, 0x43,
+          0x2A, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
 
       const int first_slot = doc.scaffold_next_slot + total_tail_shift;
       detail::ArchiveWriter sw(first_slot, {}, geometry_writer->next_pid, doc.attr_container_slot,
