@@ -325,6 +325,8 @@ namespace OpenSkp
         public int ArrowType { get; set; } = 3;
         /// <summary>Whether the leader line is drawn.</summary>
         public bool DisplayLeader { get; set; } = true;
+        /// <summary>ID of the material painted on the label (<see cref="Material.Id"/>), which colors its text and leader, or <c>null</c> when it has SketchUp's default color.</summary>
+        public long? MaterialId { get; set; }
     }
 
     /// <summary>A linear dimension (SketchUp's Dimension tool).
@@ -362,6 +364,9 @@ namespace OpenSkp
 
         /// <summary>Explicit tag name, or empty string for the default tag (Layer0).</summary>
         public string Layer { get; set; } = "";
+
+        /// <summary>ID of the material painted on the dimension (<see cref="Material.Id"/>), which colors its text and lines, or <c>null</c> when it has SketchUp's default color.</summary>
+        public long? MaterialId { get; set; }
     }
 
     /// <summary>A construction/guide line (SketchUp's Construction Line

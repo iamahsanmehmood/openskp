@@ -167,6 +167,7 @@ class SkpFile {
         text: dm.text,
         hidden: dm.hidden,
         layer: _resolveAnnotationLayer(dm.layer, parsed.layerIdToName),
+        materialId: dm.materialId,
       ));
     }
 
@@ -345,6 +346,7 @@ class SkpFile {
         leaderType: txt.leaderType,
         arrowType: txt.arrowType,
         displayLeader: txt.displayLeader,
+        materialId: txt.materialId,
       ));
     }
     for (final dim in d.builder.dimensions) {
@@ -358,6 +360,7 @@ class SkpFile {
         normal: dim.normal,
         offsetVector: dim.offsetVector,
         layer: _resolveAnnotationLayer(dim.layer, layerIdToName),
+        materialId: dim.materialId,
       ));
     }
     for (final cl in d.builder.constructionLines) {

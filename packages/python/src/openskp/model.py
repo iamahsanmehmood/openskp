@@ -465,6 +465,9 @@ class TextEntity:
         leader_type: SketchUp leader type (``0`` screen, ``1`` view, ``2`` pushpin).
         arrow_type: Leader arrow type (``0``..``4``, default ``3``).
         display_leader: Independent leader visibility switch.
+        material_id: ID of the material painted on the label
+            (:attr:`Material.id`), which colors its text and leader, or
+            ``None`` when it has SketchUp's default color.
     """
 
     text: str = ""
@@ -477,6 +480,7 @@ class TextEntity:
     leader_type: int = 2
     arrow_type: int = 3
     display_leader: bool = True
+    material_id: Optional[int] = None
 
 
 @dataclass
@@ -505,6 +509,9 @@ class Dimension:
             constrained to a plane axis, preserving the side of the line
             independently of endpoint ordering, or ``None``.
         layer: Explicit tag name, or ``""`` for the default tag (Layer0).
+        material_id: ID of the material painted on the dimension
+            (:attr:`Material.id`), which colors its text and lines, or
+            ``None`` when it has SketchUp's default color.
     """
 
     text: str = ""
@@ -516,6 +523,7 @@ class Dimension:
     normal: Optional[Tuple[float, float, float]] = None
     offset_vector: Optional[Tuple[float, float, float]] = None
     layer: str = ""
+    material_id: Optional[int] = None
 
 
 @dataclass
@@ -1169,6 +1177,7 @@ class SkpFile:
                     leader_type=txt.get("leader_type", 2),
                     arrow_type=txt.get("arrow_type", 3),
                     display_leader=txt.get("display_leader", True),
+                    material_id=txt.get("material_id"),
                 ))
             # Populate dimensions
             for dim in getattr(builder, "dimensions", []):
@@ -1185,6 +1194,7 @@ class SkpFile:
                         if dim.get("offset_vector") is not None else None
                     ),
                     layer=_resolve_annotation_layer(dim.get("layer"), dim.get("layer_id")),
+                    material_id=dim.get("material_id"),
                 ))
             # Populate construction lines/points
             for cl in getattr(builder, "construction_lines", []):
@@ -1256,6 +1266,7 @@ class SkpFile:
                 text=dm.get("text", ""),
                 hidden=bool(dm.get("hidden", False)),
                 layer=_resolve_annotation_layer(dm.get("layer"), dm.get("layer_id")),
+                material_id=dm.get("material_id"),
             ))
 
         # Convert materials

@@ -610,6 +610,10 @@ class TextEntity {
   final int arrowType;
   final bool displayLeader;
 
+  /// ID of the material painted on the label ([Material.id]), which colors its
+  /// text and leader, or null when it has SketchUp's default color.
+  final int? materialId;
+
   const TextEntity({
     this.text = '',
     this.hidden = false,
@@ -621,6 +625,7 @@ class TextEntity {
     this.leaderType = 2,
     this.arrowType = 3,
     this.displayLeader = true,
+    this.materialId,
   });
 }
 
@@ -662,6 +667,10 @@ class Dimension {
   /// Explicit tag name, or empty string for the default tag (Layer0).
   final String layer;
 
+  /// ID of the material painted on the dimension ([Material.id]), which colors
+  /// its text and lines, or null when it has SketchUp's default color.
+  final int? materialId;
+
   const Dimension({
     this.text = '',
     this.hidden = false,
@@ -672,6 +681,7 @@ class Dimension {
     this.normal,
     this.offsetVector,
     this.layer = '',
+    this.materialId,
   });
 }
 

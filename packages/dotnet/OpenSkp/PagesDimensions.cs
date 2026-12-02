@@ -32,6 +32,7 @@ namespace OpenSkp
         public (double X, double Y, double Z)? Normal;
         public (double X, double Y, double Z)? OffsetVector;
         public string Layer = "";
+        public long? MaterialId;
         public bool Hidden;
         public string Text = "";
     }
@@ -365,6 +366,14 @@ namespace OpenSkp
             return hasFirst && hasSecond;
         }
 
+        private static long? DrawingMaterial(List<FlatTlvItem>? props)
+        {
+            var matB = TlvFindInt(props, 0x07D1);
+            if (matB == null || matB.Length == 0 || matB.Length > 8) return null;
+            long id = Tlv.ParseVarInt(matB, 0, matB.Length);
+            return id != 0 ? id : (long?)null;
+        }
+
         private static RawDimension? ParseOne5Bcc(
             ChunkedBuffer modelDat,
             long j,
@@ -392,6 +401,7 @@ namespace OpenSkp
             if (a == null || b == null) return null;
 
             string layer = "";
+            long? materialId = null;
             bool hidden = false;
             var baseB = TlvFindInt(body, 0x59D8);
             if (baseB != null)
@@ -400,6 +410,7 @@ namespace OpenSkp
                 if (drawB != null)
                 {
                     var props = TlvItemsInt(drawB);
+                    materialId = DrawingMaterial(props);
                     var layerB = TlvFindInt(props, 0x07D2);
                     if (layerB != null && layerB.Length > 0)
                     {
@@ -456,6 +467,7 @@ namespace OpenSkp
                 Offset = offset,
                 OffsetVector = offsetVector,
                 Layer = layer,
+                MaterialId = materialId,
                 Hidden = hidden,
             };
         }
@@ -491,11 +503,13 @@ namespace OpenSkp
             var dlB = TlvFindInt(fields, 0x55FC);
             bool displayLeader = (dlB != null && dlB.Length == 1) ? dlB[0] != 0 : true;
             string layer = "";
+            long? materialId = null;
             bool hidden = false;
             var drawB = TlvFindInt(fields, 0x07D0);
             if (drawB != null)
             {
                 var props = TlvItemsInt(drawB);
+                materialId = DrawingMaterial(props);
                 var layerB = TlvFindInt(props, 0x07D2);
                 if (layerB != null && layerB.Length > 0)
                 {
@@ -512,6 +526,7 @@ namespace OpenSkp
                 Text = textStr,
                 Hidden = hidden,
                 Layer = layer,
+                MaterialId = materialId,
                 Point = point,
                 LabelPoint = labelPoint,
                 Leader = labelPoint,
@@ -1011,6 +1026,7 @@ namespace OpenSkp
                         Text = dim.Text,
                         Hidden = dim.Hidden,
                         Layer = dim.Layer,
+                        MaterialId = dim.MaterialId,
                         A = dim.A,
                         B = dim.B,
                         Offset = dim.Offset,
