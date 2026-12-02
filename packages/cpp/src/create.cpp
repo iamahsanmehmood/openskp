@@ -2192,6 +2192,20 @@ struct SkpBuilder::Impl {
   int new_entity_count = 0;
   int face_count = 0;
 
+  struct StoredScene {
+    std::string name;
+    Point3 eye;
+    Point3 target;
+    Point3 up;
+    bool perspective = true;
+    double fov = 35.0;
+    double ortho_height = 200.0;
+    std::vector<int> hidden_layers;
+  };
+
+  std::optional<detail::CameraBodyParams> custom_camera;
+  std::vector<StoredScene> scenes;
+
   Impl()
       : doc(detail::g_custom_blank_doc ? std::move(detail::g_custom_blank_doc->first)
                                        : detail::blank_doc()),
@@ -2309,6 +2323,8 @@ struct SkpBuilder::Impl {
     int geometry_shift = geometry_writer->next_slot - geometry_initial_slot;
     int new_root_count = doc.orig_root_count + new_entity_count;
 
+    int total_tail_shift = mshift + lshift + dshift + geometry_shift;
+
     ByteBuffer out;
     const std::uint8_t* data = doc.data.data();
 
@@ -2325,9 +2341,118 @@ struct SkpBuilder::Impl {
       detail::write_u32_at(prefix, u.at("VolumeUnit"), document_options->length_unit);
       detail::patch_rendering_options(prefix, doc, *document_options);
     }
+    if (custom_camera) {
+      const ByteBuffer cam_body = detail::pack_camera_body(*custom_camera);
+      if (cam_body.size() != doc.camera_body_len) {
+        throw SkpWriteError("packed camera body size (" + std::to_string(cam_body.size()) +
+                            ") does not match blank document (" +
+                            std::to_string(doc.camera_body_len) + ")");
+      }
+      std::copy(cam_body.begin(), cam_body.end(),
+                prefix.begin() + static_cast<std::ptrdiff_t>(doc.camera_body_offset));
+    }
+
+    struct SceneBlock {
+      ByteBuffer data;
+      int slots_used = 0;
+      int first_scene_slot = 0;
+      int style_slot = 0;
+      int style_class_slot = 0;
+      std::uint64_t next_pid = 0;
+    };
+
+    std::optional<SceneBlock> scene_block;
+    if (!scenes.empty()) {
+      ByteBuffer patched_tail(data + doc.tail_pos, data + doc.data.size());
+      if (document_options) {
+        detail::patch_style_items(patched_tail, doc.saved_style_items_tail_rel,
+                                  doc.style_item_count, *document_options);
+        detail::patch_style_items(patched_tail, doc.working_style_items_tail_rel,
+                                  doc.style_item_count, *document_options);
+      }
+
+      const std::uint8_t* rendering_ptr = prefix.data() + doc.rendering_options_offset;
+      const std::size_t rendering_len = doc.rendering_options_len;
+      const std::uint8_t* shadow_ptr = patched_tail.data() + doc.shadow_info_tail_rel;
+      const std::size_t shadow_len = doc.shadow_info_len;
+      const std::uint8_t* style_ptr = patched_tail.data() + doc.style_object_tail_rel;
+      const std::size_t style_len = doc.style_tail_refs[0] - doc.style_object_tail_rel;
+
+      // Minimal valid 1x1 light-gray RGB PNG (211, 211, 211); SketchUp re-renders
+      // scene thumbnails itself.
+      static constexpr std::uint8_t kSceneThumbPng[69] = {
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+          0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+          0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x78,
+          0xDA, 0x63, 0xB8, 0x7C, 0xF9, 0x32, 0x00, 0x04, 0xF6, 0x02, 0x7A, 0xB3, 0x00, 0x43,
+          0x2A, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+
+      const int first_slot = doc.scaffold_next_slot + total_tail_shift;
+      detail::ArchiveWriter sw(first_slot, {}, geometry_writer->next_pid, doc.attr_container_slot,
+                               doc.attribute_named_slot, doc.ccamera_slot, &dim_font_payload);
+      SceneBlock sb;
+      for (std::size_t si = 0; si < scenes.size(); ++si) {
+        const auto& sc = scenes[si];
+        const int sc_slot = sw.new_of_known_class("CViewPage", 13);
+        if (si == 0) sb.first_scene_slot = sc_slot;
+        sw.preamble();
+        sw.write_str(sc.name);
+        sw.write_str("");
+        detail::append_u32(sw.buf, 0x7Fu);  // capture all flags
+        detail::append_u16(sw.buf, 0x8000u | static_cast<std::uint32_t>(doc.ccamera_slot));
+        sw.alloc();
+        detail::CameraBodyParams cp;
+        cp.eye = sc.eye;
+        cp.target = sc.target;
+        cp.up = sc.up;
+        cp.clip_near = 1.0;
+        cp.clip_far = 1000.0;
+        cp.perspective = sc.perspective;
+        cp.fov = sc.fov;
+        cp.ortho_height = sc.ortho_height;
+        const ByteBuffer cbody = detail::pack_camera_body(cp);
+        sw.buf.insert(sw.buf.end(), cbody.begin(), cbody.end());
+        sw.write_null();  // no thumbnail CDib
+        sw.buf.push_back(0);
+        sw.buf.insert(sw.buf.end(), rendering_ptr, rendering_ptr + rendering_len);
+        if (si == 0) {
+          sw.buf.insert(sw.buf.end(), style_ptr, style_ptr + style_len);
+          sb.style_class_slot = sw.alloc();
+          sb.style_slot = sw.alloc();
+        } else {
+          sw.backref(sb.style_slot);
+        }
+        sw.buf.insert(sw.buf.end(), 3, 0);
+        sw.buf.insert(sw.buf.end(), shadow_ptr, shadow_ptr + shadow_len);
+        static constexpr std::uint8_t kAxesHeader[15] = {0x01, 0,    0, 0, 0, 0, 0, 0,
+                                                         0x01, 0x01, 0, 0, 0, 0, 0};
+        sw.buf.insert(sw.buf.end(), kAxesHeader, kAxesHeader + 15);
+        static constexpr double kAxesDoubles[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+        for (double v : kAxesDoubles) detail::append_f64(sw.buf, v);
+        sw.buf.push_back(0);
+        detail::append_u32(sw.buf, 0);  // no hidden entities
+        detail::append_u32(sw.buf, static_cast<std::uint32_t>(sc.hidden_layers.size()));
+        for (int lh : sc.hidden_layers) sw.backref(lh);
+        detail::append_u32(sw.buf, 0);  // no section planes
+        sw.buf.push_back(0x01);
+        detail::append_f64(sw.buf, -1.0);
+        detail::append_f64(sw.buf, -1.0);
+        static constexpr std::uint8_t kPageFlags[5] = {0x00, 0x00, 0x01, 0x01, 0x01};
+        sw.buf.insert(sw.buf.end(), kPageFlags, kPageFlags + 5);
+        detail::append_u32(sw.buf, static_cast<std::uint32_t>(sizeof(kSceneThumbPng)));
+        sw.buf.insert(sw.buf.end(), kSceneThumbPng, kSceneThumbPng + sizeof(kSceneThumbPng));
+      }
+      sb.slots_used = sw.next_slot - first_slot;
+      sb.next_pid = sw.next_pid;
+      sb.data = std::move(sw.buf);
+      scene_block = std::move(sb);
+    }
+
+    const std::uint64_t final_next_pid =
+        scene_block ? scene_block->next_pid : geometry_writer->next_pid;
     for (int i = 0; i < 8; ++i)
       prefix[doc.pid_counter_offset + static_cast<std::size_t>(i)] =
-          static_cast<std::uint8_t>(geometry_writer->next_pid >> (8 * i));
+          static_cast<std::uint8_t>(final_next_pid >> (8 * i));
     out.insert(out.end(), prefix.begin(), prefix.end());
     detail::append_u32(out, static_cast<std::uint32_t>(material_count));
     out.insert(out.end(), material_writer.buf.begin(), material_writer.buf.end());
@@ -2381,7 +2506,6 @@ struct SkpBuilder::Impl {
       detail::patch_style_items(tail, doc.working_style_items_tail_rel, doc.style_item_count,
                                 *document_options);
     }
-    int total_tail_shift = mshift + lshift + dshift + geometry_shift;
 
     // A ref-shift that widens to the 6-byte escape form or a multi-byte PID patch grows the tail
     // buffer at that point, pushing every later position forward - so every action is applied in
@@ -2391,6 +2515,21 @@ struct SkpBuilder::Impl {
       bool is_ref;
       std::optional<std::uint64_t> pid;
     };
+
+    std::map<std::size_t, int> tail_shifts;
+    for (std::size_t pos : doc.tail_ref_positions) tail_shifts[pos] = total_tail_shift;
+    if (scene_block) {
+      for (std::size_t pos : doc.font_tail_refs) tail_shifts[pos] += scene_block->slots_used;
+      const std::uint16_t raw_style0 =
+          static_cast<std::uint16_t>(data[doc.tail_pos + doc.style_tail_refs[0]]) |
+          (static_cast<std::uint16_t>(data[doc.tail_pos + doc.style_tail_refs[0] + 1]) << 8);
+      const std::uint16_t raw_style1 =
+          static_cast<std::uint16_t>(data[doc.tail_pos + doc.style_tail_refs[1]]) |
+          (static_cast<std::uint16_t>(data[doc.tail_pos + doc.style_tail_refs[1] + 1]) << 8);
+      tail_shifts[doc.style_tail_refs[0]] = scene_block->style_slot - static_cast<int>(raw_style0);
+      tail_shifts[doc.style_tail_refs[1]] =
+          scene_block->style_class_slot - static_cast<int>(raw_style1 & 0x7FFFu);
+    }
 
     std::vector<Action> actions;
     for (std::size_t pos : doc.tail_ref_positions) actions.push_back({pos, true, std::nullopt});
@@ -2404,16 +2543,54 @@ struct SkpBuilder::Impl {
               [](const Action& a, const Action& b) { return a.pos < b.pos; });
 
     std::size_t growth = 0;
+    std::size_t style_start = doc.style_object_tail_rel;
+    std::size_t style_end = 0;
     for (const auto& act : actions) {
       std::size_t here = act.pos + growth;
+      if (act.pos == doc.style_tail_refs[0]) style_end = here;
       if (act.pid) {
         auto encoded = geometry_writer->encode_pid(*act.pid);
         tail.erase(tail.begin() + here, tail.begin() + here + 2);
         tail.insert(tail.begin() + here, encoded.begin(), encoded.end());
         growth += encoded.size() - 2;
       } else if (act.is_ref) {
-        growth += detail::shift_ref(tail, here, total_tail_shift);
+        growth += detail::shift_ref(tail, here, tail_shifts[act.pos]);
       }
+      if (act.pos < doc.style_object_tail_rel) style_start = doc.style_object_tail_rel + growth;
+    }
+
+    if (scene_block) {
+      auto encode_backref = [](int slot) -> ByteBuffer {
+        ByteBuffer b;
+        if (slot < 0x7FFF) {
+          detail::append_u16(b, static_cast<std::uint32_t>(slot));
+        } else {
+          detail::append_u16(b, 0x7FFF);
+          detail::append_u32(b, static_cast<std::uint32_t>(slot));
+        }
+        return b;
+      };
+      if (!(doc.page_list_tail_rel < style_start && style_start < style_end &&
+            tail[style_start] == 0xFF && tail[style_start + 1] == 0xFF)) {
+        throw SkpWriteError("scaffold style object not where expected");
+      }
+      const ByteBuffer style_ref = encode_backref(scene_block->style_slot);
+      tail.erase(tail.begin() + static_cast<std::ptrdiff_t>(style_start),
+                 tail.begin() + static_cast<std::ptrdiff_t>(style_end));
+      tail.insert(tail.begin() + static_cast<std::ptrdiff_t>(style_start), style_ref.begin(),
+                  style_ref.end());
+
+      const std::size_t count_pos = doc.page_list_tail_rel + 4;
+      detail::write_u32_at(tail, count_pos, static_cast<std::uint32_t>(scenes.size()));
+      const ByteBuffer first_ref = encode_backref(scene_block->first_scene_slot);
+      ByteBuffer splice_buf;
+      splice_buf.reserve(scene_block->data.size() + first_ref.size());
+      splice_buf.insert(splice_buf.end(), scene_block->data.begin(), scene_block->data.end());
+      splice_buf.insert(splice_buf.end(), first_ref.begin(), first_ref.end());
+      tail.erase(tail.begin() + static_cast<std::ptrdiff_t>(count_pos + 4),
+                 tail.begin() + static_cast<std::ptrdiff_t>(count_pos + 6));
+      tail.insert(tail.begin() + static_cast<std::ptrdiff_t>(count_pos + 4), splice_buf.begin(),
+                  splice_buf.end());
     }
     out.insert(out.end(), tail.begin(), tail.end());
     return out;
@@ -2624,6 +2801,104 @@ SkpBuilder::~SkpBuilder() = default;
 
 void SkpBuilder::set_guid(const std::string& guid) {
   impl_->model_guid = detail::archive_uuid(guid);
+}
+
+namespace {
+Point3 default_camera_up(const Point3& eye, const Point3& target) {
+  const double dx = target[0] - eye[0];
+  const double dy = target[1] - eye[1];
+  const double dz = target[2] - eye[2];
+  const double len = std::hypot(dx, dy, dz);
+  if (!(len > 0.0) || !std::isfinite(len)) {
+    throw SkpWriteError("camera eye and target coincide");
+  }
+  const double nx = dx / len, ny = dy / len, nz = dz / len;
+  const double ux = -nz * nx, uy = -nz * ny, uz = 1.0 - nz * nz;
+  const double ulen = std::hypot(ux, uy, uz);
+  if (ulen < 1e-9) return {0.0, 1.0, 0.0};
+  return {ux / ulen, uy / ulen, uz / ulen};
+}
+
+detail::CameraBodyParams validate_camera(const Point3& eye, const Point3& target,
+                                         const std::optional<Point3>& up_opt, bool perspective,
+                                         double fov, double ortho_height) {
+  for (double v : eye) {
+    if (!std::isfinite(v)) throw SkpWriteError("camera values must be finite numbers");
+  }
+  for (double v : target) {
+    if (!std::isfinite(v)) throw SkpWriteError("camera values must be finite numbers");
+  }
+  if (!std::isfinite(fov) || !std::isfinite(ortho_height)) {
+    throw SkpWriteError("camera values must be finite numbers");
+  }
+  if (up_opt) {
+    for (double v : *up_opt) {
+      if (!std::isfinite(v)) throw SkpWriteError("camera values must be finite numbers");
+    }
+  }
+  const double dx = target[0] - eye[0];
+  const double dy = target[1] - eye[1];
+  const double dz = target[2] - eye[2];
+  const double dlen = std::hypot(dx, dy, dz);
+  if (!(dlen > 0.0)) throw SkpWriteError("camera eye and target coincide");
+
+  const Point3 up = up_opt ? *up_opt : default_camera_up(eye, target);
+  const double ulen = std::hypot(up[0], up[1], up[2]);
+  const double cx = dy * up[2] - dz * up[1];
+  const double cy = dz * up[0] - dx * up[2];
+  const double cz = dx * up[1] - dy * up[0];
+  if (std::hypot(cx, cy, cz) <= 1e-9 * dlen * std::max(ulen, 1e-300)) {
+    throw SkpWriteError("camera up vector is zero or parallel to the view direction");
+  }
+  if (!(fov > 0.0 && fov < 180.0)) {
+    throw SkpWriteError("camera field of view must be between 0 and 180 degrees");
+  }
+  if (!(ortho_height > 0.0)) {
+    throw SkpWriteError("camera ortho_height must be positive");
+  }
+
+  detail::CameraBodyParams cp;
+  cp.eye = eye;
+  cp.target = target;
+  cp.up = up;
+  cp.clip_near = 1.0;
+  cp.clip_far = 1000.0;
+  cp.perspective = perspective;
+  cp.fov = fov;
+  cp.ortho_height = ortho_height;
+  return cp;
+}
+}  // namespace
+
+void SkpBuilder::set_camera(const CameraOptions& options) {
+  impl_->custom_camera = validate_camera(options.eye, options.target, options.up,
+                                         options.perspective, options.fov, options.ortho_height);
+}
+
+void SkpBuilder::add_scene(const std::string& name, const SceneOptions& options) {
+  if (name.empty()) throw SkpWriteError("a scene needs a name");
+  for (const auto& existing : impl_->scenes) {
+    if (existing.name == name) throw SkpWriteError("a scene named '" + name + "' already exists");
+  }
+  const detail::CameraBodyParams cp =
+      validate_camera(options.eye, options.target, options.up, options.perspective, options.fov,
+                      options.ortho_height);
+  Impl::StoredScene sc;
+  sc.name = name;
+  sc.eye = cp.eye;
+  sc.target = cp.target;
+  sc.up = cp.up;
+  sc.perspective = cp.perspective;
+  sc.fov = cp.fov;
+  sc.ortho_height = cp.ortho_height;
+  std::set<int> seen_layers;
+  for (int lh : options.hidden_layers) {
+    detail::check_layer_handle(*this, lh, "hidden_layers");
+    if (lh > 0 && seen_layers.insert(lh).second) {
+      sc.hidden_layers.push_back(lh);
+    }
+  }
+  impl_->scenes.push_back(std::move(sc));
 }
 
 int SkpBuilder::add_material(const std::string& name, Color4 rgba, std::optional<double> opacity) {

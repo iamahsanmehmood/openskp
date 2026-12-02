@@ -2053,6 +2053,127 @@ TEST(Create, TextLeadersMatchSketchUpFixturesAndWriterStoresLeaderVector) {
   }
 }
 
+TEST(Create, SetCameraPerspectiveAndOrthoRoundTrips) {
+  {
+    auto builder = create();
+    CameraOptions cam;
+    cam.eye = {120.0, -80.0, 60.0};
+    cam.target = {10.0, 20.0, 5.0};
+    cam.perspective = true;
+    cam.fov = 45.0;
+    builder->set_camera(cam);
+    builder->add_face(square_pts());
+
+    const SkpModel model = round_trip(*builder);
+    ASSERT_TRUE(model.camera.has_value());
+    EXPECT_FALSE(model.camera->parallel);
+    EXPECT_NEAR(model.camera->fov, 45.0, 1e-6);
+    for (std::size_t i = 0; i < 3; ++i) {
+      EXPECT_NEAR(model.camera->eye[i], cam.eye[i], 1e-6);
+      EXPECT_NEAR(model.camera->target[i], cam.target[i], 1e-6);
+    }
+  }
+  {
+    auto builder = create();
+    CameraOptions cam;
+    cam.eye = {0.0, 0.0, 500.0};
+    cam.target = {0.0, 0.0, 0.0};
+    cam.perspective = false;
+    cam.ortho_height = 240.0;
+    builder->set_camera(cam);
+    builder->add_face(square_pts());
+
+    const SkpModel model = round_trip(*builder);
+    ASSERT_TRUE(model.camera.has_value());
+    EXPECT_TRUE(model.camera->parallel);
+    EXPECT_NEAR(model.camera->ortho_height, 240.0, 1e-6);
+  }
+}
+
+TEST(Create, SetCameraRejectsInvalidInputs) {
+  auto builder = create();
+  CameraOptions bad_coincide;
+  bad_coincide.eye = {10.0, 10.0, 10.0};
+  bad_coincide.target = {10.0, 10.0, 10.0};
+  EXPECT_THROW(builder->set_camera(bad_coincide), SkpWriteError);
+
+  CameraOptions bad_fov;
+  bad_fov.fov = 180.0;
+  EXPECT_THROW(builder->set_camera(bad_fov), SkpWriteError);
+
+  CameraOptions bad_ortho;
+  bad_ortho.ortho_height = 0.0;
+  EXPECT_THROW(builder->set_camera(bad_ortho), SkpWriteError);
+
+  CameraOptions bad_up;
+  bad_up.eye = {0.0, 0.0, 100.0};
+  bad_up.target = {0.0, 0.0, 0.0};
+  bad_up.up = Point3{0.0, 0.0, 1.0};
+  EXPECT_THROW(builder->set_camera(bad_up), SkpWriteError);
+}
+
+TEST(Create, AddSceneRoundTripsCamerasAndHiddenLayers) {
+  auto builder = create();
+  const int walls = builder->add_layer("Walls");
+  const int roof = builder->add_layer("Roof");
+  FaceOptions fopts;
+  fopts.layer = walls;
+  builder->add_face(square_pts(), fopts);
+
+  SceneOptions s1;
+  s1.eye = {150.0, -120.0, 80.0};
+  s1.target = {50.0, 50.0, 0.0};
+  s1.perspective = true;
+  s1.fov = 50.0;
+  s1.hidden_layers = {roof};
+  builder->add_scene("Hero", s1);
+
+  SceneOptions s2;
+  s2.eye = {50.0, 50.0, 400.0};
+  s2.target = {50.0, 50.0, 0.0};
+  s2.perspective = false;
+  s2.ortho_height = 300.0;
+  s2.hidden_layers = {walls, roof};
+  builder->add_scene("Top Plan", s2);
+
+  const SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.pages.size(), 2u);
+
+  EXPECT_EQ(model.pages[0].name, "Hero");
+  EXPECT_FALSE(model.pages[0].parallel);
+  EXPECT_NEAR(model.pages[0].fov, 50.0, 1e-6);
+  ASSERT_TRUE(model.pages[0].eye.has_value());
+  ASSERT_TRUE(model.pages[0].target.has_value());
+  for (std::size_t i = 0; i < 3; ++i) {
+    EXPECT_NEAR((*model.pages[0].eye)[i], s1.eye[i], 1e-6);
+    EXPECT_NEAR((*model.pages[0].target)[i], s1.target[i], 1e-6);
+  }
+  ASSERT_EQ(model.pages[0].hidden_layers.size(), 1u);
+  EXPECT_EQ(model.pages[0].hidden_layers[0], "Roof");
+
+  EXPECT_EQ(model.pages[1].name, "Top Plan");
+  EXPECT_TRUE(model.pages[1].parallel);
+  EXPECT_NEAR(model.pages[1].ortho_height, 300.0, 1e-6);
+  ASSERT_EQ(model.pages[1].hidden_layers.size(), 2u);
+  EXPECT_EQ(model.pages[1].hidden_layers[0], "Walls");
+  EXPECT_EQ(model.pages[1].hidden_layers[1], "Roof");
+}
+
+TEST(Create, AddSceneRejectsInvalidNameDuplicateAndForeignLayer) {
+  auto builder = create();
+  const int red = builder->add_material("Red", Color3{255, 0, 0});
+  builder->add_face(square_pts());
+
+  EXPECT_THROW(builder->add_scene("", SceneOptions{}), SkpWriteError);
+
+  SceneOptions bad_layer;
+  bad_layer.hidden_layers = {red};
+  EXPECT_THROW(builder->add_scene("BadLayer", bad_layer), SkpWriteError);
+
+  builder->add_scene("View 1", SceneOptions{});
+  EXPECT_THROW(builder->add_scene("View 1", SceneOptions{}), SkpWriteError);
+}
+
 TEST(Create, TexturedMaterialAverageColorPngJpegAndTiffFallback) {
   auto from_hex = [](const char* hex) -> ByteBuffer {
     ByteBuffer out;
