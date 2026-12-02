@@ -5,6 +5,9 @@
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
+  "bin": {
+    "openskp": "dist/cli.js"
+  },
   "files": [
     "dist"
   ],
@@ -16,7 +19,7 @@
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format cjs,esm --dts",
+    "build": "tsup src/index.ts --format cjs,esm --dts && tsup src/cli.ts --format cjs --external ./index",
     "postbuild": "node copy-dist.js",
     "copy-dist": "node copy-dist.js",
     "test": "vitest run",

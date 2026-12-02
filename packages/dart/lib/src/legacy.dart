@@ -2999,7 +2999,17 @@ class Legacy {
             texData[1] == 0x50 &&
             texData[2] == 0x4E &&
             texData[3] == 0x47;
-        final ext = isPng ? '.png' : '.jpg';
+        final isTiff = texData != null &&
+            texData.length >= 4 &&
+            ((texData[0] == 0x49 &&
+                    texData[1] == 0x49 &&
+                    texData[2] == 0x2A &&
+                    texData[3] == 0x00) ||
+                (texData[0] == 0x4D &&
+                    texData[1] == 0x4D &&
+                    texData[2] == 0x00 &&
+                    texData[3] == 0x2A));
+        final ext = isPng ? '.png' : (isTiff ? '.tif' : '.jpg');
         final fname = v.texFile.isNotEmpty ? v.texFile : '${v.name}$ext';
         texture = RawTexture(
             filename: fname, xScale: v.texW, yScale: v.texH, data: texData);

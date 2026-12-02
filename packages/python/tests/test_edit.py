@@ -373,12 +373,330 @@ class TestOpenExisting:
         assert len(rebuilt.root.faces) == 1
 
     def test_empty_source_can_still_be_saved_after_adding_geometry(self, tmp_path):
-        new_builder, warnings, definitions = edit.open_existing(FIXTURES / "blank_v17.skp")
+        from openskp._blank_document import build_blank_v17
+
+        empty_path = tmp_path / "empty_v17.skp"
+        empty_path.write_bytes(build_blank_v17().data)
+        new_builder, warnings, definitions = edit.open_existing(empty_path)
         with pytest.raises(SkpWriteError, match="no geometry"):
             new_builder.to_bytes()
         new_builder.add_face(SQUARE)
         data = new_builder.to_bytes()
         assert len(data) > 0
+
+    def test_open_existing_preserves_opened_file_defaults(self, tmp_path):
+        from openskp._blank_document import (
+            ClassicDefaults,
+            _pack_abgr,
+            build_blank_v17,
+            extract_classic_defaults,
+        )
+
+        # 1. Real-world SketchUp 2017 file ("Barcelona", "[Urban Planning Style]", Layer0 (255, 84, 84)).
+        capilla = FIXTURES / "capilla_quiroz_v17.skp"
+        if capilla.exists():
+            orig_raw = capilla.read_bytes()
+            orig_model = SkpFile.open(str(capilla)).parse()
+            orig_def = extract_classic_defaults(orig_raw, orig_model)
+            rebuilt_builder, _, _ = edit.open_existing(str(capilla))
+            rebuilt_bytes = rebuilt_builder.to_bytes()
+            rebuilt_path = tmp_path / "capilla_defaults_rebuilt.skp"
+            rebuilt_path.write_bytes(rebuilt_bytes)
+            rebuilt_model = SkpFile.open(str(rebuilt_path)).parse()
+            rebuilt_def = extract_classic_defaults(rebuilt_bytes, rebuilt_model)
+
+            assert rebuilt_model.face_front_color == orig_model.face_front_color
+            assert rebuilt_model.face_back_color == orig_model.face_back_color
+            assert rebuilt_model.color_by_tag == orig_model.color_by_tag
+            assert (
+                rebuilt_model.layers[0].color_r,
+                rebuilt_model.layers[0].color_g,
+                rebuilt_model.layers[0].color_b,
+            ) == (orig_model.layers[0].color_r, orig_model.layers[0].color_g, orig_model.layers[0].color_b)
+            assert rebuilt_def.city == "Barcelona"
+            assert rebuilt_def.country == orig_def.country
+            assert rebuilt_def.latitude == pytest.approx(orig_def.latitude)
+            assert rebuilt_def.longitude == pytest.approx(orig_def.longitude)
+            assert rebuilt_def.tz_offset == pytest.approx(orig_def.tz_offset)
+            assert rebuilt_def.saved_style_name == orig_def.saved_style_name
+            assert rebuilt_def.camera_eye == pytest.approx(orig_def.camera_eye)
+            assert rebuilt_def.camera_target == pytest.approx(orig_def.camera_target)
+            assert rebuilt_def.camera_perspective == orig_def.camera_perspective
+            assert rebuilt_def.length_unit == orig_def.length_unit
+            assert rebuilt_def.length_format == orig_def.length_format
+            assert rebuilt_def.dim_font_name == orig_def.dim_font_name
+            assert rebuilt_def.text_font_name == orig_def.text_font_name
+
+        # 2. Custom non-OpenSKP defaults (metric mm, custom style, custom fonts, color_by_tag=True).
+        custom = ClassicDefaults(
+            model_guid="11223344-5566-4777-8899-aabbccddeeff",
+            has_model_guid=True,
+            length_unit=2,
+            length_precision=1,
+            length_format=0,
+            camera_eye=(12.0, -34.0, 56.0),
+            camera_target=(1.0, 2.0, 3.0),
+            camera_up=(0.0, 0.0, 1.0),
+            camera_perspective=False,
+            camera_fov=42.0,
+            camera_ortho_height=222.0,
+            layer0_color=(10, 20, 30, 255),
+            layer0_hidden=True,
+            city="Zurich",
+            country="Switzerland",
+            longitude=8.5417,
+            latitude=47.3769,
+            tz_offset=1.0,
+            shadow_time=1700000000,
+            shadow_light=62,
+            shadow_dark=28,
+            dim_font_name="Georgia",
+            dim_font_point_size=14,
+            text_font_name="Courier New",
+            text_font_point_size=11,
+            saved_style_guid="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            saved_style_name="Custom Studio",
+            saved_style_description="Opened file style.",
+            saved_style_items={
+                2002: float(_pack_abgr(210, 200, 190, 255)),
+                2003: float(_pack_abgr(90, 100, 110, 255)),
+                4000: float(_pack_abgr(240, 240, 235, 255)),
+                4002: 1.0,
+                4004: 1.0,
+                7011: 1.0,
+            },
+            working_style_guid="bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+            working_style_name="Custom Studio",
+            working_style_description="Opened file style.",
+            working_style_items={
+                2002: float(_pack_abgr(210, 200, 190, 255)),
+                2003: float(_pack_abgr(90, 100, 110, 255)),
+                4000: float(_pack_abgr(240, 240, 235, 255)),
+                4002: 1.0,
+                4004: 1.0,
+                7011: 1.0,
+            },
+        )
+        src_b = edit.SkpBuilder(_doc=build_blank_v17(custom))
+        src_b.add_face(SQUARE)
+        src_custom = tmp_path / "custom_defaults.skp"
+        src_b.save(str(src_custom))
+
+        reopened_b, _, _ = edit.open_existing(str(src_custom))
+        out_custom = tmp_path / "custom_defaults_reopened.skp"
+        reopened_b.save(str(out_custom))
+        parsed_custom = SkpFile.open(str(out_custom)).parse()
+        got = extract_classic_defaults(out_custom.read_bytes(), parsed_custom)
+
+        assert got.model_guid == "11223344-5566-4777-8899-aabbccddeeff"
+        assert got.length_unit == 2 and got.length_precision == 1
+        assert got.camera_eye == pytest.approx((12.0, -34.0, 56.0))
+        assert got.camera_perspective is False
+        assert got.camera_ortho_height == pytest.approx(222.0)
+        assert parsed_custom.face_front_color == (210, 200, 190)
+        assert parsed_custom.face_back_color == (90, 100, 110)
+        assert parsed_custom.color_by_tag is True
+        assert (
+            parsed_custom.layers[0].color_r,
+            parsed_custom.layers[0].color_g,
+            parsed_custom.layers[0].color_b,
+        ) == (10, 20, 30)
+        assert parsed_custom.layers[0].hidden is True
+        assert got.city == "Zurich" and got.country == "Switzerland"
+        assert got.dim_font_name == "Georgia" and got.dim_font_point_size == 14
+        assert got.text_font_name == "Courier New" and got.text_font_point_size == 11
+        assert got.saved_style_name == "Custom Studio"
+        assert got.saved_style_description == "Opened file style."
+
+    def test_open_existing_preserves_classic_settings_and_tiff_textures(self, tmp_path):
+        import struct
+
+        from openskp._blank_document import (
+            ClassicDefaults,
+            _pack_abgr,
+            build_blank_v17,
+            extract_classic_defaults,
+        )
+
+        # 1 & 3. Pre-2020 Area/Volume derivation + DisplayShadows on capilla_quiroz_v17.skp.
+        capilla = FIXTURES / "capilla_quiroz_v17.skp"
+        cap_b, _, _ = edit.open_existing(str(capilla))
+        cap_bytes = cap_b.to_bytes()
+        cap_out = tmp_path / "capilla_settings.skp"
+        cap_out.write_bytes(cap_bytes)
+        cap_model = SkpFile.open(str(cap_out)).parse()
+        cap_def = extract_classic_defaults(cap_bytes, cap_model)
+        assert cap_def.length_unit == 4
+        assert cap_def.area_unit == 4
+        assert cap_def.volume_unit == 4
+        assert cap_def.area_precision == 2
+        assert cap_def.volume_precision == 2
+        assert cap_def.display_shadows is True
+
+        # 2a. SketchUp 3 inline camera, CShadowInfo, pre-style name ("Style" / ""), and CRenderingOptions.
+        v3_path = FIXTURES / "legacy_v3_synthetic.skp"
+        v3_b, _, _ = edit.open_existing(str(v3_path))
+        v3_bytes = v3_b.to_bytes()
+        v3_out = tmp_path / "v3_rebuilt.skp"
+        v3_out.write_bytes(v3_bytes)
+        v3_model = SkpFile.open(str(v3_out)).parse()
+        v3_def = extract_classic_defaults(v3_bytes, v3_model)
+        assert v3_def.camera_eye == pytest.approx((100.0, -100.0, 100.0))
+        assert v3_def.camera_perspective is False
+        assert v3_def.saved_style_name == "Style"
+        assert v3_def.saved_style_description == ""
+        assert v3_def.city == "Boulder (CO)" and v3_def.country == "USA"
+        assert v3_def.shadow_time == 1782048600
+        assert v3_def.saved_style_items[1009] == pytest.approx(4.0)
+        assert v3_def.saved_style_items[1011] == pytest.approx(5.0)
+        assert v3_def.length_format == 1 and v3_def.length_precision == 4
+        assert v3_def.area_precision == 2 and v3_def.volume_precision == 2
+
+        # 2b. SketchUp 4 & 6 tail OptionsProviders (Units/Page/Slideshow), style, and rendering options.
+        for fname in ("color_by_tag_v4.skp", "color_by_tag_v6.skp"):
+            old_b, _, _ = edit.open_existing(str(FIXTURES / fname))
+            old_bytes = old_b.to_bytes()
+            old_out = tmp_path / f"rebuilt_{fname}"
+            old_out.write_bytes(old_bytes)
+            old_model = SkpFile.open(str(old_out)).parse()
+            old_def = extract_classic_defaults(old_bytes, old_model)
+            assert old_model.color_by_tag is True
+            assert old_def.saved_style_name == "Style"
+            assert old_def.saved_style_description == ""
+            assert old_def.length_format == 1 and old_def.length_precision == 4
+            assert old_def.area_precision == 2 and old_def.volume_precision == 2
+            assert old_def.transition_time == pytest.approx(1.5)
+            assert old_def.loop_slideshow is True
+            assert old_def.slide_time == pytest.approx(1.0)
+            assert old_def.saved_style_items[1009] == pytest.approx(4.0)
+            assert old_def.saved_style_items[1011] == pytest.approx(5.0)
+
+        # 2c. SketchUp 8 CSkpStyle (fmt_ver=1, kind=5 STYLE_COLOR, kind=3 STYLE_INT32) + non-style CRenderingOptions.
+        saved_front = float(_pack_abgr(212, 188, 140, 255))
+        work_front = float(_pack_abgr(195, 175, 130, 255))
+        saved_bg = float(_pack_abgr(235, 240, 245, 255))
+        su8_custom = ClassicDefaults(
+            saved_style_name="SU8 Architectural",
+            saved_style_description="SketchUp 8 style with kind=5 colours.",
+            working_style_name="SU8 Working",
+            working_style_description="Modified SU8 working style.",
+            saved_style_items={1002: 1.0, 2001: 2.0, 2002: saved_front, 4000: saved_bg},
+            working_style_items={1002: 1.0, 2001: 2.0, 2002: work_front, 4000: saved_bg},
+            display_shadows=True,
+            display_fog=True,
+            fog_color=(180, 190, 200, 255),
+            fog_use_bk_color=False,
+            fog_start_dist=25.0,
+            fog_end_dist=250.0,
+            inactive_fade=0.4,
+            instance_fade=0.6,
+            inactive_hidden=True,
+            display_dims=False,
+            show_view_name=False,
+        )
+        su8_src_b = edit.SkpBuilder(_doc=build_blank_v17(su8_custom))
+        su8_src_b.add_face(SQUARE)
+        raw_su8 = bytearray(su8_src_b.to_bytes())
+        marker = b"\xff\xfe\xff\x00\x03\x00\x00\x00\xff\xfe\xff"
+        color_pids = {1014, 2002, 2003, 4000, 4001, 4003, 7000, 7001, 7002, 7003, 7004, 7005}
+        s_pos = 0
+        patched = 0
+        while True:
+            idx = raw_su8.find(marker, s_pos)
+            if idx < 0:
+                break
+            raw_su8[idx + 4] = 1  # fmt_ver = 1 (SketchUp 8)
+            p = idx + 8
+            for _ in range(2):
+                p += 4 + raw_su8[p + 3] * 2
+            cnt = struct.unpack_from("<I", raw_su8, p)[0]
+            p += 4
+            for _ in range(cnt):
+                pid, valid = struct.unpack_from("<II", raw_su8, p)
+                p += 8
+                if valid == 0:
+                    continue
+                kind = struct.unpack_from("<I", raw_su8, p)[0]
+                if pid in color_pids and kind == 4:
+                    struct.pack_into("<I", raw_su8, p, 5)
+                elif pid in {1002, 2001} and kind == 4:
+                    struct.pack_into("<I", raw_su8, p, 3)
+                p += 4 + (1 if kind == 1 else (8 if kind == 7 else 4))
+            patched += 1
+            s_pos = p
+        assert patched == 2
+        su8_in = tmp_path / "su8_in.skp"
+        su8_in.write_bytes(bytes(raw_su8))
+        su8_re_b, _, _ = edit.open_existing(str(su8_in))
+        su8_re_bytes = su8_re_b.to_bytes()
+        su8_out = tmp_path / "su8_out.skp"
+        su8_out.write_bytes(su8_re_bytes)
+        su8_model = SkpFile.open(str(su8_out)).parse()
+        su8_def = extract_classic_defaults(su8_re_bytes, su8_model)
+        assert su8_def.saved_style_name == "SU8 Architectural"
+        assert su8_def.working_style_name == "SU8 Working"
+        assert int(su8_def.saved_style_items[2002]) == int(saved_front)
+        assert int(su8_def.working_style_items[2002]) == int(work_front)
+        assert int(su8_def.saved_style_items[4000]) == int(saved_bg)
+        assert su8_model.face_front_color == (195, 175, 130)
+        assert su8_def.display_shadows is True
+        assert su8_def.display_fog is True
+        assert su8_def.fog_color == (180, 190, 200, 255)
+        assert su8_def.fog_use_bk_color is False
+        assert su8_def.fog_start_dist == pytest.approx(25.0)
+        assert su8_def.fog_end_dist == pytest.approx(250.0)
+        assert su8_def.inactive_fade == pytest.approx(0.4)
+        assert su8_def.instance_fade == pytest.approx(0.6)
+        assert su8_def.inactive_hidden is True
+        assert su8_def.display_dims is False
+        assert su8_def.show_view_name is False
+
+        # 4. GeoReference model attribute dictionary on provenance_traces_2017.skp.
+        prov_path = FIXTURES / "provenance_traces_2017.skp"
+        prov_b, _, _ = edit.open_existing(str(prov_path))
+        prov_bytes = prov_b.to_bytes()
+        prov_out = tmp_path / "prov_rebuilt.skp"
+        prov_out.write_bytes(prov_bytes)
+        prov_model = SkpFile.open(str(prov_out)).parse()
+        prov_def = extract_classic_defaults(prov_bytes, prov_model)
+        geo_dict = {k: v for k, _, v in prov_def.geo_reference_entries}
+        assert geo_dict["UsesGeoReferencing"] is True
+        assert geo_dict["Latitude"] == pytest.approx(37.7749)
+        assert geo_dict["Longitude"] == pytest.approx(-122.4194)
+        assert geo_dict["LocationSource"] == "Google Earth"
+
+        # 5. TIFF texture carry-through on texture_tiff_2017.skp + LE/BE TIFF add_texture_material.
+        tif_fixture = FIXTURES / "texture_tiff_2017.skp"
+        tif_orig = SkpFile.open(str(tif_fixture)).parse()
+        tif_b, _, _ = edit.open_existing(str(tif_fixture))
+        tif_bytes = tif_b.to_bytes()
+        tif_out = tmp_path / "tif_rebuilt.skp"
+        tif_out.write_bytes(tif_bytes)
+        tif_rebuilt = SkpFile.open(str(tif_out)).parse()
+        assert len(tif_rebuilt.materials) == 1
+        assert tif_rebuilt.materials[0].name == "Tex_TIF"
+        assert tif_rebuilt.materials[0].texture.filename == "C:/tx/tex.tif"
+        assert tif_rebuilt.materials[0].texture.data == tif_orig.materials[0].texture.data
+        assert tif_rebuilt.materials[0].texture.width == pytest.approx(100.0)
+        assert tif_rebuilt.materials[0].texture.height == pytest.approx(100.0)
+
+        le_tif = tmp_path / "le.tif"
+        be_tif = tmp_path / "be.tif"
+        le_tif.write_bytes(b"II*\x00" + b"\x08\x00\x00\x00" + b"\x00" * 16)
+        be_tif.write_bytes(b"MM\x00*" + b"\x00\x00\x00\x08" + b"\x00" * 16)
+        tb = create()
+        m_le = tb.add_texture_material("TiffLE", str(le_tif), filename="")
+        m_be = tb.add_texture_material("TiffBE", str(be_tif), filename="custom_be.tiff")
+        tb.add_face(SQUARE, material=m_le)
+        tb.add_face([(200.0, 0.0, 0.0), (300.0, 0.0, 0.0), (300.0, 100.0, 0.0)], material=m_be)
+        tb_out = tmp_path / "tiff_pair.skp"
+        tb_out.write_bytes(tb.to_bytes())
+        tb_parsed = SkpFile.open(str(tb_out)).parse()
+        by_mat = {m.name: m.texture for m in tb_parsed.materials}
+        assert by_mat["TiffLE"].filename == "TiffLE.tif"
+        assert by_mat["TiffLE"].data[:4] == b"II*\x00"
+        assert by_mat["TiffBE"].filename == "custom_be.tiff"
+        assert by_mat["TiffBE"].data[:4] == b"MM\x00*"
 
 
 class TestRealWorldFixtures:
@@ -556,6 +874,83 @@ class TestRealSketchUpOracle:
             assert nf.value >= len(orig.root.faces) - 5
             assert ni.value == len(orig.root.instances)
             dll.SUModelRelease(ctypes.byref(model))
+        finally:
+            dll.SUTerminate()
+
+    def test_rebuilt_classic_settings_match_sketchup_sdk(self, tmp_path):
+        import ctypes
+
+        if not self._SDK_DLL_PATH.exists():
+            pytest.skip("SketchUp SDK not present on this machine")
+
+        dll = ctypes.CDLL(str(self._SDK_DLL_PATH))
+        dll.SUModelCreateFromFile.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p]
+        dll.SUModelRelease.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+        dll.SUModelFixErrors.argtypes = [ctypes.c_void_p]
+        dll.SUModelIsGeoReferenced.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_bool)]
+        dll.SUModelGetShadowInfo.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        dll.SUShadowInfoGetValue.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+        dll.SUModelGetOptionsManager.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        dll.SUOptionsManagerGetOptionsProviderByName.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        dll.SUOptionsProviderGetValue.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+        dll.SUTypedValueCreate.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+        dll.SUTypedValueRelease.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+        dll.SUTypedValueGetBool.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_bool)]
+        dll.SUTypedValueGetInt32.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int32)]
+
+        dll.SUInitialize()
+        try:
+            # 1. capilla_quiroz_v17.skp: DisplayShadows=True and Area/Volume derived from LengthUnit=4.
+            cap_b, _, _ = edit.open_existing(str(FIXTURES / "capilla_quiroz_v17.skp"))
+            cap_out = tmp_path / "cap_sdk.skp"
+            cap_out.write_bytes(cap_b.to_bytes())
+            m = ctypes.c_void_p()
+            assert dll.SUModelCreateFromFile(ctypes.byref(m), str(cap_out).encode()) == 0
+            si = ctypes.c_void_p()
+            dll.SUModelGetShadowInfo(m, ctypes.byref(si))
+            tv = ctypes.c_void_p()
+            dll.SUTypedValueCreate(ctypes.byref(tv))
+            assert dll.SUShadowInfoGetValue(si, b"DisplayShadows", ctypes.byref(tv)) == 0
+            ds = ctypes.c_bool()
+            dll.SUTypedValueGetBool(tv, ctypes.byref(ds))
+            assert ds.value is True
+
+            om = ctypes.c_void_p()
+            up = ctypes.c_void_p()
+            dll.SUModelGetOptionsManager(m, ctypes.byref(om))
+            dll.SUOptionsManagerGetOptionsProviderByName(om, b"UnitsOptions", ctypes.byref(up))
+            for key, expected in ((b"AreaUnit", 4), (b"VolumeUnit", 4), (b"AreaPrecision", 2), (b"VolumePrecision", 2)):
+                dll.SUOptionsProviderGetValue(up, key, ctypes.byref(tv))
+                iv = ctypes.c_int32()
+                dll.SUTypedValueGetInt32(tv, ctypes.byref(iv))
+                assert iv.value == expected
+            dll.SUTypedValueRelease(ctypes.byref(tv))
+            dll.SUModelRelease(ctypes.byref(m))
+
+            # 2. provenance_traces_2017.skp: SUModelIsGeoReferenced == True and SUModelFixErrors == 0.
+            prov_b, _, _ = edit.open_existing(str(FIXTURES / "provenance_traces_2017.skp"))
+            prov_out = tmp_path / "prov_sdk.skp"
+            prov_out.write_bytes(prov_b.to_bytes())
+            m2 = ctypes.c_void_p()
+            assert dll.SUModelCreateFromFile(ctypes.byref(m2), str(prov_out).encode()) == 0
+            is_geo = ctypes.c_bool()
+            assert dll.SUModelIsGeoReferenced(m2, ctypes.byref(is_geo)) == 0
+            assert is_geo.value is True
+            assert dll.SUModelFixErrors(m2) == 0
+            dll.SUModelRelease(ctypes.byref(m2))
+
+            # 3. texture_tiff_2017.skp: rebuilt TIFF CDib (subtype=3) loads cleanly with SUModelFixErrors == 0.
+            tif_b, _, _ = edit.open_existing(str(FIXTURES / "texture_tiff_2017.skp"))
+            tif_out = tmp_path / "tif_sdk.skp"
+            tif_out.write_bytes(tif_b.to_bytes())
+            m3 = ctypes.c_void_p()
+            assert dll.SUModelCreateFromFile(ctypes.byref(m3), str(tif_out).encode()) == 0
+            assert dll.SUModelFixErrors(m3) == 0
+            dll.SUModelRelease(ctypes.byref(m3))
         finally:
             dll.SUTerminate()
 

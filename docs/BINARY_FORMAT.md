@@ -530,9 +530,9 @@ When SketchUp's *Fix Problems* repairs a definition (and when `SUModelSaveToFile
 
 ## 8. Classic MFC Container & Blank v17 Document
 
-Pre-2021 `.skp` files (SketchUp 3 through SketchUp 2020) are not ZIP/TLV containers. After a UTF-16LE file header, the remainder of the file is a single uncompressed **MFC `CArchive` object-graph stream** using a global 1-based store map. Every port's classic writer (`openskp._blank_document.build_blank_v17()` in Python, `buildBlankV17()` in TypeScript and Dart, `BlankDocumentBuilder.BuildBlankV17()` in .NET, `openskp::detail::build_blank_v17()` in C++, and `openskp::create::build_blank_v17()` in Rust) constructs this empty SketchUp 2017 (`{17.0.1}`, `5,796` bytes) document in code field by field and returns the named byte offsets and store-map slots where the writer splices materials, layers, component definitions, root entities, and scenes.
+Pre-2021 `.skp` files (SketchUp 3 through SketchUp 2020) are not ZIP/TLV containers. After a UTF-16LE file header, the remainder of the file is a single uncompressed **MFC `CArchive` object-graph stream** using a global 1-based store map. Every port's classic writer (`openskp._blank_document.build_blank_v17()` in Python, `buildBlankV17()` in TypeScript and Dart, `BlankDocumentBuilder.BuildBlankV17()` in .NET, `openskp::detail::build_blank_v17()` in C++, and `openskp::create::build_blank_v17()` in Rust) constructs this empty SketchUp 2017 (`{17.0.1}`, `6,068` bytes, `SHA-256 = 2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5`) document in code field by field using OpenSKP's own defaults, returning the named byte offsets and store-map slots where the writer splices materials, layers, component definitions, root entities, and scenes. When `open_existing()` (`openExisting` / `OpenExisting`) edits an existing classic `.skp` file, `extract_classic_defaults()` reads that file's units, start camera, `Layer0` colour and visibility, geo-location and shadow settings, annotation fonts, and saved/working styles so the rebuilt file preserves the opened file's defaults instead of substituting OpenSKP's.
 
-### 8.1 Classic MFC Wire Primitives
+### 8.1 Classic MFC Wire Primitives & OpenSKP Default Rules
 
 - **UTF-16LE string (`utf16`)**: `FF FE FF` followed by a code-unit count (`u8` when `< 0xFF`; `FF` + `u16` when `0xFF .. 0xFFFE`; `FF FF FF` + `u32` when `>= 0xFFFF`), then `2 * count` little-endian UTF-16 bytes.
 - **Object / class tags** (1-based store map):
@@ -542,439 +542,457 @@ Pre-2021 `.skp` files (SketchUp 3 through SketchUp 2020) are not ZIP/TLV contain
   - `obj_slot` (`u16`, `1 <= obj_slot < 0x7FFF`): back-reference to an already-serialized object (consumes no slot).
   - `0x7FFF` (`u16`) + `u32`: 32-bit big-tag escape used whenever `slot >= 0x7FFF` (`0x80000000 | class_slot` for a class-ref, `obj_slot` for a back-ref), avoiding collisions with `0x7FFF` and `0xFFFF`.
 - **`CEntity` preamble** (SketchUp 2017+, `CEntity` schema 5): an MFC object ref to an optional `CAttributeContainer` (`0x0000` when absent), followed by a variable-length persistent entity ID encoded as a 1-byte bitmask (`bit k` set iff byte `k` of the little-endian `uint64` ID is non-zero) plus only the non-zero bytes (`0x00` alone encodes persistent ID 0).
-- **GUID (`uuid_le`)**: 16-byte mixed-endian Windows `GUID` (`Data1: u32 LE`, `Data2: u16 LE`, `Data3: u16 LE`, `Data4: 8B BE`, i.e. Python `uuid.UUID(...).bytes_le`).
+- **GUID (`uuid_le`)**: 16-byte mixed-endian Windows `GUID` (`Data1: u32 LE`, `Data2: u16 LE`, `Data3: u16 LE`, `Data4: 8B BE`, i.e. Python `uuid.UUID(...).bytes_le`). Component-definition and instance GUIDs (plus per-file `model_guid` in C++ and Rust) are generated randomly per written file; fixed blank-document GUIDs use deterministic RFC 4122 UUIDv5 under `NAMESPACE_OID` (`openskp:classic:v17:model` -> `76774bbc-1cde-5fba-b9ba-6914fe7e4bda`, `openskp:classic:v17:saved-style` -> `d2957f00-13db-5621-8993-cee60bbb9f03`, `openskp:classic:v17:working-style` -> `9cc8082f-1730-5af9-a42a-02571a0803bb`).
 - **Colours (`rgba` / ABGR `u32`)**: 4 bytes `[R, G, B, A]` in memory (`0xAABBGGRR` when read as a little-endian `uint32`).
+- **OpenSKP start-camera rule**: `target = (0, 0, 0)` at the world origin; `eye = (90, -120, 80)` inches in the front-right-top (`+X, -Y, +Z`) octant constructed from two scaled Pythagorean right triangles (`hypot(90, -120) = 150` in via `3-4-5 × 30` in plan, `hypot(150, 80) = 170` in via `8-15-17 × 10` in 3D); view unit vector `d = (-9/17, 12/17, -8/17)`; exact rational `up = (-24/85, 32/85, 15/17)` obtained by orthogonalizing world `+Z` against `d`; `35°` vertical perspective field of view (`ortho_height = 150` in, `clip_near = 1` in, `clip_far = 2000` in).
 
-### 8.2 Store-Map Slots and Persistent IDs in the Empty v17 Document
+### 8.2 Store-Map Slots, Tail References, and Empirical Format Checks
 
 | Store-Map Slot | Kind | Class / Object | Offset | Persistent ID |
 |---:|---|---|---:|---:|
 | 1, 2 | `class`, `obj` | `CVersionMap` (schema 0) | 76 (`0x004c`) | — |
 | 3, 4 | `class`, `obj` | `CAttributeContainer` (schema 0, wraps `ModelProperties`) | 2800 (`0x0af0`) | 0 |
 | 5, 6 | `class`, `obj` | `CAttributeNamed` (schema 1, `'ModelProperties'`) | 2828 (`0x0b0c`) | 0 |
-| 7, 8 | `class`, `obj` | `CCamera` (schema 5, model camera) | 2974 (`0x0b9e`) | — |
+| 7, 8 | `class`, `obj` | `CCamera` (schema 5, model start camera) | 2974 (`0x0b9e`) | — |
 | 9, 10 | `class`, `obj` | `CLayer` (schema 3, `'Layer0'`; embedded `'Layer_Layer0'` material) | 3409 (`0x0d51`) | 4 (layer), 5 (material) |
-| 11, 12 | `class`, `obj` | `CSkFont` (schema 1, `'Arial'`, `CDimensionStyle` font) | 3817 (`0x0ee9`) | 2 |
-| 13 | `obj` | `CSkFont` (`0x8000 \| 11`, `'Tahoma'`, `CTextStyle` font) | 3924 (`0x0f54`) | 3 |
-| 14, 15 | `class`, `obj` | `CSkpStyle` (schema 2, saved `'Style'`) | 4005 (`0x0fa5`) | 1 |
-| 16 | `obj` | `CSkpStyle` (`0x8000 \| 14`, working `'Style'` copy) | 4900 (`0x1324`) | 0 |
+| 11, 12 | `class`, `obj` | `CSkFont` (schema 1, `'Verdana'`, `CDimensionStyle` font) | 3787 (`0x0ecb`) | 2 |
+| 13 | `obj` | `CSkFont` (`0x8000 \| 11`, `'Verdana'`, `CTextStyle` font) | 3898 (`0x0f3a`) | 3 |
+| 14, 15 | `class`, `obj` | `CSkpStyle` (schema 2, saved `'OpenSKP Default'`) | 3981 (`0x0f8d`) | 1 |
+| 16 | `obj` | `CSkpStyle` (`0x8000 \| 14`, working `'OpenSKP Default'` copy) | 5024 (`0x13a0`) | 0 |
 
-The model's `next_persistent_id` counter at offset 1987 (`0x07c3`) starts at 18 in a fresh SketchUp blank document; `openskp.create` allocates new entity persistent IDs sequentially from 18 upward across materials, layers, component definitions, root geometry, and scenes, then writes the final next-unused ID back to 1987. When C++ `DocumentOptions::next_persistent_id` overrides the starting counter (`1 <= start <= 250`), the writer also renumbers the five built-in single-byte persistent IDs recorded by `build_blank_v17()` (`Layer0` at `0x0d5f`, `Layer_Layer0` at `0x0d74`, `'Arial'` at `0x0ef8`, `'Tahoma'` at `0x0f58`, and saved `'Style'` at `0x0fb6`) before handing out user entity IDs.
+The model's `next_persistent_id` counter at offset 1987 (`0x07c3`) starts at `6` immediately after the five built-in entities (`1` saved style, `2` dimension font, `3` text font, `4` `Layer0`, `5` `Layer_Layer0`); `openskp.create` allocates new entity persistent IDs sequentially from `6` upward across materials, layers, component definitions, root geometry, and scenes, then writes the final next-unused ID back to 1987. When C++ `DocumentOptions::next_persistent_id` overrides the starting counter (`1 <= start <= 250`), the writer also renumbers those five built-in single-byte persistent IDs recorded by `build_blank_v17()` before handing out user entity IDs.
 
 When `openskp.create` inserts new store-map slots before the document tail (`tail_pos = 3515`), six 2-byte references inside the tail shift (widening via `0x7FFF` if a slot reaches `32,767`):
-- Tail `+409` (`@3924`): `0x8000 | 11` (`CSkFont` class-ref for `'Tahoma'`)
-- Tail `+468` (`@3983`): 13 (`CTextStyle` font back-ref to `'Tahoma'`)
-- Tail `+477` (`@3992`): 12 (`CFontManager.fonts[0]` back-ref to `'Arial'`)
-- Tail `+479` (`@3994`): 13 (`CFontManager.fonts[1]` back-ref to `'Tahoma'`)
-- Tail `+1383` (`@4898`): 15 (`CSkpStyleManager` selected-style back-ref to saved `'Style'`)
-- Tail `+1385` (`@4900`): `0x8000 | 14` (`CSkpStyle` class-ref for the working `'Style'` copy)
+- Tail `+383` (`@3898`): `0x8000 | 11` (`CSkFont` class-ref for `CTextStyle`'s `'Verdana'` font)
+- Tail `+444` (`@3959`): `13` (`CTextStyle` font back-ref to slot `13`)
+- Tail `+453` (`@3968`): `12` (`CFontManager.fonts[0]` back-ref to slot `12`)
+- Tail `+455` (`@3970`): `13` (`CFontManager.fonts[1]` back-ref to slot `13`)
+- Tail `+1507` (`@5022`): `15` (`CSkpStyleManager` selected-style back-ref to saved `'OpenSKP Default'`)
+- Tail `+1509` (`@5024`): `0x8000 | 14` (`CSkpStyle` class-ref for the working `'OpenSKP Default'` copy)
 
-### 8.3 Complete Field-by-Field Specification (`0 .. 5,796`)
+Empirical `SketchUpAPI.dll` (SketchUp 2025) verification of `format` rows — mutating a single `format` field in the `6,068`-byte blank document and calling `SUModelCreateFromFileWithStatus`:
 
-Every byte of the 5,796-byte classic v17 blank document is listed below in file order (`format` = structural field required by the classic `.skp` / MFC format; `default` = default model setting or per-save identifier/timestamp):
+| Mutated `format` Field | Offset | Mutation | `SketchUpAPI.dll` Result |
+|---|---:|---|---|
+| File magic `'SketchUp Model'` | 0 (`0x0000`) | corrupt `'S'` -> `'X'` | `SU_ERROR_MODEL_INVALID (12)` |
+| Archive version `'{17.0.1}'` | 32 (`0x0020`) | corrupt UTF-16 string marker | `SU_ERROR_MODEL_INVALID (12)` |
+| `CVersionMap` class tag | 76 (`0x004c`) | `0xFFFF` -> `0x0000` | `SU_ERROR_MODEL_INVALID (12)` |
+| `CVersionMap` `'CAttribute'` schema | 119 (`0x0077`) | schema `0` -> `99` | `SU_ERROR_MODEL_VERSION (13)` |
+| `CVersionMap` sentinel `'End-Of-Version-Map'` | 1931 (`0x078b`) | corrupt `'E'` -> `'X'` | `SU_ERROR_MODEL_INVALID (12)` |
+| Model preview `CDib` pointer | 1995 (`0x07cb`) | null `0x0000` -> `0x0063` | `SU_ERROR_MODEL_INVALID (12)` |
+| `SUOptionsManager` provider count | 2020 (`0x07e4`) | `4` -> `5` | `SU_ERROR_MODEL_INVALID (12)` |
+| `CMaterialManager.material_count` | 3396 (`0x0d44`) | `0` -> `1` with 0 materials | `SU_ERROR_MODEL_INVALID (12)` |
+| `CLayerManager.layer_count` | 3405 (`0x0d4d`) | `1` -> `2` with 1 layer | `SU_ERROR_MODEL_INVALID (12)` |
+| `CDefinitionList.definition_count` | 3507 (`0x0db3`) | `0` -> `1` with 0 definitions | `SU_ERROR_MODEL_INVALID (12)` |
+| Root `root_entity_count` | 3511 (`0x0db7`) | `0` -> `1` with 0 entities | `SU_ERROR_MODEL_INVALID (12)` |
+| `CSkpStyleManager` selected style back-ref | 5022 (`0x139e`) | slot `15` -> `99` | `SU_ERROR_MODEL_INVALID (12)` |
 
-| Offset | Size | Kind | Field & Value |
-|---:|---:|---|---|
-| 0 (`0x0000`) | 32 | format | File magic UTF-16LE string `'SketchUp Model'` (`FF FE FF 0E` + 14 code units) |
-| 32 (`0x0020`) | 20 | format | Archive version UTF-16LE string `'{17.0.1}'` (SketchUp 2017; selects `CEntity` PID masks and v17 schemas) |
-| 52 (`0x0034`) | 16 | default | Model UUID (`3093d39a-aa69-4e29-8d53-15cbfe3d94b0`, Windows little-endian GUID; arbitrary per-save UUID, overwritten by `set_guid`) |
-| 68 (`0x0044`) | 4 | format | Saved model file path UTF-16LE string `''` (`FF FE FF 00` in an unsaved/SDK document; holds the previous `.skp` path on desktop saves, matching VFF `meta/meta.dat > 6400 > 6F00`) |
-| 72 (`0x0048`) | 4 | default | Save timestamp (`u32 = 1786620315` = `2026-08-13T11:25:15Z`, Unix `time_t`) |
-| 76 (`0x004c`) | 17 | format | `CVersionMap` MFC class declaration (`0xFFFF`, schema 0, ASCII `'CVersionMap'`; allocates class slot 1 and `CVersionMap` object slot 2) |
-| 93 (`0x005d`) | 26 | format | `CVersionMap` entry: `'CArcCurve'` -> schema 3 (`utf16` + `u32`) |
-| 119 (`0x0077`) | 28 | format | `CVersionMap` entry: `'CAttribute'` -> schema 0 (`utf16` + `u32`) |
-| 147 (`0x0093`) | 46 | format | `CVersionMap` entry: `'CAttributeContainer'` -> schema 0 (`utf16` + `u32`) |
-| 193 (`0x00c1`) | 38 | format | `CVersionMap` entry: `'CAttributeNamed'` -> schema 1 (`utf16` + `u32`) |
-| 231 (`0x00e7`) | 40 | format | `CVersionMap` entry: `'CBackgroundImage'` -> schema 10 (`utf16` + `u32`) |
-| 271 (`0x010f`) | 22 | format | `CVersionMap` entry: `'CCamera'` -> schema 5 (`utf16` + `u32`) |
-| 293 (`0x0125`) | 28 | format | `CVersionMap` entry: `'CComponent'` -> schema 11 (`utf16` + `u32`) |
-| 321 (`0x0141`) | 44 | format | `CVersionMap` entry: `'CComponentBehavior'` -> schema 5 (`utf16` + `u32`) |
-| 365 (`0x016d`) | 48 | format | `CVersionMap` entry: `'CComponentDefinition'` -> schema 10 (`utf16` + `u32`) |
-| 413 (`0x019d`) | 44 | format | `CVersionMap` entry: `'CComponentInstance'` -> schema 5 (`utf16` + `u32`) |
-| 457 (`0x01c9`) | 50 | format | `CVersionMap` entry: `'CConstructionGeometry'` -> schema 0 (`utf16` + `u32`) |
-| 507 (`0x01fb`) | 42 | format | `CVersionMap` entry: `'CConstructionLine'` -> schema 1 (`utf16` + `u32`) |
-| 549 (`0x0225`) | 44 | format | `CVersionMap` entry: `'CConstructionPoint'` -> schema 0 (`utf16` + `u32`) |
-| 593 (`0x0251`) | 20 | format | `CVersionMap` entry: `'CCurve'` -> schema 4 (`utf16` + `u32`) |
-| 613 (`0x0265`) | 38 | format | `CVersionMap` entry: `'CDefinitionList'` -> schema 0 (`utf16` + `u32`) |
-| 651 (`0x028b`) | 16 | format | `CVersionMap` entry: `'CDib'` -> schema 3 (`utf16` + `u32`) |
-| 667 (`0x029b`) | 28 | format | `CVersionMap` entry: `'CDimension'` -> schema 1 (`utf16` + `u32`) |
-| 695 (`0x02b7`) | 40 | format | `CVersionMap` entry: `'CDimensionLinear'` -> schema 6 (`utf16` + `u32`) |
-| 735 (`0x02df`) | 40 | format | `CVersionMap` entry: `'CDimensionRadial'` -> schema 2 (`utf16` + `u32`) |
-| 775 (`0x0307`) | 38 | format | `CVersionMap` entry: `'CDimensionStyle'` -> schema 4 (`utf16` + `u32`) |
-| 813 (`0x032d`) | 38 | format | `CVersionMap` entry: `'CDrawingElement'` -> schema 9 (`utf16` + `u32`) |
-| 851 (`0x0353`) | 18 | format | `CVersionMap` entry: `'CEdge'` -> schema 2 (`utf16` + `u32`) |
-| 869 (`0x0365`) | 24 | format | `CVersionMap` entry: `'CEdgeUse'` -> schema 1 (`utf16` + `u32`) |
-| 893 (`0x037d`) | 22 | format | `CVersionMap` entry: `'CEntity'` -> schema 5 (`utf16` + `u32`) |
-| 915 (`0x0393`) | 18 | format | `CVersionMap` entry: `'CFace'` -> schema 3 (`utf16` + `u32`) |
-| 933 (`0x03a5`) | 44 | format | `CVersionMap` entry: `'CFaceTextureCoords'` -> schema 4 (`utf16` + `u32`) |
-| 977 (`0x03d1`) | 32 | format | `CVersionMap` entry: `'CFontManager'` -> schema 0 (`utf16` + `u32`) |
-| 1009 (`0x03f1`) | 20 | format | `CVersionMap` entry: `'CGroup'` -> schema 1 (`utf16` + `u32`) |
-| 1029 (`0x0405`) | 20 | format | `CVersionMap` entry: `'CImage'` -> schema 1 (`utf16` + `u32`) |
-| 1049 (`0x0419`) | 20 | format | `CVersionMap` entry: `'CLayer'` -> schema 2 (`utf16` + `u32`) |
-| 1069 (`0x042d`) | 34 | format | `CVersionMap` entry: `'CLayerManager'` -> schema 4 (`utf16` + `u32`) |
-| 1103 (`0x044f`) | 18 | format | `CVersionMap` entry: `'CLoop'` -> schema 1 (`utf16` + `u32`) |
-| 1121 (`0x0461`) | 26 | format | `CVersionMap` entry: `'CMaterial'` -> schema 12 (`utf16` + `u32`) |
-| 1147 (`0x047b`) | 40 | format | `CVersionMap` entry: `'CMaterialManager'` -> schema 4 (`utf16` + `u32`) |
-| 1187 (`0x04a3`) | 26 | format | `CVersionMap` entry: `'CPageList'` -> schema 1 (`utf16` + `u32`) |
-| 1213 (`0x04bd`) | 30 | format | `CVersionMap` entry: `'CPolyline3d'` -> schema 0 (`utf16` + `u32`) |
-| 1243 (`0x04db`) | 34 | format | `CVersionMap` entry: `'CRelationship'` -> schema 0 (`utf16` + `u32`) |
-| 1277 (`0x04fd`) | 40 | format | `CVersionMap` entry: `'CRelationshipMap'` -> schema 0 (`utf16` + `u32`) |
-| 1317 (`0x0525`) | 42 | format | `CVersionMap` entry: `'CRenderingOptions'` -> schema 36 (`utf16` + `u32`) |
-| 1359 (`0x054f`) | 30 | format | `CVersionMap` entry: `'CSchemaFile'` -> schema 1 (`utf16` + `u32`) |
-| 1389 (`0x056d`) | 42 | format | `CVersionMap` entry: `'CSchemaFilterFile'` -> schema 0 (`utf16` + `u32`) |
-| 1431 (`0x0597`) | 36 | format | `CVersionMap` entry: `'CSchemaZipFile'` -> schema 1 (`utf16` + `u32`) |
-| 1467 (`0x05bb`) | 34 | format | `CVersionMap` entry: `'CSectionPlane'` -> schema 2 (`utf16` + `u32`) |
-| 1501 (`0x05dd`) | 30 | format | `CVersionMap` entry: `'CShadowInfo'` -> schema 7 (`utf16` + `u32`) |
-| 1531 (`0x05fb`) | 22 | format | `CVersionMap` entry: `'CSkFont'` -> schema 1 (`utf16` + `u32`) |
-| 1553 (`0x0611`) | 26 | format | `CVersionMap` entry: `'CSketchCS'` -> schema 0 (`utf16` + `u32`) |
-| 1579 (`0x062b`) | 36 | format | `CVersionMap` entry: `'CSketchUpModel'` -> schema 26 (`utf16` + `u32`) |
-| 1615 (`0x064f`) | 34 | format | `CVersionMap` entry: `'CSketchUpPage'` -> schema 1 (`utf16` + `u32`) |
-| 1649 (`0x0671`) | 26 | format | `CVersionMap` entry: `'CSkpStyle'` -> schema 1 (`utf16` + `u32`) |
-| 1675 (`0x068b`) | 40 | format | `CVersionMap` entry: `'CSkpStyleManager'` -> schema 2 (`utf16` + `u32`) |
-| 1715 (`0x06b3`) | 18 | format | `CVersionMap` entry: `'CText'` -> schema 9 (`utf16` + `u32`) |
-| 1733 (`0x06c5`) | 28 | format | `CVersionMap` entry: `'CTextStyle'` -> schema 5 (`utf16` + `u32`) |
-| 1761 (`0x06e1`) | 24 | format | `CVersionMap` entry: `'CTexture'` -> schema 6 (`utf16` + `u32`) |
-| 1785 (`0x06f9`) | 28 | format | `CVersionMap` entry: `'CThumbnail'` -> schema 1 (`utf16` + `u32`) |
-| 1813 (`0x0715`) | 22 | format | `CVersionMap` entry: `'CVertex'` -> schema 0 (`utf16` + `u32`) |
-| 1835 (`0x072b`) | 26 | format | `CVersionMap` entry: `'CViewPage'` -> schema 12 (`utf16` + `u32`) |
-| 1861 (`0x0745`) | 28 | format | `CVersionMap` entry: `'CWatermark'` -> schema 1 (`utf16` + `u32`) |
-| 1889 (`0x0761`) | 42 | format | `CVersionMap` entry: `'CWatermarkManager'` -> schema 2 (`utf16` + `u32`) |
-| 1931 (`0x078b`) | 40 | format | `CVersionMap` closing sentinel UTF-16LE string `'End-Of-Version-Map'` |
-| 1971 (`0x07b3`) | 4 | format | `CSketchUpModel` header word 0 (`u32 = 0`) |
-| 1975 (`0x07b7`) | 4 | format | `CSketchUpModel` header format version/flag (`u32 = 1` in v17–v20) |
-| 1979 (`0x07bb`) | 4 | format | String code page (`u32 = 1200` / `0x04B0`, Windows UTF-16LE) |
-| 1983 (`0x07bf`) | 4 | format | Model preview thumbnail status (`u32 = 0` when no preview `CDib` is stored) |
-| 1987 (`0x07c3`) | 8 | default | `next_persistent_id` counter (`u64 = 18`; SketchUp's initial counter after allocating blank-model entities, updated by writer) |
-| 1995 (`0x07cb`) | 2 | format | Model preview thumbnail `CDib` pointer (`u16 = 0`, null MFC object ref) |
-| 1997 (`0x07cd`) | 4 | format | Post-thumbnail model header flag (`u32 = 1`) |
-| 2001 (`0x07d1`) | 7 | format | Reserved pre-behavior model header bytes (7 zero bytes; unexposed by C API) |
-| 2008 (`0x07d8`) | 4 | default | Root `CComponentBehavior.no_scale_mask` (`u32 = 0`; written by C++ and Rust `DocumentOptions`) |
-| 2012 (`0x07dc`) | 4 | default | Model description UTF-16LE string `''` (`SUModelGetDescription`) |
-| 2016 (`0x07e0`) | 4 | format | `SUOptionsManager` table format version (`u32 = 3`) |
-| 2020 (`0x07e4`) | 4 | format | `SUOptionsManager` provider count (`u32 = 4`) |
-| 2024 (`0x07e8`) | 28 | format | Options provider 0 name `'NamedOptions'` |
-| 2052 (`0x0804`) | 4 | format | `NamedOptions` end-of-entries empty key `''` |
-| 2056 (`0x0808`) | 26 | format | Options provider 1 name `'PageOptions'` |
-| 2082 (`0x0822`) | 34 | default | `PageOptions['ShowTransition']`: tag `0x07` (`bool`), default `True` (1) |
-| 2116 (`0x0844`) | 41 | default | `PageOptions['TransitionTime']`: tag `0x06` (`f64`), default `1.5` s |
-| 2157 (`0x086d`) | 4 | format | `PageOptions` end-of-entries empty key `''` |
-| 2161 (`0x0871`) | 36 | format | Options provider 2 name `'SlideshowOptions'` |
-| 2197 (`0x0895`) | 32 | default | `SlideshowOptions['LoopSlideshow']`: tag `0x07` (`bool`), default `True` (1) |
-| 2229 (`0x08b5`) | 31 | default | `SlideshowOptions['SlideTime']`: tag `0x06` (`f64`), default `1.0` s |
-| 2260 (`0x08d4`) | 4 | format | `SlideshowOptions` end-of-entries empty key `''` |
-| 2264 (`0x08d8`) | 28 | format | Options provider 3 name `'UnitsOptions'` |
-| 2292 (`0x08f4`) | 39 | default | `UnitsOptions['LengthPrecision']`: tag `0x04` (`i32`), default 4 (value at `@2327`) |
-| 2331 (`0x091b`) | 33 | default | `UnitsOptions['LengthFormat']`: tag `0x04` (`i32`), default 1 = Architectural (value at `@2360`) |
-| 2364 (`0x093c`) | 29 | default | `UnitsOptions['LengthUnit']`: tag `0x04` (`i32`), default 0 = Inches (value at `@2389`) |
-| 2393 (`0x0959`) | 40 | default | `UnitsOptions['LengthSnapEnabled']`: tag `0x07` (`bool`), default `True` (1) |
-| 2433 (`0x0981`) | 45 | default | `UnitsOptions['LengthSnapLength']`: tag `0x06` (`f64`), default `0.0625` in (1/16") |
-| 2478 (`0x09ae`) | 37 | default | `UnitsOptions['AnglePrecision']`: tag `0x04` (`i32`), default 1 |
-| 2515 (`0x09d3`) | 38 | default | `UnitsOptions['AngleSnapEnabled']`: tag `0x07` (`bool`), default `True` (1) |
-| 2553 (`0x09f9`) | 31 | default | `UnitsOptions['SnapAngle']`: tag `0x06` (`f64`), default `15.0` deg |
-| 2584 (`0x0a18`) | 46 | default | `UnitsOptions['SuppressUnitsDisplay']`: tag `0x07` (`bool`), default `False` (0) |
-| 2630 (`0x0a46`) | 38 | default | `UnitsOptions['ForceInchDisplay']`: tag `0x07` (`bool`), default `False` (0) |
-| 2668 (`0x0a6c`) | 25 | default | `UnitsOptions['AreaUnit']`: tag `0x04` (`i32`), default 0 = sq in (value at `@2689`) |
-| 2693 (`0x0a85`) | 29 | default | `UnitsOptions['VolumeUnit']`: tag `0x04` (`i32`), default 0 = cu in (value at `@2718`) |
-| 2722 (`0x0aa2`) | 35 | default | `UnitsOptions['AreaPrecision']`: tag `0x04` (`i32`), default 2 |
-| 2757 (`0x0ac5`) | 39 | default | `UnitsOptions['VolumePrecision']`: tag `0x04` (`i32`), default 2 |
-| 2796 (`0x0aec`) | 4 | format | `UnitsOptions` end-of-entries empty key `''` |
-| 2800 (`0x0af0`) | 25 | format | `CAttributeContainer` MFC class declaration (`0xFFFF`, schema 0, ASCII `'CAttributeContainer'`; allocates class slot 3 and `ModelProperties container` object slot 4) |
-| 2825 (`0x0b09`) | 3 | format | `CAttributeContainer` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 2828 (`0x0b0c`) | 21 | format | `CAttributeNamed` MFC class declaration (`0xFFFF`, schema 1, ASCII `'CAttributeNamed'`; allocates class slot 5 and `ModelProperties dictionary` object slot 6) |
-| 2849 (`0x0b21`) | 3 | format | `CAttributeNamed` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 2852 (`0x0b24`) | 4 | format | `CAttributeNamed` header word (`u32 = 0`) |
-| 2856 (`0x0b28`) | 34 | format | Internal model-info dictionary name `'ModelProperties'` |
-| 2890 (`0x0b4a`) | 30 | default | `ModelProperties['IsClassified']`: tag `0x07` (`bool`), default `False` (0) |
-| 2920 (`0x0b68`) | 24 | default | `ModelProperties['IsDynamic']`: tag `0x07` (`bool`), default `False` (0) |
-| 2944 (`0x0b80`) | 18 | default | `ModelProperties['IsLive']`: tag `0x07` (`bool`), default `False` (0) |
-| 2962 (`0x0b92`) | 4 | format | `ModelProperties` end-of-entries empty key `''` |
-| 2966 (`0x0b96`) | 2 | format | `CAttributeContainer` children list null terminator (`u16 = 0`) |
-| 2968 (`0x0b98`) | 6 | format | Three null `u16` fields (6 zero bytes) before model `CCamera` |
-| 2974 (`0x0b9e`) | 13 | format | `CCamera` MFC class declaration (`0xFFFF`, schema 5, ASCII `'CCamera'`; allocates class slot 7 and `model CCamera` object slot 8) |
-| 2987 (`0x0bab`) | 24 | default | Model `CCamera.eye` (`3 x f64 = (0.0, 0.0, 500.0)` in) |
-| 3011 (`0x0bc3`) | 24 | default | Model `CCamera.target` (`3 x f64 = (0.0, 0.0, 0.0)` in) |
-| 3035 (`0x0bdb`) | 24 | default | Model `CCamera.up` (`3 x f64 = (0.0, 1.0, 0.0)`) |
-| 3059 (`0x0bf3`) | 16 | default | Model `CCamera` near/far clip distances (`2 x f64 = (1.0, 1000.0)` in) |
-| 3075 (`0x0c03`) | 1 | default | Model `CCamera.perspective` (`u8 = 1`, perspective projection) |
-| 3076 (`0x0c04`) | 8 | default | Model `CCamera.fov` (`f64 = 30.0` deg) |
-| 3084 (`0x0c0c`) | 8 | default | Model `CCamera.ortho_height` (`f64 = 133.0` in) |
-| 3092 (`0x0c14`) | 24 | default | Model `CCamera` frustum/window shift parameters (`3 x f64 = (0.0, 0.0, 0.0)`) |
-| 3116 (`0x0c2c`) | 8 | default | Model `CCamera.aspect_ratio` (`f64 = 0.0`, unconstrained) |
-| 3124 (`0x0c34`) | 2 | default | Model `CCamera.fov_is_height` (`u8 = 1`) + camera flag (`u8 = 0`) |
-| 3126 (`0x0c36`) | 4 | default | Model `CCamera.description` UTF-16LE string `''` |
-| 3130 (`0x0c3a`) | 8 | default | Model `CCamera.image_width` (`f64 = 0.0` mm) |
-| 3138 (`0x0c42`) | 1 | default | Model `CCamera.is_2d` (`u8 = 0`, 3D camera) |
-| 3139 (`0x0c43`) | 8 | default | Model `CCamera.scale_2d` (`f64 = 1.0`) |
-| 3147 (`0x0c4b`) | 16 | default | Model `CCamera.center_2d` (`2 x f64 = (0.0, 0.0)`) |
-| 3163 (`0x0c5b`) | 3 | format | `CRenderingOptions` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3166 (`0x0c5e`) | 4 | default | `CRenderingOptions.RenderMode` (`u32 = 2`, ShadedWithTextures; style item 2001) |
-| 3170 (`0x0c62`) | 1 | default | `CRenderingOptions.ModelTransparency` / X-ray (`u8 = 0`; style item 2004) |
-| 3171 (`0x0c63`) | 1 | default | `CRenderingOptions.MaterialTransparency` (`u8 = 1`; style item 2005) |
-| 3172 (`0x0c64`) | 1 | default | `CRenderingOptions.JitterEdges` (`u8 = 0`; style item 1012) |
-| 3173 (`0x0c65`) | 4 | default | `CRenderingOptions.EdgeDisplayMode` (`u32 = 1`, show edges; style item 1000) |
-| 3177 (`0x0c69`) | 4 | default | `CRenderingOptions.BackgroundColor` raw RGBA `(0, 0, 0, 0)` (style item 4000) |
-| 3181 (`0x0c6d`) | 4 | default | `CRenderingOptions.ForegroundColor` raw RGBA `(0, 0, 0, 0)` (style item 1014) |
-| 3185 (`0x0c71`) | 4 | default | `CRenderingOptions.HighlightColor` RGBA `(255, 255, 0, 255)` (style item 7000) |
-| 3189 (`0x0c75`) | 4 | default | `CRenderingOptions.ConstructionColor` RGBA `(128, 128, 128, 255)` (style item 7002) |
-| 3193 (`0x0c79`) | 1 | default | `CRenderingOptions` `DisplayShadows` (`u8 = 0`) |
-| 3194 (`0x0c7a`) | 1 | default | `CRenderingOptions.DisplayInstanceAxes` (`u8 = 0`) |
-| 3195 (`0x0c7b`) | 1 | default | `CRenderingOptions.DisplayColorByLayer` / Color by Tag (`u8 = 0`; style item 7011) |
-| 3196 (`0x0c7c`) | 1 | default | `CRenderingOptions.Texture` (`u8 = 1`; style item 2007) |
-| 3197 (`0x0c7d`) | 4 | default | `CRenderingOptions.EdgeColorMode` (`u32 = 1`, all same; style item 1002) |
-| 3201 (`0x0c81`) | 1 | default | `CRenderingOptions.ExtendLines` (`u8 = 0`; style item 1004) |
-| 3202 (`0x0c82`) | 4 | default | `CRenderingOptions.LineExtension` (`u32 = 8` px; style item 1005) |
-| 3206 (`0x0c86`) | 1 | default | `CRenderingOptions.DrawSilhouettes` / Profiles (`u8 = 1`; style item 1006) |
-| 3207 (`0x0c87`) | 4 | default | `CRenderingOptions.SilhouetteWidth` (`u32 = 3` px; style item 1007) |
-| 3211 (`0x0c8b`) | 1 | default | `CRenderingOptions.DrawDepthQue` (`u8 = 0`; style item 1008) |
-| 3212 (`0x0c8c`) | 4 | default | `CRenderingOptions.DepthQueWidth` (`u32 = 4` px; style item 1009) |
-| 3216 (`0x0c90`) | 1 | default | `CRenderingOptions.DrawLineEnds` / Endpoints (`u8 = 0`; style item 1010) |
-| 3217 (`0x0c91`) | 4 | default | `CRenderingOptions.LineEndWidth` (`u32 = 5` px; style item 1011) |
-| 3221 (`0x0c95`) | 1 | default | `CRenderingOptions.DrawProfilesOnly` (`u8 = 0`) |
-| 3222 (`0x0c96`) | 1 | default | `CRenderingOptions.DrawHidden` (`u8 = 0`; style item 7010) |
-| 3223 (`0x0c97`) | 4 | format | `CRenderingOptions` reserved word (`u32 = 0`; unexposed by `SURenderingOptions`) |
-| 3227 (`0x0c9b`) | 4 | default | `CRenderingOptions.FaceFrontColor` RGBA `(225, 225, 200, 255)` (style item 2002) |
-| 3231 (`0x0c9f`) | 4 | default | `CRenderingOptions.FaceBackColor` RGBA `(128, 128, 200, 255)` (style item 2003) |
-| 3235 (`0x0ca3`) | 8 | default | `CRenderingOptions.InactiveFade` (`f64 = 0.75`) |
-| 3243 (`0x0cab`) | 8 | default | `CRenderingOptions.InstanceFade` (`f64 = 0.50`) |
-| 3251 (`0x0cb3`) | 1 | default | `CRenderingOptions.InactiveHidden` (`u8 = 0`) |
-| 3252 (`0x0cb4`) | 1 | default | `CRenderingOptions.InstanceHidden` (`u8 = 0`) |
-| 3253 (`0x0cb5`) | 1 | default | `CRenderingOptions.DisplayFog` (`u8 = 0`) |
-| 3254 (`0x0cb6`) | 4 | default | `CRenderingOptions.FogColor` raw RGBA `(0, 0, 0, 0)` |
-| 3258 (`0x0cba`) | 1 | default | `CRenderingOptions.FogUseBkColor` (`u8 = 1`) |
-| 3259 (`0x0cbb`) | 8 | default | `CRenderingOptions.FogStartDist` (`f64 = -1.0`, auto) |
-| 3267 (`0x0cc3`) | 8 | default | `CRenderingOptions.FogEndDist` (`f64 = -1.0`, auto) |
-| 3275 (`0x0ccb`) | 4 | default | `CRenderingOptions` fog/stroke mode constant (`u32 = 1`; unexposed by `SURenderingOptions`) |
-| 3279 (`0x0ccf`) | 4 | default | `CRenderingOptions.EdgeType` (`u32 = 0`, standard strokes; style item 1001) |
-| 3283 (`0x0cd3`) | 1 | default | `CRenderingOptions.DisplaySketchAxes` (`u8 = 1`; style item 7008) |
-| 3284 (`0x0cd4`) | 1 | default | `CRenderingOptions.DisplayText` (`u8 = 1`) |
-| 3285 (`0x0cd5`) | 1 | default | `CRenderingOptions.DisplayDims` (`u8 = 1`) |
-| 3286 (`0x0cd6`) | 1 | default | `CRenderingOptions.HideConstructionGeometry` (`u8 = 0`; style item 7012) |
-| 3287 (`0x0cd7`) | 4 | default | `CRenderingOptions.SkyColor` RGBA `(140, 165, 255, 255)` (style item 4001) |
-| 3291 (`0x0cdb`) | 4 | default | `CRenderingOptions.HorizonColor` RGBA `(0, 0, 0, 0)` (style item 4007) |
-| 3295 (`0x0cdf`) | 4 | default | `CRenderingOptions.GroundColor` RGBA `(63, 147, 63, 255)` (style item 4003) |
-| 3299 (`0x0ce3`) | 1 | default | `CRenderingOptions.DrawHorizon` (`u8 = 0`; style item 4002) |
-| 3300 (`0x0ce4`) | 1 | default | `CRenderingOptions.DrawGround` (`u8 = 0`; style item 4004) |
-| 3301 (`0x0ce5`) | 1 | default | `CRenderingOptions.DrawUnderground` (`u8 = 1`; style item 4006) |
-| 3302 (`0x0ce6`) | 4 | default | `CRenderingOptions.GroundTransparency` (`u32 = 50`; style item 4005) |
-| 3306 (`0x0cea`) | 4 | default | `CRenderingOptions.SectionActiveColor` RGBA `(102, 110, 141, 255)` (style item 7003) |
-| 3310 (`0x0cee`) | 4 | default | `CRenderingOptions.SectionInactiveColor` RGBA `(192, 192, 192, 255)` (style item 7004) |
-| 3314 (`0x0cf2`) | 4 | default | `CRenderingOptions.SectionDefaultCutColor` RGBA `(255, 0, 0, 255)` (style item 7005) |
-| 3318 (`0x0cf6`) | 4 | default | `CRenderingOptions.SectionCutWidth` (`u32 = 4`; style item 7014) |
-| 3322 (`0x0cfa`) | 4 | default | `CRenderingOptions` section display bitmask (`u32 = 3` = planes 1 | cuts 2; style item 7013) |
-| 3326 (`0x0cfe`) | 4 | default | `CRenderingOptions.TransparencySort` (`u32 = 0`, faster; style item 2006) |
-| 3330 (`0x0d02`) | 1 | default | `CRenderingOptions` edge halo flag (`u8 = 1`; style item 1016) |
-| 3331 (`0x0d03`) | 8 | default | `CRenderingOptions` crease/halo angle (`f64 = 0.34906585039886595` rad = 20 deg) |
-| 3339 (`0x0d0b`) | 1 | default | `CRenderingOptions.ShowViewName` (`u8 = 1`) |
-| 3340 (`0x0d0c`) | 4 | default | `CRenderingOptions.LockedColor` RGBA `(255, 0, 0, 255)` (style item 7001) |
-| 3344 (`0x0d10`) | 1 | default | `CRenderingOptions.DisplayWatermarks` (`u8 = 1`; style item 5000) |
-| 3345 (`0x0d11`) | 8 | default | `CRenderingOptions` transparency factor (`f64 = 0.65`; style item 2008) |
-| 3353 (`0x0d19`) | 1 | default | `CRenderingOptions.DrawBackEdges` (`u8 = 0`; style item 1015) |
-| 3354 (`0x0d1a`) | 1 | default | `CRenderingOptions` Match Photo background image (`u8 = 1`; style item 8000) |
-| 3355 (`0x0d1b`) | 8 | default | `CRenderingOptions` Match Photo background opacity (`f64 = 1.0`; style item 8001) |
-| 3363 (`0x0d23`) | 1 | default | `CRenderingOptions` Match Photo foreground photo (`u8 = 1`; style item 8002) |
-| 3364 (`0x0d24`) | 8 | default | `CRenderingOptions` Match Photo foreground opacity (`f64 = 0.8`; style item 8003) |
-| 3372 (`0x0d2c`) | 8 | format | Post-`CRenderingOptions` model words (`u32 = 0`, `u32 = 1`) |
-| 3380 (`0x0d34`) | 3 | format | `CSketchUpModel` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3383 (`0x0d37`) | 5 | format | `CSketchUpModel` `CComponent` base flags (`00 00 00 01 01`, matching `CComponentDefinition` base) |
-| 3388 (`0x0d3c`) | 3 | format | `CMaterialManager` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3391 (`0x0d3f`) | 5 | format | `CMaterialManager` header pad (5 zero bytes) |
-| 3396 (`0x0d44`) | 4 | format | `CMaterialManager` `material_count` (`u32 = 0`; materials splice after `@3400` starting at slot 9) |
-| 3400 (`0x0d48`) | 2 | format | `CMaterialManager` active material pointer (`u16 = 0`, null = default unpainted) |
-| 3402 (`0x0d4a`) | 3 | format | `CLayerManager` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3405 (`0x0d4d`) | 4 | format | `CLayerManager` `layer_count` (`u32 = 1`) |
-| 3409 (`0x0d51`) | 12 | format | `CLayer` MFC class declaration (`0xFFFF`, schema 3, ASCII `'CLayer'`; allocates class slot 9 and `Layer0` object slot 10) |
-| 3421 (`0x0d5d`) | 4 | default | `Layer0` `CEntity` preamble: null attrs (`u16 = 0`) + persistent ID 4 (`01 04`) |
-| 3425 (`0x0d61`) | 16 | format | Default untagged layer name `'Layer0'` |
-| 3441 (`0x0d71`) | 5 | default | `Layer0` `hidden = 0` (`u8`), flags (`u16 = 0`), embedded material persistent ID 5 (`01 05`) |
-| 3446 (`0x0d76`) | 28 | format | `Layer0` internal colour-material name `'Layer_Layer0'` |
-| 3474 (`0x0d92`) | 2 | format | `Layer0` embedded material flag (`u16 = 256`) |
-| 3476 (`0x0d94`) | 4 | default | `Layer0` default tag colour RGBA `(255, 84, 84, 255)` |
-| 3480 (`0x0d98`) | 4 | format | `Layer0` empty texture path `''` |
-| 3484 (`0x0d9c`) | 21 | default | `Layer0` 21-byte material tail (`colorize = (0, 0)`, `alpha = 0.5`, `use_opacity = 0`, `trailer = 0`; user layers splice after `@3505`) |
-| 3505 (`0x0db1`) | 2 | format | Active-layer object back-ref (`u16 = 10` -> `Layer0`) |
-| 3507 (`0x0db3`) | 4 | format | `CDefinitionList` `definition_count` (`u32 = 0`) |
-| 3511 (`0x0db7`) | 4 | format | Root entity list `root_entity_count` (`u32 = 0`; document tail starts at `@3515`) |
-| 3515 (`0x0dbb`) | 6 | format | Root `CComponent` closing words (`u32 = 0` relationship count + `u16 = 0`) |
-| 3521 (`0x0dc1`) | 3 | format | `CShadowInfo` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3524 (`0x0dc4`) | 4 | default | `CShadowInfo.ShadowTime` (`u32 = 1782048600` = `2026-06-21T13:30:00Z`, Unix `time_t`) |
-| 3528 (`0x0dc8`) | 1 | default | `CShadowInfo.DaylightSavings` (`u8 = 0`) |
-| 3529 (`0x0dc9`) | 28 | default | `CShadowInfo.City` UTF-16LE string `'Boulder (CO)'` |
-| 3557 (`0x0de5`) | 10 | default | `CShadowInfo.Country` UTF-16LE string `'USA'` |
-| 3567 (`0x0def`) | 8 | default | `CShadowInfo.Longitude` (`f64 = -105.283` deg) |
-| 3575 (`0x0df7`) | 8 | default | `CShadowInfo.Latitude` (`f64 = 40.017` deg) |
-| 3583 (`0x0dff`) | 8 | default | `CShadowInfo.TZOffset` (`f64 = -7.0` h) |
-| 3591 (`0x0e07`) | 24 | default | `CShadowInfo` `NorthAngle` (`0.0`) + north direction `(1.0, 0.0)` (`3 x f64`) |
-| 3615 (`0x0e1f`) | 4 | default | `CShadowInfo`: `DisplayNorth=0`, `DisplayOnAllFaces=1`, `DisplayOnGroundPlane=1`, `EdgesCastShadows=0` (`4 x u8`) |
-| 3619 (`0x0e23`) | 8 | default | `CShadowInfo.Light` (`u32 = 80`) and `CShadowInfo.Dark` (`u32 = 20`) |
-| 3627 (`0x0e2b`) | 1 | default | `CShadowInfo.UseSunForAllShading` (`u8 = 0`) |
-| 3628 (`0x0e2c`) | 3 | format | `CPageList` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3631 (`0x0e2f`) | 4 | format | `CPageList` `page_count` (`u32 = 0`) |
-| 3635 (`0x0e33`) | 2 | format | `CPageList` `selected_page_ref` (`u16 = 0`, null) |
-| 3637 (`0x0e35`) | 3 | format | `CPageList` closing bytes (3 zero bytes) |
-| 3640 (`0x0e38`) | 3 | format | `CSketchCS` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3643 (`0x0e3b`) | 7 | format | `CSketchCS` (model axes) flags (`01 01`) + 5 zero header bytes |
-| 3650 (`0x0e42`) | 24 | default | `CSketchCS.origin` (`3 x f64 = (0.0, 0.0, 0.0)` in) |
-| 3674 (`0x0e5a`) | 24 | default | `CSketchCS.x_axis` (`3 x f64 = (1.0, 0.0, 0.0)`) |
-| 3698 (`0x0e72`) | 24 | default | `CSketchCS.y_axis` (`3 x f64 = (0.0, 1.0, 0.0)`) |
-| 3722 (`0x0e8a`) | 24 | default | `CSketchCS.z_axis` (`3 x f64 = (0.0, 0.0, 1.0)`) |
-| 3746 (`0x0ea2`) | 68 | format | Empty post-axes model sub-tables (68 zero bytes before `CDimensionStyle`) |
-| 3814 (`0x0ee6`) | 3 | format | `CDimensionStyle` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3817 (`0x0ee9`) | 13 | format | `CSkFont` MFC class declaration (`0xFFFF`, schema 1, ASCII `'CSkFont'`; allocates class slot 11 and `Arial font` object slot 12) |
-| 3830 (`0x0ef6`) | 4 | default | `Arial` `CSkFont` preamble: null attrs (`u16 = 0`) + persistent ID 2 (`01 02`) |
-| 3834 (`0x0efa`) | 14 | default | `CDimensionStyle` font face name `'Arial'` |
-| 3848 (`0x0f08`) | 15 | default | `Arial` `CSkFont` metrics: `flags = 0` (`u16`), `point_size = 12` (`u32`), `use_world_size = 0` (`u8`), `world_size = 1.0` (`f64`) |
-| 3863 (`0x0f17`) | 22 | default | `CDimensionStyle`: `has_3d=0`, `flag=1`, `ext_offset=5`, `ext_overshoot=10`, `line_weight=1`, `arrow_type=3` (closed), `arrow_size=10` |
-| 3885 (`0x0f2d`) | 24 | default | `CDimensionStyle`: `hl_nonassoc=0`, `hl_color=(255,0,0,255)`, `show_radial_prefix=1`, `hide_out_of_plane=0` (`0.6`), `hide_small=0` (`10.0`) |
-| 3909 (`0x0f45`) | 12 | default | `CDimensionStyle`: `color=(64,64,64,255)`, `use_text_color=0`, `align_flags=0` (3B), `show_units=1`, trailer pad (3B) |
-| 3921 (`0x0f51`) | 3 | format | `CTextStyle` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3924 (`0x0f54`) | 2 | format | `CTextStyle` inline `CSkFont` short class-ref (`0x8000 | 11` -> slot 13; tail ref `+409`) |
-| 3926 (`0x0f56`) | 4 | default | `Tahoma` `CSkFont` preamble: null attrs (`u16 = 0`) + persistent ID 3 (`01 03`) |
-| 3930 (`0x0f5a`) | 16 | default | `CTextStyle` font face name `'Tahoma'` |
-| 3946 (`0x0f6a`) | 15 | default | `Tahoma` `CSkFont` metrics: `flags = 0` (`u16`), `point_size = 12` (`u32`), `use_world_size = 0` (`u8`), `world_size = 1.0` (`f64`) |
-| 3961 (`0x0f79`) | 22 | default | `CTextStyle`: `leader_type=2` (pushpin), `display_leader=1`, `flag=0`, `arrow_type=3` (closed), `vis=1`, text & leader RGBA `(0,0,0,255)` |
-| 3983 (`0x0f8f`) | 2 | format | `CTextStyle` font back-ref (`u16 = 13` -> `Tahoma`; tail ref `+468`) |
-| 3985 (`0x0f91`) | 3 | format | `CFontManager` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 3988 (`0x0f94`) | 4 | format | `CFontManager` `font_count` (`u32 = 2`) |
-| 3992 (`0x0f98`) | 2 | format | `CFontManager.fonts[0]` back-ref (`u16 = 12` -> `Arial`; tail ref `+477`) |
-| 3994 (`0x0f9a`) | 2 | format | `CFontManager.fonts[1]` back-ref (`u16 = 13` -> `Tahoma`; tail ref `+479`) |
-| 3996 (`0x0f9c`) | 2 | format | `CFontManager` closing word (`u16 = 0`) |
-| 3998 (`0x0f9e`) | 3 | format | `CSkpStyleManager` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 4001 (`0x0fa1`) | 4 | format | `CSkpStyleManager` `saved_style_count` (`u32 = 1`) |
-| 4005 (`0x0fa5`) | 15 | format | `CSkpStyle` MFC class declaration (`0xFFFF`, schema 2, ASCII `'CSkpStyle'`; allocates class slot 14 and `saved Style` object slot 15) |
-| 4020 (`0x0fb4`) | 4 | default | Saved `CSkpStyle` preamble: null attrs (`u16 = 0`) + persistent ID 1 (`01 01`) |
-| 4024 (`0x0fb8`) | 16 | default | Saved `CSkpStyle` UUID (`94fee66b-2dce-4b79-ada7-4be56f9266a2`, Windows LE; tail `+509`) |
-| 4040 (`0x0fc8`) | 4 | default | Saved `CSkpStyle` source `.style` path `''` |
-| 4044 (`0x0fcc`) | 4 | format | Saved `CSkpStyle` format version (`u32 = 3`) |
-| 4048 (`0x0fd0`) | 14 | default | Saved `CSkpStyle` name `'Style'` |
-| 4062 (`0x0fde`) | 4 | default | Saved `CSkpStyle` description `''` |
-| 4066 (`0x0fe2`) | 4 | format | Saved `CSkpStyle` property count (`u32 = 56`) |
-| 4070 (`0x0fe6`) | 16 | default | Saved `CSkpStyle` property 1000: `u32 = 1` (`0x00000001`) |
-| 4086 (`0x0ff6`) | 16 | default | Saved `CSkpStyle` property 1001: `u32 = 0` (`0x00000000`) |
-| 4102 (`0x1006`) | 16 | default | Saved `CSkpStyle` property 1002: `u32 = 1` (`0x00000001`) |
-| 4118 (`0x1016`) | 13 | default | Saved `CSkpStyle` property 1004: `bool = False` |
-| 4131 (`0x1023`) | 16 | default | Saved `CSkpStyle` property 1005: `u32 = 8` (`0x00000008`) |
-| 4147 (`0x1033`) | 13 | default | Saved `CSkpStyle` property 1006: `bool = True` |
-| 4160 (`0x1040`) | 16 | default | Saved `CSkpStyle` property 1007: `u32 = 3` (`0x00000003`) |
-| 4176 (`0x1050`) | 13 | default | Saved `CSkpStyle` property 1008: `bool = False` |
-| 4189 (`0x105d`) | 16 | default | Saved `CSkpStyle` property 1009: `u32 = 4` (`0x00000004`) |
-| 4205 (`0x106d`) | 13 | default | Saved `CSkpStyle` property 1010: `bool = False` |
-| 4218 (`0x107a`) | 16 | default | Saved `CSkpStyle` property 1011: `u32 = 5` (`0x00000005`) |
-| 4234 (`0x108a`) | 13 | default | Saved `CSkpStyle` property 1012: `bool = False` |
-| 4247 (`0x1097`) | 16 | default | Saved `CSkpStyle` property 1014: `u32 = 4278190080` (`0xff000000`) |
-| 4263 (`0x10a7`) | 13 | default | Saved `CSkpStyle` property 1015: `bool = False` |
-| 4276 (`0x10b4`) | 13 | default | Saved `CSkpStyle` property 1016: `bool = True` |
-| 4289 (`0x10c1`) | 16 | default | Saved `CSkpStyle` property 2001: `u32 = 2` (`0x00000002`) |
-| 4305 (`0x10d1`) | 16 | default | Saved `CSkpStyle` property 2002: `u32 = 4291355105` (`0xffc8e1e1`) |
-| 4321 (`0x10e1`) | 16 | default | Saved `CSkpStyle` property 2003: `u32 = 4291330176` (`0xffc88080`) |
-| 4337 (`0x10f1`) | 13 | default | Saved `CSkpStyle` property 2004: `bool = False` |
-| 4350 (`0x10fe`) | 13 | default | Saved `CSkpStyle` property 2005: `bool = True` |
-| 4363 (`0x110b`) | 16 | default | Saved `CSkpStyle` property 2006: `u32 = 0` (`0x00000000`) |
-| 4379 (`0x111b`) | 13 | default | Saved `CSkpStyle` property 2007: `bool = True` |
-| 4392 (`0x1128`) | 20 | default | Saved `CSkpStyle` property 2008: `f64 = 0.65` |
-| 4412 (`0x113c`) | 16 | default | Saved `CSkpStyle` property 4000: `u32 = 4294967295` (`0xffffffff`) |
-| 4428 (`0x114c`) | 16 | default | Saved `CSkpStyle` property 4001: `u32 = 4294944140` (`0xffffa58c`) |
-| 4444 (`0x115c`) | 13 | default | Saved `CSkpStyle` property 4002: `bool = False` |
-| 4457 (`0x1169`) | 16 | default | Saved `CSkpStyle` property 4003: `u32 = 4282356543` (`0xff3f933f`) |
-| 4473 (`0x1179`) | 13 | default | Saved `CSkpStyle` property 4004: `bool = False` |
-| 4486 (`0x1186`) | 16 | default | Saved `CSkpStyle` property 4005: `u32 = 50` (`0x00000032`) |
-| 4502 (`0x1196`) | 13 | default | Saved `CSkpStyle` property 4006: `bool = True` |
-| 4515 (`0x11a3`) | 16 | default | Saved `CSkpStyle` property 4007: `u32 = 0` (`0x00000000`) |
-| 4531 (`0x11b3`) | 13 | default | Saved `CSkpStyle` property 5000: `bool = True` |
-| 4544 (`0x11c0`) | 8 | default | Saved `CSkpStyle` property 5001: `count = 0` (empty watermark list; when `count >= 1`, followed by `count` MFC `CWatermark` / null `<MODEL SPACE>` object refs storing `info_found`, `info_filename` UTF-16LE source path, 29-byte display block, `name`, and `CDib` ref) |
-| 4552 (`0x11c8`) | 16 | default | Saved `CSkpStyle` property 7000: `u32 = 4278255615` (`0xff00ffff`) |
-| 4568 (`0x11d8`) | 16 | default | Saved `CSkpStyle` property 7001: `u32 = 4278190335` (`0xff0000ff`) |
-| 4584 (`0x11e8`) | 16 | default | Saved `CSkpStyle` property 7002: `u32 = 4286611584` (`0xff808080`) |
-| 4600 (`0x11f8`) | 16 | default | Saved `CSkpStyle` property 7003: `u32 = 4287458918` (`0xff8d6e66`) |
-| 4616 (`0x1208`) | 16 | default | Saved `CSkpStyle` property 7004: `u32 = 4290822336` (`0xffc0c0c0`) |
-| 4632 (`0x1218`) | 16 | default | Saved `CSkpStyle` property 7005: `u32 = 4278190335` (`0xff0000ff`) |
-| 4648 (`0x1228`) | 13 | default | Saved `CSkpStyle` property 7008: `bool = True` |
-| 4661 (`0x1235`) | 13 | default | Saved `CSkpStyle` property 7010: `bool = False` |
-| 4674 (`0x1242`) | 13 | default | Saved `CSkpStyle` property 7011: `bool = False` |
-| 4687 (`0x124f`) | 13 | default | Saved `CSkpStyle` property 7012: `bool = False` |
-| 4700 (`0x125c`) | 16 | default | Saved `CSkpStyle` property 7013: `u32 = 3` (`0x00000003`) |
-| 4716 (`0x126c`) | 16 | default | Saved `CSkpStyle` property 7014: `u32 = 4` (`0x00000004`) |
-| 4732 (`0x127c`) | 13 | default | Saved `CSkpStyle` property 7015: `bool = False` |
-| 4745 (`0x1289`) | 16 | default | Saved `CSkpStyle` property 7016: `u32 = 4278190080` (`0xff000000`) |
-| 4761 (`0x1299`) | 13 | default | Saved `CSkpStyle` property 7017: `bool = False` |
-| 4774 (`0x12a6`) | 13 | default | Saved `CSkpStyle` property 7018: `bool = False` |
-| 4787 (`0x12b3`) | 13 | default | Saved `CSkpStyle` property 8000: `bool = True` |
-| 4800 (`0x12c0`) | 20 | default | Saved `CSkpStyle` property 8001: `f64 = 1.0` |
-| 4820 (`0x12d4`) | 13 | default | Saved `CSkpStyle` property 8002: `bool = True` |
-| 4833 (`0x12e1`) | 20 | default | Saved `CSkpStyle` property 8003: `f64 = 0.8` |
-| 4853 (`0x12f5`) | 13 | default | Saved `CSkpStyle` property 8100: `bool = False` |
-| 4866 (`0x1302`) | 16 | default | Saved `CSkpStyle` property 8102: `f32 = 10.0` |
-| 4882 (`0x1312`) | 16 | default | Saved `CSkpStyle` property 8103: `f32 = 0.0` |
-| 4898 (`0x1322`) | 2 | format | `CSkpStyleManager` selected saved style back-ref (`u16 = 15`; tail ref `+1383`) |
-| 4900 (`0x1324`) | 2 | format | Working `CSkpStyle` short class-ref (`0x8000 | 14` -> slot 16; tail ref `+1385`) |
-| 4902 (`0x1326`) | 3 | format | `Working CSkpStyle` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 4905 (`0x1329`) | 16 | default | Working `CSkpStyle` UUID (`667aac7a-d15a-409d-9d21-24ffa8045e61`, Windows LE; tail `+1390`) |
-| 4921 (`0x1339`) | 4 | default | Working `CSkpStyle` source `.style` path `''` |
-| 4925 (`0x133d`) | 4 | format | Working `CSkpStyle` format version (`u32 = 3`) |
-| 4929 (`0x1341`) | 14 | default | Working `CSkpStyle` name `'Style'` |
-| 4943 (`0x134f`) | 4 | default | Working `CSkpStyle` description `''` |
-| 4947 (`0x1353`) | 4 | format | Working `CSkpStyle` property count (`u32 = 56`) |
-| 4951 (`0x1357`) | 16 | default | Working `CSkpStyle` property 1000: `u32 = 1` (`0x00000001`) |
-| 4967 (`0x1367`) | 16 | default | Working `CSkpStyle` property 1001: `u32 = 0` (`0x00000000`) |
-| 4983 (`0x1377`) | 16 | default | Working `CSkpStyle` property 1002: `u32 = 1` (`0x00000001`) |
-| 4999 (`0x1387`) | 13 | default | Working `CSkpStyle` property 1004: `bool = False` |
-| 5012 (`0x1394`) | 16 | default | Working `CSkpStyle` property 1005: `u32 = 8` (`0x00000008`) |
-| 5028 (`0x13a4`) | 13 | default | Working `CSkpStyle` property 1006: `bool = True` |
-| 5041 (`0x13b1`) | 16 | default | Working `CSkpStyle` property 1007: `u32 = 3` (`0x00000003`) |
-| 5057 (`0x13c1`) | 13 | default | Working `CSkpStyle` property 1008: `bool = False` |
-| 5070 (`0x13ce`) | 16 | default | Working `CSkpStyle` property 1009: `u32 = 4` (`0x00000004`) |
-| 5086 (`0x13de`) | 13 | default | Working `CSkpStyle` property 1010: `bool = False` |
-| 5099 (`0x13eb`) | 16 | default | Working `CSkpStyle` property 1011: `u32 = 5` (`0x00000005`) |
-| 5115 (`0x13fb`) | 13 | default | Working `CSkpStyle` property 1012: `bool = False` |
-| 5128 (`0x1408`) | 16 | default | Working `CSkpStyle` property 1014: `u32 = 4278190080` (`0xff000000`) |
-| 5144 (`0x1418`) | 13 | default | Working `CSkpStyle` property 1015: `bool = False` |
-| 5157 (`0x1425`) | 13 | default | Working `CSkpStyle` property 1016: `bool = True` |
-| 5170 (`0x1432`) | 16 | default | Working `CSkpStyle` property 2001: `u32 = 2` (`0x00000002`) |
-| 5186 (`0x1442`) | 16 | default | Working `CSkpStyle` property 2002: `u32 = 4291355105` (`0xffc8e1e1`) |
-| 5202 (`0x1452`) | 16 | default | Working `CSkpStyle` property 2003: `u32 = 4291330176` (`0xffc88080`) |
-| 5218 (`0x1462`) | 13 | default | Working `CSkpStyle` property 2004: `bool = False` |
-| 5231 (`0x146f`) | 13 | default | Working `CSkpStyle` property 2005: `bool = True` |
-| 5244 (`0x147c`) | 16 | default | Working `CSkpStyle` property 2006: `u32 = 0` (`0x00000000`) |
-| 5260 (`0x148c`) | 13 | default | Working `CSkpStyle` property 2007: `bool = True` |
-| 5273 (`0x1499`) | 20 | default | Working `CSkpStyle` property 2008: `f64 = 0.65` |
-| 5293 (`0x14ad`) | 16 | default | Working `CSkpStyle` property 4000: `u32 = 4294967295` (`0xffffffff`) |
-| 5309 (`0x14bd`) | 16 | default | Working `CSkpStyle` property 4001: `u32 = 4294944140` (`0xffffa58c`) |
-| 5325 (`0x14cd`) | 13 | default | Working `CSkpStyle` property 4002: `bool = False` |
-| 5338 (`0x14da`) | 16 | default | Working `CSkpStyle` property 4003: `u32 = 4282356543` (`0xff3f933f`) |
-| 5354 (`0x14ea`) | 13 | default | Working `CSkpStyle` property 4004: `bool = False` |
-| 5367 (`0x14f7`) | 16 | default | Working `CSkpStyle` property 4005: `u32 = 50` (`0x00000032`) |
-| 5383 (`0x1507`) | 13 | default | Working `CSkpStyle` property 4006: `bool = True` |
-| 5396 (`0x1514`) | 16 | default | Working `CSkpStyle` property 4007: `u32 = 0` (`0x00000000`) |
-| 5412 (`0x1524`) | 13 | default | Working `CSkpStyle` property 5000: `bool = True` |
-| 5425 (`0x1531`) | 8 | default | Working `CSkpStyle` property 5001: `count = 0` (empty watermark list) |
-| 5433 (`0x1539`) | 16 | default | Working `CSkpStyle` property 7000: `u32 = 4278255615` (`0xff00ffff`) |
-| 5449 (`0x1549`) | 16 | default | Working `CSkpStyle` property 7001: `u32 = 4278190335` (`0xff0000ff`) |
-| 5465 (`0x1559`) | 16 | default | Working `CSkpStyle` property 7002: `u32 = 4286611584` (`0xff808080`) |
-| 5481 (`0x1569`) | 16 | default | Working `CSkpStyle` property 7003: `u32 = 4287458918` (`0xff8d6e66`) |
-| 5497 (`0x1579`) | 16 | default | Working `CSkpStyle` property 7004: `u32 = 4290822336` (`0xffc0c0c0`) |
-| 5513 (`0x1589`) | 16 | default | Working `CSkpStyle` property 7005: `u32 = 4278190335` (`0xff0000ff`) |
-| 5529 (`0x1599`) | 13 | default | Working `CSkpStyle` property 7008: `bool = True` |
-| 5542 (`0x15a6`) | 13 | default | Working `CSkpStyle` property 7010: `bool = False` |
-| 5555 (`0x15b3`) | 13 | default | Working `CSkpStyle` property 7011: `bool = False` |
-| 5568 (`0x15c0`) | 13 | default | Working `CSkpStyle` property 7012: `bool = False` |
-| 5581 (`0x15cd`) | 16 | default | Working `CSkpStyle` property 7013: `u32 = 3` (`0x00000003`) |
-| 5597 (`0x15dd`) | 16 | default | Working `CSkpStyle` property 7014: `u32 = 4` (`0x00000004`) |
-| 5613 (`0x15ed`) | 13 | default | Working `CSkpStyle` property 7015: `bool = False` |
-| 5626 (`0x15fa`) | 16 | default | Working `CSkpStyle` property 7016: `u32 = 4278190080` (`0xff000000`) |
-| 5642 (`0x160a`) | 13 | default | Working `CSkpStyle` property 7017: `bool = False` |
-| 5655 (`0x1617`) | 13 | default | Working `CSkpStyle` property 7018: `bool = False` |
-| 5668 (`0x1624`) | 13 | default | Working `CSkpStyle` property 8000: `bool = True` |
-| 5681 (`0x1631`) | 20 | default | Working `CSkpStyle` property 8001: `f64 = 1.0` |
-| 5701 (`0x1645`) | 13 | default | Working `CSkpStyle` property 8002: `bool = True` |
-| 5714 (`0x1652`) | 20 | default | Working `CSkpStyle` property 8003: `f64 = 0.8` |
-| 5734 (`0x1666`) | 13 | default | Working `CSkpStyle` property 8100: `bool = False` |
-| 5747 (`0x1673`) | 16 | default | Working `CSkpStyle` property 8102: `f32 = 10.0` |
-| 5763 (`0x1683`) | 16 | default | Working `CSkpStyle` property 8103: `f32 = 0.0` |
-| 5779 (`0x1693`) | 1 | default | `CSkpStyleManager.active_style_changed` (`u8 = 0`) |
-| 5780 (`0x1694`) | 3 | format | `CWatermarkManager` `CEntity` preamble: null `CAttributeContainer` ref (`u16 = 0`) + `pid_mask` (`u8 = 0`, no persistent ID) |
-| 5783 (`0x1697`) | 4 | format | `CWatermarkManager` `watermark_count` (`u32 = 0`) |
-| 5787 (`0x169b`) | 4 | format | `CWatermarkManager` selection/flags (`u32 = 0`) |
-| 5791 (`0x169f`) | 1 | default | `CWatermarkManager.display_watermarks` (`u8 = 1`) |
-| 5792 (`0x16a0`) | 4 | format | Loaded classification schema count (`u32 = 0` when none; when `>= 1`, followed by `count` MFC `CSchemaZipFile` objects storing `dir_path` UTF-16LE source folder without `.skc`, `schema_name` UTF-16LE e.g. `'IFC 2x3'`, `zip_len: u32`, and raw `.skc` ZIP bytes) |
+### 8.3 Complete Field-by-Field Specification (`0 .. 6,068`)
+
+Every byte of the `6,068`-byte classic v17 blank document is listed below in file order. Each `format` row states what breaks if the field is altered; each `default` row states why OpenSKP chose that value:
+
+| Offset | Size | Kind | Field & Value | Rationale (`default`) / What Breaks (`format`) |
+|---:|---:|---|---|---|
+| 0 (`0x0000`) | 32 | format | File magic UTF-16LE string `'SketchUp Model'` (`FF FE FF 0E` + 14 code units) | Changing any magic byte makes `SketchUpAPI` reject the file with `SU_ERROR_MODEL_INVALID (12)`. |
+| 32 (`0x0020`) | 20 | format | Archive version UTF-16LE string `'{17.0.1}'` (SketchUp 2017; selects `CEntity` PID masks and v17 schemas) | Changing or corrupting the version string desynchronizes version-gated `CEntity` PID masks (`SU_ERROR_MODEL_INVALID`). |
+| 52 (`0x0034`) | 16 | default | Model UUID (`76774bbc-1cde-5fba-b9ba-6914fe7e4bda`, Windows LE; randomized per written file in C++/Rust and replaceable via `set_guid` in all six ports) | Deterministic OpenSKP UUIDv5 (`openskp:classic:v17:model`) in the blank document; C++/Rust generate a fresh UUIDv4 per written file. |
+| 68 (`0x0044`) | 4 | format | Saved model file path UTF-16LE string `''` (`FF FE FF 00`) | Replacing the UTF-16LE string prefix corrupts header framing (`SU_ERROR_MODEL_INVALID`); kept empty so no local path is embedded. |
+| 72 (`0x0048`) | 4 | default | Save timestamp (`u32 = 946684800` = `2000-01-01T00:00:00Z`, Unix `time_t`) | Fixed Y2K epoch (`2000-01-01T00:00:00Z`) keeps blank builds deterministic without leaking build-machine clock time. |
+| 76 (`0x004c`) | 17 | format | `CVersionMap` MFC class declaration (`0xFFFF`, schema 0, ASCII `'CVersionMap'`; allocates class slot 1 and `CVersionMap` object slot 2) | Corrupting the `0xFFFF` tag or `'CVersionMap'` class name breaks MFC archive bootstrap (`SU_ERROR_MODEL_INVALID (12)`). |
+| 93 (`0x005d`) | 26 | format | `CVersionMap` entry: `'CArcCurve'` -> schema 3 (`utf16` + `u32`) | Changing `'CArcCurve'` schema away from 3 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 119 (`0x0077`) | 28 | format | `CVersionMap` entry: `'CAttribute'` -> schema 0 (`utf16` + `u32`) | Changing `'CAttribute'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 147 (`0x0093`) | 46 | format | `CVersionMap` entry: `'CAttributeContainer'` -> schema 0 (`utf16` + `u32`) | Changing `'CAttributeContainer'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 193 (`0x00c1`) | 38 | format | `CVersionMap` entry: `'CAttributeNamed'` -> schema 1 (`utf16` + `u32`) | Changing `'CAttributeNamed'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 231 (`0x00e7`) | 40 | format | `CVersionMap` entry: `'CBackgroundImage'` -> schema 10 (`utf16` + `u32`) | Changing `'CBackgroundImage'` schema away from 10 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 271 (`0x010f`) | 22 | format | `CVersionMap` entry: `'CCamera'` -> schema 5 (`utf16` + `u32`) | Changing `'CCamera'` schema away from 5 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 293 (`0x0125`) | 28 | format | `CVersionMap` entry: `'CComponent'` -> schema 11 (`utf16` + `u32`) | Changing `'CComponent'` schema away from 11 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 321 (`0x0141`) | 44 | format | `CVersionMap` entry: `'CComponentBehavior'` -> schema 5 (`utf16` + `u32`) | Changing `'CComponentBehavior'` schema away from 5 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 365 (`0x016d`) | 48 | format | `CVersionMap` entry: `'CComponentDefinition'` -> schema 10 (`utf16` + `u32`) | Changing `'CComponentDefinition'` schema away from 10 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 413 (`0x019d`) | 44 | format | `CVersionMap` entry: `'CComponentInstance'` -> schema 5 (`utf16` + `u32`) | Changing `'CComponentInstance'` schema away from 5 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 457 (`0x01c9`) | 50 | format | `CVersionMap` entry: `'CConstructionGeometry'` -> schema 0 (`utf16` + `u32`) | Changing `'CConstructionGeometry'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 507 (`0x01fb`) | 42 | format | `CVersionMap` entry: `'CConstructionLine'` -> schema 1 (`utf16` + `u32`) | Changing `'CConstructionLine'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 549 (`0x0225`) | 44 | format | `CVersionMap` entry: `'CConstructionPoint'` -> schema 0 (`utf16` + `u32`) | Changing `'CConstructionPoint'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 593 (`0x0251`) | 20 | format | `CVersionMap` entry: `'CCurve'` -> schema 4 (`utf16` + `u32`) | Changing `'CCurve'` schema away from 4 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 613 (`0x0265`) | 38 | format | `CVersionMap` entry: `'CDefinitionList'` -> schema 0 (`utf16` + `u32`) | Changing `'CDefinitionList'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 651 (`0x028b`) | 16 | format | `CVersionMap` entry: `'CDib'` -> schema 3 (`utf16` + `u32`) | Changing `'CDib'` schema away from 3 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 667 (`0x029b`) | 28 | format | `CVersionMap` entry: `'CDimension'` -> schema 1 (`utf16` + `u32`) | Changing `'CDimension'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 695 (`0x02b7`) | 40 | format | `CVersionMap` entry: `'CDimensionLinear'` -> schema 6 (`utf16` + `u32`) | Changing `'CDimensionLinear'` schema away from 6 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 735 (`0x02df`) | 40 | format | `CVersionMap` entry: `'CDimensionRadial'` -> schema 2 (`utf16` + `u32`) | Changing `'CDimensionRadial'` schema away from 2 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 775 (`0x0307`) | 38 | format | `CVersionMap` entry: `'CDimensionStyle'` -> schema 4 (`utf16` + `u32`) | Changing `'CDimensionStyle'` schema away from 4 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 813 (`0x032d`) | 38 | format | `CVersionMap` entry: `'CDrawingElement'` -> schema 9 (`utf16` + `u32`) | Changing `'CDrawingElement'` schema away from 9 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 851 (`0x0353`) | 18 | format | `CVersionMap` entry: `'CEdge'` -> schema 2 (`utf16` + `u32`) | Changing `'CEdge'` schema away from 2 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 869 (`0x0365`) | 24 | format | `CVersionMap` entry: `'CEdgeUse'` -> schema 1 (`utf16` + `u32`) | Changing `'CEdgeUse'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 893 (`0x037d`) | 22 | format | `CVersionMap` entry: `'CEntity'` -> schema 5 (`utf16` + `u32`) | Changing `'CEntity'` schema away from 5 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 915 (`0x0393`) | 18 | format | `CVersionMap` entry: `'CFace'` -> schema 3 (`utf16` + `u32`) | Changing `'CFace'` schema away from 3 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 933 (`0x03a5`) | 44 | format | `CVersionMap` entry: `'CFaceTextureCoords'` -> schema 4 (`utf16` + `u32`) | Changing `'CFaceTextureCoords'` schema away from 4 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 977 (`0x03d1`) | 32 | format | `CVersionMap` entry: `'CFontManager'` -> schema 0 (`utf16` + `u32`) | Changing `'CFontManager'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1009 (`0x03f1`) | 20 | format | `CVersionMap` entry: `'CGroup'` -> schema 1 (`utf16` + `u32`) | Changing `'CGroup'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1029 (`0x0405`) | 20 | format | `CVersionMap` entry: `'CImage'` -> schema 1 (`utf16` + `u32`) | Changing `'CImage'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1049 (`0x0419`) | 20 | format | `CVersionMap` entry: `'CLayer'` -> schema 2 (`utf16` + `u32`) | Changing `'CLayer'` schema away from 2 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1069 (`0x042d`) | 34 | format | `CVersionMap` entry: `'CLayerManager'` -> schema 4 (`utf16` + `u32`) | Changing `'CLayerManager'` schema away from 4 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1103 (`0x044f`) | 18 | format | `CVersionMap` entry: `'CLoop'` -> schema 1 (`utf16` + `u32`) | Changing `'CLoop'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1121 (`0x0461`) | 26 | format | `CVersionMap` entry: `'CMaterial'` -> schema 12 (`utf16` + `u32`) | Changing `'CMaterial'` schema away from 12 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1147 (`0x047b`) | 40 | format | `CVersionMap` entry: `'CMaterialManager'` -> schema 4 (`utf16` + `u32`) | Changing `'CMaterialManager'` schema away from 4 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1187 (`0x04a3`) | 26 | format | `CVersionMap` entry: `'CPageList'` -> schema 1 (`utf16` + `u32`) | Changing `'CPageList'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1213 (`0x04bd`) | 30 | format | `CVersionMap` entry: `'CPolyline3d'` -> schema 0 (`utf16` + `u32`) | Changing `'CPolyline3d'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1243 (`0x04db`) | 34 | format | `CVersionMap` entry: `'CRelationship'` -> schema 0 (`utf16` + `u32`) | Changing `'CRelationship'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1277 (`0x04fd`) | 40 | format | `CVersionMap` entry: `'CRelationshipMap'` -> schema 0 (`utf16` + `u32`) | Changing `'CRelationshipMap'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1317 (`0x0525`) | 42 | format | `CVersionMap` entry: `'CRenderingOptions'` -> schema 36 (`utf16` + `u32`) | Changing `'CRenderingOptions'` schema away from 36 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1359 (`0x054f`) | 30 | format | `CVersionMap` entry: `'CSchemaFile'` -> schema 1 (`utf16` + `u32`) | Changing `'CSchemaFile'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1389 (`0x056d`) | 42 | format | `CVersionMap` entry: `'CSchemaFilterFile'` -> schema 0 (`utf16` + `u32`) | Changing `'CSchemaFilterFile'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1431 (`0x0597`) | 36 | format | `CVersionMap` entry: `'CSchemaZipFile'` -> schema 1 (`utf16` + `u32`) | Changing `'CSchemaZipFile'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1467 (`0x05bb`) | 34 | format | `CVersionMap` entry: `'CSectionPlane'` -> schema 2 (`utf16` + `u32`) | Changing `'CSectionPlane'` schema away from 2 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1501 (`0x05dd`) | 30 | format | `CVersionMap` entry: `'CShadowInfo'` -> schema 7 (`utf16` + `u32`) | Changing `'CShadowInfo'` schema away from 7 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1531 (`0x05fb`) | 22 | format | `CVersionMap` entry: `'CSkFont'` -> schema 1 (`utf16` + `u32`) | Changing `'CSkFont'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1553 (`0x0611`) | 26 | format | `CVersionMap` entry: `'CSketchCS'` -> schema 0 (`utf16` + `u32`) | Changing `'CSketchCS'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1579 (`0x062b`) | 36 | format | `CVersionMap` entry: `'CSketchUpModel'` -> schema 26 (`utf16` + `u32`) | Changing `'CSketchUpModel'` schema away from 26 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1615 (`0x064f`) | 34 | format | `CVersionMap` entry: `'CSketchUpPage'` -> schema 1 (`utf16` + `u32`) | Changing `'CSketchUpPage'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1649 (`0x0671`) | 26 | format | `CVersionMap` entry: `'CSkpStyle'` -> schema 1 (`utf16` + `u32`) | Changing `'CSkpStyle'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1675 (`0x068b`) | 40 | format | `CVersionMap` entry: `'CSkpStyleManager'` -> schema 2 (`utf16` + `u32`) | Changing `'CSkpStyleManager'` schema away from 2 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1715 (`0x06b3`) | 18 | format | `CVersionMap` entry: `'CText'` -> schema 9 (`utf16` + `u32`) | Changing `'CText'` schema away from 9 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1733 (`0x06c5`) | 28 | format | `CVersionMap` entry: `'CTextStyle'` -> schema 5 (`utf16` + `u32`) | Changing `'CTextStyle'` schema away from 5 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1761 (`0x06e1`) | 24 | format | `CVersionMap` entry: `'CTexture'` -> schema 6 (`utf16` + `u32`) | Changing `'CTexture'` schema away from 6 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1785 (`0x06f9`) | 28 | format | `CVersionMap` entry: `'CThumbnail'` -> schema 1 (`utf16` + `u32`) | Changing `'CThumbnail'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1813 (`0x0715`) | 22 | format | `CVersionMap` entry: `'CVertex'` -> schema 0 (`utf16` + `u32`) | Changing `'CVertex'` schema away from 0 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1835 (`0x072b`) | 26 | format | `CVersionMap` entry: `'CViewPage'` -> schema 12 (`utf16` + `u32`) | Changing `'CViewPage'` schema away from 12 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1861 (`0x0745`) | 28 | format | `CVersionMap` entry: `'CWatermark'` -> schema 1 (`utf16` + `u32`) | Changing `'CWatermark'` schema away from 1 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1889 (`0x0761`) | 42 | format | `CVersionMap` entry: `'CWatermarkManager'` -> schema 2 (`utf16` + `u32`) | Changing `'CWatermarkManager'` schema away from 2 fails with `SU_ERROR_MODEL_VERSION (13)` or `SU_ERROR_MODEL_INVALID (12)`. |
+| 1931 (`0x078b`) | 40 | format | `CVersionMap` closing sentinel UTF-16LE string `'End-Of-Version-Map'` | Changing the sentinel prevents `CVersionMap::Serialize` from terminating and overruns into `CSketchUpModel` (`SU_ERROR_MODEL_INVALID (12)`). |
+| 1971 (`0x07b3`) | 4 | format | `CSketchUpModel` header word 0 (`u32 = 0`) | Fixed 4-byte `CSketchUpModel` header slot; omitting or resizing shifts every subsequent field (`SU_ERROR_MODEL_INVALID`). |
+| 1975 (`0x07b7`) | 4 | format | `CSketchUpModel` header format version/flag (`u32 = 1` in v17–v20) | Fixed 4-byte v17–v20 model header slot; omitting or resizing desynchronizes the archive stream (`SU_ERROR_MODEL_INVALID`). |
+| 1979 (`0x07bb`) | 4 | format | String code page (`u32 = 1200` / `0x04B0`, Windows UTF-16LE) | Declares UTF-16LE (1200) for legacy ANSI `CString` fallback; omitting its 4 bytes shifts the header (`SU_ERROR_MODEL_INVALID`). |
+| 1983 (`0x07bf`) | 4 | format | Model preview thumbnail status (`u32 = 0` when no preview `CDib` is stored) | Fixed 4-byte status word paired with the null `CDib` ref at `@1995`; omitting shifts `next_persistent_id` (`SU_ERROR_MODEL_INVALID`). |
+| 1987 (`0x07c3`) | 8 | default | `next_persistent_id` counter (`u64 = 6`, immediately following built-in PIDs `1..5`; updated by writer) | Starts at `6` because the empty document uses persistent IDs `1..5` (saved style, two fonts, `Layer0`, `Layer_Layer0`). |
+| 1995 (`0x07cb`) | 2 | format | Model preview thumbnail `CDib` pointer (`u16 = 0`, null MFC object ref) | Non-null tag without a serialized `CDib` object corrupts the MFC store map (`SU_ERROR_MODEL_INVALID (12)`). |
+| 1997 (`0x07cd`) | 4 | format | Post-thumbnail model header flag (`u32 = 1`) | Fixed 4-byte post-thumbnail header slot; omitting shifts `CComponentBehavior` and `SUOptionsManager` (`SU_ERROR_MODEL_INVALID`). |
+| 2001 (`0x07d1`) | 7 | format | Reserved pre-behavior model header bytes (7 zero bytes) | Fixed 7-byte header alignment before `no_scale_mask`; omitting shifts `SUOptionsManager` (`SU_ERROR_MODEL_INVALID`). |
+| 2008 (`0x07d8`) | 4 | default | Root `CComponentBehavior.no_scale_mask` (`u32 = 0`; written by C++ and Rust `DocumentOptions`) | Zero leaves all scale handles enabled by default. |
+| 2012 (`0x07dc`) | 4 | default | Model description UTF-16LE string `''` (`SUModelGetDescription`) | Blank model starts with an empty description until user metadata is supplied. |
+| 2016 (`0x07e0`) | 4 | format | `SUOptionsManager` table format version (`u32 = 3`) | Fixed 4-byte `SUOptionsManager` header word before `provider_count`; omitting misaligns provider names (`SU_ERROR_MODEL_INVALID`). |
+| 2020 (`0x07e4`) | 4 | format | `SUOptionsManager` provider count (`u32 = 4`) | Wrong count reads too few or too many provider tables and misaligns `CAttributeContainer` (`SU_ERROR_MODEL_INVALID (12)`). |
+| 2024 (`0x07e8`) | 28 | format | Options provider 0 name `'NamedOptions'` | Renaming an options provider breaks SketchUp's built-in `SUOptionsProvider` lookup. |
+| 2052 (`0x0804`) | 4 | format | `NamedOptions` end-of-entries empty key `''` | Omitting the empty-key sentinel causes the key/value loop to read `'PageOptions'` as an entry key (`SU_ERROR_MODEL_INVALID`). |
+| 2056 (`0x0808`) | 26 | format | Options provider 1 name `'PageOptions'` | Required built-in scene transition options provider name. |
+| 2082 (`0x0822`) | 34 | default | `PageOptions['ShowTransition']`: tag `0x07` (`bool`), `True` (`1`) | Smooth camera transitions enabled when switching between saved scenes. |
+| 2116 (`0x0844`) | 41 | default | `PageOptions['TransitionTime']`: tag `0x06` (`f64`), `1.0` s | Clean 1.0 s scene transition duration. |
+| 2157 (`0x086d`) | 4 | format | `PageOptions` end-of-entries empty key `''` | Terminates `PageOptions` key/value pairs; corruption misaligns `'SlideshowOptions'` (`SU_ERROR_MODEL_INVALID`). |
+| 2161 (`0x0871`) | 36 | format | Options provider 2 name `'SlideshowOptions'` | Required built-in slideshow options provider name. |
+| 2197 (`0x0895`) | 32 | default | `SlideshowOptions['LoopSlideshow']`: tag `0x07` (`bool`), `True` (`1`) | Standard continuous looping when presenting scenes as a slideshow. |
+| 2229 (`0x08b5`) | 31 | default | `SlideshowOptions['SlideTime']`: tag `0x06` (`f64`), `2.0` s | Clean 2.0 s pause per slide during slideshow playback. |
+| 2260 (`0x08d4`) | 4 | format | `SlideshowOptions` end-of-entries empty key `''` | Terminates `SlideshowOptions` key/value pairs; corruption misaligns `'UnitsOptions'` (`SU_ERROR_MODEL_INVALID`). |
+| 2264 (`0x08d8`) | 28 | format | Options provider 3 name `'UnitsOptions'` | Required built-in model units provider name (`SUModelGetUnits` reads here). |
+| 2292 (`0x08f4`) | 39 | default | `UnitsOptions['LengthPrecision']`: tag `0x04`, `i32 = 3` | Three decimal places (`0.001`) matches standard engineering decimal precision. |
+| 2331 (`0x091b`) | 33 | default | `UnitsOptions['LengthFormat']`: tag `0x04`, `i32 = 0` (`Decimal`) | Decimal display (`0`) matches `.skp`'s floating-point coordinate model across metric and imperial units. |
+| 2364 (`0x093c`) | 29 | default | `UnitsOptions['LengthUnit']`: tag `0x04`, `i32 = 0` (`Inches`) | Matches SketchUp's native internal coordinate unit (`1.0 == 1 inch`) when no unit option is passed. |
+| 2393 (`0x0959`) | 40 | default | `UnitsOptions['LengthSnapEnabled']`: tag `0x07`, `bool = False` (`0`) | Grid length snapping off by default for unconstrained CAD/programmatic inspection. |
+| 2433 (`0x0981`) | 45 | default | `UnitsOptions['LengthSnapLength']`: tag `0x06`, `f64 = 0.1` in | Clean `0.1` decimal step matching `LengthFormat = Decimal` when snapping is enabled. |
+| 2478 (`0x09ae`) | 37 | default | `UnitsOptions['AnglePrecision']`: tag `0x04`, `i32 = 1` | One decimal place (`0.1°`) for angular readouts. |
+| 2515 (`0x09d3`) | 38 | default | `UnitsOptions['AngleSnapEnabled']`: tag `0x07`, `bool = True` (`1`) | Standard 15° protractor snapping for interactive rotation tools. |
+| 2553 (`0x09f9`) | 31 | default | `UnitsOptions['SnapAngle']`: tag `0x06`, `f64 = 15.0` deg | Divides `90°` into 6 equal 15° increments (`15°, 30°, 45°, 60°, 75°, 90°`). |
+| 2584 (`0x0a18`) | 46 | default | `UnitsOptions['SuppressUnitsDisplay']`: tag `0x07`, `bool = False` (`0`) | Shows explicit unit suffixes on dimension and measurement readouts. |
+| 2630 (`0x0a46`) | 38 | default | `UnitsOptions['ForceInchDisplay']`: tag `0x07`, `bool = False` (`0`) | Does not force `"` inch marks when decimal or metric formats are active. |
+| 2668 (`0x0a6c`) | 25 | default | `UnitsOptions['AreaUnit']`: tag `0x04`, `i32 = 0` (sq in) | Matches default `LengthUnit = Inches`. |
+| 2693 (`0x0a85`) | 29 | default | `UnitsOptions['VolumeUnit']`: tag `0x04`, `i32 = 0` (cu in) | Matches default `LengthUnit = Inches`. |
+| 2722 (`0x0aa2`) | 35 | default | `UnitsOptions['AreaPrecision']`: tag `0x04`, `i32 = 3` | Consistent 3-decimal precision matching `LengthPrecision`. |
+| 2757 (`0x0ac5`) | 39 | default | `UnitsOptions['VolumePrecision']`: tag `0x04`, `i32 = 3` | Consistent 3-decimal precision matching `LengthPrecision`. |
+| 2796 (`0x0aec`) | 4 | format | `UnitsOptions` end-of-entries empty key `''` | Terminates `UnitsOptions`; omitting it overruns into `CAttributeContainer` (`SU_ERROR_MODEL_INVALID`). |
+| 2800 (`0x0af0`) | 25 | format | `CAttributeContainer` MFC class declaration (`0xFFFF`, schema 0, ASCII `'CAttributeContainer'`; allocates class slot 3 and `ModelProperties` container object slot 4) | Corrupting `CAttributeContainer` shifts every subsequent MFC store-map slot by 2 (`SU_ERROR_MODEL_INVALID (12)`). |
+| 2825 (`0x0b09`) | 3 | format | `CAttributeContainer` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Non-zero `pid_mask` consumes following tag bytes as persistent-ID payload (`SU_ERROR_MODEL_INVALID`). |
+| 2828 (`0x0b0c`) | 21 | format | `CAttributeNamed` MFC class declaration (`0xFFFF`, schema 1, ASCII `'CAttributeNamed'`; allocates class slot 5 and `ModelProperties` dictionary object slot 6) | Corrupting `CAttributeNamed` breaks attribute-dictionary deserialization and shifts store-map slots (`SU_ERROR_MODEL_INVALID (12)`). |
+| 2849 (`0x0b21`) | 3 | format | `CAttributeNamed` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Non-zero bytes misalign the `CAttributeNamed` header word (`SU_ERROR_MODEL_INVALID`). |
+| 2852 (`0x0b24`) | 4 | format | `CAttributeNamed` header word (`u32 = 0`) | Must be `0` in schema 1 `CAttributeNamed` records. |
+| 2856 (`0x0b28`) | 34 | format | Internal model-info dictionary name `'ModelProperties'` | Reserved internal dictionary name excluded from user `SUModelGetAttributeDictionaries`. |
+| 2890 (`0x0b4a`) | 30 | default | `ModelProperties['IsClassified']`: tag `0x07` (`bool`), `False` (`0`) | Blank model carries no IFC/BIM classification assignments initially. |
+| 2920 (`0x0b68`) | 24 | default | `ModelProperties['IsDynamic']`: tag `0x07` (`bool`), `False` (`0`) | Blank model is not a Dynamic Component. |
+| 2944 (`0x0b80`) | 18 | default | `ModelProperties['IsLive']`: tag `0x07` (`bool`), `False` (`0`) | Blank model is not a Live Component. |
+| 2962 (`0x0b92`) | 4 | format | `ModelProperties` end-of-entries empty key `''` | Terminates `ModelProperties` entries; removing it reads the container terminator as a string (`SU_ERROR_MODEL_INVALID`). |
+| 2966 (`0x0b96`) | 2 | format | `CAttributeContainer` children list null terminator (`u16 = 0`) | Non-zero value makes `CAttributeContainer` attempt to deserialize another `CAttributeNamed` (`SU_ERROR_MODEL_INVALID`). |
+| 2968 (`0x0b98`) | 6 | format | Three null `u16` object-pointer fields (6 zero bytes) before model `CCamera` | Non-zero tags attempt to resolve non-existent MFC objects before `CCamera` (`SU_ERROR_MODEL_INVALID`). |
+| 2974 (`0x0b9e`) | 13 | format | `CCamera` MFC class declaration (`0xFFFF`, schema 5, ASCII `'CCamera'`; allocates class slot 7 and model `CCamera` object slot 8) | Corrupting `CCamera` class declaration breaks start-camera deserialization and shifts slots 7–8 (`SU_ERROR_MODEL_INVALID (12)`). |
+| 2987 (`0x0bab`) | 24 | default | Model `CCamera.eye` (`3 x f64 = (90.0, -120.0, 80.0)` in) | Front-right-top `(90, -120, 80)` in from integer `3-4-5` (`150` in plan) and `8-15-17` (`170` in range) right triangles. |
+| 3011 (`0x0bc3`) | 24 | default | Model `CCamera.target` (`3 x f64 = (0.0, 0.0, 0.0)` in) | Looks directly at the world origin `(0, 0, 0)`. |
+| 3035 (`0x0bdb`) | 24 | default | Model `CCamera.up` (`3 x f64 = (-24/85, 32/85, 15/17)`) | Exact rational unit vector keeping world `+Z` vertical relative to view direction `(-9/17, 12/17, -8/17)`. |
+| 3059 (`0x0bf3`) | 16 | default | Model `CCamera` near/far clip distances (`2 x f64 = (1.0, 2000.0)` in) | `1` in to 2000 in initial frustum comfortably brackets architectural and mechanical models. |
+| 3075 (`0x0c03`) | 1 | default | Model `CCamera.perspective` (`u8 = 1`, perspective projection) | 3D perspective start view rather than orthographic plan projection. |
+| 3076 (`0x0c04`) | 8 | default | Model `CCamera.fov` (`f64 = 35.0` deg) | Natural 35° vertical field of view (~50 mm lens equivalent) with minimal edge distortion. |
+| 3084 (`0x0c0c`) | 8 | default | Model `CCamera.ortho_height` (`f64 = 150.0` in) | Matches the `150` in horizontal camera radius when toggling parallel projection. |
+| 3092 (`0x0c14`) | 24 | default | Model `CCamera` frustum/window shift parameters (`3 x f64 = (0.0, 0.0, 0.0)`) | Centered unshifted camera frustum (no 2-point perspective pan/tilt offset). |
+| 3116 (`0x0c2c`) | 8 | default | Model `CCamera.aspect_ratio` (`f64 = 0.0`, unconstrained) | `0.0` lets the viewport use the user's window aspect ratio without letterbox bars. |
+| 3124 (`0x0c34`) | 2 | default | Model `CCamera.fov_is_height` (`u8 = 1`) + camera flag (`u8 = 0`) | Interprets `fov` vertically (`fov_is_height = True`) with standard 3D camera mode. |
+| 3126 (`0x0c36`) | 4 | default | Model `CCamera.description` UTF-16LE string `''` | Empty camera description on the initial view. |
+| 3130 (`0x0c3a`) | 8 | default | Model `CCamera.image_width` (`f64 = 0.0` mm) | `0.0` uses angle-based `fov` rather than physical film-back focal length. |
+| 3138 (`0x0c42`) | 1 | default | Model `CCamera.is_2d` (`u8 = 0`, 3D camera) | Standard 3D orbit camera (`is_2d = False`). |
+| 3139 (`0x0c43`) | 8 | default | Model `CCamera.scale_2d` (`f64 = 1.0`) | Unit 2D zoom factor (`1.0`) when 2D camera mode is inactive. |
+| 3147 (`0x0c4b`) | 16 | default | Model `CCamera.center_2d` (`2 x f64 = (0.0, 0.0)`) | Zero 2D pan offset `(0.0, 0.0)`. |
+| 3163 (`0x0c5b`) | 3 | format | `CRenderingOptions` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Non-zero `pid_mask` shifts the entire fixed-width 213-byte `CRenderingOptions` struct (`SU_ERROR_MODEL_INVALID`). |
+| 3166 (`0x0c5e`) | 4 | default | `CRenderingOptions.RenderMode` (`u32 = 2`, ShadedWithTextures; item 2001) | Displays material colours and UV-mapped textures out of the box. |
+| 3170 (`0x0c62`) | 1 | default | `CRenderingOptions.ModelTransparency` / X-ray (`u8 = 0`; item 2004) | Opaque shading by default rather than global X-ray mode. |
+| 3171 (`0x0c63`) | 1 | default | `CRenderingOptions.MaterialTransparency` (`u8 = 1`; item 2005) | Translucent materials (`opacity < 1`) render semi-transparently. |
+| 3172 (`0x0c64`) | 1 | default | `CRenderingOptions.JitterEdges` (`u8 = 0`; item 1012) | Exact vertex-to-vertex edge rendering without lateral jitter. |
+| 3173 (`0x0c65`) | 4 | default | `CRenderingOptions.EdgeDisplayMode` (`u32 = 1`; item 1000) | Visible edges keep unpainted geometry legible in shaded views. |
+| 3177 (`0x0c69`) | 4 | default | `CRenderingOptions.BackgroundColor` RGBA `(255, 255, 255, 255)` (item 4000) | Plain pure-white viewport background (`#FFFFFF`) with no colour cast. |
+| 3181 (`0x0c6d`) | 4 | default | `CRenderingOptions.ForegroundColor` RGBA `(0, 0, 0, 255)` (item 1014) | Pure black strokes give maximum contrast on the white background. |
+| 3185 (`0x0c71`) | 4 | default | `CRenderingOptions.HighlightColor` RGBA `(0, 120, 215, 255)` (item 7000) | Accessible medium blue selection highlight distinct from geometry. |
+| 3189 (`0x0c75`) | 4 | default | `CRenderingOptions.ConstructionColor` RGBA `(112, 112, 112, 255)` (item 7002) | Mid-grey construction guides visually subordinate to black model edges. |
+| 3193 (`0x0c79`) | 1 | default | `CRenderingOptions.DisplayShadows` (`u8 = 0`) | Shadows off initially for fast, clean viewport shading. |
+| 3194 (`0x0c7a`) | 1 | default | `CRenderingOptions.DisplayInstanceAxes` (`u8 = 0`) | Local component axes hidden so placed instances stay visually clean. |
+| 3195 (`0x0c7b`) | 1 | default | `CRenderingOptions.DisplayColorByLayer` / Color by Tag (`u8 = 0`; item 7011) | Faces display their own/inherited materials rather than tag colours. |
+| 3196 (`0x0c7c`) | 1 | default | `CRenderingOptions.Texture` (`u8 = 1`; item 2007) | Textured materials sample their image rather than flat average colour. |
+| 3197 (`0x0c7d`) | 4 | default | `CRenderingOptions.EdgeColorMode` (`u32 = 1`; item 1002) | Uniform black edge strokes independent of material or tag paint. |
+| 3201 (`0x0c81`) | 1 | default | `CRenderingOptions.ExtendLines` (`u8 = 0`; item 1004) | No architectural overshoot strokes past vertices by default. |
+| 3202 (`0x0c82`) | 4 | default | `CRenderingOptions.LineExtension` (`u32 = 4` px; item 1005) | Even 4 px overshoot length when line extensions are toggled on. |
+| 3206 (`0x0c86`) | 1 | default | `CRenderingOptions.DrawSilhouettes` / Profiles (`u8 = 1`; item 1006) | Silhouette profiles distinguish outer contours from coplanar interior edges. |
+| 3207 (`0x0c87`) | 4 | default | `CRenderingOptions.SilhouetteWidth` (`u32 = 2` px; item 1007) | Light 2 px profile weight without heavy cartoon outlines. |
+| 3211 (`0x0c8b`) | 1 | default | `CRenderingOptions.DrawDepthQue` (`u8 = 0`; item 1008) | Uniform stroke weight regardless of camera distance. |
+| 3212 (`0x0c8c`) | 4 | default | `CRenderingOptions.DepthQueWidth` (`u32 = 3` px; item 1009) | Moderate 3 px maximum width when depth cueing is toggled on. |
+| 3216 (`0x0c90`) | 1 | default | `CRenderingOptions.DrawLineEnds` / Endpoints (`u8 = 0`; item 1010) | No thickened endpoint ticks on clean technical geometry. |
+| 3217 (`0x0c91`) | 4 | default | `CRenderingOptions.LineEndWidth` (`u32 = 4` px; item 1011) | Balanced 4 px endpoint length when endpoints are toggled on. |
+| 3221 (`0x0c95`) | 1 | default | `CRenderingOptions.DrawProfilesOnly` (`u8 = 0`) | Draws all non-soft edges, not only outer silhouette profiles. |
+| 3222 (`0x0c96`) | 1 | default | `CRenderingOptions.DrawHidden` (`u8 = 0`; item 7010) | Hidden entities stay invisible during normal viewing. |
+| 3223 (`0x0c97`) | 4 | format | `CRenderingOptions` reserved word (`u32 = 0`) | Fixed schema-36 `CRenderingOptions` reserved slot; non-zero values are undefined in v17. |
+| 3227 (`0x0c9b`) | 4 | default | `CRenderingOptions.FaceFrontColor` RGBA `(242, 242, 242, 255)` (item 2002) | Neutral light grey (`#F2F2F2`) shades unpainted fronts cleanly against pure white. |
+| 3231 (`0x0c9f`) | 4 | default | `CRenderingOptions.FaceBackColor` RGBA `(148, 166, 184, 255)` (item 2003) | Muted slate blue-grey (`#94A6B8`) clearly flags reversed face normals. |
+| 3235 (`0x0ca3`) | 8 | default | `CRenderingOptions.InactiveFade` (`f64 = 0.70`) | Gentle 70% fade keeps surrounding context legible while editing a group/component. |
+| 3243 (`0x0cab`) | 8 | default | `CRenderingOptions.InstanceFade` (`f64 = 0.50`) | 50% fade differentiates peer instances of the edited component. |
+| 3251 (`0x0cb3`) | 1 | default | `CRenderingOptions.InactiveHidden` (`u8 = 0`) | Keeps rest of model visible during in-place component editing. |
+| 3252 (`0x0cb4`) | 1 | default | `CRenderingOptions.InstanceHidden` (`u8 = 0`) | Keeps sibling instances visible during in-place component editing. |
+| 3253 (`0x0cb5`) | 1 | default | `CRenderingOptions.DisplayFog` (`u8 = 0`) | Distance fog off for clear, unattenuated shading. |
+| 3254 (`0x0cb6`) | 4 | default | `CRenderingOptions.FogColor` RGBA `(255, 255, 255, 255)` | Matches the white background colour when fog is enabled. |
+| 3258 (`0x0cba`) | 1 | default | `CRenderingOptions.FogUseBkColor` (`u8 = 1`) | Automatically tracks `BackgroundColor` for seamless horizon fog. |
+| 3259 (`0x0cbb`) | 8 | default | `CRenderingOptions.FogStartDist` (`f64 = -1.0`, automatic) | `-1.0` sentinel selects automatic camera-relative fog near plane. |
+| 3267 (`0x0cc3`) | 8 | default | `CRenderingOptions.FogEndDist` (`f64 = -1.0`, automatic) | `-1.0` sentinel selects automatic camera-relative fog far plane. |
+| 3275 (`0x0ccb`) | 4 | default | `CRenderingOptions.StrokeMode` (`u32 = 1`) | Standard vector stroke rendering mode (`1`). |
+| 3279 (`0x0ccf`) | 4 | default | `CRenderingOptions.EdgeType` (`u32 = 0`; item 1001) | Standard crisp vector strokes without sketchy NPR distortion. |
+| 3283 (`0x0cd3`) | 1 | default | `CRenderingOptions.DisplaySketchAxes` (`u8 = 1`; item 7008) | World RGB axes give immediate scale and orientation reference at the origin. |
+| 3284 (`0x0cd4`) | 1 | default | `CRenderingOptions.DisplayText` (`u8 = 1`) | Shows `CText` callouts and screen labels created by the writer. |
+| 3285 (`0x0cd5`) | 1 | default | `CRenderingOptions.DisplayDims` (`u8 = 1`) | Shows `CDimensionLinear` annotations created by the writer. |
+| 3286 (`0x0cd6`) | 1 | default | `CRenderingOptions.HideConstructionGeometry` (`u8 = 0`; item 7012) | Added construction lines and points are visible when created. |
+| 3287 (`0x0cd7`) | 4 | default | `CRenderingOptions.SkyColor` RGBA `(220, 232, 244, 255)` (item 4001) | Soft pale sky tint ready if a user turns horizon/sky display on. |
+| 3291 (`0x0cdb`) | 4 | default | `CRenderingOptions.HorizonColor` RGBA `(255, 255, 255, 0)` (item 4007) | Transparent white horizon blend matching the white background. |
+| 3295 (`0x0cdf`) | 4 | default | `CRenderingOptions.GroundColor` RGBA `(210, 208, 202, 255)` (item 4003) | Neutral warm grey ground tint ready if ground display is turned on. |
+| 3299 (`0x0ce3`) | 1 | default | `CRenderingOptions.DrawHorizon` (`u8 = 0`; item 4002) | Sky disabled so the viewport stays a clean plain white backdrop. |
+| 3300 (`0x0ce4`) | 1 | default | `CRenderingOptions.DrawGround` (`u8 = 0`; item 4004) | Ground plane disabled for an uncluttered plain white studio view. |
+| 3301 (`0x0ce5`) | 1 | default | `CRenderingOptions.DrawUnderground` (`u8 = 1`; item 4006) | Geometry below `Z = 0` remains visible from below when ground is shown. |
+| 3302 (`0x0ce6`) | 4 | default | `CRenderingOptions.GroundTransparency` (`u32 = 50`; item 4005) | Even 50% transparency when ground plane display is enabled. |
+| 3306 (`0x0cea`) | 4 | default | `CRenderingOptions.SectionActiveColor` RGBA `(80, 120, 160, 255)` (item 7003) | Steel-blue active section plane frame matching the cool UI palette. |
+| 3310 (`0x0cee`) | 4 | default | `CRenderingOptions.SectionInactiveColor` RGBA `(176, 176, 176, 255)` (item 7004) | Light neutral grey for inactive section plane indicators. |
+| 3314 (`0x0cf2`) | 4 | default | `CRenderingOptions.SectionDefaultCutColor` RGBA `(32, 32, 32, 255)` (item 7005) | Dark charcoal section-cut stroke distinct from black model edges. |
+| 3318 (`0x0cf6`) | 4 | default | `CRenderingOptions.SectionCutWidth` (`u32 = 3` px; item 7014) | Clean 3 px section-cut line weight. |
+| 3322 (`0x0cfa`) | 4 | default | `CRenderingOptions.SectionDisplayMode` (`u32 = 3`; item 7013) | Shows both section plane widgets and active section cuts. |
+| 3326 (`0x0cfe`) | 4 | default | `CRenderingOptions.TransparencySort` (`u32 = 0`; item 2006) | Single-pass alpha sorting avoids multi-pass overhead on large scenes. |
+| 3330 (`0x0d02`) | 1 | default | `CRenderingOptions.EdgeHaloFlag` (`u8 = 1`; item 1016) | Standard depth-buffer bias prevents edge z-fighting on faces. |
+| 3331 (`0x0d03`) | 8 | default | `CRenderingOptions.CreaseAngleRad` (`f64 = 0.2617993877991494` rad = `15°`) | Exact `π/12` rad (`15°`) smooth-normal crease threshold matching `SnapAngle`. |
+| 3339 (`0x0d0b`) | 1 | default | `CRenderingOptions.ShowViewName` (`u8 = 1`) | Displays standard `'Top'` / `'Front'` orientation label in aligned orthographic views. |
+| 3340 (`0x0d0c`) | 4 | default | `CRenderingOptions.LockedColor` RGBA `(200, 40, 40, 255)` (item 7001) | Muted crimson bounding-box indicator for locked groups/instances. |
+| 3344 (`0x0d10`) | 1 | default | `CRenderingOptions.DisplayWatermarks` (`u8 = 0`; item 5000) | No watermark overlay on plain OpenSKP documents. |
+| 3345 (`0x0d11`) | 8 | default | `CRenderingOptions.TransparencyFactor` (`f64 = 0.5`; item 2008) | Even 50% midpoint opacity factor for X-ray / transparency blending. |
+| 3353 (`0x0d19`) | 1 | default | `CRenderingOptions.DrawBackEdges` (`u8 = 0`; item 1015) | Occluded back edges stay hidden unless dashed back-edges mode is enabled. |
+| 3354 (`0x0d1a`) | 1 | default | `CRenderingOptions.MatchPhotoBackgroundEnable` (`u8 = 1`; item 8000) | Allows Match Photo background display if a photo scene is added. |
+| 3355 (`0x0d1b`) | 8 | default | `CRenderingOptions.MatchPhotoBackgroundOpacity` (`f64 = 1.0`; item 8001) | Full opacity for Match Photo background reference images. |
+| 3363 (`0x0d23`) | 1 | default | `CRenderingOptions.MatchPhotoForegroundEnable` (`u8 = 0`; item 8002) | Does not wash foreground photo over shaded 3D faces by default. |
+| 3364 (`0x0d24`) | 8 | default | `CRenderingOptions.MatchPhotoForegroundOpacity` (`f64 = 0.5`; item 8003) | Even 50% blend factor when Match Photo foreground overlay is enabled. |
+| 3372 (`0x0d2c`) | 8 | format | Post-`CRenderingOptions` model words (`u32 = 0`, `u32 = 1`) | Corrupting these words desynchronizes the transition into `CSketchUpModel`'s `CComponent` base (`SU_ERROR_MODEL_INVALID`). |
+| 3380 (`0x0d34`) | 3 | format | `CSketchUpModel` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Root model `CAttributeContainer` splice point; invalid tag corrupts root dictionary reading (`SU_ERROR_MODEL_INVALID`). |
+| 3383 (`0x0d37`) | 5 | format | `CSketchUpModel` `CComponent` base flags (`00 00 00 01 01`) | Required `CComponent` schema-11 base header; altering shifts `CMaterialManager` (`SU_ERROR_MODEL_INVALID`). |
+| 3388 (`0x0d3c`) | 3 | format | `CMaterialManager` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Non-zero bytes corrupt `CMaterialManager` start (`SU_ERROR_MODEL_INVALID`). |
+| 3391 (`0x0d3f`) | 5 | format | `CMaterialManager` header pad (5 zero bytes) | Fixed schema-4 `CMaterialManager` header before `material_count`. |
+| 3396 (`0x0d44`) | 4 | format | `CMaterialManager.material_count` (`u32 = 0`; materials splice after `@3400` at slot 9) | Setting non-zero with zero serialized `CMaterial` objects reads `CLayerManager` as a material (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3400 (`0x0d48`) | 2 | format | `CMaterialManager` active material pointer (`u16 = 0`, null = unpainted) | Invalid non-zero slot breaks active-material resolution (`SU_ERROR_MODEL_INVALID`). |
+| 3402 (`0x0d4a`) | 3 | format | `CLayerManager` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Non-zero bytes shift `layer_count` (`SU_ERROR_MODEL_INVALID`). |
+| 3405 (`0x0d4d`) | 4 | format | `CLayerManager.layer_count` (`u32 = 1`) | Setting `0` omits required `'Layer0'`; setting `>1` without extra `CLayer` records overruns into `CDefinitionList` (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3409 (`0x0d51`) | 12 | format | `CLayer` MFC class declaration (`0xFFFF`, schema 3, ASCII `'CLayer'`; allocates class slot 9 and `Layer0` object slot 10) | Corrupting `CLayer` class declaration prevents `'Layer0'` deserialization and shifts slot 9–10 (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3421 (`0x0d5d`) | 4 | default | `Layer0` `CEntity` preamble: null attrs (`u16 = 0`) + persistent ID `4` (`01 04`) | Compact 1-byte persistent ID `4` within the blank document's `1..5` range. |
+| 3425 (`0x0d61`) | 16 | format | Default untagged layer name `'Layer0'` | SketchUp's internal untagged layer identifier (`SULayer` index 0; displayed as `'Untagged'` in 2020+ UI). |
+| 3441 (`0x0d71`) | 5 | default | `Layer0` `hidden = 0` (`u8`), flags (`u16 = 0`), embedded material persistent ID `5` (`01 05`) | Untagged geometry is visible (`hidden = False`), with compact PID `5` on its owned tag material. |
+| 3446 (`0x0d76`) | 28 | format | `Layer0` internal colour-material name `'Layer_Layer0'` | SketchUp's `Layer_<name>` naming convention tying a tag's owned `CMaterial` to `'Layer0'`. |
+| 3474 (`0x0d92`) | 2 | format | `Layer0` embedded material owner flag (`u16 = 256` / `0x0100`) | Marks the `CMaterial` as layer-owned (`0x0100`, no texture `CDib` pointer serialized). |
+| 3476 (`0x0d94`) | 4 | default | `Layer0` default tag colour RGBA `(120, 120, 120, 255)` | Neutral mid-grey (`#787878`) avoids bright red tinting when Color by Tag is toggled on. |
+| 3480 (`0x0d98`) | 4 | format | `Layer0` empty texture path `''` | Layer colour materials carry an empty texture path string. |
+| 3484 (`0x0d9c`) | 21 | default | `Layer0` 21-byte material tail (`colorize = (0, 0)`, `alpha = 0.5`, `use_opacity = 0`, `trailer = 0`; user layers splice after `@3505`) | Uncolorized opaque tag swatch (`use_opacity = 0`) with standard `0.5` alpha slot. |
+| 3505 (`0x0db1`) | 2 | format | Active-layer object back-ref (`u16 = 10` -> `Layer0`) | Pointing at a non-`CLayer` slot fails `CLayerManager` active-layer assignment (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3507 (`0x0db3`) | 4 | format | `CDefinitionList.definition_count` (`u32 = 0`) | Non-zero count in an empty model reads root entity count as a `CComponentDefinition` (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3511 (`0x0db7`) | 4 | format | Root entity list `root_entity_count` (`u32 = 0`; document tail starts at `@3515`) | Non-zero count in an empty model reads the tail `CShadowInfo` as a geometry entity (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3515 (`0x0dbb`) | 6 | format | Root `CComponent` closing words (`u32 = 0` relationship count + `u16 = 0`) | Non-zero relationship count tries to read `CRelationship` records before `CShadowInfo` (`SU_ERROR_MODEL_INVALID`). |
+| 3521 (`0x0dc1`) | 3 | format | `CShadowInfo` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble shifts `CShadowInfo` fields (`SU_ERROR_MODEL_INVALID`). |
+| 3524 (`0x0dc4`) | 4 | default | `CShadowInfo.ShadowTime` (`u32 = 1742479200` = `2025-03-20T14:00:00Z`, Unix `time_t`) | Fixed 2025 vernal equinox afternoon (`14:00 UTC`) gives balanced sun elevation without date drift. |
+| 3528 (`0x0dc8`) | 1 | default | `CShadowInfo.DaylightSavings` (`u8 = 0`) | UTC-aligned `TZOffset = 0.0` uses no daylight-saving shift. |
+| 3529 (`0x0dc9`) | 4 | default | `CShadowInfo.City` UTF-16LE string `''` | Empty city name so new files carry no real-world location (`SUModelIsGeoReferenced == False`). |
+| 3533 (`0x0dcd`) | 4 | default | `CShadowInfo.Country` UTF-16LE string `''` | Empty country name for an unlocated blank document. |
+| 3537 (`0x0dd1`) | 8 | default | `CShadowInfo.Longitude` (`f64 = 0.0` deg) | Zero longitude (`0.0°`) for an unlocated model. |
+| 3545 (`0x0dd9`) | 8 | default | `CShadowInfo.Latitude` (`f64 = 0.0` deg) | Zero latitude (`0.0°`) for an unlocated model. |
+| 3553 (`0x0de1`) | 8 | default | `CShadowInfo.TZOffset` (`f64 = 0.0` h) | UTC (`0.0` hours) matches `longitude = 0.0`. |
+| 3561 (`0x0de9`) | 24 | default | `CShadowInfo` `NorthAngle` (`0.0`) + north direction `(1.0, 0.0)` (`3 x f64`) | Model `+Y` (green axis) points due north (`NorthAngle = 0°`). |
+| 3585 (`0x0e01`) | 4 | default | `CShadowInfo`: `DisplayNorth=0`, `DisplayOnAllFaces=1`, `DisplayOnGroundPlane=1`, `EdgesCastShadows=0` (`4 x u8`) | Standard face and ground shadow receivers ready when shadows are enabled, without north-arrow or edge-shadow clutter. |
+| 3589 (`0x0e05`) | 8 | default | `CShadowInfo.Light` (`u32 = 75`) and `CShadowInfo.Dark` (`u32 = 35`) | `75 / 35` sun-to-ambient balance keeps shadowed faces readable without harsh black shadows. |
+| 3597 (`0x0e0d`) | 1 | default | `CShadowInfo.UseSunForAllShading` (`u8 = 0`) | Camera headlamp shading stays active while shadows are off. |
+| 3598 (`0x0e0e`) | 3 | format | `CPageList` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble misaligns `page_count` (`SU_ERROR_MODEL_INVALID`). |
+| 3601 (`0x0e11`) | 4 | format | `CPageList.page_count` (`u32 = 0`) | Non-zero count with no `CViewPage` records reads `CSketchCS` as a scene (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3605 (`0x0e15`) | 2 | format | `CPageList.selected_page_ref` (`u16 = 0`, null) | Non-null back-ref with zero pages fails `CPageList` validation (`SU_ERROR_MODEL_INVALID`). |
+| 3607 (`0x0e17`) | 3 | format | `CPageList` closing bytes (3 zero bytes) | Fixed `CPageList` schema-1 trailer before `CSketchCS`. |
+| 3610 (`0x0e1a`) | 3 | format | `CSketchCS` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble misaligns the model axes vectors (`SU_ERROR_MODEL_INVALID`). |
+| 3613 (`0x0e1d`) | 7 | format | `CSketchCS` (model axes) flags (`01 01`) + 5 zero header bytes | Required `CSketchCS` header framing before the 4 axis `3 x f64` vectors. |
+| 3620 (`0x0e24`) | 24 | default | `CSketchCS.origin` (`3 x f64 = (0.0, 0.0, 0.0)` in) | World coordinate origin `(0, 0, 0)`. |
+| 3644 (`0x0e3c`) | 24 | default | `CSketchCS.x_axis` (`3 x f64 = (1.0, 0.0, 0.0)`) | Identity `+X` red axis. |
+| 3668 (`0x0e54`) | 24 | default | `CSketchCS.y_axis` (`3 x f64 = (0.0, 1.0, 0.0)`) | Identity `+Y` green axis. |
+| 3692 (`0x0e6c`) | 24 | default | `CSketchCS.z_axis` (`3 x f64 = (0.0, 0.0, 1.0)`) | Identity `+Z` blue axis (orthonormal right-handed basis; non-orthonormal axes fail `SUModelLoad`). |
+| 3716 (`0x0e84`) | 68 | format | Empty post-axes model sub-tables (68 zero bytes before `CDimensionStyle`) | Zero counts/null pointers for empty classifications, fog/sky extras, and guide lists; non-zero counts attempt to deserialize absent sub-objects (`SU_ERROR_MODEL_INVALID`). |
+| 3784 (`0x0ec8`) | 3 | format | `CDimensionStyle` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble prevents `CDimensionStyle` from reading its inline `CSkFont` (`SU_ERROR_MODEL_INVALID`). |
+| 3787 (`0x0ecb`) | 13 | format | `CSkFont` MFC class declaration (`0xFFFF`, schema 1, ASCII `'CSkFont'`; allocates class slot 11 and dimension `CSkFont` object slot 12) | Corrupting `CSkFont` declaration breaks font deserialization and shifts slots 11–16 (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3800 (`0x0ed8`) | 4 | default | Dimension `CSkFont` preamble: null attrs (`u16 = 0`) + persistent ID `2` (`01 02`) | Compact 1-byte persistent ID `2` for the dimension style font. |
+| 3804 (`0x0edc`) | 18 | default | `CDimensionStyle` font face name `'Verdana'` | `Verdana` ships preinstalled on both Windows and macOS with clear legibility at small sizes. |
+| 3822 (`0x0eee`) | 15 | default | Dimension `CSkFont` metrics: `flags = 0` (`u16`), `point_size = 10` (`u32`), `use_world_size = 0` (`u8`), `world_size = 1.0` (`f64`) | Regular 10 pt screen-sized type (`use_world_size = False`) keeps dimensions readable across zoom levels. |
+| 3837 (`0x0efd`) | 22 | default | `CDimensionStyle`: `has_3d=0`, `flag=1`, `ext_offset=4`, `ext_overshoot=8`, `line_weight=1`, `arrow_type=3` (closed), `arrow_size=8` | Clean 1 px dimension lines with 4 px gap, 8 px overshoot, and 8 px closed arrowheads. |
+| 3859 (`0x0f13`) | 24 | default | `CDimensionStyle`: `hl_nonassoc=0`, `hl_color=(200,40,40,255)`, `show_radial_prefix=1`, `hide_out_of_plane=0` (`0.5`), `hide_small=0` (`8.0`) | Shows `R`/`Ø` radial prefixes and keeps foreshortened or small dimensions visible by default. |
+| 3883 (`0x0f2b`) | 12 | default | `CDimensionStyle`: `color=(48,48,48,255)`, `use_text_color=0`, `align_flags=0` (3B), `show_units=1`, trailer pad (3B) | Dark neutral grey `(48, 48, 48)` dimension strokes with unit suffixes enabled. |
+| 3895 (`0x0f37`) | 3 | format | `CTextStyle` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble breaks `CTextStyle` inline `CSkFont` tag resolution (`SU_ERROR_MODEL_INVALID`). |
+| 3898 (`0x0f3a`) | 2 | format | `CTextStyle` inline `CSkFont` short class-ref (`0x8000 \| 11` -> slot 13) | Invalid class-ref breaks `CTextStyle` font instantiation (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3900 (`0x0f3c`) | 4 | default | Text `CSkFont` preamble: null attrs (`u16 = 0`) + persistent ID `3` (`01 03`) | Compact 1-byte persistent ID `3` for the leader/screen text font. |
+| 3904 (`0x0f40`) | 18 | default | `CTextStyle` font face name `'Verdana'` | Uses the same cross-platform `'Verdana'` family as `CDimensionStyle` and inline annotations. |
+| 3922 (`0x0f52`) | 15 | default | Text `CSkFont` metrics: `flags = 0` (`u16`), `point_size = 10` (`u32`), `use_world_size = 0` (`u8`), `world_size = 1.0` (`f64`) | Matching 10 pt screen-sized metrics across dimensions and leader texts. |
+| 3937 (`0x0f61`) | 22 | default | `CTextStyle`: `leader_type=2` (pushpin), `display_leader=1`, `flag=0`, `arrow_type=3` (closed), `vis=1`, text & leader RGBA `(32,32,32,255)` | Pushpin leader callouts with closed arrows and crisp dark charcoal `(32, 32, 32)` text. |
+| 3959 (`0x0f77`) | 2 | format | `CTextStyle` secondary font back-ref (`u16 = 13` -> `CTextStyle` font) | Pointing to a non-`CSkFont` slot fails `CTextStyle` deserialization (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3961 (`0x0f79`) | 3 | format | `CFontManager` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble shifts `CFontManager.font_count` (`SU_ERROR_MODEL_INVALID`). |
+| 3964 (`0x0f7c`) | 4 | format | `CFontManager.font_count` (`u32 = 2`) | Must match the two serialized `CSkFont` objects (`dim_font` and `text_font`); mismatch corrupts `CSkpStyleManager` (`SU_ERROR_MODEL_INVALID`). |
+| 3968 (`0x0f80`) | 2 | format | `CFontManager.fonts[0]` back-ref (`u16 = 12` -> dimension `CSkFont`) | Invalid back-ref fails `CFontManager` table population (`SU_ERROR_MODEL_INVALID`). |
+| 3970 (`0x0f82`) | 2 | format | `CFontManager.fonts[1]` back-ref (`u16 = 13` -> text `CSkFont`) | Invalid back-ref fails `CFontManager` table population (`SU_ERROR_MODEL_INVALID`). |
+| 3972 (`0x0f84`) | 2 | format | `CFontManager` closing word (`u16 = 0`) | Required `CFontManager` schema-0 closing null ref. |
+| 3974 (`0x0f86`) | 3 | format | `CSkpStyleManager` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble prevents `CSkpStyleManager` from reading its style list (`SU_ERROR_MODEL_INVALID`). |
+| 3977 (`0x0f89`) | 4 | format | `CSkpStyleManager.saved_style_count` (`u32 = 1`) | SketchUp requires at least one saved `CSkpStyle`; `0` or `>1` without matching objects fails with `SU_ERROR_MODEL_INVALID (12)`. |
+| 3981 (`0x0f8d`) | 15 | format | `CSkpStyle` MFC class declaration (`0xFFFF`, schema 2, ASCII `'CSkpStyle'`; allocates class slot 14 and Saved `CSkpStyle` object slot 15) | Corrupting Saved `CSkpStyle` class tag breaks style deserialization (`SU_ERROR_MODEL_INVALID (12)`). |
+| 3996 (`0x0f9c`) | 4 | default | Saved `CSkpStyle` preamble: null attrs (`u16 = 0`) + persistent ID `1` (`01 01`) | Saved style receives persistent ID `1` in the blank document. |
+| 4000 (`0x0fa0`) | 16 | default | Saved `CSkpStyle` UUID (`d2957f00-13db-5621-8993-cee60bbb9f03`, Windows LE) | Deterministic OpenSKP UUIDv5 (`openskp:classic:v17:saved-style`) under the RFC 4122 OID namespace. |
+| 4016 (`0x0fb0`) | 4 | default | Saved `CSkpStyle` source `.style` path `''` | Empty path so no external `.style` filesystem path is stored. |
+| 4020 (`0x0fb4`) | 4 | format | Saved `CSkpStyle` format version (`u32 = 3`) | Fixed 4-byte `CSkpStyle` version word (`3`) between the `.style` path and name; omitting misaligns the style name (`SU_ERROR_MODEL_INVALID`). |
+| 4024 (`0x0fb8`) | 34 | default | Saved `CSkpStyle` name `'OpenSKP Default'` | Identifies OpenSKP's built-in plain style clearly in SketchUp's Styles tray. |
+| 4058 (`0x0fda`) | 132 | default | Saved `CSkpStyle` description `'Plain white background with neutral front and back face shading.'` | States the style's visual behaviour plainly in the Styles browser. |
+| 4190 (`0x105e`) | 4 | format | Saved `CSkpStyle` property count (`u32 = 56`) | Changing count without matching `(id, valid, kind, val)` records overruns `CSkpStyle` (`SU_ERROR_MODEL_INVALID`). |
+| 4194 (`0x1062`) | 16 | default | Saved `CSkpStyle` property 1000: EdgeDisplayMode (`u32 = 1`, show edges) | Visible edges keep unpainted geometry legible in shaded views. |
+| 4210 (`0x1072`) | 16 | default | Saved `CSkpStyle` property 1001: EdgeType (`u32 = 0`, standard strokes) | Standard crisp vector strokes without sketchy NPR distortion. |
+| 4226 (`0x1082`) | 16 | default | Saved `CSkpStyle` property 1002: EdgeColorMode (`u32 = 1`, all same) | Uniform black edge strokes independent of material or tag paint. |
+| 4242 (`0x1092`) | 13 | default | Saved `CSkpStyle` property 1004: ExtendLines (`bool = False`) | No architectural overshoot strokes past vertices by default. |
+| 4255 (`0x109f`) | 16 | default | Saved `CSkpStyle` property 1005: LineExtension (`u32 = 4` px) | Even 4 px overshoot length when line extensions are toggled on. |
+| 4271 (`0x10af`) | 13 | default | Saved `CSkpStyle` property 1006: DrawSilhouettes (`bool = True`) | Silhouette profiles distinguish outer contours from coplanar interior edges. |
+| 4284 (`0x10bc`) | 16 | default | Saved `CSkpStyle` property 1007: SilhouetteWidth (`u32 = 2` px) | Light 2 px profile weight without heavy cartoon outlines. |
+| 4300 (`0x10cc`) | 13 | default | Saved `CSkpStyle` property 1008: DrawDepthQue (`bool = False`) | Uniform stroke weight regardless of camera distance. |
+| 4313 (`0x10d9`) | 16 | default | Saved `CSkpStyle` property 1009: DepthQueWidth (`u32 = 3` px) | Moderate 3 px maximum width when depth cueing is toggled on. |
+| 4329 (`0x10e9`) | 13 | default | Saved `CSkpStyle` property 1010: DrawLineEnds (`bool = False`) | No thickened endpoint ticks on clean technical geometry. |
+| 4342 (`0x10f6`) | 16 | default | Saved `CSkpStyle` property 1011: LineEndWidth (`u32 = 4` px) | Balanced 4 px endpoint length when endpoints are toggled on. |
+| 4358 (`0x1106`) | 13 | default | Saved `CSkpStyle` property 1012: JitterEdges (`bool = False`) | Exact vertex-to-vertex edge rendering without lateral jitter. |
+| 4371 (`0x1113`) | 16 | default | Saved `CSkpStyle` property 1014: ForegroundColor (`0xff000000`, RGBA `(0, 0, 0, 255)`) | Pure black strokes give maximum contrast on the white background. |
+| 4387 (`0x1123`) | 13 | default | Saved `CSkpStyle` property 1015: DrawBackEdges (`bool = False`) | Occluded back edges stay hidden unless dashed back-edges mode is enabled. |
+| 4400 (`0x1130`) | 13 | default | Saved `CSkpStyle` property 1016: EdgeHaloFlag (`bool = True`) | Standard depth-buffer bias prevents edge z-fighting on faces. |
+| 4413 (`0x113d`) | 16 | default | Saved `CSkpStyle` property 2001: RenderMode (`u32 = 2`, ShadedWithTextures) | Displays material colours and UV-mapped textures out of the box. |
+| 4429 (`0x114d`) | 16 | default | Saved `CSkpStyle` property 2002: FaceFrontColor (`0xfff2f2f2`, RGBA `(242, 242, 242, 255)`) | Neutral light grey (`#F2F2F2`) shades unpainted fronts cleanly against pure white. |
+| 4445 (`0x115d`) | 16 | default | Saved `CSkpStyle` property 2003: FaceBackColor (`0xffb8a694`, RGBA `(148, 166, 184, 255)`) | Muted slate blue-grey (`#94A6B8`) clearly flags reversed face normals. |
+| 4461 (`0x116d`) | 13 | default | Saved `CSkpStyle` property 2004: ModelTransparency (`bool = False`) | Opaque shading by default rather than global X-ray mode. |
+| 4474 (`0x117a`) | 13 | default | Saved `CSkpStyle` property 2005: MaterialTransparency (`bool = True`) | Translucent materials (`opacity < 1`) render semi-transparently. |
+| 4487 (`0x1187`) | 16 | default | Saved `CSkpStyle` property 2006: TransparencySort (`u32 = 0`, faster) | Single-pass alpha sorting avoids multi-pass overhead on large scenes. |
+| 4503 (`0x1197`) | 13 | default | Saved `CSkpStyle` property 2007: Texture (`bool = True`) | Textured materials sample their image rather than flat average colour. |
+| 4516 (`0x11a4`) | 20 | default | Saved `CSkpStyle` property 2008: TransparencyFactor (`f64 = 0.5`) | Even 50% midpoint opacity factor for X-ray / transparency blending. |
+| 4536 (`0x11b8`) | 16 | default | Saved `CSkpStyle` property 4000: BackgroundColor (`0xffffffff`, RGBA `(255, 255, 255, 255)`) | Plain pure-white viewport background (`#FFFFFF`) with no colour cast. |
+| 4552 (`0x11c8`) | 16 | default | Saved `CSkpStyle` property 4001: SkyColor (`0xfff4e8dc`, RGBA `(220, 232, 244, 255)`) | Soft pale sky tint ready if a user turns horizon/sky display on. |
+| 4568 (`0x11d8`) | 13 | default | Saved `CSkpStyle` property 4002: DrawHorizon (`bool = False`) | Sky disabled so the viewport stays a clean plain white backdrop. |
+| 4581 (`0x11e5`) | 16 | default | Saved `CSkpStyle` property 4003: GroundColor (`0xffcad0d2`, RGBA `(210, 208, 202, 255)`) | Neutral warm grey ground tint ready if ground display is turned on. |
+| 4597 (`0x11f5`) | 13 | default | Saved `CSkpStyle` property 4004: DrawGround (`bool = False`) | Ground plane disabled for an uncluttered plain white studio view. |
+| 4610 (`0x1202`) | 16 | default | Saved `CSkpStyle` property 4005: GroundTransparency (`u32 = 50`) | Even 50% transparency when ground plane display is enabled. |
+| 4626 (`0x1212`) | 13 | default | Saved `CSkpStyle` property 4006: DrawUnderground (`bool = True`) | Geometry below `Z = 0` remains visible from below when ground is shown. |
+| 4639 (`0x121f`) | 16 | default | Saved `CSkpStyle` property 4007: HorizonColor (`0x00ffffff`, RGBA `(255, 255, 255, 0)`) | Transparent white horizon blend matching the white background. |
+| 4655 (`0x122f`) | 13 | default | Saved `CSkpStyle` property 5000: DisplayWatermarks (`bool = False`) | No watermark overlay on plain OpenSKP documents. |
+| 4668 (`0x123c`) | 8 | default | Saved `CSkpStyle` property 5001: WatermarkList (`count = 0`; when `>= 1`, followed by `count` MFC `CWatermark` / null `<MODEL SPACE>` object refs storing `info_found`, `info_filename` UTF-16LE source path, 29-byte display block, `name`, and `CDib` ref) | Zero embedded watermark images in the blank style. |
+| 4676 (`0x1244`) | 16 | default | Saved `CSkpStyle` property 7000: HighlightColor (`0xffd77800`, RGBA `(0, 120, 215, 255)`) | Accessible medium blue selection highlight distinct from geometry. |
+| 4692 (`0x1254`) | 16 | default | Saved `CSkpStyle` property 7001: LockedColor (`0xff2828c8`, RGBA `(200, 40, 40, 255)`) | Muted crimson bounding-box indicator for locked groups/instances. |
+| 4708 (`0x1264`) | 16 | default | Saved `CSkpStyle` property 7002: ConstructionColor (`0xff707070`, RGBA `(112, 112, 112, 255)`) | Mid-grey construction guides visually subordinate to black model edges. |
+| 4724 (`0x1274`) | 16 | default | Saved `CSkpStyle` property 7003: SectionActiveColor (`0xffa07850`, RGBA `(80, 120, 160, 255)`) | Steel-blue active section plane frame matching the cool UI palette. |
+| 4740 (`0x1284`) | 16 | default | Saved `CSkpStyle` property 7004: SectionInactiveColor (`0xffb0b0b0`, RGBA `(176, 176, 176, 255)`) | Light neutral grey for inactive section plane indicators. |
+| 4756 (`0x1294`) | 16 | default | Saved `CSkpStyle` property 7005: SectionDefaultCutColor (`0xff202020`, RGBA `(32, 32, 32, 255)`) | Dark charcoal section-cut stroke distinct from black model edges. |
+| 4772 (`0x12a4`) | 13 | default | Saved `CSkpStyle` property 7008: DisplaySketchAxes (`bool = True`) | World RGB axes give immediate scale and orientation reference at the origin. |
+| 4785 (`0x12b1`) | 13 | default | Saved `CSkpStyle` property 7010: DrawHidden (`bool = False`) | Hidden entities stay invisible during normal viewing. |
+| 4798 (`0x12be`) | 13 | default | Saved `CSkpStyle` property 7011: DisplayColorByLayer (`bool = False`) | Faces display their own/inherited materials rather than tag colours. |
+| 4811 (`0x12cb`) | 13 | default | Saved `CSkpStyle` property 7012: HideConstructionGeometry (`bool = False`) | Added construction lines and points are visible when created. |
+| 4824 (`0x12d8`) | 16 | default | Saved `CSkpStyle` property 7013: SectionDisplayMode (`u32 = 3`, planes `1` \| cuts `2`) | Shows both section plane widgets and active section cuts. |
+| 4840 (`0x12e8`) | 16 | default | Saved `CSkpStyle` property 7014: SectionCutWidth (`u32 = 3` px) | Clean 3 px section-cut line weight. |
+| 4856 (`0x12f8`) | 13 | default | Saved `CSkpStyle` property 7015: SectionCutFilled (`bool = False`) | Unfilled section cuts show interior wall/cavity geometry clearly. |
+| 4869 (`0x1305`) | 16 | default | Saved `CSkpStyle` property 7016: SectionDefaultFillColor (`0xff303030`, RGBA `(48, 48, 48, 255)`) | Dark neutral grey fill ready when section-cut fill is toggled on. |
+| 4885 (`0x1315`) | 13 | default | Saved `CSkpStyle` property 7017: DrawHiddenGeometry (`bool = False`) | Soft/hidden mesh edges stay hidden in normal shaded mode. |
+| 4898 (`0x1322`) | 13 | default | Saved `CSkpStyle` property 7018: DrawHiddenObjects (`bool = False`) | Hidden groups and component instances stay hidden in normal mode. |
+| 4911 (`0x132f`) | 13 | default | Saved `CSkpStyle` property 8000: MatchPhotoBackgroundEnable (`bool = True`) | Allows Match Photo background display if a photo scene is added. |
+| 4924 (`0x133c`) | 20 | default | Saved `CSkpStyle` property 8001: MatchPhotoBackgroundOpacity (`f64 = 1.0`) | Full opacity for Match Photo background reference images. |
+| 4944 (`0x1350`) | 13 | default | Saved `CSkpStyle` property 8002: MatchPhotoForegroundEnable (`bool = False`) | Does not wash foreground photo over shaded 3D faces by default. |
+| 4957 (`0x135d`) | 20 | default | Saved `CSkpStyle` property 8003: MatchPhotoForegroundOpacity (`f64 = 0.5`) | Even 50% blend factor when Match Photo foreground overlay is enabled. |
+| 4977 (`0x1371`) | 13 | default | Saved `CSkpStyle` property 8100: AmbientOcclusion (`bool = False`) | Flat deterministic face shading without screen-space AO darkening. |
+| 4990 (`0x137e`) | 16 | default | Saved `CSkpStyle` property 8102: AmbientOcclusionDistance (`f32 = 10.0`) | Clean 10 in fallback radius if ambient occlusion is enabled. |
+| 5006 (`0x138e`) | 16 | default | Saved `CSkpStyle` property 8103: AmbientOcclusionIntensity (`f32 = 0.0`) | Zero AO strength while ambient occlusion is disabled. |
+| 5022 (`0x139e`) | 2 | format | `CSkpStyleManager` selected saved style back-ref (`u16 = 15`) | Pointing away from the saved `CSkpStyle` slot fails active-style binding (`SU_ERROR_MODEL_INVALID (12)`). |
+| 5024 (`0x13a0`) | 2 | format | Working `CSkpStyle` short class-ref (`0x8000 \| 14` -> slot 16) | Corrupting Working `CSkpStyle` class tag breaks style deserialization (`SU_ERROR_MODEL_INVALID (12)`). |
+| 5026 (`0x13a2`) | 3 | format | Working `CSkpStyle` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Working style copy carries no persistent entity ID (`pid = 0`). |
+| 5029 (`0x13a5`) | 16 | default | Working `CSkpStyle` UUID (`9cc8082f-1730-5af9-a42a-02571a0803bb`, Windows LE) | Deterministic OpenSKP UUIDv5 (`openskp:classic:v17:working-style`) distinct from `saved_style_guid`. |
+| 5045 (`0x13b5`) | 4 | default | Working `CSkpStyle` source `.style` path `''` | Empty path so no external `.style` filesystem path is stored. |
+| 5049 (`0x13b9`) | 4 | format | Working `CSkpStyle` format version (`u32 = 3`) | Fixed 4-byte `CSkpStyle` version word (`3`) between the `.style` path and name; omitting misaligns the style name (`SU_ERROR_MODEL_INVALID`). |
+| 5053 (`0x13bd`) | 34 | default | Working `CSkpStyle` name `'OpenSKP Default'` | Identifies OpenSKP's built-in plain style clearly in SketchUp's Styles tray. |
+| 5087 (`0x13df`) | 132 | default | Working `CSkpStyle` description `'Plain white background with neutral front and back face shading.'` | States the style's visual behaviour plainly in the Styles browser. |
+| 5219 (`0x1463`) | 4 | format | Working `CSkpStyle` property count (`u32 = 56`) | Changing count without matching `(id, valid, kind, val)` records overruns `CSkpStyle` (`SU_ERROR_MODEL_INVALID`). |
+| 5223 (`0x1467`) | 16 | default | Working `CSkpStyle` property 1000: EdgeDisplayMode (`u32 = 1`, show edges) | Visible edges keep unpainted geometry legible in shaded views. |
+| 5239 (`0x1477`) | 16 | default | Working `CSkpStyle` property 1001: EdgeType (`u32 = 0`, standard strokes) | Standard crisp vector strokes without sketchy NPR distortion. |
+| 5255 (`0x1487`) | 16 | default | Working `CSkpStyle` property 1002: EdgeColorMode (`u32 = 1`, all same) | Uniform black edge strokes independent of material or tag paint. |
+| 5271 (`0x1497`) | 13 | default | Working `CSkpStyle` property 1004: ExtendLines (`bool = False`) | No architectural overshoot strokes past vertices by default. |
+| 5284 (`0x14a4`) | 16 | default | Working `CSkpStyle` property 1005: LineExtension (`u32 = 4` px) | Even 4 px overshoot length when line extensions are toggled on. |
+| 5300 (`0x14b4`) | 13 | default | Working `CSkpStyle` property 1006: DrawSilhouettes (`bool = True`) | Silhouette profiles distinguish outer contours from coplanar interior edges. |
+| 5313 (`0x14c1`) | 16 | default | Working `CSkpStyle` property 1007: SilhouetteWidth (`u32 = 2` px) | Light 2 px profile weight without heavy cartoon outlines. |
+| 5329 (`0x14d1`) | 13 | default | Working `CSkpStyle` property 1008: DrawDepthQue (`bool = False`) | Uniform stroke weight regardless of camera distance. |
+| 5342 (`0x14de`) | 16 | default | Working `CSkpStyle` property 1009: DepthQueWidth (`u32 = 3` px) | Moderate 3 px maximum width when depth cueing is toggled on. |
+| 5358 (`0x14ee`) | 13 | default | Working `CSkpStyle` property 1010: DrawLineEnds (`bool = False`) | No thickened endpoint ticks on clean technical geometry. |
+| 5371 (`0x14fb`) | 16 | default | Working `CSkpStyle` property 1011: LineEndWidth (`u32 = 4` px) | Balanced 4 px endpoint length when endpoints are toggled on. |
+| 5387 (`0x150b`) | 13 | default | Working `CSkpStyle` property 1012: JitterEdges (`bool = False`) | Exact vertex-to-vertex edge rendering without lateral jitter. |
+| 5400 (`0x1518`) | 16 | default | Working `CSkpStyle` property 1014: ForegroundColor (`0xff000000`, RGBA `(0, 0, 0, 255)`) | Pure black strokes give maximum contrast on the white background. |
+| 5416 (`0x1528`) | 13 | default | Working `CSkpStyle` property 1015: DrawBackEdges (`bool = False`) | Occluded back edges stay hidden unless dashed back-edges mode is enabled. |
+| 5429 (`0x1535`) | 13 | default | Working `CSkpStyle` property 1016: EdgeHaloFlag (`bool = True`) | Standard depth-buffer bias prevents edge z-fighting on faces. |
+| 5442 (`0x1542`) | 16 | default | Working `CSkpStyle` property 2001: RenderMode (`u32 = 2`, ShadedWithTextures) | Displays material colours and UV-mapped textures out of the box. |
+| 5458 (`0x1552`) | 16 | default | Working `CSkpStyle` property 2002: FaceFrontColor (`0xfff2f2f2`, RGBA `(242, 242, 242, 255)`) | Neutral light grey (`#F2F2F2`) shades unpainted fronts cleanly against pure white. |
+| 5474 (`0x1562`) | 16 | default | Working `CSkpStyle` property 2003: FaceBackColor (`0xffb8a694`, RGBA `(148, 166, 184, 255)`) | Muted slate blue-grey (`#94A6B8`) clearly flags reversed face normals. |
+| 5490 (`0x1572`) | 13 | default | Working `CSkpStyle` property 2004: ModelTransparency (`bool = False`) | Opaque shading by default rather than global X-ray mode. |
+| 5503 (`0x157f`) | 13 | default | Working `CSkpStyle` property 2005: MaterialTransparency (`bool = True`) | Translucent materials (`opacity < 1`) render semi-transparently. |
+| 5516 (`0x158c`) | 16 | default | Working `CSkpStyle` property 2006: TransparencySort (`u32 = 0`, faster) | Single-pass alpha sorting avoids multi-pass overhead on large scenes. |
+| 5532 (`0x159c`) | 13 | default | Working `CSkpStyle` property 2007: Texture (`bool = True`) | Textured materials sample their image rather than flat average colour. |
+| 5545 (`0x15a9`) | 20 | default | Working `CSkpStyle` property 2008: TransparencyFactor (`f64 = 0.5`) | Even 50% midpoint opacity factor for X-ray / transparency blending. |
+| 5565 (`0x15bd`) | 16 | default | Working `CSkpStyle` property 4000: BackgroundColor (`0xffffffff`, RGBA `(255, 255, 255, 255)`) | Plain pure-white viewport background (`#FFFFFF`) with no colour cast. |
+| 5581 (`0x15cd`) | 16 | default | Working `CSkpStyle` property 4001: SkyColor (`0xfff4e8dc`, RGBA `(220, 232, 244, 255)`) | Soft pale sky tint ready if a user turns horizon/sky display on. |
+| 5597 (`0x15dd`) | 13 | default | Working `CSkpStyle` property 4002: DrawHorizon (`bool = False`) | Sky disabled so the viewport stays a clean plain white backdrop. |
+| 5610 (`0x15ea`) | 16 | default | Working `CSkpStyle` property 4003: GroundColor (`0xffcad0d2`, RGBA `(210, 208, 202, 255)`) | Neutral warm grey ground tint ready if ground display is turned on. |
+| 5626 (`0x15fa`) | 13 | default | Working `CSkpStyle` property 4004: DrawGround (`bool = False`) | Ground plane disabled for an uncluttered plain white studio view. |
+| 5639 (`0x1607`) | 16 | default | Working `CSkpStyle` property 4005: GroundTransparency (`u32 = 50`) | Even 50% transparency when ground plane display is enabled. |
+| 5655 (`0x1617`) | 13 | default | Working `CSkpStyle` property 4006: DrawUnderground (`bool = True`) | Geometry below `Z = 0` remains visible from below when ground is shown. |
+| 5668 (`0x1624`) | 16 | default | Working `CSkpStyle` property 4007: HorizonColor (`0x00ffffff`, RGBA `(255, 255, 255, 0)`) | Transparent white horizon blend matching the white background. |
+| 5684 (`0x1634`) | 13 | default | Working `CSkpStyle` property 5000: DisplayWatermarks (`bool = False`) | No watermark overlay on plain OpenSKP documents. |
+| 5697 (`0x1641`) | 8 | default | Working `CSkpStyle` property 5001: WatermarkList (`count = 0`) | Zero embedded watermark images in the blank style. |
+| 5705 (`0x1649`) | 16 | default | Working `CSkpStyle` property 7000: HighlightColor (`0xffd77800`, RGBA `(0, 120, 215, 255)`) | Accessible medium blue selection highlight distinct from geometry. |
+| 5721 (`0x1659`) | 16 | default | Working `CSkpStyle` property 7001: LockedColor (`0xff2828c8`, RGBA `(200, 40, 40, 255)`) | Muted crimson bounding-box indicator for locked groups/instances. |
+| 5737 (`0x1669`) | 16 | default | Working `CSkpStyle` property 7002: ConstructionColor (`0xff707070`, RGBA `(112, 112, 112, 255)`) | Mid-grey construction guides visually subordinate to black model edges. |
+| 5753 (`0x1679`) | 16 | default | Working `CSkpStyle` property 7003: SectionActiveColor (`0xffa07850`, RGBA `(80, 120, 160, 255)`) | Steel-blue active section plane frame matching the cool UI palette. |
+| 5769 (`0x1689`) | 16 | default | Working `CSkpStyle` property 7004: SectionInactiveColor (`0xffb0b0b0`, RGBA `(176, 176, 176, 255)`) | Light neutral grey for inactive section plane indicators. |
+| 5785 (`0x1699`) | 16 | default | Working `CSkpStyle` property 7005: SectionDefaultCutColor (`0xff202020`, RGBA `(32, 32, 32, 255)`) | Dark charcoal section-cut stroke distinct from black model edges. |
+| 5801 (`0x16a9`) | 13 | default | Working `CSkpStyle` property 7008: DisplaySketchAxes (`bool = True`) | World RGB axes give immediate scale and orientation reference at the origin. |
+| 5814 (`0x16b6`) | 13 | default | Working `CSkpStyle` property 7010: DrawHidden (`bool = False`) | Hidden entities stay invisible during normal viewing. |
+| 5827 (`0x16c3`) | 13 | default | Working `CSkpStyle` property 7011: DisplayColorByLayer (`bool = False`) | Faces display their own/inherited materials rather than tag colours. |
+| 5840 (`0x16d0`) | 13 | default | Working `CSkpStyle` property 7012: HideConstructionGeometry (`bool = False`) | Added construction lines and points are visible when created. |
+| 5853 (`0x16dd`) | 16 | default | Working `CSkpStyle` property 7013: SectionDisplayMode (`u32 = 3`, planes `1` \| cuts `2`) | Shows both section plane widgets and active section cuts. |
+| 5869 (`0x16ed`) | 16 | default | Working `CSkpStyle` property 7014: SectionCutWidth (`u32 = 3` px) | Clean 3 px section-cut line weight. |
+| 5885 (`0x16fd`) | 13 | default | Working `CSkpStyle` property 7015: SectionCutFilled (`bool = False`) | Unfilled section cuts show interior wall/cavity geometry clearly. |
+| 5898 (`0x170a`) | 16 | default | Working `CSkpStyle` property 7016: SectionDefaultFillColor (`0xff303030`, RGBA `(48, 48, 48, 255)`) | Dark neutral grey fill ready when section-cut fill is toggled on. |
+| 5914 (`0x171a`) | 13 | default | Working `CSkpStyle` property 7017: DrawHiddenGeometry (`bool = False`) | Soft/hidden mesh edges stay hidden in normal shaded mode. |
+| 5927 (`0x1727`) | 13 | default | Working `CSkpStyle` property 7018: DrawHiddenObjects (`bool = False`) | Hidden groups and component instances stay hidden in normal mode. |
+| 5940 (`0x1734`) | 13 | default | Working `CSkpStyle` property 8000: MatchPhotoBackgroundEnable (`bool = True`) | Allows Match Photo background display if a photo scene is added. |
+| 5953 (`0x1741`) | 20 | default | Working `CSkpStyle` property 8001: MatchPhotoBackgroundOpacity (`f64 = 1.0`) | Full opacity for Match Photo background reference images. |
+| 5973 (`0x1755`) | 13 | default | Working `CSkpStyle` property 8002: MatchPhotoForegroundEnable (`bool = False`) | Does not wash foreground photo over shaded 3D faces by default. |
+| 5986 (`0x1762`) | 20 | default | Working `CSkpStyle` property 8003: MatchPhotoForegroundOpacity (`f64 = 0.5`) | Even 50% blend factor when Match Photo foreground overlay is enabled. |
+| 6006 (`0x1776`) | 13 | default | Working `CSkpStyle` property 8100: AmbientOcclusion (`bool = False`) | Flat deterministic face shading without screen-space AO darkening. |
+| 6019 (`0x1783`) | 16 | default | Working `CSkpStyle` property 8102: AmbientOcclusionDistance (`f32 = 10.0`) | Clean 10 in fallback radius if ambient occlusion is enabled. |
+| 6035 (`0x1793`) | 16 | default | Working `CSkpStyle` property 8103: AmbientOcclusionIntensity (`f32 = 0.0`) | Zero AO strength while ambient occlusion is disabled. |
+| 6051 (`0x17a3`) | 1 | default | `CSkpStyleManager.active_style_changed` (`u8 = 0`) | `False` because the working style matches the saved `'OpenSKP Default'` style with no unsaved edits. |
+| 6052 (`0x17a4`) | 3 | format | `CWatermarkManager` `CEntity` preamble: null attrs (`u16 = 0`) + `pid_mask` (`u8 = 0`) | Corrupting preamble shifts `watermark_count` (`SU_ERROR_MODEL_INVALID`). |
+| 6055 (`0x17a7`) | 4 | format | `CWatermarkManager.watermark_count` (`u32 = 0`) | Non-zero count with zero `CWatermark` objects reads EOF as a watermark (`SU_ERROR_MODEL_INVALID (12)`). |
+| 6059 (`0x17ab`) | 4 | format | `CWatermarkManager` selection/flags (`u32 = 0`) | Zero selection index when `watermark_count == 0`. |
+| 6063 (`0x17af`) | 1 | default | `CWatermarkManager.display_watermarks` (`u8 = 0`) | Matches `CRenderingOptions.DisplayWatermarks = False` (style item 5000). |
+| 6064 (`0x17b0`) | 4 | format | Loaded classification schema count (`u32 = 0` when none; when `>= 1`, followed by `count` MFC `CSchemaZipFile` / `CSchemaFile` objects storing `dir_path` UTF-16LE source folder without `.skc`, `schema_name` UTF-16LE e.g. `'IFC 2x3'`, `zip_len: u32`, and raw `.skc` ZIP bytes) | Truncating the 4-byte schema-count word triggers unexpected-EOF (`SU_ERROR_MODEL_INVALID (12)`). |
 
 
 ---

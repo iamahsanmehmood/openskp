@@ -3494,7 +3494,10 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
       const texData: Uint8Array | null = dib && dib[2] ? (dib[2].data as Uint8Array) : (v.tex_data ?? null);
       const isPng = texData && texData.length >= 4 &&
         texData[0] === 0x89 && texData[1] === 0x50 && texData[2] === 0x4e && texData[3] === 0x47;
-      const ext = isPng ? '.png' : '.jpg';
+      const isTiff = texData && texData.length >= 4 &&
+        ((texData[0] === 0x49 && texData[1] === 0x49 && texData[2] === 0x2a && texData[3] === 0x00) ||
+          (texData[0] === 0x4d && texData[1] === 0x4d && texData[2] === 0x00 && texData[3] === 0x2a));
+      const ext = isPng ? '.png' : isTiff ? '.tif' : '.jpg';
       const fname = v.tex_file || `${v.name}${ext}`;
       texture = { filename: fname, width: v.tex_w, height: v.tex_h, data: texData };
     }

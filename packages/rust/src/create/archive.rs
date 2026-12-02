@@ -7,7 +7,11 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
 use super::blank_doc;
+use super::blank_document::{pack_camera_body, BlankDocument, CameraBodyParams};
+#[cfg(test)]
+use super::blank_document::{pack_skfont_body, DEFAULT_FONT_NAME, DEFAULT_FONT_POINT_SIZE};
 use super::geometry::{
     cross3, normalize3, plane_from_polygon, plane_tolerance, uv_matrix_for_face,
 };
@@ -56,29 +60,6 @@ const ATTR_TYPE_LENGTH: u8 = 0x0C;
 /// list): all zero except offsets 3-4, the same 1,1 padding convention drawbase uses.
 const DEFINITION_BASE_BLOCK: [u8; 22] = [
     0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-];
-
-/// The 176 bytes (after CCamera's 2-byte class-ref tag) real SketchUp writes for a definition's
-/// default thumbnail camera - copied verbatim, not decoded.
-const CAMERA_TEMPLATE: [u8; 176] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 240, 63, 0, 0, //
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, //
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 240, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 62, 64, 0, 0, 0, 0, 0, 0, 240, //
-    63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    0, 0, 0, 0, 0, 0, 0, 1, 0, 255, 254, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
-    0, 0, 240, 63, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-];
-
-/// CSkFont payload harvested from a real SketchUp 2017 file (see
-/// docs/dimension-record-notes.md): null attrs + pid mask 0, "Tahoma", flags, f64 height.
-const DIM_FONT_PAYLOAD: [u8; 34] = [
-    0x00, 0x00, 0x00, // preamble: null attrs + pid mask 0
-    0xff, 0xfe, 0xff, 0x06, b'T', 0, b'a', 0, b'h', 0, b'o', 0, b'm', 0, b'a', 0, // "Tahoma"
-    0x00, 0x00, //
-    0x08, 0x00, 0x00, 0x00, //
-    0x00, //
-    0xec, 0xf5, 0x7a, 0xbd, 0x5e, 0xaf, 0x23, 0x40, // height f64
 ];
 
 /// A face with no explicit texture positioning stores no CFaceTextureCoords at all, so this is
@@ -148,16 +129,20 @@ pub(super) fn shift_ref(buf: &mut Vec<u8>, pos: usize, shift: i32) -> usize {
     4
 }
 
-/// CDib's image format tag from the file's own magic bytes: 4 for PNG, 1 for JPEG.
+/// CDib's image format tag from the file's own magic bytes: 4 for PNG, 1 for JPEG, 3 for TIFF.
 pub(super) fn detect_image_subtype(image_bytes: &[u8]) -> Result<u32, SkpWriteError> {
     const PNG_SIG: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
     if image_bytes.starts_with(&PNG_SIG) {
         Ok(4)
     } else if image_bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Ok(1)
+    } else if image_bytes.starts_with(&[0x49, 0x49, 0x2A, 0x00])
+        || image_bytes.starts_with(&[0x4D, 0x4D, 0x00, 0x2A])
+    {
+        Ok(3)
     } else {
         Err(SkpWriteError::new(
-            "unrecognized image format - only PNG and JPEG textures are supported for now \
+            "unrecognized image format - only PNG, JPEG, and TIFF textures are supported \
              (detected from the file's own magic bytes, not its extension)",
         ))
     }
@@ -309,7 +294,7 @@ pub(super) struct ArcCurveParams {
     pub xaxis: Point3,
     pub start_angle: f64,
     pub end_angle: f64,
-    pub radius: f64,
+    pub yaxis: Point3,
     pub num_segments: u32,
 }
 
@@ -373,18 +358,44 @@ pub(super) struct ArchiveWriter {
     pub next_slot: i32,
     pub class_slot: HashMap<&'static str, i32>,
     pub next_pid: u64,
+    attr_container_slot: i32,
+    attribute_named_slot: i32,
+    ccamera_slot: i32,
+    dim_font_payload: Vec<u8>,
     pub buf: Vec<u8>,
-    /// One CSkFont per file: serialized inline at the first dimension/text's font field (exactly
-    /// as SketchUp writes it) and back-referenced afterwards.
+    /// One CSkFont per writer: serialized inline at the first dimension/text's font field and
+    /// back-referenced afterwards.
     dim_font_slot: Option<i32>,
 }
 
 impl ArchiveWriter {
+    #[cfg(test)]
     pub fn new(next_slot: i32, class_slot: HashMap<&'static str, i32>, next_pid: u64) -> Self {
+        let doc = blank_doc();
+        Self::with_doc(
+            next_slot,
+            class_slot,
+            next_pid,
+            doc,
+            pack_skfont_body(DEFAULT_FONT_NAME, DEFAULT_FONT_POINT_SIZE, 0, false, 1.0),
+        )
+    }
+
+    pub fn with_doc(
+        next_slot: i32,
+        class_slot: HashMap<&'static str, i32>,
+        next_pid: u64,
+        doc: &BlankDocument,
+        dim_font_payload: Vec<u8>,
+    ) -> Self {
         ArchiveWriter {
             next_slot,
             class_slot,
             next_pid,
+            attr_container_slot: doc.attr_container_slot,
+            attribute_named_slot: doc.attribute_named_slot,
+            ccamera_slot: doc.ccamera_slot,
+            dim_font_payload,
             buf: Vec::new(),
             dim_font_slot: None,
         }
@@ -461,7 +472,7 @@ impl ArchiveWriter {
         if real_attrs {
             // Ground truth: CComponentDefinition and CComponentInstance reference a real (but
             // childless) CAttributeContainer here instead of the null every other entity uses.
-            self.scaffold_class_ref(blank_doc().attr_container_slot);
+            self.scaffold_class_ref(self.attr_container_slot);
             self.buf.put_zeros(3);
             self.buf.put_u16(0); // empty children-list terminator
         } else {
@@ -480,7 +491,7 @@ impl ArchiveWriter {
         attribute_dicts: &[(String, AttributeDict)],
         pid: Option<u64>,
     ) -> Result<(), SkpWriteError> {
-        self.scaffold_class_ref(blank_doc().attr_container_slot);
+        self.scaffold_class_ref(self.attr_container_slot);
         self.buf.put_zeros(3);
         for (dict_name, entries) in attribute_dicts {
             self.write_attribute_dict(dict_name, entries)?;
@@ -516,7 +527,7 @@ impl ArchiveWriter {
         entries: &AttributeDict,
     ) -> Result<(), SkpWriteError> {
         // CAttributeNamed is pre-declared in the scaffold prefix: always a short class-ref.
-        self.scaffold_class_ref(blank_doc().attribute_named_slot);
+        self.scaffold_class_ref(self.attribute_named_slot);
         self.buf.put_zeros(3); // null attrs (2) + mask=0 (1), pid=0
         self.buf.put_u32(0); // ground truth: read and discarded by the reader too
         self.write_str(dict_name)?;
@@ -589,8 +600,7 @@ impl ArchiveWriter {
     }
 
     /// One CArcCurve record: the shared geometric-parameter object every straight CEdge of a
-    /// circle/arc back-references. Two of the 14 stored values (offsets 11 and 13) were 0 in
-    /// every sample tested and are written as 0.
+    /// circle/arc back-references.
     fn write_arc_curve(&mut self, p: &ArcCurveParams) -> i32 {
         // Callers validate 3..=255 first; the format itself stores a single byte.
         debug_assert!(p.num_segments <= 0xFF);
@@ -611,9 +621,9 @@ impl ArchiveWriter {
             p.xaxis[2],
             p.start_angle,
             p.end_angle,
-            0.0,
-            p.radius,
-            0.0,
+            p.yaxis[0],
+            p.yaxis[1],
+            p.yaxis[2],
         ];
         for v in vals {
             self.buf.put_f64(v);
@@ -661,7 +671,8 @@ impl ArchiveWriter {
             Some(slot) => self.backref(slot),
             None => {
                 self.dim_font_slot = Some(self.new_of_known_class("CSkFont", SK_FONT_SCHEMA));
-                self.buf.extend_from_slice(&DIM_FONT_PAYLOAD);
+                let payload = self.dim_font_payload.clone();
+                self.buf.extend_from_slice(&payload);
             }
         }
     }
@@ -1059,8 +1070,19 @@ impl ArchiveWriter {
     fn write_thumbnail(&mut self) {
         self.new_of_known_class("CThumbnail", THUMBNAIL_SCHEMA);
         self.preamble(Some(0), false); // structural container: ground truth carries no pid
-        self.scaffold_class_ref(blank_doc().ccamera_slot);
-        self.buf.extend_from_slice(&CAMERA_TEMPLATE);
+        self.scaffold_class_ref(self.ccamera_slot);
+        let body = pack_camera_body(&CameraBodyParams {
+            eye: [0.0, 0.0, 1.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            clip_near: 0.0,
+            clip_far: 0.0,
+            perspective: true,
+            fov: 35.0,
+            ortho_height: 1.0,
+            ..CameraBodyParams::default()
+        });
+        self.buf.extend_from_slice(&body);
         self.write_null(); // no thumbnail image
     }
 
@@ -1538,6 +1560,8 @@ mod tests {
     fn image_subtype_comes_from_magic_bytes() {
         assert_eq!(detect_image_subtype(b"\x89PNG\r\n\x1a\nrest").unwrap(), 4);
         assert_eq!(detect_image_subtype(&[0xFF, 0xD8, 0xFF, 0xE0]).unwrap(), 1);
+        assert_eq!(detect_image_subtype(b"II*\x00rest").unwrap(), 3);
+        assert_eq!(detect_image_subtype(b"MM\x00*rest").unwrap(), 3);
         assert!(detect_image_subtype(b"GIF89a").is_err());
         assert!(detect_image_subtype(&[0x89, b'P']).is_err());
     }

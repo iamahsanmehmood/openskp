@@ -291,9 +291,12 @@ fn definitions_map_allows_placing_more_instances_of_an_existing_definition() {
 
 #[test]
 fn empty_blank_scaffold_has_no_geometry_to_replay_but_still_opens() {
-    // blank_v17.skp has 0 materials/layers-beyond-Layer0/definitions/root entities - exercises the
-    // "nothing to replay" path (no crash, an empty-but-valid builder).
-    let mut result = open_existing(fixture("blank_v17.skp")).unwrap();
+    // An empty v17 blank document has 0 materials/layers-beyond-Layer0/definitions/root entities -
+    // exercises the "nothing to replay" path (no crash, an empty-but-valid builder).
+    let path = temp_skp("empty_blank");
+    std::fs::write(&path, openskp::create::build_blank_v17().data).unwrap();
+    let mut result = open_existing(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
     assert!(result.definitions.is_empty());
     // Can't call to_bytes() yet - matches create()'s own "no geometry added" guard - but adding a
     // face and saving should work.
@@ -306,6 +309,48 @@ fn empty_blank_scaffold_has_no_geometry_to_replay_but_still_opens() {
         )
         .unwrap();
     result.builder.to_bytes().unwrap();
+}
+
+#[test]
+fn preserves_opened_file_defaults_instead_of_replacing_with_openskp_defaults() {
+    let src_path = fixture("capilla_quiroz_v17.skp");
+    let src_raw = std::fs::read(&src_path).unwrap();
+    let src_defaults = openskp::create::extract_classic_defaults(&src_raw);
+    let original = SkpFile::open(&src_path)
+        .unwrap()
+        .parse(&ParseOptions::default())
+        .unwrap();
+
+    let mut result = open_existing(&src_path).unwrap();
+    let rebuilt_bytes = result.builder.to_bytes().unwrap();
+    let rebuilt_defaults = openskp::create::extract_classic_defaults(&rebuilt_bytes);
+    let rebuilt = parse(rebuilt_bytes);
+
+    assert_eq!(rebuilt.face_front_color, original.face_front_color);
+    assert_eq!(rebuilt.face_back_color, original.face_back_color);
+    assert_ne!(rebuilt.face_front_color, Some([242, 242, 242]));
+    assert_eq!(rebuilt.layers[0].color, original.layers[0].color);
+    assert_ne!(rebuilt.layers[0].color, [120, 120, 120]);
+    for i in 0..3 {
+        assert!((rebuilt_defaults.camera_eye[i] - src_defaults.camera_eye[i]).abs() < 1e-6);
+        assert!((rebuilt_defaults.camera_target[i] - src_defaults.camera_target[i]).abs() < 1e-6);
+    }
+    assert_eq!(
+        rebuilt_defaults.camera_perspective,
+        src_defaults.camera_perspective
+    );
+    assert_eq!(
+        rebuilt_defaults.saved_style_name,
+        src_defaults.saved_style_name
+    );
+    assert_ne!(rebuilt_defaults.saved_style_name, "OpenSKP Default");
+    assert_eq!(rebuilt_defaults.model_guid, src_defaults.model_guid);
+    assert_eq!(rebuilt_defaults.city, src_defaults.city);
+    assert_eq!(rebuilt_defaults.country, src_defaults.country);
+    assert_eq!(rebuilt_defaults.latitude, src_defaults.latitude);
+    assert_eq!(rebuilt_defaults.longitude, src_defaults.longitude);
+    assert_eq!(rebuilt_defaults.dim_font_name, src_defaults.dim_font_name);
+    assert_eq!(rebuilt_defaults.text_font_name, src_defaults.text_font_name);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -703,4 +748,295 @@ fn preserves_non_unit_texture_applied_size_and_pinned_uvs() {
         assert!((rf[i] - of[i]).abs() < 1e-6);
         assert!((rb[i] - ob[i]).abs() < 1e-6);
     }
+}
+
+#[test]
+fn preserves_pre2020_derived_units_old_versions_display_shadows_georef_and_tiff_textures() {
+    use openskp::create::{
+        build_blank_v17_with_defaults, extract_classic_defaults, ClassicAttrVal, ClassicDefaults,
+        TextureMaterialOptions,
+    };
+
+    // 1 & 3. Pre-2020 Area/Volume derivation + DisplayShadows on capilla_quiroz_v17.skp.
+    let cap_out = open_existing(fixture("capilla_quiroz_v17.skp"))
+        .unwrap()
+        .builder
+        .to_bytes()
+        .unwrap();
+    let cap_def = extract_classic_defaults(&cap_out);
+    assert_eq!(cap_def.length_unit, 4);
+    assert_eq!(cap_def.area_unit, 4);
+    assert_eq!(cap_def.volume_unit, 4);
+    assert_eq!(cap_def.area_precision, 2);
+    assert_eq!(cap_def.volume_precision, 2);
+    assert!(cap_def.display_shadows);
+
+    // 2a. SketchUp 3 inline camera, CShadowInfo, pre-style name ("Style" / ""), and CRenderingOptions.
+    let v3_out = open_existing(fixture("legacy_v3_synthetic.skp"))
+        .unwrap()
+        .builder
+        .to_bytes()
+        .unwrap();
+    let v3_def = extract_classic_defaults(&v3_out);
+    assert!((v3_def.camera_eye[0] - 100.0).abs() < 1e-6);
+    assert!((v3_def.camera_eye[1] + 100.0).abs() < 1e-6);
+    assert!((v3_def.camera_eye[2] - 100.0).abs() < 1e-6);
+    assert!(!v3_def.camera_perspective);
+    assert_eq!(v3_def.saved_style_name, "Style");
+    assert_eq!(v3_def.saved_style_description, "");
+    assert_eq!(v3_def.city, "Boulder (CO)");
+    assert_eq!(v3_def.country, "USA");
+    assert_eq!(v3_def.shadow_time, 1_782_048_600);
+    assert!((v3_def.saved_style_items[&1009] - 4.0).abs() < 1e-6);
+    assert!((v3_def.saved_style_items[&1011] - 5.0).abs() < 1e-6);
+    assert_eq!(v3_def.length_format, 1);
+    assert_eq!(v3_def.length_precision, 4);
+    assert_eq!(v3_def.area_precision, 2);
+    assert_eq!(v3_def.volume_precision, 2);
+
+    // 2b. SketchUp 4 & 6 tail OptionsProviders (Units/Page/Slideshow), style, and rendering options.
+    for fname in ["color_by_tag_v4.skp", "color_by_tag_v6.skp"] {
+        let old_out = open_existing(fixture(fname))
+            .unwrap()
+            .builder
+            .to_bytes()
+            .unwrap();
+        let old_def = extract_classic_defaults(&old_out);
+        let old_model = parse(old_out);
+        assert!(old_model.color_by_tag);
+        assert_eq!(old_def.saved_style_name, "Style");
+        assert_eq!(old_def.saved_style_description, "");
+        assert_eq!(old_def.length_format, 1);
+        assert_eq!(old_def.length_precision, 4);
+        assert_eq!(old_def.area_precision, 2);
+        assert_eq!(old_def.volume_precision, 2);
+        assert!((old_def.transition_time - 1.5).abs() < 1e-6);
+        assert!(old_def.loop_slideshow);
+        assert!((old_def.slide_time - 1.0).abs() < 1e-6);
+        assert!((old_def.saved_style_items[&1009] - 4.0).abs() < 1e-6);
+        assert!((old_def.saved_style_items[&1011] - 5.0).abs() < 1e-6);
+    }
+
+    // 2c, 3 & 4. SketchUp 8 CSkpStyle (fmt_ver=1, kind=5 STYLE_COLOR, kind=3 STYLE_INT32),
+    // non-style CRenderingOptions, and GeoReference dictionary.
+    let saved_front = u32::from_le_bytes([212, 188, 140, 255]) as f64;
+    let work_front = u32::from_le_bytes([195, 175, 130, 255]) as f64;
+    let saved_bg = u32::from_le_bytes([235, 240, 245, 255]) as f64;
+    let mut su8_defaults = ClassicDefaults {
+        saved_style_name: "SU8 Architectural".to_owned(),
+        saved_style_description: "SketchUp 8 style with kind=5 colours.".to_owned(),
+        working_style_name: "SU8 Working".to_owned(),
+        working_style_description: "Modified SU8 working style.".to_owned(),
+        display_shadows: true,
+        display_fog: true,
+        fog_color: [180, 190, 200, 255],
+        fog_use_bk_color: false,
+        fog_start_dist: 25.0,
+        fog_end_dist: 250.0,
+        inactive_fade: 0.4,
+        instance_fade: 0.6,
+        inactive_hidden: true,
+        display_dims: false,
+        show_view_name: false,
+        geo_reference_entries: vec![
+            ("Latitude".to_owned(), ClassicAttrVal::Double(37.7749)),
+            (
+                "LocationSource".to_owned(),
+                ClassicAttrVal::String("Google Earth".to_owned()),
+            ),
+            ("UsesGeoReferencing".to_owned(), ClassicAttrVal::Bool(true)),
+        ],
+        ..ClassicDefaults::default()
+    };
+    su8_defaults.saved_style_items.insert(1002, 1.0);
+    su8_defaults.saved_style_items.insert(2001, 2.0);
+    su8_defaults.saved_style_items.insert(2002, saved_front);
+    su8_defaults.saved_style_items.insert(4000, saved_bg);
+    su8_defaults.working_style_items.insert(1002, 1.0);
+    su8_defaults.working_style_items.insert(2001, 2.0);
+    su8_defaults.working_style_items.insert(2002, work_front);
+    su8_defaults.working_style_items.insert(4000, saved_bg);
+
+    let seed_path = temp_skp("su8_seed");
+    std::fs::write(
+        &seed_path,
+        build_blank_v17_with_defaults(&su8_defaults).data,
+    )
+    .unwrap();
+    let mut seed_edit = open_existing(&seed_path).unwrap();
+    let _ = std::fs::remove_file(&seed_path);
+    seed_edit
+        .builder
+        .add_face(&square(10.0), &FaceOptions::default())
+        .unwrap();
+    let mut raw_su8 = seed_edit.builder.to_bytes().unwrap();
+
+    let marker = [
+        0xFF, 0xFE, 0xFF, 0x00, 0x03, 0x00, 0x00, 0x00, 0xFF, 0xFE, 0xFF,
+    ];
+    let is_color_pid =
+        |pid: u32| matches!(pid, 1014 | 2002 | 2003 | 4000 | 4001 | 4003 | 7000..=7005);
+    let mut s_pos = 0usize;
+    let mut patched = 0usize;
+    while s_pos + marker.len() <= raw_su8.len() {
+        let Some(rel) = raw_su8[s_pos..]
+            .windows(marker.len())
+            .position(|w| w == marker)
+        else {
+            break;
+        };
+        let idx = s_pos + rel;
+        raw_su8[idx + 4] = 1; // fmt_ver = 1 (SketchUp 8)
+        let mut p = idx + 8;
+        for _ in 0..2 {
+            p += 4 + usize::from(raw_su8[p + 3]) * 2;
+        }
+        let cnt = u32::from_le_bytes(raw_su8[p..p + 4].try_into().unwrap());
+        p += 4;
+        for _ in 0..cnt {
+            let pid = u32::from_le_bytes(raw_su8[p..p + 4].try_into().unwrap());
+            let valid = u32::from_le_bytes(raw_su8[p + 4..p + 8].try_into().unwrap());
+            p += 8;
+            if valid == 0 {
+                continue;
+            }
+            let kind = u32::from_le_bytes(raw_su8[p..p + 4].try_into().unwrap());
+            if is_color_pid(pid) && kind == 4 {
+                raw_su8[p..p + 4].copy_from_slice(&5u32.to_le_bytes());
+            } else if matches!(pid, 1002 | 2001) && kind == 4 {
+                raw_su8[p..p + 4].copy_from_slice(&3u32.to_le_bytes());
+            }
+            p += 4 + match kind {
+                1 => 1,
+                7 => 8,
+                _ => 4,
+            };
+        }
+        patched += 1;
+        s_pos = p;
+    }
+    assert_eq!(patched, 2);
+
+    let su8_path = temp_skp("su8_patched");
+    std::fs::write(&su8_path, &raw_su8).unwrap();
+    let su8_re_out = open_existing(&su8_path)
+        .unwrap()
+        .builder
+        .to_bytes()
+        .unwrap();
+    let _ = std::fs::remove_file(&su8_path);
+    let su8_def = extract_classic_defaults(&su8_re_out);
+    let su8_model = parse(su8_re_out);
+    assert_eq!(su8_def.saved_style_name, "SU8 Architectural");
+    assert_eq!(su8_def.working_style_name, "SU8 Working");
+    assert_eq!(su8_def.saved_style_items[&2002], saved_front);
+    assert_eq!(su8_def.working_style_items[&2002], work_front);
+    assert_eq!(su8_def.saved_style_items[&4000], saved_bg);
+    assert_eq!(su8_model.face_front_color, Some([195, 175, 130]));
+    assert!(su8_def.display_shadows);
+    assert!(su8_def.display_fog);
+    assert_eq!(su8_def.fog_color, [180, 190, 200, 255]);
+    assert!(!su8_def.fog_use_bk_color);
+    assert!((su8_def.fog_start_dist - 25.0).abs() < 1e-6);
+    assert!((su8_def.fog_end_dist - 250.0).abs() < 1e-6);
+    assert!((su8_def.inactive_fade - 0.4).abs() < 1e-6);
+    assert!((su8_def.instance_fade - 0.6).abs() < 1e-6);
+    assert!(su8_def.inactive_hidden);
+    assert!(!su8_def.display_dims);
+    assert!(!su8_def.show_view_name);
+    assert_eq!(
+        su8_def.geo_reference_entries,
+        vec![
+            ("Latitude".to_owned(), ClassicAttrVal::Double(37.7749)),
+            (
+                "LocationSource".to_owned(),
+                ClassicAttrVal::String("Google Earth".to_owned()),
+            ),
+            ("UsesGeoReferencing".to_owned(), ClassicAttrVal::Bool(true)),
+        ]
+    );
+
+    // 5. TIFF texture carry-through on texture_tiff_2017.skp + LE/BE TIFF add_texture_material.
+    let tif_path = fixture("texture_tiff_2017.skp");
+    let tif_orig = SkpFile::open(&tif_path)
+        .unwrap()
+        .parse(&ParseOptions::default())
+        .unwrap();
+    let tif_rebuilt = parse(
+        open_existing(&tif_path)
+            .unwrap()
+            .builder
+            .to_bytes()
+            .unwrap(),
+    );
+    assert_eq!(tif_rebuilt.materials.len(), 1);
+    assert_eq!(tif_rebuilt.materials[0].name, "Tex_TIF");
+    let tif_tex = tif_rebuilt.materials[0].texture.as_ref().unwrap();
+    assert_eq!(tif_tex.filename, "C:/tx/tex.tif");
+    assert_eq!(
+        tif_tex.data,
+        tif_orig.materials[0].texture.as_ref().unwrap().data
+    );
+    assert!((tif_tex.width - 100.0).abs() < 1e-6);
+    assert!((tif_tex.height - 100.0).abs() < 1e-6);
+
+    let le_tif = std::env::temp_dir().join(format!("openskp_rs_le_{}.tif", std::process::id()));
+    let be_tif = std::env::temp_dir().join(format!("openskp_rs_be_{}.tif", std::process::id()));
+    std::fs::write(&le_tif, [0x49, 0x49, 0x2A, 0x00, 8, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+    std::fs::write(&be_tif, [0x4D, 0x4D, 0x00, 0x2A, 0, 0, 0, 8, 0, 0, 0, 0]).unwrap();
+    let mut tb = create();
+    let m_le = tb
+        .add_texture_material_with_options(
+            "TiffLE",
+            &le_tif,
+            &TextureMaterialOptions {
+                filename: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let m_be = tb
+        .add_texture_material_with_options(
+            "TiffBE",
+            &be_tif,
+            &TextureMaterialOptions {
+                filename: Some("custom_be.tiff".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let _ = std::fs::remove_file(&le_tif);
+    let _ = std::fs::remove_file(&be_tif);
+    tb.add_face(
+        &square(10.0),
+        &FaceOptions {
+            material: Some(m_le),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    tb.add_face(
+        &[[20.0, 0.0, 0.0], [30.0, 0.0, 0.0], [30.0, 10.0, 0.0]],
+        &FaceOptions {
+            material: Some(m_be),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let tb_parsed = parse(tb.to_bytes().unwrap());
+    let tb_by_name: std::collections::BTreeMap<_, _> = tb_parsed
+        .materials
+        .iter()
+        .map(|m| (m.name.as_str(), m.texture.as_ref().unwrap()))
+        .collect();
+    assert_eq!(tb_by_name["TiffLE"].filename, "TiffLE.tif");
+    assert_eq!(
+        &tb_by_name["TiffLE"].data.as_ref().unwrap()[..4],
+        b"II*\x00"
+    );
+    assert_eq!(tb_by_name["TiffBE"].filename, "custom_be.tiff");
+    assert_eq!(
+        &tb_by_name["TiffBE"].data.as_ref().unwrap()[..4],
+        b"MM\x00*"
+    );
 }

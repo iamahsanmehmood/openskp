@@ -5,6 +5,27 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Classic `openExisting()` settings across SketchUp 3–2020 and TIFF textures:**
+  `extractClassicDefaults()`, `buildBlankV17()`, `create()`, and `parseLegacy()`
+  now derive `AreaUnit = LengthUnit`, `VolumeUnit = LengthUnit`, and
+  `AreaPrecision = VolumePrecision = 2` when absent on SketchUp 2019 and older
+  files; decode SketchUp 8 `CSkpStyle` `kind = 5` RGBA colour and `kind = 3`
+  signed-int properties, SketchUp 3–6 tail `UnitsOptions` / `PageOptions` /
+  `SlideshowOptions`, SketchUp 4–5 `CCamera` tails, and SketchUp 3 inline
+  cameras, `CShadowInfo`, `"Style"` metadata, and `CSkFont` records; preserve
+  `DisplayShadows` and all non-style `CRenderingOptions` fields across schemas
+  `22..39`; round-trip the model `GeoReference` `CAttributeNamed` dictionary
+  (`SUModelIsGeoReferenced`); and carry little- and big-endian TIFF textures
+  (`II*\x00` / `MM\x00*`) verbatim via `CDib` `subtype = 3` (#559).
+- **OpenSKP defaults for the classic v17 blank document:** `buildBlankV17()` and
+  `create()` now build the `6,068`-byte classic `{17.0.1}` blank document with
+  OpenSKP's own defaults (`"OpenSKP Default"` plain white style with
+  `(242, 242, 242)` / `(148, 166, 184)` face shading, `(90, -120, 80)` `35°`
+  perspective start camera, `"Verdana"` `10` pt annotation font, unlocated
+  equinox shadow settings, decimal units, and deterministic OpenSKP style GUIDs),
+  while `openExisting()` extracts and preserves the opened file's own defaults;
+  removed `test/fixtures/blank_v17.skp` (**Changed results** for newly written
+  classic `.skp` start view and style) (#559).
 - **Text label `leader` vector in writer and reader:** `SkpBuilder.addText()`
   and `ComponentDefinitionBuilder.addText()` now write `leader` directly into
   the `CText` leader slot instead of `point + leader` (matching

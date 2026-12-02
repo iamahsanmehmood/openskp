@@ -85,8 +85,9 @@ import tempfile
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from . import legacy
+from ._blank_document import build_blank_v17, extract_classic_defaults
 from ._face_groups import compute_face_uv, face_uv_basis, reconstruct_loop_vertices
-from .create import ComponentDefinitionBuilder, Point3, SkpBuilder, SkpWriteError, create
+from .create import ComponentDefinitionBuilder, Point3, SkpBuilder, SkpWriteError
 from .model import Definition, Face, Instance, SkpFile, SkpModel
 
 
@@ -128,8 +129,8 @@ def open_existing(
     """
     path = str(path)
     with open(path, "rb") as f:
-        head = f.read(0x200)
-    if not legacy.is_legacy(head):
+        raw = f.read()
+    if not legacy.is_legacy(raw[:0x200]):
         raise SkpWriteError(
             f"{path!r} is not a legacy-format (SketchUp 2013-2020) .skp file - "
             "openskp.create only ever writes that format, so only a legacy-format "
@@ -138,7 +139,8 @@ def open_existing(
         )
     model = SkpFile.open(path).parse()
     warnings: List[str] = []
-    builder = create()
+    defaults = extract_classic_defaults(raw, model)
+    builder = SkpBuilder(_doc=build_blank_v17(defaults))
 
     material_slots = _replay_materials(builder, model, warnings)
     layer_slots = {

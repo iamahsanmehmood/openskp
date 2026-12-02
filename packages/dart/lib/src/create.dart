@@ -106,90 +106,29 @@ BlankDocument _loadBlankDocument() {
 
 final BlankDocument _blankDoc = _loadBlankDocument();
 
-final List<int> _tailRefPositions = _blankDoc.tailRefPositions;
-
-const Point3 _isoCameraUp = (-0.4082482904638631, 0.4082482904638631, 0.8164965809277261);
-const double _isoCameraOrthoHeight = 92.82032302755093;
-final Uint8List _isoCameraBody = packCameraBody(
-  eye: (100.0, -100.0, 100.0),
-  target: (0.0, 0.0, 0.0),
-  up: _isoCameraUp,
-  clipNear: 1.0,
-  clipFar: 1000.0,
-  perspective: false,
-  fov: 30.0,
-  orthoHeight: _isoCameraOrthoHeight,
-);
-final int _isoCameraPrefixOffset = _blankDoc.cameraBodyOffset + 6;
-final List<int> _isoCameraPrefixPatch = _isoCameraBody.sublist(6, 104);
-final List<(int, List<int>)> _isoCameraTailPatches = [
-  (_blankDoc.savedStyleGuidTailRel, uuidToBytesLe('6169a8d0-443c-472d-99a4-667d1adfa836')),
-  (
-    _blankDoc.workingStyleGuidTailRel,
-    uuidToBytesLe('44c8534e-0277-4692-bba9-5827bba7e261').sublist(0, 15),
-  ),
-];
-
-final int _activeLayerAnchorRel = _blankDoc.activeLayerRefPos - _blankDoc.layerInsertPos;
-
-final int _pidCounterPos = _blankDoc.pidCounterOffset;
-
 const int _materialSchema = 12;
 const int _dibSchema = 3;
-
-/// Byte pattern found in one SDK-authored textured-material sample's
-/// "applied height" field, decoding to ~1.29e-231 as an f64 - not a
-/// meaningful height value. Confirmed 2026-08-27 via real SketchUp
-/// screenshots that a material written with this exact value renders as a
-/// corrupted, vertically-smeared texture, so it was never a genuine
-/// "never scaled" default - almost certainly uninitialized memory in the
-/// one sample file this was calibrated against, given
-/// [writeTexturedMaterial]'s applied WIDTH is unconditionally 1.0 (a
-/// clearly deliberate value) with no equivalent garbage pattern. No
-/// longer used as this project's own default (that method now defaults to
-/// 1.0 instead) - kept only as a documented historical artifact of what
-/// real SketchUp can apparently write here.
-// ignore: unused_element
-final List<int> _textureHSentinel = _hexBytes('f0ffffffffffff0f');
 
 const int _definitionSchema = 11;
 const int _instanceSchema = 6;
 const int _groupSchema = 1;
-
-/// UNVERIFIED - unlike every other schema constant here, not calibrated
-/// against a real SketchUp-authored file: no sample containing a CImage
-/// entity (File > Import > Image) was available (ported from the Python
-/// writer, same caveat there - see create.py's own comment). legacy.dart's
-/// image reader never branches on schema the way instance/group reading
-/// does, so this project's own reader round-trips correctly regardless of
-/// the exact value - this only affects whether real SketchUp accepts the
-/// file. Chosen to match [_instanceSchema] for the same reason as Python's
-/// `_IMAGE_SCHEMA`: CImage's read path always expects the trailing GUID
-/// unconditionally, the same "always present" shape CComponentInstance has.
 const int _imageSchema = 6;
 const int _thumbnailSchema = 1;
-
-/// Pre-declared class slots recorded when building the blank document's prefix.
-final int _ccameraSlot = _blankDoc.ccameraSlot;
-final int _attrContainerSlot = _blankDoc.attrContainerSlot;
-final int _attributeNamedSlot = _blankDoc.attributeNamedSlot;
 
 const int _attrTypeInt32 = 0x04;
 const int _attrTypeDouble = 0x06;
 const int _attrTypeString = 0x0A;
 
-/// The 176 bytes (everything after CCamera's 2-byte class-ref tag) real
-/// SketchUp writes for a definition's default thumbnail camera - copied
-/// verbatim rather than decoded, the same way as [_textureHSentinel]: this
-/// project has not reverse-engineered CCamera's internal fields, and a
-/// thumbnail's camera framing has no bearing on the geometry it depicts.
-final List<int> _cameraTemplate = _hexBytes(
-  '00000000000000000000000000000000000000000000f03f0000000000000000'
-  '00000000000000000000000000000000004000000000000000000000000000f0'
-  '3f0000000000000000000000000000000000000000000000000100000000003e'
-  '40000000000000f03f0000000000000000000000000000000000000000000000'
-  '0000000000000000000100fffeff00000000000000000000000000000000f03f'
-  '00000000000000000000000000000000',
+/// Minimal 176-byte `CCamera` body (schema 5) for an empty `CThumbnail` container.
+final Uint8List _thumbnailCameraBody = packCameraBody(
+  eye: (0.0, 0.0, 1.0),
+  target: (0.0, 0.0, 0.0),
+  up: (0.0, 1.0, 0.0),
+  clipNear: 0.0,
+  clipFar: 0.0,
+  perspective: true,
+  fov: 35.0,
+  orthoHeight: 1.0,
 );
 
 /// The definition record's 22-byte "base block" (immediately after its own
@@ -213,19 +152,6 @@ const int _textSchema = 9;
 const int _constructionLineSchema = 1;
 const int _constructionPointSchema = 0;
 
-/// Byte-exact templates harvested from a real SketchUp 2017 file (28
-/// dimensions, capilla quiroz corpus model); see
-/// docs/dimension-record-notes.md for the full layout. Ported verbatim
-/// from create.py's own `_DIM_FONT_PAYLOAD`/`_TEXT_DELIM`.
-final List<int> _dimFontPayload = _hexBytes(
-  '000000' // preamble: null attrs + pid mask 0
-  'fffeff065400610068006f006d006100' // "Tahoma"
-  '0000'
-  '08000000'
-  '00'
-  'ecf57abd5eaf2340', // height f64
-);
-
 /// Sentinel a CConstructionLine's start/end distance-parameter carries when
 /// unbounded in that direction - real SketchUp's own value, ground-truth
 /// verified against `Sketchup::ConstructionLine#start`/`#end` returning nil
@@ -240,14 +166,6 @@ const List<double> _identityUvMatrix = [
   0.0, 1.0, 0.0, //
   0.0, 0.0, 1.0,
 ];
-
-List<int> _hexBytes(String hex) {
-  final out = List<int>.filled(hex.length ~/ 2, 0);
-  for (var i = 0; i < out.length; i++) {
-    out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
-  }
-  return out;
-}
 
 // ── small binary/geometry helpers ──────────────────────────────────────────
 
@@ -324,9 +242,8 @@ int _shiftRef(List<int> buf, int pos, int shift) {
   return 4;
 }
 
-/// CDib's format tag for the two image formats this project has confirmed
-/// via SDK ground truth - PNG and JPEG, both real SketchUp encodes as the
-/// source file's bytes verbatim, distinguished only by this tag.
+/// CDib's format tag for the image formats confirmed via SDK ground truth:
+/// PNG (4), JPEG (1), and TIFF (3), all encoded as the source file's bytes verbatim.
 int _detectImageSubtype(Uint8List imageBytes) {
   if (imageBytes.length >= 8 &&
       imageBytes[0] == 0x89 &&
@@ -345,9 +262,20 @@ int _detectImageSubtype(Uint8List imageBytes) {
       imageBytes[2] == 0xFF) {
     return 1;
   }
+  if (imageBytes.length >= 4 &&
+      ((imageBytes[0] == 0x49 &&
+              imageBytes[1] == 0x49 &&
+              imageBytes[2] == 0x2A &&
+              imageBytes[3] == 0x00) ||
+          (imageBytes[0] == 0x4D &&
+              imageBytes[1] == 0x4D &&
+              imageBytes[2] == 0x00 &&
+              imageBytes[3] == 0x2A))) {
+    return 3;
+  }
   throw SkpWriteError(
-    'unrecognized image format - only PNG and JPEG textures are supported '
-    "for now (detected from the file's own magic bytes, not its extension)",
+    'unrecognized image format - only PNG, JPEG, and TIFF textures are supported '
+    "(detected from the file's own magic bytes, not its extension)",
   );
 }
 
@@ -792,6 +720,10 @@ class _ArchiveWriter {
   int nextSlot;
   final Map<String, int> classSlot;
   int nextPid;
+  final int attrContainerSlot;
+  final int attributeNamedSlot;
+  final int ccameraSlot;
+  final Uint8List dimFontPayload;
   final List<int> buf = <int>[];
 
   /// One CSkFont per file, serialized inline at the first dimension/text's
@@ -804,6 +736,10 @@ class _ArchiveWriter {
     required Map<String, int> classSlot,
     // ignore: unused_element_parameter
     this.nextPid = 1,
+    required this.attrContainerSlot,
+    required this.attributeNamedSlot,
+    required this.ccameraSlot,
+    required this.dimFontPayload,
   }) : classSlot = Map<String, int>.from(classSlot);
 
   int _alloc() {
@@ -883,7 +819,7 @@ class _ArchiveWriter {
       // of the null pointer every other entity uses - CAttributeContainer's
       // class is pre-existing in the scaffold's prefix, same pattern as
       // _ccameraSlot.
-      buf.addAll(_u16(0x8000 | _attrContainerSlot));
+      buf.addAll(_u16(0x8000 | attrContainerSlot));
       _alloc(); // a class-ref always allocates a new object slot
       buf.addAll([0, 0, 0]); // container's own preamble: null attrs + mask=0
       buf.addAll(_u16(0)); // empty children-list terminator
@@ -904,7 +840,7 @@ class _ArchiveWriter {
     List<(String, Map<String, Object>)> attributeDicts = const [],
     int? pid,
   }) {
-    buf.addAll(_u16(0x8000 | _attrContainerSlot));
+    buf.addAll(_u16(0x8000 | attrContainerSlot));
     _alloc();
     buf.addAll([0, 0, 0]);
     for (final (dictName, entries) in attributeDicts) {
@@ -957,7 +893,7 @@ class _ArchiveWriter {
   /// writes a short class-ref to [_attributeNamedSlot], never a fresh
   /// `0xFFFF` declaration.
   void writeAttributeDict(String dictName, Map<String, Object> entries) {
-    buf.addAll(_u16(0x8000 | _attributeNamedSlot));
+    buf.addAll(_u16(0x8000 | attributeNamedSlot));
     _alloc();
     buf.addAll([0, 0, 0]); // this dict's own preamble: null attrs + mask=0, pid=0
     buf.addAll(_u32(0)); // ground truth: read and discarded by the reader too
@@ -1118,7 +1054,7 @@ class _ArchiveWriter {
   void _writeDimFontRef() {
     if (_dimFontSlot == null) {
       _dimFontSlot = _newOfKnownClass('CSkFont', schema: _skFontSchema);
-      buf.addAll(_dimFontPayload);
+      buf.addAll(dimFontPayload);
     } else {
       _backref(_dimFontSlot!);
     }
@@ -1389,11 +1325,7 @@ class _ArchiveWriter {
   /// 8.0 x 16.0 for a brick) - the reader's own ground-truth-derived UV
   /// formula divides a face's final UV by the material's applied
   /// width/height, for a default-projected face exactly as much as a
-  /// positioned (`frontUv`/`backUv`) one. Until 2026-08-28 this defaulted
-  /// to a corrupted sentinel byte pattern instead (see
-  /// [_textureHSentinel]'s own comment) - confirmed via real SketchUp
-  /// screenshots to render as a streaky, vertically-smeared texture
-  /// regardless of projection mode.
+  /// positioned (`frontUv`/`backUv`) one.
   int writeTexturedMaterial(String name, Uint8List imageBytes, String texturePath, int subtype,
       {double? appliedHeight, double? appliedWidth, double? opacity}) {
     final slot = _newOfKnownClass('CMaterial', schema: _materialSchema);
@@ -1472,9 +1404,9 @@ class _ArchiveWriter {
   void writeThumbnail() {
     _newOfKnownClass('CThumbnail', schema: _thumbnailSchema);
     _preamble(pid: 0); // structural container: ground truth carries no pid
-    buf.addAll(_u16(0x8000 | _ccameraSlot));
+    buf.addAll(_u16(0x8000 | ccameraSlot));
     _alloc();
-    buf.addAll(_cameraTemplate);
+    buf.addAll(_thumbnailCameraBody);
     _null(); // no thumbnail image
   }
 
@@ -2116,14 +2048,14 @@ class DocumentOptions {
 
 int _styleU32(double v) => v.truncate() & 0xFFFFFFFF;
 
-void _patchDocumentPrefix(List<int> prefix, DocumentOptions options) {
-  final u = _blankDoc.unitOptionOffsets;
+void _patchDocumentPrefix(List<int> prefix, BlankDocument doc, DocumentOptions options) {
+  final u = doc.unitOptionOffsets;
   _patchU32(prefix, u['LengthPrecision']!, options.lengthPrecision);
   _patchU32(prefix, u['LengthFormat']!, 0); // LengthFormat: decimal
   _patchU32(prefix, u['LengthUnit']!, options.lengthUnit);
   _patchU32(prefix, u['AreaUnit']!, options.lengthUnit);
   _patchU32(prefix, u['VolumeUnit']!, options.lengthUnit);
-  for (final (id, offset, isBool) in _blankDoc.renderingOptionFields) {
+  for (final (id, offset, isBool) in doc.renderingOptionFields) {
     final v = options.styleItems[id];
     if (v == null) continue;
     if (isBool) {
@@ -2134,10 +2066,10 @@ void _patchDocumentPrefix(List<int> prefix, DocumentOptions options) {
   }
 }
 
-void _patchStyleItems(List<int> tail, int startPos, DocumentOptions options) {
+void _patchStyleItems(List<int> tail, int startPos, int styleItemCount, DocumentOptions options) {
   var pos = startPos;
   final bd = ByteData(8);
-  for (var i = 0; i < _blankDoc.styleItemCount; i++) {
+  for (var i = 0; i < styleItemCount; i++) {
     final id = _readU32At(tail, pos).toSigned(32);
     final valid = _readU32At(tail, pos + 4) != 0;
     pos += 8;
@@ -2661,6 +2593,8 @@ class ComponentDefinitionBuilder implements GeometryHost {
 /// Accumulates geometry and writes it into a new legacy-format (v17) `.skp`
 /// file. Construct via [create], not directly.
 class SkpBuilder implements GeometryHost {
+  late final BlankDocument _doc;
+  late final Uint8List _dimFontPayload;
   late final Uint8List _data;
   late final int _materialInsertPos;
   late final int _base;
@@ -2767,8 +2701,16 @@ class SkpBuilder implements GeometryHost {
   @visibleForTesting
   int? get debugGeometryNextSlot => _geometryWriter?.nextSlot;
 
-  SkpBuilder() {
-    final doc = _blankDoc;
+  SkpBuilder([BlankDocument? docOverride]) {
+    final doc = docOverride ?? _blankDoc;
+    _doc = doc;
+    _dimFontPayload = packSkFontBody(
+      faceName: doc.dimFontName,
+      pointSize: doc.dimFontPointSize,
+      flags: doc.dimFontFlags,
+      useWorldSize: doc.dimFontUseWorldSize,
+      worldSize: doc.dimFontWorldSize,
+    );
     _data = doc.data;
     _materialInsertPos = doc.materialInsertPos;
     _base = doc.materialBaseSlot;
@@ -2782,8 +2724,16 @@ class SkpBuilder implements GeometryHost {
     _tailPos = doc.tailPos;
     _scaffoldNextSlot = doc.scaffoldNextSlot;
     _scaffoldClassSlot = Map<String, int>.from(doc.scaffoldClassSlot);
-    _pidStart = _readU64At(_data, _pidCounterPos);
-    _materialWriter = _ArchiveWriter(nextSlot: _base, classSlot: {}, nextPid: _pidStart);
+    _pidStart = _readU64At(_data, doc.pidCounterOffset);
+    _materialWriter = _ArchiveWriter(
+      nextSlot: _base,
+      classSlot: {},
+      nextPid: _pidStart,
+      attrContainerSlot: doc.attrContainerSlot,
+      attributeNamedSlot: doc.attributeNamedSlot,
+      ccameraSlot: doc.ccameraSlot,
+      dimFontPayload: _dimFontPayload,
+    );
     _layerWriterBase = doc.layerWriterBaseSlot;
   }
 
@@ -2820,8 +2770,8 @@ class SkpBuilder implements GeometryHost {
     return slot;
   }
 
-  /// Register an image-textured material from a local PNG or JPEG file and
-  /// return a handle to pass as `addFace`'s `material` argument. The
+  /// Register an image-textured material from a local PNG, JPEG, or TIFF file
+  /// and return a handle to pass as `addFace`'s `material` argument. The
   /// format is detected from the file's own magic bytes, not its
   /// extension. Same ordering rules as [addMaterial].
   ///
@@ -2889,6 +2839,10 @@ class SkpBuilder implements GeometryHost {
         nextSlot: _layerWriterStart!,
         classSlot: _materialShiftedClassSlot(),
         nextPid: _materialWriter.nextPid,
+        attrContainerSlot: _doc.attrContainerSlot,
+        attributeNamedSlot: _doc.attributeNamedSlot,
+        ccameraSlot: _doc.ccameraSlot,
+        dimFontPayload: _dimFontPayload,
       );
     }
     final slot = _layerWriter!.writeLayer(name, hidden: hidden, rgba: rgba);
@@ -2967,6 +2921,10 @@ class SkpBuilder implements GeometryHost {
         nextSlot: _definitionWriterStart!,
         classSlot: _postLayerClassSlot(),
         nextPid: _nextPid(),
+        attrContainerSlot: _doc.attrContainerSlot,
+        attributeNamedSlot: _doc.attributeNamedSlot,
+        ccameraSlot: _doc.ccameraSlot,
+        dimFontPayload: _dimFontPayload,
       );
     }
     final (slot, countPatchPos) = _definitionWriter!.writeDefinitionHeader(attributeDicts);
@@ -3227,6 +3185,10 @@ class SkpBuilder implements GeometryHost {
       nextSlot: _scaffoldNextSlot + materialShift + _layerShift() + _definitionShift(),
       classSlot: _postDefinitionClassSlot(),
       nextPid: _nextPid(),
+      attrContainerSlot: _doc.attrContainerSlot,
+      attributeNamedSlot: _doc.attributeNamedSlot,
+      ccameraSlot: _doc.ccameraSlot,
+      dimFontPayload: _dimFontPayload,
     );
     // Flush any groups that closed earlier, in the order they were created
     // - deferred until now so closing one group doesn't lock in root-level
@@ -3622,22 +3584,17 @@ class SkpBuilder implements GeometryHost {
     final prefix = List<int>.from(_data.sublist(0, _materialInsertPos - 4));
     if (_modelGuid != null) {
       prefix.setRange(
-        _blankDoc.modelGuidOffset,
-        _blankDoc.modelGuidOffset + 16,
+        _doc.modelGuidOffset,
+        _doc.modelGuidOffset + 16,
         _modelGuid!,
       );
     }
     if (_documentOptions != null) {
-      _patchDocumentPrefix(prefix, _documentOptions!);
+      _patchDocumentPrefix(prefix, _doc, _documentOptions!);
     }
     // The model's 64-bit next-persistent-ID counter: the next unused pid
     // after every section has allocated its entities.
-    _patchU64(prefix, _pidCounterPos, _nextPid());
-    prefix.setRange(
-      _isoCameraPrefixOffset,
-      _isoCameraPrefixOffset + _isoCameraPrefixPatch.length,
-      _isoCameraPrefixPatch,
-    );
+    _patchU64(prefix, _doc.pidCounterOffset, _nextPid());
     out.addAll(prefix);
     out.addAll(_u32(_materialCount));
     out.addAll(_materialWriter.buf);
@@ -3658,7 +3615,7 @@ class SkpBuilder implements GeometryHost {
     // just because more layers are appended after it).
     final middle2a = List<int>.from(_data.sublist(_layerInsertPos, _defCountPos));
     if (materialShift != 0) {
-      _shiftRef(middle2a, _activeLayerAnchorRel, materialShift);
+      _shiftRef(middle2a, _doc.activeLayerRefPos - _doc.layerInsertPos, materialShift);
     }
     out.addAll(middle2a);
 
@@ -3677,29 +3634,14 @@ class SkpBuilder implements GeometryHost {
 
     final tail = List<int>.from(_data.sublist(_tailPos));
     if (_documentOptions != null) {
-      _patchStyleItems(tail, _blankDoc.savedStyleItemsTailRel, _documentOptions!);
-      _patchStyleItems(tail, _blankDoc.workingStyleItemsTailRel, _documentOptions!);
+      _patchStyleItems(tail, _doc.savedStyleItemsTailRel, _doc.styleItemCount, _documentOptions!);
+      _patchStyleItems(tail, _doc.workingStyleItemsTailRel, _doc.styleItemCount, _documentOptions!);
     }
     final totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
-    // _tailRefPositions and _isoCameraTailPatches's positions both index
-    // into this same tail buffer. A ref-shift that widens to the 6-byte
-    // escape form (see _shiftRef) grows the buffer at that point, pushing
-    // every later position forward - so every action is applied in
-    // ascending original-offset order, tracking that growth.
-    final isoPatches = <int, List<int>>{for (final e in _isoCameraTailPatches) e.$1: e.$2};
-    final actions = <(int pos, bool isRef)>[
-      for (final pos in _tailRefPositions) (pos, true),
-      for (final pos in isoPatches.keys) (pos, false),
-    ]..sort((a, b) => a.$1.compareTo(b.$1));
+    final sortedRefs = List<int>.from(_doc.tailRefPositions)..sort();
     var growth = 0;
-    for (final (pos, isRef) in actions) {
-      final here = pos + growth;
-      if (isRef) {
-        growth += _shiftRef(tail, here, totalTailShift);
-      } else {
-        final patch = isoPatches[pos]!;
-        tail.setRange(here, here + patch.length, patch);
-      }
+    for (final pos in sortedRefs) {
+      growth += _shiftRef(tail, pos + growth, totalTailShift);
     }
     out.addAll(tail);
     return Uint8List.fromList(out);

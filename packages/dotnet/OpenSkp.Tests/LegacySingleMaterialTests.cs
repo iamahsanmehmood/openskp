@@ -35,15 +35,24 @@ namespace OpenSkp.Tests
             // No CMaterial record anywhere in this file - exercises the
             // CLayer-pattern fallback for locating the walk's start
             // position, not just the bootstrap trick itself.
-            var model = SkpFile.Open(FixturePath("blank_v17.skp"));
+            string tmpPath = Path.Combine(Path.GetTempPath(), "openskp_zero_mat_" + Guid.NewGuid() + ".skp");
+            File.WriteAllBytes(tmpPath, BlankDocumentBuilder.BuildBlankV17().Data);
+            try
+            {
+                var model = SkpFile.Open(tmpPath);
 
-            Assert.Equal("{17.0.1}", model.Version);
-            Assert.Empty(model.Materials);
-            var names = model.Layers.Select(l => l.Name).ToList();
-            Assert.Single(names);
-            Assert.Equal("Layer0", names[0]);
-            Assert.Empty(model.Definitions);
-            Assert.Empty(model.Root.Instances);
+                Assert.Equal("{17.0.1}", model.Version);
+                Assert.Empty(model.Materials);
+                var names = model.Layers.Select(l => l.Name).ToList();
+                Assert.Single(names);
+                Assert.Equal("Layer0", names[0]);
+                Assert.Empty(model.Definitions);
+                Assert.Empty(model.Root.Instances);
+            }
+            finally
+            {
+                if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            }
         }
 
         [Fact]

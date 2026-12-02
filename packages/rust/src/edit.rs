@@ -68,9 +68,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::create::{
-    create, AttributeDict, AttributeValue, ComponentDefinitionBuilder, DefinitionHandle,
-    DefinitionOptions, DocumentOptions, FaceOptions, GuideOptions, InstanceOptions, LayerOptions,
-    Matrix3x3, Point3, SkpBuilder, SkpWriteError, UvCorrespondence,
+    AttributeDict, AttributeValue, ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions,
+    FaceOptions, GuideOptions, InstanceOptions, LayerOptions, Matrix3x3, Point3, SkpBuilder,
+    SkpWriteError, UvCorrespondence,
 };
 use crate::errors::SkpParseError;
 use crate::internal::is_legacy;
@@ -853,18 +853,23 @@ impl ReplayContext<'_> {
     }
 }
 
-/// Rebuild an already-parsed model through the writer - [`open_existing`] minus the file I/O
-/// and the legacy-format gate.
+#[cfg(test)]
 fn replay_model(model: &SkpModel) -> Result<OpenExistingResult, SkpWriteError> {
+    let defaults = crate::create::ClassicDefaults {
+        no_scale_mask: model.root().no_scale_mask,
+        ..crate::create::ClassicDefaults::default()
+    };
+    let doc = crate::create::build_blank_v17_with_defaults(&defaults);
+    replay_model_with_builder(model, SkpBuilder::with_blank_document(doc, None))
+}
+
+/// Rebuild an already-parsed model onto `builder` - [`open_existing`] minus the file I/O
+/// and the legacy-format gate.
+fn replay_model_with_builder(
+    model: &SkpModel,
+    mut builder: SkpBuilder,
+) -> Result<OpenExistingResult, SkpWriteError> {
     let mut warnings = Vec::new();
-    let mut builder = create();
-    // The model's own scale-grip mask; the other document options are not read back.
-    if model.root().no_scale_mask != 0 {
-        builder.set_document_options(&DocumentOptions {
-            no_scale_mask: model.root().no_scale_mask,
-            ..DocumentOptions::default()
-        })?;
-    }
 
     let material_slots = replay_materials(&mut builder, model, &mut warnings)?;
     let layer_slots = replay_layers(&mut builder, model)?;
@@ -949,8 +954,40 @@ pub fn open_existing(path: impl AsRef<Path>) -> Result<OpenExistingResult, OpenE
         .into());
     }
 
+    let mut defaults = crate::create::extract_classic_defaults(&data);
     let model = parse_skp(&data, &ParseOptions::default())?;
-    Ok(replay_model(&model)?)
+    defaults.no_scale_mask = model.root().no_scale_mask;
+    if let Some(lay) = model.layers.iter().find(|l| l.name == "Layer0") {
+        defaults.layer0_color = [lay.color[0], lay.color[1], lay.color[2], 255];
+        defaults.layer0_hidden = lay.hidden;
+    }
+    if !defaults.parsed_rendering_options {
+        if let Some(fc) = model.face_front_color {
+            let v = f64::from(crate::create::blank_document::pack_abgr([
+                fc[0], fc[1], fc[2], 255,
+            ]));
+            defaults.working_style_items.insert(2002, v);
+            defaults.saved_style_items.entry(2002).or_insert(v);
+        }
+        if let Some(bc) = model.face_back_color {
+            let v = f64::from(crate::create::blank_document::pack_abgr([
+                bc[0], bc[1], bc[2], 255,
+            ]));
+            defaults.working_style_items.insert(2003, v);
+            defaults.saved_style_items.entry(2003).or_insert(v);
+        }
+        let cbt = f64::from(u8::from(model.color_by_tag));
+        defaults.working_style_items.insert(7011, cbt);
+        defaults.saved_style_items.entry(7011).or_insert(cbt);
+    }
+    let model_guid = defaults
+        .has_model_guid
+        .then(|| crate::create::blank_document::uuid_to_bytes_le(&defaults.model_guid));
+    let doc = crate::create::build_blank_v17_with_defaults(&defaults);
+    Ok(replay_model_with_builder(
+        &model,
+        SkpBuilder::with_blank_document(doc, model_guid),
+    )?)
 }
 
 #[cfg(test)]

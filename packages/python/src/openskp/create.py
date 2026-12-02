@@ -54,10 +54,10 @@ shells out to any proprietary library.
 * Coordinates are in **inches** - SketchUp's own native internal unit for
   this era of the format. Converting from another unit is the caller's
   responsibility for now.
-* Every file opens to the standard "Iso" view (parallel projection,
-  looking at the origin from the (1, -1, 1) octant) rather than the
-  blank document's default top-down perspective camera - see
-  ``_ISO_CAMERA_PREFIX_PATCH`` below. Not configurable yet.
+* Every new file opens in OpenSKP's default 3D perspective start view
+  (looking at the world origin from ``(90, -120, 80)`` inches with a 35°
+  vertical field of view), synthesized directly in
+  :func:`openskp._blank_document.build_blank_v17`.
 * Scenes - a named camera plus the layers it hides, switched with one
   click in SketchUp's Scenes tabs - via :meth:`SkpBuilder.add_scene`.
   Each captures everything, as SketchUp's own new scenes do; the file
@@ -94,7 +94,12 @@ import uuid
 import zlib
 from typing import Dict, FrozenSet, Iterator, List, NamedTuple, Optional, Sequence, Tuple, Union
 
-from ._blank_document import BlankDocument, build_blank_v17, pack_camera_body
+from ._blank_document import (
+    BlankDocument,
+    build_blank_v17,
+    pack_camera_body,
+    pack_skfont_body,
+)
 from ._face_groups import face_uv_basis
 
 __all__ = [
@@ -190,7 +195,7 @@ def _resolve_attribute_dicts(
     return list(attribute_dicts)
 
 
-_SCAFFOLD_SHA256 = "809a1ab73a20a192ab13aaff197afb1c67d0e9352f6a353a9cd8030919f8a6c3"
+_SCAFFOLD_SHA256 = "2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5"
 
 
 def _load_blank_document() -> BlankDocument:
@@ -208,60 +213,16 @@ _BLANK_DOC = _load_blank_document()
 
 # Named offsets, lengths, and MFC store-map slots computed directly while
 # building the blank v17 document (see openskp._blank_document.build_blank_v17).
-_TAIL_REF_POSITIONS = _BLANK_DOC.tail_ref_positions
-_FONT_TAIL_REFS = _BLANK_DOC.font_tail_refs
-_STYLE_TAIL_REFS = _BLANK_DOC.style_tail_refs
-_STYLE_OBJECT_TAIL_REL = _BLANK_DOC.style_object_tail_rel
-_PAGE_LIST_TAIL_REL = _BLANK_DOC.page_list_tail_rel
-_SHADOW_INFO_TAIL_REL = _BLANK_DOC.shadow_info_tail_rel
-_SHADOW_INFO_LEN = _BLANK_DOC.shadow_info_len
 _PID_COUNTER_POS = _BLANK_DOC.pid_counter_offset
 _RENDERING_OPTIONS_OFFSET = _BLANK_DOC.rendering_options_offset
 _RENDERING_OPTIONS_LEN = _BLANK_DOC.rendering_options_len
 _CCAMERA_SLOT = _BLANK_DOC.ccamera_slot
 _ATTR_CONTAINER_SLOT = _BLANK_DOC.attr_container_slot
 _ATTRIBUTE_NAMED_SLOT = _BLANK_DOC.attribute_named_slot
-_ACTIVE_LAYER_ANCHOR_REL = _BLANK_DOC.active_layer_ref_pos - _BLANK_DOC.layer_insert_pos
-
-# Every file this writer produces opens to the standard "Iso" view (eye along
-# the (1, -1, 1) octant looking at the origin, orthographic projection).
-_ISO_CAMERA_UP: Point3 = (-0.4082482904638631, 0.4082482904638631, 0.8164965809277261)
-_ISO_CAMERA_ORTHO_HEIGHT = 92.82032302755093
-_ISO_CAMERA_BODY = pack_camera_body(
-    eye=(100.0, -100.0, 100.0),
-    target=(0.0, 0.0, 0.0),
-    up=_ISO_CAMERA_UP,
-    clip_near=1.0,
-    clip_far=1000.0,
-    perspective=False,
-    fov=30.0,
-    ortho_height=_ISO_CAMERA_ORTHO_HEIGHT,
-)
-_ISO_CAMERA_PREFIX_OFFSET = _BLANK_DOC.camera_body_offset + 6
-_ISO_CAMERA_PREFIX_PATCH = _ISO_CAMERA_BODY[6:104]
-_ISO_SAVED_STYLE_GUID = uuid.UUID("6169a8d0-443c-472d-99a4-667d1adfa836").bytes_le
-_ISO_WORKING_STYLE_GUID = uuid.UUID("44c8534e-0277-4692-bba9-5827bba7e261").bytes_le
-_ISO_CAMERA_TAIL_PATCHES = (
-    (_BLANK_DOC.saved_style_guid_tail_rel, _ISO_SAVED_STYLE_GUID),
-    (_BLANK_DOC.working_style_guid_tail_rel, _ISO_WORKING_STYLE_GUID[:15]),
-)
 
 _LAYER_SCHEMA = 3
 _MATERIAL_SCHEMA = 12
 _DIB_SCHEMA = 3
-
-# Byte pattern found in one SDK-authored textured-material sample's "applied
-# height" field, decoding to ~1.29e-231 as an f64 - not a meaningful height
-# value. Confirmed 2026-08-27 via real SketchUp screenshots that a material
-# written with this exact value renders as a corrupted, vertically-smeared
-# texture, so it was never a genuine "never scaled" default - almost
-# certainly uninitialized memory in the one sample file this was calibrated
-# against, given `write_textured_material`'s applied WIDTH is unconditionally
-# 1.0 (a clearly deliberate value) with no equivalent garbage pattern. No
-# longer used as this project's own default (see write_textured_material,
-# which now defaults to 1.0 instead) - kept only as a documented historical
-# artifact of what real SketchUp can apparently write here.
-_TEXTURE_H_SENTINEL = bytes.fromhex("f0ffffffffffff0f")
 
 _DEFINITION_SCHEMA = 11
 _INSTANCE_SCHEMA = 6
@@ -293,18 +254,17 @@ _ATTR_TYPE_LENGTH = 0x0C     # double, inches
 _ATTR_TYPE_POINT3D = 0x11    # 3 x f64
 _ATTR_TYPE_VECTOR3D = 0x12   # 3 x f64
 
-# The 176 bytes (everything after CCamera's 2-byte class-ref tag) real
-# SketchUp writes for a definition's default thumbnail camera - copied
-# verbatim rather than decoded, the same way as _TEXTURE_H_SENTINEL: this
-# project has not reverse-engineered CCamera's internal fields, and a
-# thumbnail's camera framing has no bearing on the geometry it depicts.
-_CAMERA_TEMPLATE = bytes.fromhex(
-    "00000000000000000000000000000000000000000000f03f0000000000000000"
-    "00000000000000000000000000000000004000000000000000000000000000f0"
-    "3f0000000000000000000000000000000000000000000000000100000000003e"
-    "40000000000000f03f0000000000000000000000000000000000000000000000"
-    "0000000000000000000100fffeff00000000000000000000000000000000f03f"
-    "00000000000000000000000000000000"
+# Unit camera body serialized inside each CComponentDefinition's CThumbnail
+# (no preview CDib image is stored alongside it).
+_THUMBNAIL_CAMERA_BODY = pack_camera_body(
+    eye=(0.0, 0.0, 1.0),
+    target=(0.0, 0.0, 0.0),
+    up=(0.0, 1.0, 0.0),
+    clip_near=0.0,
+    clip_far=0.0,
+    perspective=True,
+    fov=35.0,
+    ortho_height=1.0,
 )
 
 # ── scenes (CViewPage) ──────────────────────────────────────────────────
@@ -641,31 +601,11 @@ def _u32(v: int) -> bytes:
     return struct.pack("<I", v)
 
 
-# ── dimension record templates ───────────────────────────────────────────
-# Byte-exact templates harvested from a real SketchUp 2017 file (28
-# dimensions, capilla quiroz corpus model); see
-# docs/dimension-record-notes.md for the full layout. Geometry comes from
-# the vertex back-refs, so these fixed blocks are safe to reuse verbatim;
-# the 7 doubles in the B82 head are the orientation/placement fields still
-# under calibration against real SketchUp rendering.
-_DIM_FONT_PAYLOAD = bytes.fromhex(
-    "000000"                          # preamble: null attrs + pid mask 0
-    "fffeff065400610068006f006d006100"  # "Tahoma"
-    "0000" "08000000" "00"
-    "ecf57abd5eaf2340"                # height f64
-)
-# Leader-text delimiter block: [u32 1][u8 flag=1][u8 0][u32 ARROW=3 closed][u8 1]
-_TEXT_DELIM = bytes.fromhex("0100000001000300000001")
-_DIM_DRAWBASE = bytes.fromhex("00000001010000000000")
 # Sentinel a CConstructionLine's start/end distance-parameter carries when
 # unbounded in that direction - real SketchUp's own value, ground-truth
 # verified (2026-09) against Sketchup::ConstructionLine#start/#end
 # returning nil for that side.
 _CLINE_INFINITE = 1e30
-_DIM_B37 = bytes.fromhex("0101000000020000000400000000000000"
-                         "0000000000000000000000000000000000000000")
-_DIM_B42 = bytes.fromhex("00000000000000000000020000000400000000000000"
-                         "0000000000000000000000000000000000000000")
 
 
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
@@ -732,16 +672,18 @@ def _backref_bytes(slot: int) -> bytes:
 
 
 def _detect_image_subtype(image_bytes: bytes) -> int:
-    """CDib's format tag for the two image formats this project has
-    confirmed via SDK ground truth (diffing an SDK-authored textured
-    material file for each) - PNG and JPEG, both real SketchUp encodes as
-    the source file's bytes verbatim, distinguished only by this tag."""
+    """CDib's format tag for the image formats real SketchUp embeds as the
+    source file's bytes verbatim inside a classic ``CDib`` object: PNG (4),
+    JPEG (1), and little- or big-endian TIFF (3), confirmed against
+    SDK-authored classic files."""
     if image_bytes[:8] == b"\x89PNG\r\n\x1a\n":
         return 4
     if image_bytes[:3] == b"\xff\xd8\xff":
         return 1
+    if image_bytes[:4] in (b"II*\x00", b"MM\x00*"):
+        return 3
     raise SkpWriteError(
-        "unrecognized image format - only PNG and JPEG textures are supported for now "
+        "unrecognized image format - only PNG, JPEG, and TIFF textures are supported "
         "(detected from the file's own magic bytes, not its extension)"
     )
 
@@ -1149,12 +1091,7 @@ class _ArchiveWriter:
         project's own
         reverse-engineered read-side formula, divides a face's final UV by
         the material's applied width/height, for a default-projected face
-        exactly as much as a `front_uv`/`back_uv`-positioned one. Until
-        2026-08-28 this defaulted to a corrupted sentinel byte pattern
-        instead (see ``_TEXTURE_H_SENTINEL``'s own comment) - confirmed via
-        real SketchUp screenshots to render as a streaky, vertically-smeared
-        texture regardless of projection mode, so every prior caller that
-        didn't explicitly override it was shipping a broken texture.
+        exactly as much as a `front_uv`/`back_uv`-positioned one.
         """
         slot = self._new_of_known_class("CMaterial", schema=_MATERIAL_SCHEMA)
         self._preamble()
@@ -1249,7 +1186,7 @@ class _ArchiveWriter:
         self._preamble(pid=0)  # structural container: ground truth carries no pid
         self.buf += struct.pack("<H", 0x8000 | _CCAMERA_SLOT)
         self._alloc()  # a class-ref always allocates a new object slot, even a bookkeeping-only one
-        self.buf += _CAMERA_TEMPLATE
+        self.buf += _THUMBNAIL_CAMERA_BODY
         self._null()  # no thumbnail image
 
     def write_definition_header(
@@ -1998,17 +1935,16 @@ class DocumentOptions:
     style_items: Dict[int, float] = dataclasses.field(default_factory=dict)
 
 
-_RENDERING_OPTION_FIELDS: Tuple[Tuple[int, int, bool], ...] = _BLANK_DOC.rendering_option_fields
-
-
-def _patch_document_prefix(prefix: bytearray, options: DocumentOptions) -> None:
-    unit_offs = _BLANK_DOC.unit_option_offsets
+def _patch_document_prefix(
+    prefix: bytearray, options: DocumentOptions, doc: BlankDocument = _BLANK_DOC,
+) -> None:
+    unit_offs = doc.unit_option_offsets
     struct.pack_into("<I", prefix, unit_offs["LengthPrecision"], options.length_precision)
     struct.pack_into("<I", prefix, unit_offs["LengthFormat"], 0)  # LengthFormat: decimal
     struct.pack_into("<I", prefix, unit_offs["LengthUnit"], options.length_unit)
     struct.pack_into("<I", prefix, unit_offs["AreaUnit"], options.length_unit)
     struct.pack_into("<I", prefix, unit_offs["VolumeUnit"], options.length_unit)
-    for item_id, offset, is_bool in _RENDERING_OPTION_FIELDS:
+    for item_id, offset, is_bool in doc.rendering_option_fields:
         if item_id not in options.style_items:
             continue
         v = options.style_items[item_id]
@@ -2018,8 +1954,10 @@ def _patch_document_prefix(prefix: bytearray, options: DocumentOptions) -> None:
             struct.pack_into("<I", prefix, offset, int(v) & 0xFFFFFFFF)
 
 
-def _patch_style_items(tail: bytearray, pos: int, options: DocumentOptions) -> None:
-    for _ in range(_BLANK_DOC.style_item_count):
+def _patch_style_items(
+    tail: bytearray, pos: int, options: DocumentOptions, doc: BlankDocument = _BLANK_DOC,
+) -> None:
+    for _ in range(doc.style_item_count):
         item_id = struct.unpack_from("<I", tail, pos)[0]
         valid = struct.unpack_from("<I", tail, pos + 4)[0] != 0
         pos += 8
@@ -2519,8 +2457,8 @@ class SkpBuilder:
     """Accumulates geometry and writes it into a new legacy-format (v17)
     ``.skp`` file. Construct via :func:`create`, not directly."""
 
-    def __init__(self) -> None:
-        doc = _BLANK_DOC
+    def __init__(self, _doc: Optional[BlankDocument] = None) -> None:
+        doc = _doc if _doc is not None else _BLANK_DOC
         self._doc = doc
         self._data = doc.data
         self._material_insert_pos = doc.material_insert_pos
@@ -2713,8 +2651,8 @@ class SkpBuilder:
         opacity: Optional[float] = None,
         filename: Optional[str] = None,
     ) -> int:
-        """Register an image-textured material from a local PNG or JPEG
-        file and return a handle to pass as `add_face`'s ``material``
+        """Register an image-textured material from a local PNG, JPEG, or
+        TIFF file and return a handle to pass as `add_face`'s ``material``
         argument.
 
         ``applied_width``/``applied_height``, if given, are the applied
@@ -2731,9 +2669,8 @@ class SkpBuilder:
         ``image_path``.
 
         The format is detected from the file's own magic bytes, not its
-        extension - PNG and JPEG are the only two this project has
-        confirmed the on-disk ``CDib`` subtype tag for via SDK ground
-        truth (4 and 1 respectively; see :meth:`_ArchiveWriter.
+        extension - PNG, JPEG, and little-/big-endian TIFF carry on-disk
+        ``CDib`` subtype tags 4, 1, and 3 respectively (see :meth:`_ArchiveWriter.
         write_textured_material`).
 
         Same ordering rules as `add_material` - must be called before any
@@ -3529,25 +3466,26 @@ class SkpBuilder:
         from ``first_slot`` (where the scene list sits in the tail) and
         their persistent IDs from ``next_pid``.
 
-        The first scene declares the scaffold's style object inline - its
-        bytes come from ``tail``, which must already carry the ISO camera
-        patch (one of its patches rewrites that style's GUID) - and
-        to_bytes re-points the style manager at it, see
-        _STYLE_OBJECT_TAIL_REL.
+        The first scene declares the document's saved style object inline -
+        its bytes come from ``tail``, and ``to_bytes`` re-points the style
+        manager at it (see ``BlankDocument.style_object_tail_rel``).
         """
+        doc = self._doc
         w = _ArchiveWriter(next_slot=first_slot, class_slot={}, next_pid=next_pid)
         # The scene carries its own copy of the rendering options, so it needs
         # the document options set on the model too.
         data = bytearray(self._data[: self._material_insert_pos])
         if self._document_options is not None:
-            _patch_document_prefix(data, self._document_options)
-        rendering = bytes(data[_RENDERING_OPTIONS_OFFSET:_RENDERING_OPTIONS_OFFSET + _RENDERING_OPTIONS_LEN])
-        shadow = tail[_SHADOW_INFO_TAIL_REL:_SHADOW_INFO_TAIL_REL + _SHADOW_INFO_LEN]
-        style_object = tail[_STYLE_OBJECT_TAIL_REL:_STYLE_TAIL_REFS[0]]
-        # The same guard _SCAFFOLD_SHA256 gives the other offsets, spelled out
-        # for the three spans copied from: each must look like what it is.
-        if not (rendering.startswith(b"\x02\x00\x00\x00\x00\x01\x00\x01")
-                and shadow.endswith(b"\x50\x00\x00\x00\x14\x00\x00\x00")
+            _patch_document_prefix(data, self._document_options, doc)
+        ro_off = doc.rendering_options_offset
+        ro_len = doc.rendering_options_len
+        rendering = bytes(data[ro_off : ro_off + ro_len])
+        sh_off = doc.shadow_info_tail_rel
+        sh_len = doc.shadow_info_len
+        shadow = tail[sh_off : sh_off + sh_len]
+        style_object = tail[doc.style_object_tail_rel : doc.style_tail_refs[0]]
+        if not (len(rendering) == ro_len
+                and len(shadow) == sh_len
                 and style_object.startswith(b"\xff\xff\x02\x00\x09\x00CSkpStyle")):
             raise SkpWriteError("scaffold layout not as expected for scenes")
         thumbnail = _scene_thumbnail_png()
@@ -3560,7 +3498,7 @@ class SkpBuilder:
             w._write_str(scene.name)
             w._write_str("")  # description
             w.buf += _u32(_PAGE_CAPTURE_ALL)
-            w.buf += struct.pack("<H", 0x8000 | _CCAMERA_SLOT)
+            w.buf += struct.pack("<H", 0x8000 | doc.ccamera_slot)
             w._alloc()  # a class-ref always allocates a new object slot
             w.buf += _page_camera(scene.eye, scene.target, scene.up, scene.perspective,
                                   scene.fov, scene.ortho_height)
@@ -3660,10 +3598,15 @@ class SkpBuilder:
         w._write_str("")                     # auto-computed measurement text
         if self._dim_font_slot is None:
             # one CSkFont per file, serialized INLINE at the first
-            # dimension's font field (exactly as SketchUp writes it) and
-            # re-used by back-ref afterwards (template: Tahoma)
+            # annotation's font field and reused by back-ref afterwards
             self._dim_font_slot = w._new_of_known_class("CSkFont", schema=1)
-            w.buf += _DIM_FONT_PAYLOAD
+            w.buf += pack_skfont_body(
+                self._doc.dim_font_name,
+                self._doc.dim_font_point_size,
+                self._doc.dim_font_flags,
+                self._doc.dim_font_use_world_size,
+                self._doc.dim_font_world_size,
+            )
         else:
             w._backref(self._dim_font_slot)
         # connection 1: [u8 0][u32 0][u32 type=1][u32 4][point A], null ref
@@ -3756,7 +3699,13 @@ class SkpBuilder:
         w._drawbase(mat=0, layer=layer or 0, hidden=hidden)
         if self._dim_font_slot is None:
             self._dim_font_slot = w._new_of_known_class("CSkFont", schema=1)
-            w.buf += _DIM_FONT_PAYLOAD
+            w.buf += pack_skfont_body(
+                self._doc.dim_font_name,
+                self._doc.dim_font_point_size,
+                self._doc.dim_font_flags,
+                self._doc.dim_font_use_world_size,
+                self._doc.dim_font_world_size,
+            )
         else:
             w._backref(self._dim_font_slot)
         w.buf += _f64(screen[0]) + _f64(screen[1])
@@ -3949,7 +3898,7 @@ class SkpBuilder:
         d = -(a * p[0] + b * p[1] + c * p[2])
         w._new_of_known_class("CSectionPlane", schema=3)
         w._preamble()
-        w.buf += _DIM_DRAWBASE
+        w._drawbase()
         for v in (a, b, c, d):
             w.buf += _f64(v)
         self._new_entity_count += 1
@@ -3966,6 +3915,7 @@ class SkpBuilder:
         if self._face_count == 0:
             raise SkpWriteError("no geometry added - call add_face at least once before saving")
 
+        doc = self._doc
         # Every new-class declaration and every new object allocation each
         # consume one archive slot; next_slot already reflects the running
         # total, so each shift is just the delta since its writer started.
@@ -3984,29 +3934,24 @@ class SkpBuilder:
         if self._scenes:
             patched_tail = bytearray(self._data[self._tail_pos :])
             if self._document_options is not None:
-                _patch_style_items(patched_tail, self._doc.saved_style_items_tail_rel, self._document_options)
-                _patch_style_items(patched_tail, self._doc.working_style_items_tail_rel, self._document_options)
-            for pos, patch in _ISO_CAMERA_TAIL_PATCHES:
-                patched_tail[pos : pos + len(patch)] = patch
+                _patch_style_items(patched_tail, doc.saved_style_items_tail_rel, self._document_options, doc)
+                _patch_style_items(patched_tail, doc.working_style_items_tail_rel, self._document_options, doc)
             scenes = self._write_scenes(self._scaffold_next_slot + total_tail_shift,
                                         self._next_pid(), bytes(patched_tail))
 
         out = bytearray()
 
         # Prefix up to material_count_pos: overwrites material_count in place.
-        prefix = bytearray(self._data[: self._doc.material_count_pos])
+        prefix = bytearray(self._data[: doc.material_count_pos])
         if self._model_guid is not None:
-            guid_off = self._doc.model_guid_offset
+            guid_off = doc.model_guid_offset
             prefix[guid_off : guid_off + 16] = self._model_guid
         if self._document_options is not None:
-            _patch_document_prefix(prefix, self._document_options)
+            _patch_document_prefix(prefix, self._document_options, doc)
         # The model's 64-bit next-persistent-ID counter: the next unused pid
         # after every section has allocated its entities.
         next_pid = scenes.next_pid if scenes else self._next_pid()
-        struct.pack_into("<Q", prefix, _PID_COUNTER_POS, next_pid)
-        prefix[_ISO_CAMERA_PREFIX_OFFSET : _ISO_CAMERA_PREFIX_OFFSET + len(_ISO_CAMERA_PREFIX_PATCH)] = (
-            _ISO_CAMERA_PREFIX_PATCH
-        )
+        struct.pack_into("<Q", prefix, doc.pid_counter_offset, next_pid)
         out += prefix
         out += _u32(self._material_count)
         out += self._material_writer.buf
@@ -4026,7 +3971,7 @@ class SkpBuilder:
         # never moves just because more layers are appended after it).
         middle2a = bytearray(self._data[self._layer_insert_pos : self._def_count_pos])
         if material_shift:
-            _shift_ref(middle2a, _ACTIVE_LAYER_ANCHOR_REL, material_shift)
+            _shift_ref(middle2a, doc.active_layer_ref_pos - doc.layer_insert_pos, material_shift)
         out += middle2a
 
         out += _u32(self._orig_def_count + self._definition_count)
@@ -4043,54 +3988,42 @@ class SkpBuilder:
 
         tail = bytearray(self._data[self._tail_pos :])
         if self._document_options is not None:
-            _patch_style_items(tail, self._doc.saved_style_items_tail_rel, self._document_options)
-            _patch_style_items(tail, self._doc.working_style_items_tail_rel, self._document_options)
-        # _TAIL_REF_POSITIONS and _ISO_CAMERA_TAIL_PATCHES's positions both
-        # index into this same tail buffer. A ref-shift that widens to the
-        # 6-byte escape form (see _shift_ref) grows the buffer at that
-        # point, pushing every later position forward - so every action is
-        # applied in ascending original-offset order, tracking that growth,
-        # rather than at its original hardcoded offset.
-        iso_patches = dict(_ISO_CAMERA_TAIL_PATCHES)
-        actions = sorted(
-            [(pos, "ref") for pos in _TAIL_REF_POSITIONS]
-            + [(pos, "patch") for pos in iso_patches],
-            key=lambda a: a[0],
-        )
-        # With scenes, the font refs also move past the scene list, and the
-        # style manager's two refs are re-pointed at the style object the
-        # first scene now declares (scaffold values: style 15, class 14).
-        shifts = dict.fromkeys(_TAIL_REF_POSITIONS, total_tail_shift)
+            _patch_style_items(tail, doc.saved_style_items_tail_rel, self._document_options, doc)
+            _patch_style_items(tail, doc.working_style_items_tail_rel, self._document_options, doc)
+        # A ref-shift that widens to the 6-byte escape form (see _shift_ref)
+        # grows the tail buffer at that point, pushing every later position
+        # forward - so every reference is shifted in ascending original-offset
+        # order, tracking that growth.
+        tail_refs = sorted(doc.tail_ref_positions)
+        shifts = dict.fromkeys(tail_refs, total_tail_shift)
         if scenes:
-            for pos in _FONT_TAIL_REFS:
+            for pos in doc.font_tail_refs:
                 shifts[pos] += scenes.slots_used
-            scaffold_style = struct.unpack_from("<H", self._data, self._tail_pos + _STYLE_TAIL_REFS[0])[0]
-            scaffold_class = struct.unpack_from("<H", self._data, self._tail_pos + _STYLE_TAIL_REFS[1])[0] & 0x7FFF
-            shifts[_STYLE_TAIL_REFS[0]] = scenes.style_slot - scaffold_style
-            shifts[_STYLE_TAIL_REFS[1]] = scenes.style_class_slot - scaffold_class
+            scaffold_style = struct.unpack_from("<H", self._data, self._tail_pos + doc.style_tail_refs[0])[0]
+            scaffold_class = (
+                struct.unpack_from("<H", self._data, self._tail_pos + doc.style_tail_refs[1])[0] & 0x7FFF
+            )
+            shifts[doc.style_tail_refs[0]] = scenes.style_slot - scaffold_style
+            shifts[doc.style_tail_refs[1]] = scenes.style_class_slot - scaffold_class
         growth = 0
         style_start = style_end = 0
-        for pos, kind in actions:
+        for pos in tail_refs:
             here = pos + growth
-            if pos == _STYLE_TAIL_REFS[0]:
+            if pos == doc.style_tail_refs[0]:
                 style_end = here
-            if kind == "ref":
-                growth += _shift_ref(tail, here, shifts[pos])
-            else:
-                patch = iso_patches[pos]
-                tail[here : here + len(patch)] = patch
-            if pos < _STYLE_OBJECT_TAIL_REL:
-                style_start = _STYLE_OBJECT_TAIL_REL + growth
+            growth += _shift_ref(tail, here, shifts[pos])
+            if pos < doc.style_object_tail_rel:
+                style_start = doc.style_object_tail_rel + growth
         if scenes:
             # Later offsets first, so the earlier ones stay valid: the style
             # manager's list keeps only a back-ref to the moved style object,
             # then the scene list goes in, with its count and the selected
             # scene (the first) replacing the scaffold's 0 and null ref.
-            if not (_PAGE_LIST_TAIL_REL < style_start < style_end
+            if not (doc.page_list_tail_rel < style_start < style_end
                     and tail[style_start : style_start + 2] == b"\xff\xff"):
                 raise SkpWriteError("scaffold style object not where expected")
             tail[style_start:style_end] = _backref_bytes(scenes.style_slot)
-            count_pos = _PAGE_LIST_TAIL_REL + 4
+            count_pos = doc.page_list_tail_rel + 4
             if tail[count_pos : count_pos + 6] != bytes(6):
                 raise SkpWriteError("scaffold scene list is not empty where expected")
             struct.pack_into("<I", tail, count_pos, len(self._scenes))

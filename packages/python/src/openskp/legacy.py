@@ -2986,7 +2986,8 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         if 'tex_dib' in v:
             dib = slots.get(v['tex_dib']) if v['tex_dib'] is not None else None
             tex_data = dib[2]['data'] if dib and dib[2] else v.get('tex_data')
-            ext = '.png' if (tex_data or b'')[:4] == b'\x89PNG' else '.jpg'
+            head4 = (tex_data or b'')[:4]
+            ext = '.png' if head4 == b'\x89PNG' else ('.tif' if head4 in (b'II*\x00', b'MM\x00*') else '.jpg')
             fname = v.get('tex_file') or (v['name'] + ext)
             mat_obj['texture'] = {'filename': fname,
                                   'x_scale': v['tex_w'], 'y_scale': v['tex_h'],

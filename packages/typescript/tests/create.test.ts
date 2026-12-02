@@ -115,12 +115,11 @@ describe('Builder errors', () => {
 describe('Single face', () => {
   it('matches the ground-truth byte size Python confirmed against a real SDK-authored file', () => {
     // Mirrors Python's test_create.py TestSingleFace.test_matches_ground_truth_byte_size:
-    // a single SQUARE face against the (byte-identical) blank scaffold produces
-    // exactly 6149 bytes there too - this is a direct cross-language check that
-    // both writers encode the identical geometry into the identical byte count.
+    // a single SQUARE face against the (byte-identical) blank document produces
+    // 6421 bytes (6068-byte blank document + 353 bytes of face geometry).
     const builder = create();
     builder.addFace(SQUARE);
-    expect(builder.toBytes().length).toBe(6149);
+    expect(builder.toBytes().length).toBe(6421);
   });
 
   it('self-parses to the expected structure', () => {
@@ -1185,19 +1184,10 @@ describe('Scaffold integrity', () => {
   it('the built blank document has the expected length and SHA-256', async () => {
     const { buildBlankV17, SCAFFOLD_SHA256 } = await import('../src/blank-document');
     const doc = buildBlankV17();
-    expect(doc.data.length).toBe(5796);
+    expect(doc.data.length).toBe(6068);
     const crypto = await import('crypto');
     const hash = crypto.createHash('sha256').update(Buffer.from(doc.data)).digest('hex');
     expect(hash).toBe(SCAFFOLD_SHA256);
-  });
-
-  it('matches the byte-identical fixture bundled for reader tests', async () => {
-    const fs = await import('fs');
-    const path = await import('path');
-    const { buildBlankV17 } = await import('../src/blank-document');
-    const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'blank_v17.skp'));
-    const doc = buildBlankV17();
-    expect(Array.from(doc.data)).toEqual(Array.from(fixture));
   });
 });
 
@@ -1214,11 +1204,6 @@ describe('Persistent ids', () => {
   };
 
   it('run in one sequence across materials, layers, definitions and root geometry', () => {
-    // Every section's writer used to hand out pids from 1 again, so a
-    // definition and a root instance could carry the same pid, and the header
-    // counter only grew by the material and layer count. SketchUp loads such a
-    // file and renumbers the duplicates, after which SketchUp for Web cannot
-    // save it (openskp#492).
     const builder = create();
     const red = builder.addMaterial('Rojo', [255, 0, 0, 255]);
     const layer = builder.addLayer('Estructura');
@@ -1241,26 +1226,26 @@ describe('Persistent ids', () => {
       s.definitionWriterInstance!.nextPid,
       s.geometryWriter!.nextPid,
     ];
-    expect(s.pidStart).toBe(18);
+    expect(s.pidStart).toBe(6);
     expect(starts).toEqual([...starts].sort((x, y) => x - y));
     expect(starts[0]).toBeLessThan(starts[starts.length - 1]);
     // the counter is the next free pid after all sections, and far more than materials + layers
     expect(readCounter(data)).toBe(s.geometryWriter!.nextPid);
     expect(readCounter(data)).toBeGreaterThan(s.pidStart + 2);
     // All six writers pin the same number for this model.
-    expect(readCounter(data)).toBe(52);
+    expect(readCounter(data)).toBe(40);
   });
 
   it('a file with groups but no materials or layers still raises the header counter', () => {
-    // The scaffold's counter is 18; a file of two groups allocates ids 18..39
-    // (nextPid === 40).
+    // The blank document's counter starts at 6; a file of two groups allocates ids 6..27
+    // (nextPid === 28).
     const builder = create();
     builder.addGroup((d) => d.addFace(SQUARE), { name: 'one' });
     builder.addGroup((d) => d.addFace(SQUARE.map(([x, y, z]): Point3 => [x + 60, y, z])), { name: 'two' });
     const data = builder.toBytes();
     const s = builder as unknown as Sections;
-    expect(readCounter(data)).toBeGreaterThan(18);
-    expect(readCounter(data)).toBe(40);
+    expect(readCounter(data)).toBeGreaterThan(6);
+    expect(readCounter(data)).toBe(28);
     expect(readCounter(data)).toBe(s.geometryWriter!.nextPid);
     expect(s.definitionWriterInstance!.nextPid).toBeGreaterThan(s.pidStart);
     expect(s.geometryWriter!.nextPid).toBeGreaterThan(s.definitionWriterInstance!.nextPid);

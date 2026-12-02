@@ -157,6 +157,32 @@ ByteBuffer extract_hex_byte_tokens(const ByteBuffer& raw) {
   return out;
 }
 
+ByteBuffer extract_dec_byte_tokens(const ByteBuffer& raw) {
+  ByteBuffer out;
+  std::size_t i = 0;
+  while (i < raw.size()) {
+    if (!std::isdigit(raw[i])) {
+      ++i;
+      continue;
+    }
+    const bool prev_word =
+        i > 0u && (std::isalnum(raw[i - 1u]) || raw[i - 1u] == '_' || raw[i - 1u] == '.');
+    std::uint32_t val = 0;
+    std::size_t digits = 0;
+    while (i < raw.size() && std::isdigit(raw[i])) {
+      if (digits < 4u) val = val * 10u + static_cast<std::uint32_t>(raw[i] - '0');
+      ++digits;
+      ++i;
+    }
+    const bool next_word =
+        i < raw.size() && (std::isalpha(raw[i]) || raw[i] == '_' || raw[i] == '.');
+    if (!prev_word && !next_word && digits <= 3u && val <= 255u) {
+      out.push_back(static_cast<std::uint8_t>(val));
+    }
+  }
+  return out;
+}
+
 bool contains_subsequence(const ByteBuffer& haystack, const ByteBuffer& needle) {
   if (needle.empty() || haystack.size() < needle.size()) return false;
   return std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end()) !=
@@ -172,24 +198,77 @@ ByteBuffer read_file_bytes(const std::filesystem::path& p) {
   return buf;
 }
 
-TEST(BlankDocument, MatchesFixtureByteForByte) {
-  const auto doc = detail::build_blank_v17();
-  const ByteBuffer expected = test::read_fixture("blank_v17.skp");
+constexpr const char* kPinnedBlankV17Sha256 =
+    "2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5";
 
-  EXPECT_EQ(doc.data.size(), 5796u);
-  EXPECT_EQ(sha256_hex(doc.data), detail::kScaffoldSha256);
-  EXPECT_EQ(doc.data, expected);
+TEST(BlankDocument, SourceTreeContainsNoSkpFilesOrTemplateBytesAndMatchesPinnedSha256) {
+  const auto doc = detail::build_blank_v17();
+  const ByteBuffer& template_bytes = doc.data;
+
+  EXPECT_EQ(template_bytes.size(), 6068u);
+  EXPECT_STREQ(detail::kScaffoldSha256, kPinnedBlankV17Sha256);
+  EXPECT_EQ(sha256_hex(template_bytes), kPinnedBlankV17Sha256);
 
   EXPECT_EQ(doc.model_guid_offset, 52u);
   EXPECT_EQ(doc.pid_counter_offset, 1987u);
-  EXPECT_EQ(doc.next_pid, 18u);
+  EXPECT_EQ(doc.next_pid, 6u);
   EXPECT_EQ(doc.no_scale_mask_offset, 2008u);
   EXPECT_EQ(doc.tail_pos, 3515u);
   EXPECT_EQ(doc.scaffold_next_slot, 11);
   EXPECT_EQ(detail::kVersionMapV17.size(), 58u);
+
+  const std::filesystem::path pkg_root(OPENSKP_PKG_ROOT);
+  EXPECT_FALSE(std::filesystem::exists(pkg_root / "tests" / "fixtures" / "blank_v17.skp"));
+
+  // Check raw, hex, base64, 0xNN hex-array, and decimal byte-array slices across source files.
+  const ByteBuffer probe(template_bytes.begin(), template_bytes.begin() + 64);
+  std::string probe_hex;
+  probe_hex.reserve(probe.size() * 2u);
+  for (std::uint8_t b : probe) {
+    char buf[3];
+    std::snprintf(buf, sizeof(buf), "%02x", b);
+    probe_hex += buf;
+  }
+  const std::string probe_b64 = base64_encode(ByteBuffer(probe.begin(), probe.begin() + 48));
+
+  std::vector<std::filesystem::path> files;
+  for (const char* sub : {"include", "src"}) {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(pkg_root / sub)) {
+      if (entry.is_regular_file()) files.push_back(entry.path());
+    }
+  }
+  ASSERT_FALSE(files.empty());
+
+  for (const auto& file : files) {
+    std::string ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    EXPECT_NE(ext, ".skp") << "Unexpected .skp file under C++ source tree: " << file;
+
+    const ByteBuffer raw = read_file_bytes(file);
+    EXPECT_FALSE(contains_subsequence(raw, probe)) << "Raw template bytes found in " << file;
+
+    std::string compact;
+    compact.reserve(raw.size());
+    for (std::uint8_t b : raw) {
+      if (std::isalnum(b) || b == '+' || b == '/' || b == '=') {
+        compact.push_back(static_cast<char>(b));
+      }
+    }
+    EXPECT_EQ(compact.find(probe_b64), std::string::npos) << file;
+    std::string compact_lower = compact;
+    std::transform(compact_lower.begin(), compact_lower.end(), compact_lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    EXPECT_EQ(compact_lower.find(probe_hex), std::string::npos) << file;
+
+    EXPECT_FALSE(contains_subsequence(extract_hex_byte_tokens(raw), probe))
+        << "Hex byte array of template found in " << file;
+    EXPECT_FALSE(contains_subsequence(extract_dec_byte_tokens(raw), probe))
+        << "Decimal byte array of template found in " << file;
+  }
 }
 
-TEST(BlankDocument, ReadsBackInClassicReader) {
+TEST(BlankDocument, ReadsBackOpenSkpDefaultsInClassicReader) {
   const auto doc = detail::build_blank_v17();
   std::size_t pos = 0;
   auto read_utf16 = [&doc, &pos]() -> std::string {
@@ -246,7 +325,7 @@ TEST(BlankDocument, ReadsBackInClassicReader) {
   ASSERT_EQ(model.layers.size(), 1u);
   EXPECT_EQ(model.layers[0].name, "Layer0");
   EXPECT_FALSE(model.layers[0].hidden);
-  EXPECT_EQ(model.layers[0].color, (Color3{255, 84, 84}));
+  EXPECT_EQ(model.layers[0].color, (Color3{120, 120, 120}));
   EXPECT_TRUE(model.materials.empty());
   EXPECT_TRUE(model.definitions.empty());
   EXPECT_TRUE(model.root().faces.empty());
@@ -255,60 +334,21 @@ TEST(BlankDocument, ReadsBackInClassicReader) {
   EXPECT_TRUE(model.root().instances.empty());
   EXPECT_TRUE(model.pages.empty());
   EXPECT_EQ(model.unread_root_entities, 0u);
+  ASSERT_TRUE(model.camera.has_value());
+  EXPECT_EQ(model.camera->eye, (Vec3{90.0, -120.0, 80.0}));
+  EXPECT_EQ(model.camera->target, (Vec3{0.0, 0.0, 0.0}));
+  EXPECT_DOUBLE_EQ(model.camera->fov, 35.0);
+  EXPECT_FALSE(model.camera->parallel);
+  ASSERT_GE(model.styles.size(), 1u);
+  EXPECT_EQ(model.styles[0].name, "OpenSKP Default");
+  EXPECT_EQ(model.styles[0].description,
+            "Plain white background with neutral front and back face shading.");
   ASSERT_TRUE(model.face_front_color.has_value());
-  EXPECT_EQ(*model.face_front_color, (Color3{225, 225, 200}));
+  EXPECT_EQ(*model.face_front_color, (Color3{242, 242, 242}));
   ASSERT_TRUE(model.face_back_color.has_value());
-  EXPECT_EQ(*model.face_back_color, (Color3{128, 128, 200}));
+  EXPECT_EQ(*model.face_back_color, (Color3{148, 166, 184}));
   EXPECT_FALSE(model.color_by_tag);
   EXPECT_TRUE(model.attribute_dictionaries.empty());
-}
-
-TEST(BlankDocument, SourceTreeContainsNoSkpFilesOrTemplateBytes) {
-  const ByteBuffer template_bytes = detail::build_blank_v17().data;
-  std::string template_hex;
-  template_hex.reserve(template_bytes.size() * 2u);
-  for (std::uint8_t b : template_bytes) {
-    char buf[3];
-    std::snprintf(buf, sizeof(buf), "%02x", b);
-    template_hex += buf;
-  }
-  const std::string template_b64 = base64_encode(template_bytes);
-
-  const std::filesystem::path pkg_root(OPENSKP_PKG_ROOT);
-  std::vector<std::filesystem::path> files;
-  for (const char* sub : {"include", "src"}) {
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(pkg_root / sub)) {
-      if (entry.is_regular_file()) files.push_back(entry.path());
-    }
-  }
-  ASSERT_FALSE(files.empty());
-
-  for (const auto& file : files) {
-    std::string ext = file.extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    EXPECT_NE(ext, ".skp") << "Unexpected .skp file under C++ source tree: " << file;
-
-    const ByteBuffer raw = read_file_bytes(file);
-    EXPECT_FALSE(contains_subsequence(raw, template_bytes))
-        << "Raw template bytes found in " << file;
-
-    std::string compact;
-    compact.reserve(raw.size());
-    for (std::uint8_t b : raw) {
-      if (std::isalnum(b) || b == '+' || b == '/' || b == '=') {
-        compact.push_back(static_cast<char>(b));
-      }
-    }
-    EXPECT_EQ(compact.find(template_b64), std::string::npos) << file;
-    std::string compact_lower = compact;
-    std::transform(compact_lower.begin(), compact_lower.end(), compact_lower.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    EXPECT_EQ(compact_lower.find(template_hex), std::string::npos) << file;
-
-    EXPECT_FALSE(contains_subsequence(extract_hex_byte_tokens(raw), template_bytes))
-        << "Hex byte array of template found in " << file;
-  }
 }
 
 }  // namespace

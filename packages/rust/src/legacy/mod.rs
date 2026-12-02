@@ -1038,7 +1038,17 @@ fn material(v: &LegacyValue, slots: &HashMap<u64, LegacySlotEntry>) -> RawMateri
                 .data
                 .as_ref()
                 .is_some_and(|d| d.len() >= 4 && d[0] == 0x89);
-            t.filename = format!("{}{}", v.name, if png { ".png" } else { ".jpg" });
+            let tiff = t.data.as_ref().is_some_and(|d| {
+                d.starts_with(&[0x49, 0x49, 0x2A, 0x00]) || d.starts_with(&[0x4D, 0x4D, 0x00, 0x2A])
+            });
+            let ext = if png {
+                ".png"
+            } else if tiff {
+                ".tif"
+            } else {
+                ".jpg"
+            };
+            t.filename = format!("{}{}", v.name, ext);
         }
         x.texture = Some(t);
     }

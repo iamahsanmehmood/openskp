@@ -1601,12 +1601,12 @@ fn malformed_utf16_attribute_strings_use_replacement_characters() {
 }
 
 #[test]
-fn opaque_textured_material_uses_alpha_255_and_single_quad_counter_27() {
+fn opaque_textured_material_uses_alpha_255_and_single_quad_counter_15() {
     let mut single = create();
     single.add_face(&square(), &FaceOptions::default()).unwrap();
     let single_bytes = single.to_bytes().unwrap();
     let next_pid = u64::from_le_bytes(single_bytes[1987..1995].try_into().unwrap());
-    assert_eq!(next_pid, 27);
+    assert_eq!(next_pid, 15);
 
     let mut b = create();
     let brick = b

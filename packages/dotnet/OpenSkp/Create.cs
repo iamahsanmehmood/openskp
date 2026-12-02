@@ -27,7 +27,7 @@ namespace OpenSkp
     /// <b>Scope (deliberately limited for this first version, matching the
     /// Python writer):</b> faces built directly from vertex coordinates,
     /// sharing vertices/edges automatically wherever coordinates coincide
-    /// exactly. Solid-color and PNG/JPEG-textured materials, named layers,
+    /// exactly. Solid-color and PNG/JPEG/TIFF-textured materials, named layers,
     /// reusable component definitions with multiple positioned instances,
     /// and groups are all supported. A definition can nest instances (or
     /// group instances) of another, already-closed definition. A face's
@@ -54,10 +54,9 @@ namespace OpenSkp
     /// for this era of the format. Converting from another unit is the
     /// caller's responsibility for now.
     ///
-    /// Every file opens to the standard "Iso" view (parallel projection,
-    /// looking at the origin from the (1, -1, 1) octant) rather than the
-    /// blank document's default top-down perspective camera. Not configurable
-    /// yet.
+    /// Every new file opens to OpenSKP's default perspective start view
+    /// (looking at the origin from <c>(90, -120, 80)</c> inches with a 35-degree
+    /// vertical field of view) and <c>"OpenSKP Default"</c> plain white style.
     ///
     /// <b>Empty-document construction.</b> <c>BlankDocumentBuilder.BuildBlankV17()</c>
     /// synthesizes the entire classic v17 empty document field by field in C#
@@ -148,31 +147,6 @@ namespace OpenSkp
 
         internal static readonly int[] TailRefPositions = BlankDoc.TailRefPositions;
 
-        private static readonly (double X, double Y, double Z) IsoCameraUp =
-            (-0.4082482904638631, 0.4082482904638631, 0.8164965809277261);
-
-        private const double IsoCameraOrthoHeight = 92.82032302755093;
-
-        private static readonly byte[] IsoCameraBody = BlankDocumentBuilder.PackCameraBody(
-            eye: (100.0, -100.0, 100.0),
-            target: (0.0, 0.0, 0.0),
-            up: IsoCameraUp,
-            clipNear: 1.0,
-            clipFar: 1000.0,
-            perspective: false,
-            fov: 30.0,
-            orthoHeight: IsoCameraOrthoHeight);
-
-        internal static readonly int IsoCameraPrefixOffset = BlankDoc.CameraBodyOffset + 6;
-
-        internal static readonly byte[] IsoCameraPrefixPatch = IsoCameraBody.Skip(6).Take(98).ToArray();
-
-        internal static readonly (int Pos, byte[] Patch)[] IsoCameraTailPatches =
-        {
-            (BlankDoc.SavedStyleGuidTailRel, BlankDocumentBuilder.UuidToBytesLe("6169a8d0-443c-472d-99a4-667d1adfa836")),
-            (BlankDoc.WorkingStyleGuidTailRel, BlankDocumentBuilder.UuidToBytesLe("44c8534e-0277-4692-bba9-5827bba7e261").Take(15).ToArray()),
-        };
-
         internal static readonly int ActiveLayerAnchorRel = BlankDoc.ActiveLayerRefPos - BlankDoc.LayerInsertPos;
 
         internal const int LayerSchema = 3;
@@ -182,71 +156,31 @@ namespace OpenSkp
         internal const int MaterialSchema = 12;
         internal const int DibSchema = 3;
 
-        // Byte pattern found in one SDK-authored textured-material sample's
-        // "applied height" field, decoding to ~1.29e-231 as an f64 - not a
-        // meaningful height value. Confirmed 2026-08-27 via real SketchUp
-        // screenshots that a material written with this exact value renders
-        // as a corrupted, vertically-smeared texture, so it was never a
-        // genuine "never scaled" default - almost certainly uninitialized
-        // memory in the one sample file this was calibrated against, given
-        // WriteTexturedMaterial's applied WIDTH is unconditionally 1.0 (a
-        // clearly deliberate value) with no equivalent garbage pattern. No
-        // longer used as this project's own default (see
-        // WriteTexturedMaterial, which now defaults to 1.0 instead) - kept
-        // only as a documented historical artifact of what real SketchUp
-        // can apparently write here.
-        internal static readonly byte[] TextureHSentinel = FromHex("f0ffffffffffff0f");
-
         internal const int DefinitionSchema = 11;
         internal const int InstanceSchema = 6;
         internal const int GroupSchema = 1;
-        // UNVERIFIED - unlike every other schema constant here, not
-        // calibrated against a real SketchUp-authored file: no sample
-        // containing a CImage entity (File > Import > Image) was available
-        // (ported from the Python writer, same caveat there - see
-        // create.py's own comment). Legacy.cs's image reader never
-        // branches on schema the way instance/group reading does, so this
-        // project's own reader round-trips correctly regardless of the
-        // exact value - this only affects whether real SketchUp accepts
-        // the file. Chosen to match InstanceSchema for the same reason as
-        // Python's _IMAGE_SCHEMA: CImage's read path always expects the
-        // trailing GUID unconditionally, the same "always present" shape
-        // CComponentInstance has.
         internal const int ImageSchema = 6;
         internal const int ThumbnailSchema = 1;
 
-        // Pre-declared class slots recorded when building the blank document's prefix.
         internal static readonly int CCameraSlot = BlankDoc.CCameraSlot;
         internal static readonly int AttrContainerSlot = BlankDoc.AttrContainerSlot;
         internal static readonly int AttributeNamedSlot = BlankDoc.AttributeNamedSlot;
 
-        // CAttributeNamed's own value-type tags, ground-truth-and-reader
-        // confirmed - only the 3 most commonly useful ones for custom
-        // metadata are exposed by this writer for now.
         internal const byte AttrTypeInt32 = 0x04;
         internal const byte AttrTypeDouble = 0x06;
         internal const byte AttrTypeString = 0x0A;
 
-        // The 176 bytes (everything after CCamera's 2-byte class-ref tag)
-        // real SketchUp writes for a definition's default thumbnail camera -
-        // copied verbatim rather than decoded, the same way as
-        // TextureHSentinel: this project has not reverse-engineered
-        // CCamera's internal fields, and a thumbnail's camera framing has
-        // no bearing on the geometry it depicts.
-        internal static readonly byte[] CameraTemplate = FromHex(
-            "00000000000000000000000000000000000000000000f03f0000000000000000"
-            + "00000000000000000000000000000000004000000000000000000000000000f0"
-            + "3f0000000000000000000000000000000000000000000000000100000000003e"
-            + "40000000000000f03f0000000000000000000000000000000000000000000000"
-            + "0000000000000000000100fffeff00000000000000000000000000000000f03f"
-            + "00000000000000000000000000000000");
+        // Minimal 176-byte CCamera body (schema 5) for an empty CThumbnail container.
+        internal static readonly byte[] ThumbnailCameraBody = BlankDocumentBuilder.PackCameraBody(
+            eye: (0.0, 0.0, 1.0),
+            target: (0.0, 0.0, 0.0),
+            up: (0.0, 1.0, 0.0),
+            clipNear: 0.0,
+            clipFar: 0.0,
+            perspective: true,
+            fov: 35.0,
+            orthoHeight: 1.0);
 
-        // The definition record's 22-byte "base block" (immediately after
-        // its own preamble, before the embedded layer list) - all zero
-        // except offsets 3-4, matching the same 1,1 padding convention
-        // drawbase already requires. This project has not reverse-engineered
-        // its meaning, only confirmed via ground truth that a definition
-        // with these bytes zeroed loads correctly.
         internal static readonly byte[] DefinitionBaseBlock =
             { 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
@@ -261,43 +195,9 @@ namespace OpenSkp
         internal const int ConstructionLineSchema = 1;
         internal const int ConstructionPointSchema = 0;
 
-        // Byte-exact templates harvested from a real SketchUp 2017 file (28
-        // dimensions, capilla quiroz corpus model); see
-        // docs/dimension-record-notes.md for the full layout. Ported
-        // verbatim from create.py's own _DIM_FONT_PAYLOAD/_TEXT_DELIM.
-        internal static readonly byte[] DimFontPayload = FromHex(
-            "000000"                             // preamble: null attrs + pid mask 0
-            + "fffeff065400610068006f006d006100"  // "Tahoma"
-            + "0000" + "08000000" + "00"
-            + "ecf57abd5eaf2340");                // height f64
-
-        // Leader-text delimiter block: [u32 1][u8 flag=1][u8 0][u32 ARROW=3 closed][u8 1]
-        internal static readonly byte[] TextDelim = FromHex("0100000001000300000001");
-
-        // Sentinel a CConstructionLine's start/end distance-parameter
-        // carries when unbounded in that direction - real SketchUp's own
-        // value, ground-truth verified against
-        // Sketchup::ConstructionLine#start/#end returning nil for that side.
         internal const double ClineInfinite = 1e30;
 
-        // A face with no explicit texture positioning stores no
-        // CFaceTextureCoords at all, so this identity is only ever used to
-        // fill the *other* side's slot when just one of front/back is
-        // explicitly positioned - real SketchUp still writes a full 24-f64
-        // block either way, just with the unpositioned side's matrix left
-        // as identity, ground-truth confirmed by positioning only one side
-        // and reading the other back as (1,0,0, 0,1,0, 0,0,1).
         internal static readonly double[] IdentityUvMatrix = { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 };
-
-        internal static byte[] FromHex(string hex)
-        {
-            var bytes = new byte[hex.Length / 2];
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                bytes[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
-            }
-            return bytes;
-        }
     }
 
     /// <summary>Small math/geometry helpers shared by <see cref="ArchiveWriter"/>
@@ -616,8 +516,14 @@ namespace OpenSkp
             {
                 return 1;
             }
+            if (imageBytes.Length >= 4
+                && ((imageBytes[0] == 0x49 && imageBytes[1] == 0x49 && imageBytes[2] == 0x2A && imageBytes[3] == 0x00)
+                    || (imageBytes[0] == 0x4D && imageBytes[1] == 0x4D && imageBytes[2] == 0x00 && imageBytes[3] == 0x2A)))
+            {
+                return 3;
+            }
             throw new SkpWriteException(
-                "unrecognized image format - only PNG and JPEG textures are supported for now "
+                "unrecognized image format - only PNG, JPEG, and TIFF textures are supported "
                 + "(detected from the file's own magic bytes, not its extension)");
         }
 
@@ -742,13 +648,25 @@ namespace OpenSkp
         internal int NextSlot;
         internal readonly Dictionary<string, int> ClassSlot;
         internal long NextPid;
+        internal readonly int AttrContainerSlot;
+        internal readonly int AttributeNamedSlot;
+        internal readonly int CCameraSlot;
         internal readonly List<byte> Buf = new List<byte>();
 
-        internal ArchiveWriter(int nextSlot, Dictionary<string, int> classSlot, long nextPid = 1)
+        internal ArchiveWriter(
+            int nextSlot,
+            Dictionary<string, int> classSlot,
+            long nextPid = 1,
+            int? attrContainerSlot = null,
+            int? attributeNamedSlot = null,
+            int? ccameraSlot = null)
         {
             NextSlot = nextSlot;
             ClassSlot = new Dictionary<string, int>(classSlot);
             NextPid = nextPid;
+            AttrContainerSlot = attrContainerSlot ?? CreateConstants.AttrContainerSlot;
+            AttributeNamedSlot = attributeNamedSlot ?? CreateConstants.AttributeNamedSlot;
+            CCameraSlot = ccameraSlot ?? CreateConstants.CCameraSlot;
         }
 
         private int Alloc()
@@ -897,7 +815,7 @@ namespace OpenSkp
                 // both reference a real (but childless) CAttributeContainer
                 // here instead of the null pointer every other entity in
                 // this project uses.
-                AddU16((ushort)(0x8000 | CreateConstants.AttrContainerSlot));
+                AddU16((ushort)(0x8000 | AttrContainerSlot));
                 Alloc(); // a class-ref always allocates a new object slot, even a bookkeeping-only one
                 AddZeros(3); // the container's own nested preamble: null attrs (2) + mask=0 (1)
                 AddU16(0); // empty children-list terminator
@@ -921,7 +839,7 @@ namespace OpenSkp
             IReadOnlyList<AttributeDict>? attributeDicts = null,
             long? pid = null)
         {
-            AddU16((ushort)(0x8000 | CreateConstants.AttrContainerSlot));
+            AddU16((ushort)(0x8000 | AttrContainerSlot));
             Alloc();
             AddZeros(3);
             if (attributeDicts != null)
@@ -964,7 +882,7 @@ namespace OpenSkp
         /// declaration.</summary>
         internal void WriteAttributeDict(string dictName, IReadOnlyDictionary<string, object> entries)
         {
-            AddU16((ushort)(0x8000 | CreateConstants.AttributeNamedSlot));
+            AddU16((ushort)(0x8000 | AttributeNamedSlot));
             Alloc();
             AddZeros(3); // this dict's own preamble: null attrs (2) + mask=0 (1), pid=0
             AddU32(0); // ground truth: read and discarded by the reader too
@@ -1154,11 +1072,6 @@ namespace OpenSkp
         /// own ground-truth-derived UV formula divides a face's final UV
         /// by the material's applied width/height, for a default-projected
         /// face exactly as much as a positioned (frontUv/backUv) one.
-        /// Until 2026-08-28 this defaulted to a corrupted sentinel byte
-        /// pattern instead (see CreateConstants.TextureHSentinel's own
-        /// comment) - confirmed via real SketchUp screenshots to render as
-        /// a streaky, vertically-smeared texture regardless of projection
-        /// mode.
         ///
         /// appliedWidth and opacity are appended after appliedHeight
         /// (rather than sitting next to it) so an existing positional call
@@ -1253,9 +1166,9 @@ namespace OpenSkp
         {
             NewOfKnownClass("CThumbnail", CreateConstants.ThumbnailSchema);
             Preamble(pid: 0); // structural container: ground truth carries no pid
-            AddU16((ushort)(0x8000 | CreateConstants.CCameraSlot));
+            AddU16((ushort)(0x8000 | CCameraSlot));
             Alloc();
-            AddRaw(CreateConstants.CameraTemplate);
+            AddRaw(CreateConstants.ThumbnailCameraBody);
             Null_(); // no thumbnail image
         }
 
@@ -2000,15 +1913,15 @@ namespace OpenSkp
         private static uint ReadU32At(List<byte> buf, int pos) =>
             (uint)buf[pos] | ((uint)buf[pos + 1] << 8) | ((uint)buf[pos + 2] << 16) | ((uint)buf[pos + 3] << 24);
 
-        public static void PatchDocumentPrefix(byte[] prefix, DocumentOptions options)
+        public static void PatchDocumentPrefix(byte[] prefix, BlankDocument doc, DocumentOptions options)
         {
-            var u = CreateConstants.BlankDoc.UnitOptionOffsets;
+            var u = doc.UnitOptionOffsets;
             WriteU32At(prefix, u["LengthPrecision"], (uint)options.LengthPrecision);
             WriteU32At(prefix, u["LengthFormat"], 0u); // LengthFormat: decimal
             WriteU32At(prefix, u["LengthUnit"], (uint)options.LengthUnit);
             WriteU32At(prefix, u["AreaUnit"], (uint)options.LengthUnit);
             WriteU32At(prefix, u["VolumeUnit"], (uint)options.LengthUnit);
-            foreach (var (id, offset, isBool) in CreateConstants.BlankDoc.RenderingOptionFields)
+            foreach (var (id, offset, isBool) in doc.RenderingOptionFields)
             {
                 if (!options.StyleItems.TryGetValue(id, out double v)) continue;
                 if (isBool)
@@ -2022,9 +1935,9 @@ namespace OpenSkp
             }
         }
 
-        public static void PatchStyleItems(List<byte> tail, int pos, DocumentOptions options)
+        public static void PatchStyleItems(List<byte> tail, int pos, int styleItemCount, DocumentOptions options)
         {
-            for (int i = 0; i < CreateConstants.BlankDoc.StyleItemCount; i++)
+            for (int i = 0; i < styleItemCount; i++)
             {
                 int id = unchecked((int)ReadU32At(tail, pos));
                 bool valid = ReadU32At(tail, pos + 4) != 0;
@@ -2628,6 +2541,8 @@ namespace OpenSkp
         // One CSkFont per file, serialized inline at the first
         // dimension/text's font field (exactly as SketchUp writes it) and
         // re-used by back-ref afterwards - see AddDimension/AddText.
+        private readonly BlankDocument _doc;
+        private readonly byte[] _dimFontPayload;
         private int? _dimFontSlot;
         private byte[]? _modelGuid;
 
@@ -2643,25 +2558,37 @@ namespace OpenSkp
             _modelGuid = CreateMath.ArchiveUuid(guid);
         }
 
-        internal SkpBuilder()
+        internal SkpBuilder(BlankDocument? doc = null)
         {
-            var doc = CreateConstants.BlankDoc;
-            _data = doc.Data;
-            _materialInsertPos = doc.MaterialInsertPos;
-            _base = doc.MaterialBaseSlot;
-            _layerCountPos = doc.LayerCountPos;
-            _origLayerCount = doc.OrigLayerCount;
-            _layerInsertPos = doc.LayerInsertPos;
-            _defCountPos = doc.DefCountPos;
-            _origDefCount = doc.OrigDefCount;
-            _rootCountPos = doc.RootCountPos;
-            _origRootCount = doc.OrigRootCount;
-            _tailPos = doc.TailPos;
-            _scaffoldNextSlot = doc.ScaffoldNextSlot;
-            _scaffoldClassSlot = new Dictionary<string, int>(doc.ScaffoldClassSlot.ToDictionary(kv => kv.Key, kv => kv.Value));
-            _pidStart = (long)BitConverter.ToUInt64(_data, CreateConstants.PidCounterPos);
-            _materialWriter = new ArchiveWriter(_base, new Dictionary<string, int>(), _pidStart);
-            _layerWriterBase = doc.LayerWriterBaseSlot;
+            _doc = doc ?? CreateConstants.BlankDoc;
+            _dimFontPayload = BlankDocumentBuilder.PackSkFontBody(
+                _doc.DimFontName,
+                _doc.DimFontPointSize,
+                _doc.DimFontFlags,
+                _doc.DimFontUseWorldSize,
+                _doc.DimFontWorldSize);
+            _data = _doc.Data;
+            _materialInsertPos = _doc.MaterialInsertPos;
+            _base = _doc.MaterialBaseSlot;
+            _layerCountPos = _doc.LayerCountPos;
+            _origLayerCount = _doc.OrigLayerCount;
+            _layerInsertPos = _doc.LayerInsertPos;
+            _defCountPos = _doc.DefCountPos;
+            _origDefCount = _doc.OrigDefCount;
+            _rootCountPos = _doc.RootCountPos;
+            _origRootCount = _doc.OrigRootCount;
+            _tailPos = _doc.TailPos;
+            _scaffoldNextSlot = _doc.ScaffoldNextSlot;
+            _scaffoldClassSlot = new Dictionary<string, int>(_doc.ScaffoldClassSlot.ToDictionary(kv => kv.Key, kv => kv.Value));
+            _pidStart = (long)BitConverter.ToUInt64(_data, _doc.PidCounterOffset);
+            _materialWriter = new ArchiveWriter(
+                _base,
+                new Dictionary<string, int>(),
+                _pidStart,
+                _doc.AttrContainerSlot,
+                _doc.AttributeNamedSlot,
+                _doc.CCameraSlot);
+            _layerWriterBase = _doc.LayerWriterBaseSlot;
         }
 
         /// <summary>Register a solid-color material and return a handle to
@@ -2794,7 +2721,13 @@ namespace OpenSkp
                 // scaffold-derived class_slot dict still has its raw,
                 // unshifted value, so correct every entry before handing
                 // it to a writer that might look one up.
-                _layerWriter = new ArchiveWriter(_layerWriterStart, MaterialShiftedClassSlot(), _materialWriter.NextPid);
+                _layerWriter = new ArchiveWriter(
+                    _layerWriterStart,
+                    MaterialShiftedClassSlot(),
+                    _materialWriter.NextPid,
+                    _doc.AttrContainerSlot,
+                    _doc.AttributeNamedSlot,
+                    _doc.CCameraSlot);
             }
             int slot = _layerWriter.WriteLayer(name, hidden: hidden, rgba: rgba);
             LayersByName[name] = slot;
@@ -2871,7 +2804,13 @@ namespace OpenSkp
             if (DefinitionWriter == null)
             {
                 _definitionWriterStart = _scaffoldNextSlot + (_materialWriter.NextSlot - _base) + LayerShift();
-                DefinitionWriter = new ArchiveWriter(_definitionWriterStart, PostLayerClassSlot(), NextPid());
+                DefinitionWriter = new ArchiveWriter(
+                    _definitionWriterStart,
+                    PostLayerClassSlot(),
+                    NextPid(),
+                    _doc.AttrContainerSlot,
+                    _doc.AttributeNamedSlot,
+                    _doc.CCameraSlot);
             }
             var (slot, countPatchPos) = DefinitionWriter.WriteDefinitionHeader(attributeDicts);
             _definitionCount += 1;
@@ -3104,7 +3043,10 @@ namespace OpenSkp
             _geometryWriter = new ArchiveWriter(
                 _scaffoldNextSlot + materialShift + LayerShift() + DefinitionShift(),
                 PostDefinitionClassSlot(),
-                NextPid());
+                NextPid(),
+                _doc.AttrContainerSlot,
+                _doc.AttributeNamedSlot,
+                _doc.CCameraSlot);
             // Flush any groups that closed earlier, in the order they
             // were created - deferred until now so closing one group
             // doesn't lock in root-level slot numbering before a later
@@ -3401,7 +3343,7 @@ namespace OpenSkp
             if (_dimFontSlot == null)
             {
                 _dimFontSlot = w.NewOfKnownClass("CSkFont", CreateConstants.SkFontSchema);
-                w.AddRaw(CreateConstants.DimFontPayload);
+                w.AddRaw(_dimFontPayload);
             }
             else
             {
@@ -3516,7 +3458,7 @@ namespace OpenSkp
             if (_dimFontSlot == null)
             {
                 _dimFontSlot = w.NewOfKnownClass("CSkFont", CreateConstants.SkFontSchema);
-                w.AddRaw(CreateConstants.DimFontPayload);
+                w.AddRaw(_dimFontPayload);
             }
             else
             {
@@ -3780,22 +3722,19 @@ namespace OpenSkp
             Array.Copy(_data, 0, prefix, 0, prefix.Length);
             if (_modelGuid != null)
             {
-                Array.Copy(_modelGuid, 0, prefix, CreateConstants.BlankDoc.ModelGuidOffset, 16);
+                Array.Copy(_modelGuid, 0, prefix, _doc.ModelGuidOffset, 16);
             }
             if (_documentOptions != null)
             {
-                DocumentOptionsPatching.PatchDocumentPrefix(prefix, _documentOptions);
+                DocumentOptionsPatching.PatchDocumentPrefix(prefix, _doc, _documentOptions);
             }
             // The model's 64-bit next-persistent-ID counter: the next unused
             // pid after every section has allocated its entities.
             ulong nextPid = (ulong)NextPid();
             for (int i = 0; i < 8; i++)
             {
-                prefix[CreateConstants.PidCounterPos + i] = (byte)(nextPid >> (8 * i));
+                prefix[_doc.PidCounterOffset + i] = (byte)(nextPid >> (8 * i));
             }
-            Array.Copy(
-                CreateConstants.IsoCameraPrefixPatch, 0, prefix, CreateConstants.IsoCameraPrefixOffset,
-                CreateConstants.IsoCameraPrefixPatch.Length);
             outBuf.AddRange(prefix);
             AppendU32(outBuf, (uint)_materialCount);
             outBuf.AddRange(_materialWriter.Buf);
@@ -3822,7 +3761,7 @@ namespace OpenSkp
             for (int i = _layerInsertPos; i < _defCountPos; i++) middle2A.Add(_data[i]);
             if (materialShift != 0)
             {
-                ShiftRef(middle2A, CreateConstants.ActiveLayerAnchorRel, materialShift);
+                ShiftRef(middle2A, _doc.ActiveLayerRefPos - _doc.LayerInsertPos, materialShift);
             }
             outBuf.AddRange(middle2A);
 
@@ -3841,32 +3780,15 @@ namespace OpenSkp
             for (int i = _tailPos; i < _data.Length; i++) tail.Add(_data[i]);
             if (_documentOptions != null)
             {
-                DocumentOptionsPatching.PatchStyleItems(tail, CreateConstants.BlankDoc.SavedStyleItemsTailRel, _documentOptions);
-                DocumentOptionsPatching.PatchStyleItems(tail, CreateConstants.BlankDoc.WorkingStyleItemsTailRel, _documentOptions);
+                DocumentOptionsPatching.PatchStyleItems(tail, _doc.SavedStyleItemsTailRel, _doc.StyleItemCount, _documentOptions);
+                DocumentOptionsPatching.PatchStyleItems(tail, _doc.WorkingStyleItemsTailRel, _doc.StyleItemCount, _documentOptions);
             }
             int totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
-            // TailRefPositions and IsoCameraTailPatches's positions both
-            // index into this same tail buffer. A ref-shift that widens to
-            // the 6-byte escape form grows the buffer at that point,
-            // pushing every later position forward - so every action is
-            // applied in ascending original-offset order, tracking that
-            // growth, rather than at its original hardcoded offset.
-            var actions = new List<(int Pos, bool IsRef, byte[]? Patch)>();
-            foreach (var pos in CreateConstants.TailRefPositions) actions.Add((pos, true, null));
-            foreach (var (pos, patch) in CreateConstants.IsoCameraTailPatches) actions.Add((pos, false, patch));
-            actions.Sort((a, b) => a.Pos.CompareTo(b.Pos));
+            var sortedRefs = _doc.TailRefPositions.OrderBy(p => p).ToArray();
             int growth = 0;
-            foreach (var (pos, isRef, patch) in actions)
+            foreach (int pos in sortedRefs)
             {
-                int here = pos + growth;
-                if (isRef)
-                {
-                    growth += ShiftRef(tail, here, totalTailShift);
-                }
-                else
-                {
-                    for (int i = 0; i < patch!.Length; i++) tail[here + i] = patch[i];
-                }
+                growth += ShiftRef(tail, pos + growth, totalTailShift);
             }
             outBuf.AddRange(tail);
             return outBuf.ToArray();
