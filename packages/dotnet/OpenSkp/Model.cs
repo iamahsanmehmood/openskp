@@ -159,15 +159,36 @@ namespace OpenSkp
         public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
+    /// <summary>One <c>&lt;sty:item&gt;</c> option of a SketchUp <see cref="Style"/>.</summary>
+    public sealed class StyleItem
+    {
+        /// <summary>Variant type attribute (1 bool, 3/4 int32, 5 ABGR colour, 6 float, 7 double, 13 nested XML).</summary>
+        public int Type { get; set; }
+        /// <summary>Trimmed variant text (nested XML preserved verbatim).</summary>
+        public string Value { get; set; } = "";
+    }
+
     /// <summary>A SketchUp visual style bundled inside the model.</summary>
     public sealed class Style
     {
         /// <summary>Style name.</summary>
         public string Name { get; set; } = "";
+        /// <summary>Style description.</summary>
+        public string Description { get; set; } = "";
         /// <summary>Default front-face RGB colour (0-255) stored on this style, or <c>null</c>.</summary>
         public (int R, int G, int B)? FrontColor { get; set; }
         /// <summary>Default back-face RGB colour (0-255) stored on this style, or <c>null</c>.</summary>
         public (int R, int G, int B)? BackColor { get; set; }
+        /// <summary>Every option of the style keyed by SketchUp item id.</summary>
+        public Dictionary<int, StyleItem> Items { get; set; } = new Dictionary<int, StyleItem>();
+        /// <summary>Style folder under <c>styles/</c> in 2021+ VFF files; empty for classic files.</summary>
+        public string Folder { get; set; } = "";
+        /// <summary><c>true</c> on the model's current style in its list of styles.</summary>
+        public bool Active { get; set; }
+        /// <summary><c>true</c> on the working copy holding the model's displayed settings.</summary>
+        public bool WorkingCopy { get; set; }
+        /// <summary><c>true</c> on the active style when edited without updating it.</summary>
+        public bool Modified { get; set; }
     }
 
     /// <summary>An image texture embedded in a SketchUp <see cref="Material"/>.</summary>

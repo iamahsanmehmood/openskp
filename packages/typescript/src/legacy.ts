@@ -45,7 +45,7 @@ import {
 import { EdgeFlagStore } from './edge-flags';
 import { DefaultVertexStore, type VertexStore } from './vertex-store';
 import { DefaultEdgeStore, type EdgeStore } from './edge-store';
-import { Material, Texture, ParsedRawData, ViewCamera } from './model';
+import { Material, Texture, ParsedRawData, Style, ViewCamera } from './model';
 import { SkpParseError } from './errors';
 import { ParseOptions, PROGRESS_INTERVAL, emitLog, emitProgress } from './observability';
 import { transformPoint } from './transforms';
@@ -3949,12 +3949,14 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     camera = null;
   }
 
+  const tail = ar.r.pos;
   let pages: RawPage[];
   try {
     pages = readPageList(data, ar) ?? scanPages(data, ar);
   } catch {
     pages = [];
   }
+  const styles = readModelStyles(data, tail);
 
   let faceColors: [[number, number, number], [number, number, number]] | null;
   try {
@@ -3997,7 +3999,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     materialIdToName,
     materialsMap,
     materialsByFolder: new Map(),
-    styles: [],
+    styles,
     faceColors,
     colorByTag,
     modelAttributeDictionaries,
@@ -4005,4 +4007,243 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     defsDict,
     unreadRootEntities: ar.unreadRootEntities,
   };
+}
+
+// ── Model styles (#739) ──────────────────────────────────────────────────
+
+function spellRyuGeneral(rawDigits: string, exp10: number, neg: boolean): string {
+  const digits = rawDigits.replace(/0+$/, '') || '0';
+  const sciMant = digits.length === 1 ? digits : `${digits[0]}.${digits.slice(1)}`;
+  const expSign = exp10 >= 0 ? '+' : '-';
+  const expDigits = String(Math.abs(exp10)).padStart(2, '0');
+  const sci = `${sciMant}e${expSign}${expDigits}`;
+  let chosen = sci;
+  if (exp10 >= -10 && exp10 <= 30) {
+    const dlen = digits.length;
+    let fixed: string;
+    if (exp10 >= dlen - 1) {
+      fixed = digits + '0'.repeat(exp10 - dlen + 1);
+    } else if (exp10 >= 0) {
+      const split = exp10 + 1;
+      fixed = `${digits.slice(0, split)}.${digits.slice(split)}`;
+    } else {
+      fixed = `0.${'0'.repeat(-exp10 - 1)}${digits}`;
+    }
+    if (fixed.length <= sci.length) chosen = fixed;
+  }
+  return neg ? `-${chosen}` : chosen;
+}
+
+function spellF32(bits: number, val: number): string {
+  const neg = (bits >>> 31) !== 0;
+  if (Number.isNaN(val)) return 'nan';
+  if (!Number.isFinite(val)) return neg ? '-inf' : 'inf';
+  const aval = Math.abs(val);
+  if (aval === 0) return neg ? '-0' : '0';
+  for (let prec = 1; prec <= 9; prec++) {
+    const cand = aval.toExponential(prec - 1);
+    if (Math.fround(Number(cand)) === aval) {
+      const [mant, expStr] = cand.split('e');
+      return spellRyuGeneral(mant.replace('.', ''), parseInt(expStr, 10), neg);
+    }
+  }
+  const [mant, expStr] = aval.toExponential(8).split('e');
+  return spellRyuGeneral(mant.replace('.', ''), parseInt(expStr, 10), neg);
+}
+
+function spellF64(val: number): string {
+  if (Number.isNaN(val)) return 'nan';
+  const neg = val < 0 || Object.is(val, -0);
+  if (!Number.isFinite(val)) return neg ? '-inf' : 'inf';
+  const aval = Math.abs(val);
+  if (aval === 0) return neg ? '-0' : '0';
+  const s = aval.toString();
+  if (s.includes('e')) {
+    const [mant, expStr] = s.split('e');
+    return spellRyuGeneral(mant.replace('.', ''), parseInt(expStr, 10), neg);
+  }
+  const dotIdx = s.indexOf('.');
+  const intPart = dotIdx < 0 ? s : s.slice(0, dotIdx);
+  const fracPart = dotIdx < 0 ? '' : s.slice(dotIdx + 1);
+  if (intPart !== '0') {
+    return spellRyuGeneral(intPart + fracPart, intPart.length - 1, neg);
+  }
+  const stripped = fracPart.replace(/^0+/, '');
+  return spellRyuGeneral(stripped, -(fracPart.length - stripped.length + 1), neg);
+}
+
+function readStyleValue(r: R, type: number): string | null {
+  switch (type) {
+    case 1:
+      if (r.pos + 1 > r.data.length) return null;
+      return r.u8() !== 0 ? '1' : '0';
+    case 3:
+      if (r.pos + 2 > r.data.length) return null;
+      return String(r.i16());
+    case 4:
+    case 5:
+      if (r.pos + 4 > r.data.length) return null;
+      return String(r.i32());
+    case 6: {
+      if (r.pos + 4 > r.data.length) return null;
+      const view = new DataView(r.data.buffer, r.data.byteOffset + r.pos, 4);
+      const bits = view.getUint32(0, true);
+      const val = view.getFloat32(0, true);
+      r.pos += 4;
+      return spellF32(bits, val);
+    }
+    case 7:
+      if (r.pos + 8 > r.data.length) return null;
+      return spellF64(r.f64());
+    default:
+      return null;
+  }
+}
+
+function styleHeadPrecedes(data: Uint8Array, at: number): boolean {
+  const kClass = 'CSkpStyle';
+  const kGuidLen = 16;
+  const tagEndsAt = (q: number): boolean => {
+    if (q < 2) return false;
+    if ((data[q - 1] & 0x80) !== 0) return data[q - 1] !== 0xff || data[q - 2] !== 0xff;
+    return q >= kClass.length && matchesAscii(data, q - kClass.length, kClass);
+  };
+  const nullAttrsEndAt = (q: number): boolean =>
+    q >= 2 && data[q - 1] === 0 && data[q - 2] === 0 && tagEndsAt(q - 2);
+
+  if (at < kGuidLen) return false;
+  const guid = at - kGuidLen;
+  if (nullAttrsEndAt(guid)) return true;
+  for (let k = 0; k <= 8 && guid >= k + 1; k++) {
+    if (popcount8(data[guid - k - 1]) === k && nullAttrsEndAt(guid - k - 1)) return true;
+  }
+  return false;
+}
+
+function readStyleString(r: R): string | null {
+  const p = r.pos;
+  const d = r.data;
+  if (p + 4 > d.length || d[p] !== 0xff || d[p + 1] !== 0xfe || d[p + 2] !== 0xff) return null;
+  let chars = d[p + 3];
+  let hdr = 4;
+  if (chars === 255) {
+    if (p + 6 > d.length) return null;
+    chars = d[p + 4] | (d[p + 5] << 8);
+    hdr = 6;
+  }
+  if (chars > 4096 || p + hdr + chars * 2 > d.length) return null;
+  return r.utf16();
+}
+
+function readModelStyle(data: Uint8Array, at: number): { style: Style; end: number } | null {
+  if (!styleHeadPrecedes(data, at)) return null;
+  try {
+    const r = new R(data, at);
+    if (readStyleString(r) === null) return null;
+    if (r.pos + 4 > data.length) return null;
+    r.u32();
+    const name = readStyleString(r);
+    if (name === null) return null;
+    const description = readStyleString(r);
+    if (description === null) return null;
+    if (r.pos + 4 > data.length) return null;
+    const count = r.u32();
+    if (count < 8 || count > 512) return null;
+    const items: Record<number, { type: number; value: string }> = {};
+    let frontColor: [number, number, number] | null = null;
+    let backColor: [number, number, number] | null = null;
+    let lastId = 0;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    for (let i = 0; i < count; i++) {
+      if (r.pos + 8 > data.length) return null;
+      const id = r.u32();
+      const values = r.u32();
+      if (id < 1000 || id > 0xffff || id <= lastId || values > 4) return null;
+      lastId = id;
+      for (let j = 0; j < values; j++) {
+        if (r.pos + 4 > data.length) return null;
+        const type = r.u32();
+        const valueAt = r.pos;
+        const value = readStyleValue(r, type);
+        if (value === null) return null;
+        if (j > 0) continue;
+        if ((id === 2002 || id === 2003) && (type === 4 || type === 5)) {
+          const n = view.getUint32(valueAt, true);
+          const c: [number, number, number] = [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff];
+          if (id === 2002) frontColor = c;
+          else backColor = c;
+        }
+        items[id] = { type, value };
+      }
+    }
+    return {
+      style: {
+        name,
+        description,
+        frontColor,
+        backColor,
+        items,
+        folder: '',
+        active: false,
+        workingCopy: false,
+        modified: false,
+      },
+      end: r.pos,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function styleItemsEqual(
+  a: Record<number, { type: number; value: string }>,
+  b: Record<number, { type: number; value: string }>
+): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    const numK = Number(k);
+    const va = a[numK];
+    const vb = b[numK];
+    if (!vb || va.type !== vb.type || va.value !== vb.value) return false;
+  }
+  return true;
+}
+
+function readModelStyles(data: Uint8Array, tail: number): Style[] {
+  const kGuidLen = 16;
+  const styles: Style[] = [];
+  const guids: Uint8Array[] = [];
+  for (let i = Math.max(tail, kGuidLen); i + 3 <= data.length; ) {
+    let hit: { style: Style; end: number } | null = null;
+    if (data[i] === 0xff && data[i + 1] === 0xfe && data[i + 2] === 0xff) {
+      hit = readModelStyle(data, i);
+    }
+    if (!hit) {
+      i++;
+      continue;
+    }
+    guids.push(data.subarray(i - kGuidLen, i));
+    styles.push(hit.style);
+    i = hit.end;
+  }
+  if (styles.length < 2) {
+    if (styles.length > 0) styles[0].active = true;
+    return styles;
+  }
+  const copy = styles.length - 1;
+  styles[copy].workingCopy = true;
+  let current = copy;
+  for (let i = 0; i < copy && current === copy; i++) {
+    if (bytesEqual(guids[i], guids[copy])) current = i;
+  }
+  for (let i = 0; i < copy && current === copy; i++) {
+    if (styles[i].name === styles[copy].name) current = i;
+  }
+  if (current === copy && copy === 1) current = 0;
+  if (current === copy) return styles;
+  styles[current].active = true;
+  styles[current].modified = !styleItemsEqual(styles[current].items, styles[copy].items);
+  return styles;
 }

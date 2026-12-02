@@ -35,7 +35,7 @@ from .instanced_scene import (
     LocalPrimitive,
     SceneBounds,
 )
-from .model import ArcCurve, Page, SkpFile, SkpModel, ViewCamera, loose_edge_runs
+from .model import ArcCurve, Page, SkpFile, SkpModel, Style, StyleItem, ViewCamera, loose_edge_runs
 from .provenance import (
     DerivedPathSummary,
     ProvenanceItem,
@@ -63,6 +63,8 @@ except PackageNotFoundError:
 __all__: list[str] = [
     "SkpFile",
     "SkpModel",
+    "Style",
+    "StyleItem",
     "Page",
     "ViewCamera",
     "ArcCurve",

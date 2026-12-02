@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'errors.dart';
@@ -117,6 +118,7 @@ class Core {
     final vertexPositions = <String, (double, double, double)>{};
     TlvNode? pageNode;
     ViewCamera? camera;
+    var currentStyle = (folder: '', workingCopy: '', modified: false);
     var modelAttributeDicts = <String, Map<String, Object?>>{};
 
     for (final (index, total, el) in Tlv.iterTopLevelLazy(
@@ -132,6 +134,11 @@ class Core {
         if (el.tag == 'FA01') {
           final cam = parseViewCamera(el.payload);
           if (cam != null) camera = cam;
+        }
+        if (el.tag == '0602') {
+          for (final (ctag, cbody) in _parseFlat(el.payload)) {
+            if (ctag == '7869') currentStyle = _parseCurrentStyle(cbody);
+          }
         }
         if (el.tag == 'F601') {
           Geometry.extractGeometryFromNodes(el.children, rootBuilder);
@@ -168,6 +175,13 @@ class Core {
       SkpLogLevel.info,
       'Parse complete: ${defsDictRaw.length} defs (${(sw.elapsedMilliseconds / 1000).toStringAsFixed(2)}s)',
     );
+
+    for (final s in styles) {
+      s.active = currentStyle.folder.isNotEmpty && s.folder == currentStyle.folder;
+      s.modified = s.active && currentStyle.modified;
+      s.workingCopy = currentStyle.workingCopy.isNotEmpty &&
+          s.folder == currentStyle.workingCopy;
+    }
 
     final layerLineStyles = <String, String>{
       for (final entry in layerStyles.entries)
@@ -352,6 +366,81 @@ class Core {
     Vff.validateEntrySize(modelDatEntry);
     final modelDat = modelDatEntry.content;
     return (rawMaterialEntries, styles, modelDat, units);
+  }
+
+  static List<(String, Uint8List)> _parseFlat(Uint8List buf) {
+    final out = <(String, Uint8List)>[];
+    var p = 0;
+    const hex = '0123456789ABCDEF';
+    while (p + 6 <= buf.length) {
+      final b0 = buf[p];
+      final b1 = buf[p + 1];
+      final tag =
+          '${hex[b0 >> 4]}${hex[b0 & 0x0F]}${hex[b1 >> 4]}${hex[b1 & 0x0F]}';
+      final sz = Tlv.readU32(buf, p + 2);
+      p += 6;
+      if (sz > buf.length - p) break;
+      out.add((tag, Uint8List.sublistView(buf, p, p + sz)));
+      p += sz;
+    }
+    return out;
+  }
+
+  static Uint8List? _findFlatField(Uint8List entry, String wanted) {
+    for (final (t, v) in _parseFlat(entry)) {
+      if (t == wanted) return v;
+    }
+    return null;
+  }
+
+  static ({String folder, String workingCopy, bool modified})
+      _parseCurrentStyle(Uint8List catalog) {
+    final listed = <(Uint8List, String)>[];
+    Uint8List? currentId;
+    var folder = '';
+    var workingCopy = '';
+    var modified = false;
+    for (final (tag, value) in _parseFlat(catalog)) {
+      if (tag == '7969') {
+        for (final (t, entry) in _parseFlat(value)) {
+          if (t != '6C6B') continue;
+          final nm = _findFlatField(entry, '6F6B');
+          final ids = _findFlatField(entry, 'DC05');
+          final eid = ids != null ? _findFlatField(ids, 'DE05') : null;
+          if (nm != null && eid != null) {
+            listed.add((eid, utf8.decode(nm, allowMalformed: true)));
+          }
+        }
+      } else if (tag == '7A69') {
+        currentId = value;
+      } else if (tag == '7C69') {
+        modified = value.isNotEmpty && value[0] != 0;
+      } else if (tag == '7B69') {
+        for (final (t, entry) in _parseFlat(value)) {
+          if (t == '6C6B') {
+            final nm = _findFlatField(entry, '6F6B');
+            if (nm != null) {
+              workingCopy = utf8.decode(nm, allowMalformed: true);
+            }
+          }
+        }
+      }
+    }
+    if (currentId != null) {
+      for (final (eid, fname) in listed) {
+        if (eid.length == currentId.length) {
+          var eq = true;
+          for (var i = 0; i < eid.length; i++) {
+            if (eid[i] != currentId[i]) {
+              eq = false;
+              break;
+            }
+          }
+          if (eq) folder = fname;
+        }
+      }
+    }
+    return (folder: folder, workingCopy: workingCopy, modified: modified);
   }
 
   static const _faceFrontTag = [0x5C, 0x73, 0x04, 0x00, 0x00, 0x00];

@@ -140,9 +140,25 @@ class RawMaterial {
 
 class RawStyle {
   String name;
+  String description;
   (int, int, int)? frontColor;
   (int, int, int)? backColor;
-  RawStyle({required this.name, this.frontColor, this.backColor});
+  Map<int, StyleItem> items;
+  String folder;
+  bool active;
+  bool workingCopy;
+  bool modified;
+  RawStyle({
+    required this.name,
+    this.description = '',
+    this.frontColor,
+    this.backColor,
+    Map<int, StyleItem>? items,
+    this.folder = '',
+    this.active = false,
+    this.workingCopy = false,
+    this.modified = false,
+  }) : items = items ?? {};
 }
 
 class RawDefinition {
@@ -976,9 +992,15 @@ class Geometry {
 
   static const _matNs =
       'http://sketchup.google.com/schemas/sketchup/1.0/material';
-  static const _styleNs =
-      'http://sketchup.google.com/schemas/sketchup/1.0/style';
-  static const _typesNs = 'http://sketchup.google.com/schemas/1.0/types';
+
+  static final RegExp _styleOpenTagRegex =
+      RegExp(r'<(?:[A-Za-z_][\w.-]*:)?style\b([^>]*)>', caseSensitive: false);
+  static final RegExp _styleItemRegex = RegExp(
+      r'<(?:[A-Za-z_][\w.-]*:)?item\b([^>]*)>([\s\S]*?)</(?:[A-Za-z_][\w.-]*:)?item>',
+      caseSensitive: false);
+  static final RegExp _styleVariantRegex = RegExp(
+      r'<(?:[A-Za-z_][\w.-]*:)?variant\b([^>]*)>([\s\S]*?)</(?:[A-Za-z_][\w.-]*:)?variant>',
+      caseSensitive: false);
 
   static final RegExp _materialOpenTagRegex =
       RegExp(r'<(?:[A-Za-z_][\w.-]*:)?material\b([^>]*)>', caseSensitive: false);
@@ -1142,37 +1164,89 @@ class Geometry {
     return s.substring(i);
   }
 
+  static String _decodeXmlEntitiesRaw(String raw) {
+    return raw.replaceAllMapped(_xmlEntityRegex, (m) {
+      final ent = m.group(1)!;
+      switch (ent) {
+        case 'lt':
+          return '<';
+        case 'gt':
+          return '>';
+        case 'amp':
+          return '&';
+        case 'apos':
+          return "'";
+        case 'quot':
+          return '"';
+        default:
+          if (ent.startsWith('#')) {
+            final hex = ent.length > 2 && (ent[1] == 'x' || ent[1] == 'X');
+            final cp =
+                int.tryParse(ent.substring(hex ? 2 : 1), radix: hex ? 16 : 10);
+            if (cp != null && cp >= 0 && cp <= 0x10FFFF) {
+              return String.fromCharCode(cp);
+            }
+          }
+          return m.group(0)!;
+      }
+    });
+  }
+
+  static String _getXmlAttr(String attrs, String attrName) {
+    final re = RegExp(
+        '(?:^|\\s)${RegExp.escape(attrName)}\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')',
+        caseSensitive: false);
+    final m = re.firstMatch(attrs);
+    if (m == null) return '';
+    return _decodeXmlEntitiesRaw(m.group(1) ?? m.group(2) ?? '');
+  }
+
   static RawStyle? parseStyleXml(Uint8List xmlData, [String xmlName = '', ParseOptions? options]) {
-    XmlDocument doc;
+    String xmlText;
     try {
-      doc = XmlDocument.parse(utf8.decode(xmlData));
+      xmlText = utf8.decode(xmlData);
+      XmlDocument.parse(xmlText);
     } catch (e) {
       emitLog(options, SkpLogLevel.debug, 'Failed to parse style.xml $xmlName: $e');
       return null;
     }
 
-    final styleEl = doc.rootElement.getElement('style', namespaceUri: _styleNs);
-    if (styleEl == null) return null;
+    final sm = _styleOpenTagRegex.firstMatch(xmlText);
+    if (sm == null) return null;
+    final sAttrs = sm.group(1)!;
+    final name = _getXmlAttr(sAttrs, 'name');
+    final description = _getXmlAttr(sAttrs, 'desc');
+    final folder =
+        xmlName.length > 17 ? xmlName.substring(7, xmlName.length - 10) : '';
 
-    final colors = <String, (int, int, int)>{};
-    for (final item in styleEl.findElements('item', namespaceUri: _styleNs)) {
-      final iid = item.getAttribute('id');
-      final variant = item.getElement('variant', namespaceUri: _typesNs);
-      if ((iid == '2002' || iid == '2003') &&
-          variant != null &&
-          variant.innerText.isNotEmpty) {
-        final signed = int.tryParse(variant.innerText);
+    final colors = <int, (int, int, int)>{};
+    final items = <int, StyleItem>{};
+    for (final im in _styleItemRegex.allMatches(xmlText)) {
+      final idStr = _getXmlAttr(im.group(1)!, 'id');
+      final iid = int.tryParse(idStr);
+      if (iid == null || iid < 0) continue;
+      final vm = _styleVariantRegex.firstMatch(im.group(2)!);
+      if (vm == null) continue;
+      final typeStr = _getXmlAttr(vm.group(1)!, 'type');
+      final vtype = int.tryParse(typeStr) ?? 0;
+      final vval = vm.group(2)!.replaceAll(RegExp(r'^[ \t\r\n]+|[ \t\r\n]+$'), '');
+      if (iid == 2002 || iid == 2003) {
+        final signed = int.tryParse(vval);
         if (signed != null) {
           final v = signed & 0xFFFFFFFF;
-          colors[iid!] = (v & 255, (v >> 8) & 255, (v >> 16) & 255);
+          colors[iid] = (v & 255, (v >> 8) & 255, (v >> 16) & 255);
         }
       }
+      items[iid] = StyleItem(type: vtype, value: vval);
     }
 
     return RawStyle(
-      name: styleEl.getAttribute('name') ?? '',
-      frontColor: colors['2002'],
-      backColor: colors['2003'],
+      name: name,
+      description: description,
+      frontColor: colors[2002],
+      backColor: colors[2003],
+      items: items,
+      folder: folder,
     );
   }
 

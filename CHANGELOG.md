@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python, TypeScript, .NET, Dart and Rust: the styles of a classic file (#285)
+
+- `SkpModel.styles` (`Styles` in .NET) is now filled for classic (SketchUp 6–2020) files in Python (`openskp.legacy`), TypeScript (`src/legacy.ts`), .NET (`LegacyStyles.cs`), Dart (`lib/src/legacy_styles.dart`), and Rust (`src/legacy/styles.rs`), matching C++ (#739): `name`, `description`, `items` (`StyleItem` with option `type` and `style.xml`-spelled `value`, including item `2005` Material Transparency), `front_color` and `back_color`, empty `folder`, and the `active`, `working_copy`, and `modified` flags (`[]` on SketchUp 5 and older files without `CSkpStyle` objects).
+- Extended `Style` (and added `StyleItem`) in Python, TypeScript, .NET, and Dart so 2021+ VFF files (`styles/<folder>/style.xml` and `model.dat` `0602 > 7869` style catalog `7969` / `7A69` / `7B69` / `7C69`) also populate `description`, `items`, `folder`, `active`, `working_copy`, and `modified`, matching C++ and Rust (#400). Watermarks (item `5001`) remain unread on classic files.
+- **Changed results:** `SkpModel.styles` on classic SketchUp 6–2020 files now returns the model's `CSkpStyle` entries (saved styles plus the trailing working copy) instead of `[]` in Python, TypeScript, .NET, Dart, and Rust; on 2021+ VFF files in Python, TypeScript, .NET, and Dart, each `Style` additionally carries `description`, `items`, `folder`, `active`, `working_copy`, and `modified`.
+
 ### Fixed — all six classic writers: textured-material average colour and C++20 test build (#285)
 
 - All six classic `.skp` writers (`create()` in Python, TypeScript, .NET, Dart, C++, and Rust, plus `open_existing()` and C++ `add_texture_material_bytes()`) now compute and store the image's unweighted integer-floor RGBA average `[avg_r, avg_g, avg_b, avg_a, 0, paint_r, paint_g, paint_b, 255]` in `CMaterial` using each port's existing colour-baking image decoder (`Pillow` in Python for PNG, JPEG, and TIFF; `stb_image` in C++ for PNG and JPEG; built-in PNG decoders in TypeScript, .NET, Dart, and Rust), matching `SUMaterialGetColor` and `SUTextureGetAverageColor` in `SketchUpAPI`. Formats without a built-in decoder in a given port (JPEG in TypeScript, .NET, Dart, and Rust; TIFF in TypeScript, .NET, Dart, C++, and Rust; or Python without `Pillow`), as well as undecodable or oversize (`> 178,956,970` pixels) images, keep white `(255, 255, 255, 255)`.

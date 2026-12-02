@@ -618,6 +618,7 @@ pub struct Style {
     pub items: BTreeMap<i32, StyleItem>,
     pub watermarks: Vec<StyleWatermark>,
     /// Folder of this style in the SKP ZIP ("styles/<folder>/style.xml").
+    /// Empty for a classic (SketchUp 2020 and older) file, which has no folders.
     pub folder: String,
     /// The model's current style.
     pub active: bool,
