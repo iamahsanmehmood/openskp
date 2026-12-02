@@ -518,6 +518,42 @@ struct DocumentOptions {
   std::uint32_t no_scale_mask = 0;
 };
 
+/// Active model camera configuration for `SkpBuilder::set_camera`.
+struct CameraOptions {
+  /// Camera position in inches.
+  Point3 eye{100.0, -100.0, 100.0};
+  /// Point the camera looks at, in inches.
+  Point3 target{0.0, 0.0, 0.0};
+  /// Camera up vector; unset computes world Z made orthogonal to the view direction (+Y when
+  /// looking straight down).
+  std::optional<Point3> up;
+  /// `false` for a parallel (orthographic) projection.
+  bool perspective = true;
+  /// Vertical field of view in degrees (0 < fov < 180), used for perspective views.
+  double fov = 35.0;
+  /// Visible height in inches (> 0), used for parallel (orthographic) views.
+  double ortho_height = 200.0;
+};
+
+/// Scene (page tab) configuration for `SkpBuilder::add_scene`.
+struct SceneOptions {
+  /// Camera position in inches.
+  Point3 eye{100.0, -100.0, 100.0};
+  /// Point the camera looks at, in inches.
+  Point3 target{0.0, 0.0, 0.0};
+  /// Camera up vector; unset computes world Z made orthogonal to the view direction (+Y when
+  /// looking straight down).
+  std::optional<Point3> up;
+  /// `false` for a parallel (orthographic) projection.
+  bool perspective = true;
+  /// Vertical field of view in degrees (0 < fov < 180), used for perspective views.
+  double fov = 35.0;
+  /// Visible height in inches (> 0), used for parallel (orthographic) views.
+  double ortho_height = 200.0;
+  /// Layer handles (from `add_layer`) hidden when this scene is active.
+  std::vector<int> hidden_layers;
+};
+
 /// Accumulates geometry and writes it into a new legacy-format (v17) `.skp` file. Construct via
 /// `create()`, not directly.
 class OPENSKP_EXPORT SkpBuilder {
@@ -544,6 +580,13 @@ class OPENSKP_EXPORT SkpBuilder {
   /// Accepts 32 hex digits or 8-4-4-4-12, case-insensitive; invalid values throw SkpWriteError.
   /// Empty generates a new UUID. By default each builder gets its own UUID, stable across writes.
   void set_guid(const std::string& guid);
+
+  /// Set the model's active camera (replaces the blank document's default view on open).
+  void set_camera(const CameraOptions& options);
+
+  /// Add a named SketchUp scene tab (`CViewPage`) with a camera and hidden layer handles.
+  /// Scenes keep the order they were added in, with the first scene selected.
+  void add_scene(const std::string& name, const SceneOptions& options = {});
 
   /// Every material registered so far, by name - populated by `add_material`/
   /// `add_texture_material` as a side effect (they already de-dupe by name through this same
