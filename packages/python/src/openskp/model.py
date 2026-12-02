@@ -239,6 +239,14 @@ class Layer:
 
 
 @dataclass
+class StyleItem:
+    """One ``<sty:item>`` of a style (``style.xml`` or classic ``CSkpStyle``)."""
+
+    type: int = 0
+    value: str = ""
+
+
+@dataclass
 class Style:
     """A rendering style bundled in the file (SketchUp's Styles browser).
 
@@ -249,11 +257,23 @@ class Style:
         back_color: Back face color ``(r, g, b)`` 0-255, or ``None``.
             Unpainted faces seen from behind show it — an author may e.g.
             pick a green back color so unpainted garden faces read as grass.
+        description: Style description.
+        items: Every option of the style keyed by SketchUp item id.
+        folder: Folder under ``styles/`` in 2021+ VFF files; empty for classic files.
+        active: ``True`` on the model's current style in its list of styles.
+        working_copy: ``True`` on the working copy holding displayed settings.
+        modified: ``True`` on the active style when edited without updating it.
     """
 
     name: str = ""
     front_color: Optional[Tuple[int, int, int]] = None
     back_color: Optional[Tuple[int, int, int]] = None
+    description: str = ""
+    items: Dict[int, StyleItem] = field(default_factory=dict)
+    folder: str = ""
+    active: bool = False
+    working_copy: bool = False
+    modified: bool = False
 
 
 @dataclass
@@ -1279,10 +1299,21 @@ class SkpFile:
 
         # Convert styles
         for st in parsed.get("styles", []):
+            raw_items = st.get("items") or {}
+            items = {
+                int(k): (v if isinstance(v, StyleItem) else StyleItem(type=int(v["type"]), value=str(v["value"])))
+                for k, v in raw_items.items()
+            }
             model.styles.append(Style(
                 name=st.get("name", ""),
                 front_color=st.get("front_color"),
                 back_color=st.get("back_color"),
+                description=st.get("description", ""),
+                items=items,
+                folder=st.get("folder", ""),
+                active=bool(st.get("active", False)),
+                working_copy=bool(st.get("working_copy", False)),
+                modified=bool(st.get("modified", False)),
             ))
 
         face_colors = parsed.get("face_colors")

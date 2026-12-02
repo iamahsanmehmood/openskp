@@ -3315,6 +3315,43 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
     vertex_positions = {}
     page_node = None
     camera = None
+    current_style = {'folder': '', 'working_copy': '', 'modified': False}
+
+    def parse_current_style(catalog: bytes):
+        def _field(entry: bytes, wanted: str):
+            for t, v in _tlv_flat(entry):
+                if t == wanted:
+                    return v
+            return None
+
+        listed = []
+        current_id = None
+        out = {'folder': '', 'working_copy': '', 'modified': False}
+        for ctag, cval in _tlv_flat(catalog):
+            if ctag == '7969':
+                for etag, entry in _tlv_flat(cval):
+                    if etag != '6C6B':
+                        continue
+                    nm = _field(entry, '6F6B')
+                    ids = _field(entry, 'DC05')
+                    eid = _field(ids, 'DE05') if ids is not None else None
+                    if nm is not None and eid is not None:
+                        listed.append((eid, nm.decode('utf-8', errors='replace')))
+            elif ctag == '7A69':
+                current_id = cval
+            elif ctag == '7C69':
+                out['modified'] = bool(cval and cval[0] != 0)
+            elif ctag == '7B69':
+                for etag, entry in _tlv_flat(cval):
+                    if etag == '6C6B':
+                        nm = _field(entry, '6F6B')
+                        if nm is not None:
+                            out['working_copy'] = nm.decode('utf-8', errors='replace')
+        if current_id is not None:
+            for eid, folder_name in listed:
+                if eid == current_id:
+                    out['folder'] = folder_name
+        return out
 
     def entity_key(payload):
         # DC05 payload -> persistent id: either a DE05 var-int wrapper or the
@@ -3497,6 +3534,10 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 for ftag, fbody in _tlv_flat(el.payload):
                     if ftag == 'BC34':
                         camera = _view_camera(fbody)
+            elif el.tag == '0602':
+                for ftag, fbody in _tlv_flat(el.payload):
+                    if ftag == '7869':
+                        current_style = parse_current_style(fbody)
             elif el.tag == 'F601':
                 _extract_geometry_nodes(el.children, root_builder)
                 model_attribute_dicts = entity_attribute_dictionaries(el.children)
@@ -3518,6 +3559,12 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
         "Parse complete: %s (%d defs, %.2fs)",
         skp_path, len(defs_dict), time.monotonic() - t0,
     )
+
+    for st in styles:
+        sfolder = st.get('folder', '')
+        st['active'] = bool(current_style['folder'] and sfolder == current_style['folder'])
+        st['modified'] = bool(st['active'] and current_style['modified'])
+        st['working_copy'] = bool(current_style['working_copy'] and sfolder == current_style['working_copy'])
 
     layer_line_styles = {
         l_name: line_styles[sid]
@@ -3606,6 +3653,71 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
 _XML_ENTITY_RE = re.compile(r'&(lt|gt|amp|apos|quot|#\d+|#x[0-9a-fA-F]+);')
 _MATERIAL_TAG_RE = re.compile(r'<(?:[A-Za-z_][\w.-]*:)?material\b([^>]*)>', re.IGNORECASE)
 _MATERIAL_NAME_ATTR_RE = re.compile(r'(?:^|\s)name\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.IGNORECASE)
+_STYLE_TAG_RE = re.compile(r'<(?:[A-Za-z_][\w.-]*:)?style\b([^>]*)>', re.IGNORECASE)
+_STYLE_ITEM_RE = re.compile(
+    r'<(?:[A-Za-z_][\w.-]*:)?item\b([^>]*)>([\s\S]*?)</(?:[A-Za-z_][\w.-]*:)?item>',
+    re.IGNORECASE,
+)
+_STYLE_VARIANT_RE = re.compile(
+    r'<(?:[A-Za-z_][\w.-]*:)?variant\b([^>]*)>([\s\S]*?)</(?:[A-Za-z_][\w.-]*:)?variant>',
+    re.IGNORECASE,
+)
+
+
+def _xml_attr(attrs: str, attr_name: str) -> str:
+    m = re.search(rf'(?:^|\s){re.escape(attr_name)}\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs, re.IGNORECASE)
+    if not m:
+        return ''
+    raw = m.group(1) if m.group(1) is not None else m.group(2)
+    return _decode_xml_entities_raw(raw)
+
+
+def _parse_style_xml_bytes(raw_bytes: bytes, folder: str):
+    ET.fromstring(raw_bytes)
+    xml = raw_bytes.decode('utf-8', errors='replace')
+    m = _STYLE_TAG_RE.search(xml)
+    if not m:
+        return None
+    s_attrs = m.group(1)
+    name = _xml_attr(s_attrs, 'name')
+    description = _xml_attr(s_attrs, 'desc')
+    colors = {}
+    items = {}
+    for im in _STYLE_ITEM_RE.finditer(xml):
+        id_str = _xml_attr(im.group(1), 'id')
+        try:
+            iid = int(id_str)
+        except ValueError:
+            continue
+        if iid < 0:
+            continue
+        vm = _STYLE_VARIANT_RE.search(im.group(2))
+        if not vm:
+            continue
+        type_str = _xml_attr(vm.group(1), 'type')
+        try:
+            vtype = int(type_str)
+        except ValueError:
+            vtype = 0
+        vval = vm.group(2).strip(' \t\r\n')
+        if iid in (2002, 2003):
+            try:
+                v = int(vval) & 0xFFFFFFFF
+                colors[iid] = (v & 255, (v >> 8) & 255, (v >> 16) & 255)
+            except ValueError:
+                pass
+        items[iid] = {'type': vtype, 'value': vval}
+    return {
+        'name': name,
+        'description': description,
+        'front_color': colors.get(2002),
+        'back_color': colors.get(2003),
+        'items': items,
+        'folder': folder,
+        'active': False,
+        'working_copy': False,
+        'modified': False,
+    }
 
 
 def _decode_xml_entities_raw(value: str) -> str:
@@ -3741,27 +3853,13 @@ def _read_vff_zip(skp_path: str):
                 continue
             try:
                 _validate_zip_entry_size(zf, name)
-                sroot = ET.fromstring(zf.read(name))
+                raw_style_xml = zf.read(name)
+                folder = name[7:-10] if len(name) > 17 else ''
+                parsed_st = _parse_style_xml_bytes(raw_style_xml, folder)
             except (ET.ParseError, DefusedXmlException):
                 continue
-            STY = '{http://sketchup.google.com/schemas/sketchup/1.0/style}'
-            TYP = '{http://sketchup.google.com/schemas/1.0/types}'
-            style_el = sroot.find(f'{STY}style')
-            if style_el is None:
-                continue
-            colors = {}
-            for item in style_el.findall(f'{STY}item'):
-                iid = item.get('id')
-                var = item.find(f'{TYP}variant')
-                if iid in ('2002', '2003') and var is not None and var.text:
-                    try:
-                        v = int(var.text) & 0xFFFFFFFF
-                    except ValueError:
-                        continue
-                    colors[iid] = (v & 255, (v >> 8) & 255, (v >> 16) & 255)
-            styles.append({'name': style_el.get('name', ''),
-                           'front_color': colors.get('2002'),
-                           'back_color': colors.get('2003')})
+            if parsed_st is not None:
+                styles.append(parsed_st)
 
         logger.debug("Parsed %d materials, %d styles", len(materials), len(styles))
 

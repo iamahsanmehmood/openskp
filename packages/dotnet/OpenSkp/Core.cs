@@ -114,6 +114,7 @@ namespace OpenSkp
             var vertexPositions = new Dictionary<string, (double X, double Y, double Z)>();
             TlvNode? pageNode = null;
             ViewCamera? camera = null;
+            (string Folder, string WorkingCopy, bool Modified) currentStyle = ("", "", false);
             var modelAttributeDicts = new Dictionary<string, Dictionary<string, object?>>();
 
             foreach (var rec in Tlv.IterTopLevelLazy(modelDat, 0, modelDat.Length, Tlv.ContainerTags))
@@ -135,6 +136,13 @@ namespace OpenSkp
                     {
                         var cam = PagesDimensions.ParseViewCamera(el.Payload);
                         if (cam != null) camera = cam;
+                    }
+                    if (el.Tag == "0602")
+                    {
+                        foreach (var (ctag, cbody) in Tlv.ParseFlat(el.Payload))
+                        {
+                            if (ctag == "7869") currentStyle = ParseCurrentStyle(cbody);
+                        }
                     }
                     if (el.Tag == "F601")
                     {
@@ -162,6 +170,13 @@ namespace OpenSkp
             Observability.Log(
                 options, SkpLogLevel.Information,
                 $"Parse complete: {defsDictRaw.Count} defs ({sw.Elapsed.TotalSeconds:F2}s)");
+
+            foreach (var s in styles)
+            {
+                s.Active = currentStyle.Folder.Length > 0 && s.Folder == currentStyle.Folder;
+                s.Modified = s.Active && currentStyle.Modified;
+                s.WorkingCopy = currentStyle.WorkingCopy.Length > 0 && s.Folder == currentStyle.WorkingCopy;
+            }
 
             var layerLineStyles = new Dictionary<string, string>();
             foreach (var kv in layerStyles)
@@ -390,6 +405,67 @@ namespace OpenSkp
             }
 
             return (rawMaterialEntries, styles, modelDat, units);
+        }
+
+        private static (string Folder, string WorkingCopy, bool Modified) ParseCurrentStyle(byte[] catalog)
+        {
+            var listed = new List<(byte[] Id, string Name)>();
+            byte[]? currentId = null;
+            string folder = "";
+            string workingCopy = "";
+            bool modified = false;
+            foreach (var (tag, value) in Tlv.ParseFlat(catalog))
+            {
+                if (tag == "7969")
+                {
+                    foreach (var (t, entry) in Tlv.ParseFlat(value))
+                    {
+                        if (t != "6C6B") continue;
+                        var nm = Tlv.FindFlat(Tlv.ParseFlat(entry), "6F6B");
+                        var ids = Tlv.FindFlat(Tlv.ParseFlat(entry), "DC05");
+                        var eid = ids != null ? Tlv.FindFlat(Tlv.ParseFlat(ids), "DE05") : null;
+                        if (nm != null && eid != null)
+                        {
+                            listed.Add((eid, System.Text.Encoding.UTF8.GetString(nm)));
+                        }
+                    }
+                }
+                else if (tag == "7A69")
+                {
+                    currentId = value;
+                }
+                else if (tag == "7C69")
+                {
+                    modified = value.Length > 0 && value[0] != 0;
+                }
+                else if (tag == "7B69")
+                {
+                    foreach (var (t, entry) in Tlv.ParseFlat(value))
+                    {
+                        if (t == "6C6B")
+                        {
+                            var nm = Tlv.FindFlat(Tlv.ParseFlat(entry), "6F6B");
+                            if (nm != null) workingCopy = System.Text.Encoding.UTF8.GetString(nm);
+                        }
+                    }
+                }
+            }
+            if (currentId != null)
+            {
+                foreach (var (eid, name) in listed)
+                {
+                    if (eid.Length == currentId.Length)
+                    {
+                        bool eq = true;
+                        for (int idx = 0; idx < eid.Length; idx++)
+                        {
+                            if (eid[idx] != currentId[idx]) { eq = false; break; }
+                        }
+                        if (eq) folder = name;
+                    }
+                }
+            }
+            return (folder, workingCopy, modified);
         }
 
         private static readonly byte[] FaceFrontTag = { 0x5C, 0x73, 0x04, 0x00, 0x00, 0x00 };

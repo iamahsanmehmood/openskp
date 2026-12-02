@@ -1264,35 +1264,54 @@ export function parseMaterialXml(xmlText: string): {
  */
 export function parseStyleXml(xmlText: string): {
   name: string;
+  description: string;
   frontColor: [number, number, number] | null;
   backColor: [number, number, number] | null;
+  items: Record<number, { type: number; value: string }>;
 } | null {
-  const styleMatch = xmlText.match(/<(?:[a-zA-Z0-9_]+:)?style\b([^>]*)>/);
+  const styleMatch = xmlText.match(/<(?:[A-Za-z_][\w.-]*:)?style\b([^>]*)>/i);
   if (!styleMatch) return null;
   const attrsString = styleMatch[1];
-  const nameMatch = attrsString.match(/\bname\s*=\s*(?:"([^"]*)"|'([^']*)')/);
-  const name = nameMatch ? (nameMatch[1] !== undefined ? nameMatch[1] : nameMatch[2]) : '';
+  const getXmlAttr = (src: string, attrName: string): string => {
+    const r = new RegExp(`(?:^|\\s)${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i');
+    const m = src.match(r);
+    if (!m) return '';
+    return decodeXmlEntities(m[1] !== undefined ? m[1] : m[2]!);
+  };
+  const name = getXmlAttr(attrsString, 'name');
+  const description = getXmlAttr(attrsString, 'desc');
 
-  const colors: Record<string, [number, number, number]> = {};
-  const itemRegex =
-    /<(?:[a-zA-Z0-9_]+:)?item\s+id\s*=\s*(?:"(\d+)"|'(\d+)')[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_]+:)?item>/g;
+  const colors: Record<number, [number, number, number]> = {};
+  const items: Record<number, { type: number; value: string }> = {};
+  const itemRegex = /<(?:[A-Za-z_][\w.-]*:)?item\b([^>]*)>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?item>/gi;
+  const variantRegex = /<(?:[A-Za-z_][\w.-]*:)?variant\b([^>]*)>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?variant>/i;
   let m: RegExpExecArray | null;
   while ((m = itemRegex.exec(xmlText)) !== null) {
-    const id = m[1] !== undefined ? m[1] : m[2];
-    if (id !== '2002' && id !== '2003') continue;
-    const inner = m[3];
-    const variantMatch = inner.match(/<(?:[a-zA-Z0-9_]+:)?variant\b[^>]*>(-?\d+)<\/(?:[a-zA-Z0-9_]+:)?variant>/);
-    if (!variantMatch) continue;
-    const raw = parseInt(variantMatch[1], 10);
-    if (Number.isNaN(raw)) continue;
-    const v = raw >>> 0; // reinterpret as unsigned 32-bit, matches Python's `& 0xFFFFFFFF`
-    colors[id] = [v & 255, (v >> 8) & 255, (v >> 16) & 255];
+    const idStr = getXmlAttr(m[1], 'id');
+    if (!/^-?\d+$/.test(idStr)) continue;
+    const id = parseInt(idStr, 10);
+    if (id < 0 || Number.isNaN(id)) continue;
+    const vm = m[2].match(variantRegex);
+    if (!vm) continue;
+    const typeStr = getXmlAttr(vm[1], 'type');
+    const typeParsed = /^-?\d+$/.test(typeStr) ? parseInt(typeStr, 10) : 0;
+    const vtype = Number.isNaN(typeParsed) ? 0 : typeParsed;
+    const value = vm[2].replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+    if (id === 2002 || id === 2003) {
+      if (/^[+-]?\d+$/.test(value)) {
+        const v = Number(BigInt(value) & 0xffffffffn);
+        colors[id] = [v & 255, (v >>> 8) & 255, (v >>> 16) & 255];
+      }
+    }
+    items[id] = { type: vtype, value };
   }
 
   return {
     name,
-    frontColor: colors['2002'] ?? null,
-    backColor: colors['2003'] ?? null,
+    description,
+    frontColor: colors[2002] ?? null,
+    backColor: colors[2003] ?? null,
+    items,
   };
 }
 

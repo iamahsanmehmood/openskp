@@ -264,12 +264,12 @@ as a working copy `<folder>_1` that holds the settings the model displays (edits
 updated into the style included). model.dat's style catalog (record `0602 > 7869`) names
 them: `7969` lists the styles (`6C6B` entries with a `DC05 > DE05` id and a `6F6B` name equal
 to the style's folder), `7A69` holds the current style's id, `7B69` the working copy's
-entry, and `7C69` is 1 when the current style was edited without updating it. The C++
+entry, and `7C69` is 1 when the current style was edited without updating it. Every language's
 `Style` carries its `folder` and the flags `active` (the current style in the list),
-`working_copy`, and `modified` (on the active style).
+`working_copy` (`workingCopy` / `WorkingCopy`), and `modified` (on the active style).
 
 A classic (SketchUp 2020 and older) file keeps its styles as `CSkpStyle` objects in the file tail, with
-the same option ids, variant types and values. The C++ reader returns them the same way, spelling
+the same option ids, variant types and values. Every reader returns them the same way, spelling
 each value as a style.xml would: `folder` is empty, the working copy is the last style of the file,
 and `modified` is set when its items differ from the active style's. Watermarks (item 5001) are not
 read from classic files, and files from SketchUp 5 and older have no styles.

@@ -17,6 +17,7 @@
 mod archive;
 mod pages;
 mod reader;
+mod styles;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -1317,6 +1318,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
 
     // whole scene records first; the narrow scan only when the full reader
     // gives up on one
+    let tail = walked.ar.r.p;
     out.pages = match pages::read_page_list(data, &walked.ar) {
         Some(pages) => pages,
         None => {
@@ -1329,6 +1331,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             scan_pages_for_layers(data, ar.r.p, table).unwrap_or_default()
         }
     };
+    out.styles = styles::read_model_styles(data, tail);
 
     let n = out.definitions.len() as u64;
     emit_progress(o, ParseStage::LegacyDefs, n, n);

@@ -443,11 +443,33 @@ class Layer {
       this.typedAttributeDictionaries = const []});
 }
 
+class StyleItem {
+  final int type;
+  final String value;
+  const StyleItem({this.type = 0, this.value = ''});
+}
+
 class Style {
   final String name;
+  final String description;
   final (int, int, int)? frontColor;
   final (int, int, int)? backColor;
-  Style({this.name = '', this.frontColor, this.backColor});
+  final Map<int, StyleItem> items;
+  final String folder;
+  final bool active;
+  final bool workingCopy;
+  final bool modified;
+  Style({
+    this.name = '',
+    this.description = '',
+    this.frontColor,
+    this.backColor,
+    this.items = const {},
+    this.folder = '',
+    this.active = false,
+    this.workingCopy = false,
+    this.modified = false,
+  });
 }
 
 class Texture {

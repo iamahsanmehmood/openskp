@@ -556,11 +556,23 @@ export interface Texture {
   data: Uint8Array | null;
 }
 
+/** One `<sty:item>` of a style (`style.xml` or classic `CSkpStyle`). */
+export interface StyleItem {
+  type: number;
+  value: string;
+}
+
 /** A rendering style bundled in the file (SketchUp's Styles browser). */
 export interface Style {
   name: string;
+  description: string;
   frontColor: [number, number, number] | null;
   backColor: [number, number, number] | null;
+  items: Record<number, StyleItem>;
+  folder: string;
+  active: boolean;
+  workingCopy: boolean;
+  modified: boolean;
 }
 
 export interface Material {
