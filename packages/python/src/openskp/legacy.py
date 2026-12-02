@@ -3262,6 +3262,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
     except Exception:
         camera = None
 
+    tail = ar.r.pos
     try:
         pages = _read_page_list(data, ar)
         if pages is None:
@@ -3270,6 +3271,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         raise
     except Exception:
         pages = []
+    styles = _read_model_styles(data, tail)
 
     logger.info(
         "Parse complete: %s (%d defs, %.2fs)",
@@ -3294,7 +3296,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         'pages': pages,
         'camera': camera,
         'thumbnail_data': None,
-        'styles': [],
+        'styles': styles,
         'face_colors': face_colors,
         'color_by_tag': color_by_tag,
         'unread_root_entities': ar.unread_root_entities,
@@ -3303,3 +3305,225 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         # for the model's unit-system string here.
         'units': None,
     }
+
+
+# ── Model styles (#739) ──────────────────────────────────────────────────
+
+
+def _spell_ryu_general(digits: str, exp10: int, neg: bool) -> str:
+    digits = digits.rstrip('0') or '0'
+    sci_mant = digits if len(digits) == 1 else f"{digits[0]}.{digits[1:]}"
+    exp_sign = '+' if exp10 >= 0 else '-'
+    sci = f"{sci_mant}e{exp_sign}{abs(exp10):02d}"
+    if -10 <= exp10 <= 30:
+        dlen = len(digits)
+        if exp10 >= dlen - 1:
+            fixed = digits + ('0' * (exp10 - dlen + 1))
+        elif exp10 >= 0:
+            split = exp10 + 1
+            fixed = f"{digits[:split]}.{digits[split:]}"
+        else:
+            fixed = '0.' + ('0' * (-exp10 - 1)) + digits
+        chosen = fixed if len(fixed) <= len(sci) else sci
+    else:
+        chosen = sci
+    return f"-{chosen}" if neg else chosen
+
+
+def _spell_f32(raw4: bytes) -> str:
+    bits = struct.unpack('<I', raw4)[0]
+    val = struct.unpack('<f', raw4)[0]
+    neg = bool(bits >> 31)
+    if math.isnan(val):
+        return 'nan'
+    if math.isinf(val):
+        return '-inf' if neg else 'inf'
+    aval = abs(val)
+    if aval == 0.0:
+        return '-0' if neg else '0'
+    target = struct.pack('<f', aval)
+    for prec in range(1, 10):
+        cand = format(aval, f'.{prec - 1}e')
+        if struct.pack('<f', float(cand)) == target:
+            mant, exp_s = cand.split('e')
+            return _spell_ryu_general(mant.replace('.', ''), int(exp_s), neg)
+    mant, exp_s = format(aval, '.8e').split('e')
+    return _spell_ryu_general(mant.replace('.', ''), int(exp_s), neg)
+
+
+def _spell_f64(val: float) -> str:
+    if math.isnan(val):
+        return 'nan'
+    neg = math.copysign(1.0, val) < 0
+    if math.isinf(val):
+        return '-inf' if neg else 'inf'
+    aval = abs(val)
+    if aval == 0.0:
+        return '-0' if neg else '0'
+    s = repr(aval)
+    if 'e' in s:
+        mant, exp_s = s.split('e')
+        return _spell_ryu_general(mant.replace('.', ''), int(exp_s), neg)
+    int_p, _, frac_p = s.partition('.')
+    if int_p != '0':
+        exp10 = len(int_p) - 1
+        digits = int_p + frac_p
+    else:
+        stripped = frac_p.lstrip('0')
+        exp10 = -(len(frac_p) - len(stripped) + 1)
+        digits = stripped
+    return _spell_ryu_general(digits, exp10, neg)
+
+
+def _read_style_value(r: _R, vtype: int) -> Optional[str]:
+    if vtype == 1:
+        return '1' if r.u8() else '0'
+    if vtype == 3:
+        return str(struct.unpack('<h', r.raw(2))[0])
+    if vtype in (4, 5):
+        return str(struct.unpack('<i', r.raw(4))[0])
+    if vtype == 6:
+        return _spell_f32(r.raw(4))
+    if vtype == 7:
+        return _spell_f64(r.f64())
+    return None
+
+
+def _style_head_precedes(data: bytes, at: int) -> bool:
+    if at < 16:
+        return False
+    guid = at - 16
+
+    def _tag_ends_at(q: int) -> bool:
+        if q < 2:
+            return False
+        if data[q - 1] & 0x80:
+            return data[q - 1] != 0xFF or data[q - 2] != 0xFF
+        return q >= 9 and data[q - 9:q] == b'CSkpStyle'
+
+    def _null_attrs_end_at(q: int) -> bool:
+        return q >= 2 and data[q - 1] == 0 and data[q - 2] == 0 and _tag_ends_at(q - 2)
+
+    if _null_attrs_end_at(guid):
+        return True
+    for k in range(9):
+        if guid >= k + 1 and data[guid - k - 1].bit_count() == k and _null_attrs_end_at(guid - k - 1):
+            return True
+    return False
+
+
+def _read_style_string(r: _R) -> Optional[str]:
+    p = r.pos
+    d = r.data
+    if p + 4 > len(d) or d[p] != 0xFF or d[p + 1] != 0xFE or d[p + 2] != 0xFF:
+        return None
+    chars = d[p + 3]
+    if chars == 255:
+        if p + 6 > len(d):
+            return None
+        chars = struct.unpack_from('<H', d, p + 4)[0]
+    if chars > 4096:
+        return None
+    return r.utf16()
+
+
+def _read_model_style(data: bytes, at: int):
+    if not _style_head_precedes(data, at):
+        return None
+    try:
+        r = _R(data, at)
+        if _read_style_string(r) is None:
+            return None
+        r.u32()
+        name = _read_style_string(r)
+        if name is None:
+            return None
+        description = _read_style_string(r)
+        if description is None:
+            return None
+        count = r.u32()
+        if count < 8 or count > 512:
+            return None
+        items: Dict[int, Dict[str, Any]] = {}
+        front_color = None
+        back_color = None
+        last_id = 0
+        for _ in range(count):
+            oid = r.u32()
+            values = r.u32()
+            if oid < 1000 or oid > 0xFFFF or oid <= last_id or values > 4:
+                return None
+            last_id = oid
+            for j in range(values):
+                vtype = r.u32()
+                value_at = r.pos
+                val = _read_style_value(r, vtype)
+                if val is None:
+                    return None
+                if j > 0:
+                    continue
+                if oid in (2002, 2003) and vtype in (4, 5):
+                    n = struct.unpack_from('<I', data, value_at)[0]
+                    c = (n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF)
+                    if oid == 2002:
+                        front_color = c
+                    else:
+                        back_color = c
+                items[oid] = {'type': vtype, 'value': val}
+        return (
+            {
+                'name': name,
+                'description': description,
+                'front_color': front_color,
+                'back_color': back_color,
+                'items': items,
+                'folder': '',
+                'active': False,
+                'working_copy': False,
+                'modified': False,
+            },
+            r.pos,
+        )
+    except (LegacyParseError, struct.error, IndexError):
+        return None
+
+
+def _read_model_styles(data: bytes, tail: int) -> list:
+    styles = []
+    guids = []
+    i = max(tail, 16)
+    while True:
+        idx = data.find(b'\xff\xfe\xff', i)
+        if idx < 0:
+            break
+        res = _read_model_style(data, idx)
+        if res is None:
+            i = idx + 1
+            continue
+        style, end = res
+        guids.append(data[idx - 16:idx])
+        styles.append(style)
+        i = end
+    if len(styles) < 2:
+        if styles:
+            styles[0]['active'] = True
+        return styles
+    copy = len(styles) - 1
+    styles[copy]['working_copy'] = True
+    current = copy
+    for idx in range(copy):
+        if guids[idx] == guids[copy]:
+            current = idx
+            break
+    if current == copy:
+        for idx in range(copy):
+            if styles[idx]['name'] == styles[copy]['name']:
+                current = idx
+                break
+    if current == copy and copy == 1:
+        current = 0
+    if current == copy:
+        return styles
+    styles[current]['active'] = True
+    styles[current]['modified'] = styles[current]['items'] != styles[copy]['items']
+    return styles

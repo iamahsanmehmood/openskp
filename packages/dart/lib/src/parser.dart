@@ -208,7 +208,16 @@ class SkpFile {
 
     for (final st in parsed.styles) {
       model.styles.add(Style(
-          name: st.name, frontColor: st.frontColor, backColor: st.backColor));
+        name: st.name,
+        description: st.description,
+        frontColor: st.frontColor,
+        backColor: st.backColor,
+        items: Map<int, StyleItem>.unmodifiable(st.items),
+        folder: st.folder,
+        active: st.active,
+        workingCopy: st.workingCopy,
+        modified: st.modified,
+      ));
     }
 
     final faceColors = parsed.faceColors;

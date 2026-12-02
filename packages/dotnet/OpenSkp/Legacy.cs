@@ -3507,6 +3507,7 @@ namespace OpenSkp
             }
 
             // Scenes come from the scene list in the document tail (see LegacyPages).
+            int tail = ar.R.Pos;
             List<RawPage> pages;
             try
             {
@@ -3517,6 +3518,7 @@ namespace OpenSkp
                 Observability.Log(options, SkpLogLevel.Debug, $"Failed to read legacy pages: {e.Message}");
                 pages = new List<RawPage>();
             }
+            var styles = LegacyStyles.ReadModelStyles(data, tail);
 
             ((int R, int G, int B) Front, (int R, int G, int B) Back)? faceColors;
             try
@@ -3572,7 +3574,7 @@ namespace OpenSkp
                 MaterialIdToName = materialIdToName,
                 Materials = materialsMap,
                 MaterialsByFolder = new Dictionary<string, Geometry.RawMaterial>(),
-                Styles = new List<Geometry.RawStyle>(),
+                Styles = styles,
                 FaceColors = faceColors,
                 ColorByTag = colorByTag,
                 ModelAttributeDictionaries = modelAttributeDicts,

@@ -5,6 +5,16 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Classic model styles and full `Style` metadata:** `SkpModel.styles` is now
+  populated for classic SketchUp 6–2020 files (`lib/src/legacy_styles.dart`)
+  with `name`, `description`, `frontColor`, `backColor`, `items` (`Map<int,
+  StyleItem>` with `style.xml`-spelled values, including item `2005` Material
+  Transparency), empty `folder`, and `active`, `workingCopy`, and `modified`
+  flags, matching C++ (#739); 2021+ VFF styles (`styles/<folder>/style.xml` and
+  `0602 > 7869`) now also populate `description`, `items`, `folder`, `active`,
+  `workingCopy`, and `modified` (**Changed results** for `SkpModel.styles` on
+  classic SketchUp 6–2020 files and additional `Style` fields on 2021+ files)
+  (#285).
 - **Textured-material average colour in the classic writer:** `create()` and
   `openExisting()` (`writeTexturedMaterial()`) now decode PNG textures via the
   built-in `package:archive` PNG decoder and write SketchUp's unweighted

@@ -6,6 +6,7 @@ import 'core.dart';
 import 'errors.dart';
 import 'geometry.dart';
 import 'legacy_pages.dart';
+import 'legacy_styles.dart';
 import 'model.dart';
 import 'observability.dart';
 import 'pages_dimensions.dart' show RawPage;
@@ -3324,6 +3325,7 @@ class Legacy {
       camera = null;
     }
 
+    final tail = ar.r.pos;
     List<RawPage> pages;
     try {
       pages = readPageList(data, ar) ?? scanPages(data, ar);
@@ -3335,6 +3337,7 @@ class Legacy {
       emitLog(options, SkpLogLevel.debug, 'Failed to read legacy pages: $e');
       pages = const [];
     }
+    final styles = readModelStyles(data, tail);
 
     ((int, int, int), (int, int, int))? faceColors;
     try {
@@ -3396,7 +3399,7 @@ class Legacy {
       ..layerIdToName.addAll(layerIdToName)
       ..materialIdToName.addAll(materialIdToName)
       ..materials.addAll(materialsMap)
-      ..styles.addAll(const [])
+      ..styles.addAll(styles)
       ..faceColors = faceColors
       ..colorByTag = colorByTag
       ..modelAttributeDictionaries = modelAttributeDicts

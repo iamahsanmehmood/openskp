@@ -137,7 +137,23 @@ namespace OpenSkp
 
             foreach (var st in parsed.Styles)
             {
-                model.Styles.Add(new Style { Name = st.Name, FrontColor = st.FrontColor, BackColor = st.BackColor });
+                var items = new Dictionary<int, StyleItem>(st.Items.Count);
+                foreach (var kv in st.Items)
+                {
+                    items[kv.Key] = new StyleItem { Type = kv.Value.Type, Value = kv.Value.Value };
+                }
+                model.Styles.Add(new Style
+                {
+                    Name = st.Name,
+                    Description = st.Description,
+                    FrontColor = st.FrontColor,
+                    BackColor = st.BackColor,
+                    Items = items,
+                    Folder = st.Folder,
+                    Active = st.Active,
+                    WorkingCopy = st.WorkingCopy,
+                    Modified = st.Modified,
+                });
             }
 
             if (parsed.FaceColors.HasValue)
