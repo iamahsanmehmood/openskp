@@ -21,9 +21,11 @@ import logging
 from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version as _version
 
+from . import dataset
 from .codegen import to_python_code
 from .create import ComponentDefinitionBuilder, DocumentOptions, SkpBuilder, SkpWriteError, create
 from .create_vff import VffBuilder, VffComponentDefinitionBuilder, create_vff
+from .dataset import DatasetBuildSummary, DatasetFailedFile, DatasetPartialFile
 from .edit import open_existing
 from .errors import SkpParseError
 from .instanced_scene import (
@@ -104,6 +106,10 @@ __all__: list[str] = [
     "DEFAULT_SCRUB_CATEGORIES",
     "OPTIONAL_SCRUB_CATEGORIES",
     "ALL_SCRUB_CATEGORIES",
+    "dataset",
+    "DatasetBuildSummary",
+    "DatasetPartialFile",
+    "DatasetFailedFile",
     "__version__",
 ]
 

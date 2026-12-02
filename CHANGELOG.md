@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: dataset builder (`openskp.dataset.build` and `openskp dataset build`) (#731)
+
+- Added `openskp.dataset.build(src, out_dir, *, workers=None, timeout=120.0, parquet=None, include_hidden=False, recursive=True)` (`DatasetBuildSummary`, `DatasetPartialFile`, `DatasetFailedFile`), `openskp.dataset.extract_model(...)`, and the `openskp dataset build <folder> <out> [--workers N] [--timeout SECONDS] [--parquet | --no-parquet] [--include-hidden] [--no-recursive] [--json]` CLI subcommand to turn folders of 2021+ VFF and classic SketchUp 3–2020 MFC `.skp` files into deterministic machine-learning records using OpenSKP's existing reader:
+  - World-space triangle mesh (`vertices`, `normals`, `uvs`, `triangles`, `triangle_face_index` in glTF Y-up metres, with outward winding preserved on mirrored `det < 0` placements) and per-face integer label arrays (`face_tag`, `face_material`, `face_back_material`, `face_definition`, `face_instance_path`) written as pickle-free `.npy` v1.0 archives (`arrays/<model_id>.npz`) with sorted member names and fixed ZIP timestamps (`1980-01-01 00:00:00`);
+  - Per-model `models.jsonl` records containing mesh counts/bounds, sorted label vocabularies, tag and material metadata, the full scene graph (`definitions`, pre-order placed `nodes`, and 4x4 local/world transforms), text/dimension/name/description fields, and model/scene cameras;
+  - Optional `models.parquet` table written automatically when `pyarrow` is installed via the new `openskp[parquet]` extra (`parquet = ["pyarrow>=14.0"]`);
+  - Isolated one-process-per-file parallel execution with enforced per-file timeouts and deterministic `summary.json` reporting of `unread_root_entities`, reader warnings (`partial_files`), and parse errors or timeouts (`failed_files`), documented in `docs/DATASET.md`.
+- Exposed `SkpModel.name`, `SkpModel.description`, and `Definition.description` on `SkpModel` across 2021+ VFF (`meta/meta.dat` `0x006A`/`0x006B`, `0902` `ModelProperties`, and `7C15 > 7F15`) and classic MFC (`ModelProperties`, file header description, and `CComponentDefinition.description`) files.
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: the material of text labels and dimensions (#285)
 
 - Added `TextEntity.material_id` and `Dimension.material_id` (`material_id` in Python and Rust, `materialId` in TypeScript and Dart, `MaterialId` in .NET) across both classic (pre-2021 MFC `CDrawingElement` material slot) and 2021+ VFF (`07D0 > 07D1` var-int material entity ID) files, matching C++ (#746) and `SUDrawingElementGetMaterial` in `SketchUpAPI`. Each ID resolves through `materials_by_id` (`materialsById` / `MaterialsById` / `material_by_id`) and `Material.id`, and stays unset (`None` / `null`) when the annotation carries no material.

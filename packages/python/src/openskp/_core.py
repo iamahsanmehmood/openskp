@@ -3162,7 +3162,36 @@ def _validate_zip_entry_size(zf: "zipfile.ZipFile", name: str) -> None:
 # version, save path, and thumbnail references, none of which any parser
 # currently surfaces either.
 _META_WRAPPER_TAG = b'\x64\x00'
+_META_MODEL_NAME_TAG = b'\x6A\x00'
+_META_MODEL_DESC_TAG = b'\x6B\x00'
 _META_UNITS_TAG = b'\x6D\x00'
+
+
+def _read_meta_name_desc(meta_bytes: bytes) -> tuple[Optional[str], Optional[str]]:
+    """Extract ``(model_name, model_description)`` from ``meta/meta.dat`` when present."""
+    start, end = 0, len(meta_bytes)
+    for _ in range(_MAX_TLV_DEPTH + 1):
+        pos = start
+        inner = None
+        m_name: Optional[str] = None
+        m_desc: Optional[str] = None
+        while pos + 6 <= end:
+            tag = meta_bytes[pos:pos + 2]
+            size = struct.unpack_from('<I', meta_bytes, pos + 2)[0]
+            if pos + 6 + size > end:
+                break
+            if tag == _META_WRAPPER_TAG:
+                inner = (pos + 6, pos + 6 + size)
+                break
+            if tag == _META_MODEL_NAME_TAG:
+                m_name = meta_bytes[pos + 6:pos + 6 + size].decode('utf-8', errors='replace')
+            elif tag == _META_MODEL_DESC_TAG:
+                m_desc = meta_bytes[pos + 6:pos + 6 + size].decode('utf-8', errors='replace')
+            pos += 6 + size
+        if inner is None:
+            return m_name, m_desc
+        start, end = inner
+    return None, None
 
 
 def _read_meta_units(meta_bytes: bytes):
@@ -3321,7 +3350,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
     try:
         (layer_colors, layer_hidden, materials, materials_by_folder,
          raw_material_entries, thumbnail_data, units, styles,
-         model_dat) = _read_vff_zip(skp_path)
+         model_dat, meta_name, meta_desc) = _read_vff_zip(skp_path)
     except (SkpParseError, FileNotFoundError, PermissionError, IsADirectoryError,
             RecursionError, MemoryError):
         raise
@@ -3488,6 +3517,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 # Component definitions
                 guid = None
                 name = None
+                desc = ''
                 faces_camera = False
                 shadows_face_sun = False
                 is_image = False
@@ -3498,6 +3528,8 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         guid = guid_from_windows_bytes(child.payload)
                     elif ctag == '7E15':
                         name = child.payload.decode('utf-8', errors='replace')
+                    elif ctag == '7F15':
+                        desc = child.payload.decode('utf-8', errors='replace')
                     elif ctag == '581B':
                         # Component behavior flags: sub-TLV 5D1B == 1 marks
                         # "always faces camera" (2D people/tree cut-outs);
@@ -3530,6 +3562,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 if compact_geometry:
                     builder._compact_geometry()
                 defs_dict[ent_id] = {'guid': guid, 'name': name,
+                                     'description': desc,
                                      'always_faces_camera': faces_camera,
                                      'shadows_face_sun': shadows_face_sun,
                                      'is_image': is_image, 'is_group': is_group,
@@ -3564,6 +3597,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
             if children:
                 walk(children)
 
+    model_props_0902 = {}
     for index, total, el in iter_top_level_lazy(
             model_dat, 0, len(model_dat), CONTAINER_TAGS, _geometry=True):
         try:
@@ -3576,6 +3610,21 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 for ftag, fbody in _tlv_flat(el.payload):
                     if ftag == '7869':
                         current_style = parse_current_style(fbody)
+            elif el.tag == '0902' and el.payload and (meta_name is None or meta_desc is None):
+                try:
+                    for n_top in parse_tlv_recursive(el.payload, 0, len(el.payload), _PROP_CONTAINER_TAGS):
+                        for n_b2 in n_top.children:
+                            for idx_b, n_b3 in enumerate(n_b2.children):
+                                if n_b3.tag == 'B436' and n_b3.payload == b'ModelProperties' and idx_b + 1 < len(n_b2.children):
+                                    cur_k = None
+                                    for ne in n_b2.children[idx_b + 1].children:
+                                        if ne.tag == 'B636':
+                                            cur_k = ne.payload.decode('utf-8', errors='replace')
+                                        elif ne.tag == 'A438' and cur_k is not None:
+                                            model_props_0902[cur_k] = _decode_vff_attr_value(ne)
+                                            cur_k = None
+                except Exception:
+                    pass
             elif el.tag == 'F601':
                 _extract_geometry_nodes(el.children, root_builder)
                 model_attribute_dicts = entity_attribute_dictionaries(el.children)
@@ -3665,7 +3714,18 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
         logger.debug("Failed to parse model color_by_tag", exc_info=True)
         color_by_tag = False
 
+    resolved_model_name = (
+        meta_name if meta_name is not None
+        else (model_props_0902.get('Name') if isinstance(model_props_0902.get('Name'), str) else '')
+    )
+    resolved_model_desc = (
+        meta_desc if meta_desc is not None
+        else (model_props_0902.get('Description') if isinstance(model_props_0902.get('Description'), str) else '')
+    )
+
     return {
+        'model_name': resolved_model_name,
+        'model_description': resolved_model_desc,
         'model_attribute_dictionaries': model_attribute_dicts,
         'version': version,
         'layer_colors': layer_colors,
@@ -3872,10 +3932,14 @@ def _read_vff_zip(skp_path: str):
         # Units (meta/meta.dat) - VFF-only; legacy files carry no equivalent
         # container.
         units = None
+        meta_name = None
+        meta_desc = None
         if 'meta/meta.dat' in zf.namelist():
             try:
                 _validate_zip_entry_size(zf, 'meta/meta.dat')
-                units = _read_meta_units(zf.read('meta/meta.dat'))
+                meta_bytes = zf.read('meta/meta.dat')
+                units = _read_meta_units(meta_bytes)
+                meta_name, meta_desc = _read_meta_name_desc(meta_bytes)
             except Exception:
                 units = None
                 logger.debug("Failed to read units from meta/meta.dat", exc_info=True)
@@ -3904,4 +3968,5 @@ def _read_vff_zip(skp_path: str):
         _validate_zip_entry_size(zf, 'model.dat')
         model_dat = zf.read('model.dat')
     return (layer_colors, layer_hidden, materials, materials_by_folder,
-            raw_material_entries, thumbnail_data, units, styles, model_dat)
+            raw_material_entries, thumbnail_data, units, styles, model_dat,
+            meta_name, meta_desc)

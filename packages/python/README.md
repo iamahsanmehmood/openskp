@@ -172,6 +172,10 @@ openskp info --provenance --json model.skp
 openskp scrub model.skp model_clean.skp
 openskp scrub model.skp model_clean.skp --remove location history guids plugin-dictionaries warehouse
 
+# Build deterministic JSONL + per-model .npz arrays (+ models.parquet if openskp[parquet] is installed)
+openskp dataset build ./skp_models ./out_dataset
+openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
+
 # Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, or .kmz (inferred from extension)
 openskp convert model.skp output.glb
 openskp convert model.skp output.obj
@@ -181,6 +185,8 @@ openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
 ```
 
 Programmatically, `openskp.provenance_report("model.skp")` returns a `ProvenanceReport` where every item carries `kind`, `value`, and `source` (`record`, `entity_type`, `entity_name`), and `report.derived` summarizes distinct user folders, drive letters, network shares, implied operating systems, and kept attribute dictionaries holding folder paths (dictionary name, owner, and path count — never the values) without guessing authorship. `openskp.scrub("model.skp", "model_clean.skp", remove=..., keep=..., dry_run=False)` writes a copy without selected provenance traces (never modifying the input file or rebuilding the model) and never alters user-authored names, descriptions, text/dimension labels, kept attribute values, bare filenames, or thumbnail pixels — see [docs/PROVENANCE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PROVENANCE.md).
+
+For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_dataset")` extracts deterministic `models.jsonl`, per-model `arrays/<model_id>.npz` (world-space triangle mesh, per-face `tag`/`material`/`definition`/`instance_path` integer labels, and 4x4 local/world transforms), optional `models.parquet` (`pip install "openskp[parquet]"`), and `summary.json` (reporting `unread_root_entities`, warnings, failures, and timeouts, running one isolated process per file) — see [docs/DATASET.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DATASET.md). OpenSKP ships tools, not collected models: whether a set of models may be used for training depends on where they came from and on their terms.
 
 ## Writing
 
@@ -374,6 +380,7 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.edit` | Load an existing legacy `.skp` file and rebuild it as a new writer |
 | `openskp.provenance` | Inspect stored provenance records and path-derived summaries (`provenance_report`) |
 | `openskp.scrub` | Write a copy of a `.skp` file with selected provenance traces edited in place (`scrub`) |
+| `openskp.dataset` | Build deterministic JSONL, NumPy `.npz` arrays, and optional Parquet datasets (`dataset.build`) |
 
 ## Requirements
 
@@ -387,6 +394,7 @@ starting code, or for a diffable, reviewable text representation of a
 Optional extras:
 - `openskp[textures]`: `pillow >= 12.3.0` (bakes colorized PNG/JPEG textures in GLB exports)
 - `openskp[fragments]`: `flatbuffers >= 24.0`
+- `openskp[parquet]`: `pyarrow >= 14.0` (writes `models.parquet` alongside `models.jsonl` in `openskp.dataset.build`)
 
 ## Used in Production
 

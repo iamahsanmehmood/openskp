@@ -768,6 +768,27 @@ texture or component path is not proof of authorship. See
 **[docs/PROVENANCE.md](docs/PROVENANCE.md)** for all item kinds, sources, and
 clean-up guarantees.
 
+### Dataset Builder (Python)
+
+On `main`, Python includes `openskp.dataset.build(folder, out_dir, ...)` and
+`openskp dataset build <folder> <out>` to turn a folder of `.skp` models into
+deterministic JSONL (`models.jsonl`), per-model NumPy `.npz` arrays
+(`arrays/<model_id>.npz`), optional Parquet (`models.parquet` when
+`openskp[parquet]` / `pyarrow` is installed), and a timestamp-free build
+manifest (`summary.json`) — extracting the world-space triangle mesh, per-face
+labels (`tag`, `material`, `definition`, `instance_path`), the scene graph
+(`definitions`, placed `nodes`, 4x4 local/world transforms), text/dimension/name/description
+fields, and model/scene cameras in one isolated child process per file with a
+timeout:
+
+```bash
+openskp dataset build ./skp_models ./out_dataset
+```
+
+OpenSKP ships tools, not collected models: whether a set of `.skp` models may
+be used for training depends on where they came from and on their terms. See
+**[docs/DATASET.md](docs/DATASET.md)** for the full record and `.npz` schema.
+
 ---
 
 ## 📖 Documentation
@@ -786,6 +807,7 @@ The full source for each topic also lives here as plain Markdown:
 | [AI-Generated Models](docs/AI_MODELING.md) | Why OpenSKP's writer works well as an AI coding-agent target, real generated examples, and open directions for contributors |
 | [Observability Guide](docs/OBSERVABILITY.md) | Progress reporting + structured errors, in depth |
 | [File Provenance](docs/PROVENANCE.md) | Inspect `.skp` provenance traces and write a copy without them (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
+| [Dataset Builder](docs/DATASET.md) | Turn folders of `.skp` files into deterministic JSONL, NumPy `.npz` arrays, and optional Parquet for ML pipelines (`openskp.dataset.build`, `openskp dataset build`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

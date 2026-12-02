@@ -823,6 +823,7 @@ class Definition:
     is_image: bool = False
     is_group: bool = False
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    description: str = ""
 
 
 def loose_edge_runs(definition: "Definition") -> List[Tuple[List[int], List[int], bool]]:
@@ -959,6 +960,8 @@ class SkpModel:
     units: Optional[str] = None
     unread_root_entities: int = 0
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    name: str = ""
+    description: str = ""
 
 
 # ── SkpFile entry-point ──────────────────────────────────────────────────
@@ -1038,7 +1041,7 @@ class SkpFile:
         with _paused_cyclic_gc():
             return self._parse_pipeline()
 
-    def _parse_pipeline(self) -> SkpModel:
+    def _parse_pipeline(self, *, include_geometry: bool = True) -> SkpModel:
         """The parsing pipeline proper, run by :meth:`parse`.
 
         The pipeline:
@@ -1065,6 +1068,8 @@ class SkpFile:
         model.units = parsed.get("units")
         model.unread_root_entities = parsed.get("unread_root_entities", 0)
         model.attribute_dictionaries = parsed.get("model_attribute_dictionaries") or {}
+        model.name = parsed.get("model_name", "") or ""
+        model.description = parsed.get("model_description", "") or ""
 
         layer_id_to_name = parsed.get("layer_id_to_name", {})
 
@@ -1095,48 +1100,50 @@ class SkpFile:
                 is_image=d.get("is_image", False),
                 is_group=d.get("is_group", False),
                 attribute_dictionaries=d.get("attribute_dictionaries") or {},
+                description=d.get("description", "") or "",
             )
-            # Completed VFF builders can retain dense private tables. Iterate
-            # those directly; their public accessors still return cached dicts.
-            is_vff = isinstance(builder, _core._GeometryBuilder)
-            if is_vff:
-                vertices, edges, faces = builder._geometry_tables()
-            else:
-                vertices, edges, faces = builder.vertices, builder.edges, builder.faces
-            # Populate vertices
-            for v_id, (x, y, z) in vertices.items():
-                defn.vertices[v_id] = Vertex(id=v_id, x=x, y=y, z=z)
-            # Populate edges
-            flags_map = getattr(builder, "edge_flags", {})
-            edge_layers_map = getattr(builder, "edge_layers", None) or {}
-            edge_curves_map = getattr(builder, "edge_curves", None) or {}
-            edge_pids_map = getattr(builder, "edge_pids", None) or {}
-            for e_id, (v1, v2) in edges.items():
-                flags = flags_map.get(e_id, 0)
-                defn.edges[e_id] = Edge(id=e_id, v1_id=v1 or 0, v2_id=v2 or 0,
-                                        soft=bool(flags & 0x08),
-                                        smooth=bool(flags & 0x10),
-                                        hidden=bool(flags & 0x01),
-                                        layer=edge_layers_map.get(e_id),
-                                        curve_id=edge_curves_map.get(e_id),
-                                        persistent_id=e_id if is_vff else edge_pids_map.get(e_id, 0))
-            # Populate faces
-            for f_id, f_data in faces.items():
-                defn.faces[f_id] = Face(
-                    id=f_id,
-                    loops=f_data.get("loops", []),
-                    normal=f_data.get("normal"),
-                    material_id=f_data.get("material_id"),
-                    back_material_id=f_data.get("back_material_id"),
-                    layer=f_data.get("layer"),
-                    uv_transform=f_data.get("uv_transform"),
-                    uv_transform_back=f_data.get("uv_transform_back"),
-                    uv_projected=f_data.get("uv_projected", False),
-                    uv_projected_back=f_data.get("uv_projected_back", False),
-                    hidden=f_data.get("hidden", False),
-                    persistent_id=f_id if is_vff else f_data.get("persistent_id", 0),
-                    attribute_dictionaries=f_data.get("attribute_dictionaries") or {},
-                )
+            if include_geometry:
+                # Completed VFF builders can retain dense private tables. Iterate
+                # those directly; their public accessors still return cached dicts.
+                is_vff = isinstance(builder, _core._GeometryBuilder)
+                if is_vff:
+                    vertices, edges, faces = builder._geometry_tables()
+                else:
+                    vertices, edges, faces = builder.vertices, builder.edges, builder.faces
+                # Populate vertices
+                for v_id, (x, y, z) in vertices.items():
+                    defn.vertices[v_id] = Vertex(id=v_id, x=x, y=y, z=z)
+                # Populate edges
+                flags_map = getattr(builder, "edge_flags", {})
+                edge_layers_map = getattr(builder, "edge_layers", None) or {}
+                edge_curves_map = getattr(builder, "edge_curves", None) or {}
+                edge_pids_map = getattr(builder, "edge_pids", None) or {}
+                for e_id, (v1, v2) in edges.items():
+                    flags = flags_map.get(e_id, 0)
+                    defn.edges[e_id] = Edge(id=e_id, v1_id=v1 or 0, v2_id=v2 or 0,
+                                            soft=bool(flags & 0x08),
+                                            smooth=bool(flags & 0x10),
+                                            hidden=bool(flags & 0x01),
+                                            layer=edge_layers_map.get(e_id),
+                                            curve_id=edge_curves_map.get(e_id),
+                                            persistent_id=e_id if is_vff else edge_pids_map.get(e_id, 0))
+                # Populate faces
+                for f_id, f_data in faces.items():
+                    defn.faces[f_id] = Face(
+                        id=f_id,
+                        loops=f_data.get("loops", []),
+                        normal=f_data.get("normal"),
+                        material_id=f_data.get("material_id"),
+                        back_material_id=f_data.get("back_material_id"),
+                        layer=f_data.get("layer"),
+                        uv_transform=f_data.get("uv_transform"),
+                        uv_transform_back=f_data.get("uv_transform_back"),
+                        uv_projected=f_data.get("uv_projected", False),
+                        uv_projected_back=f_data.get("uv_projected_back", False),
+                        hidden=f_data.get("hidden", False),
+                        persistent_id=f_id if is_vff else f_data.get("persistent_id", 0),
+                        attribute_dictionaries=f_data.get("attribute_dictionaries") or {},
+                    )
             # Populate instances
             for inst in builder.instances:
                 layer_id = inst.get("layer_id")
