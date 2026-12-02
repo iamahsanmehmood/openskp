@@ -55,6 +55,9 @@ textures = [
 fragments = [
     "flatbuffers>=24.0",
 ]
+parquet = [
+    "pyarrow>=14.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/iamahsanmehmood/openskp"
