@@ -2020,3 +2020,31 @@ def test_binary_format_section7_tags_are_in_file_byte_order():
     )
     for tag in set(re.findall(r"`([0-9A-F]{4})`", section7)):
         assert tag in allowed, tag
+
+
+def test_16bit_greyscale_png_texture_average_color(tmp_path):
+    import importlib.util
+    import struct
+    import zlib
+
+    if importlib.util.find_spec("PIL") is None:
+        pytest.skip("Pillow not installed")
+
+    def _chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", 2, 2, 16, 0, 0, 0, 0)
+    scan = b"\x00" + struct.pack(">2H", 0x1020, 0x4080) + b"\x00" + struct.pack(">2H", 0x84FF, 0xF610)
+    png_g16 = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(scan))
+        + _chunk(b"IEND", b"")
+    )
+    builder = create_vff()
+    handle = builder.add_texture_material("Grey16", png_g16, image_name="grey16.png")
+    builder.add_face(SQUARE, material=handle)
+    model = parse_bytes(tmp_path, builder.to_bytes())
+    mat = next(m for m in model.materials if m.name == "Grey16")
+    assert mat.color == (114, 114, 114, 255)

@@ -54,6 +54,7 @@ from .create import (
     _finite_point3,
     _resolve_construction_line_params,
     _archive_uuid,
+    _average_pil_grey16_rgba,
     _circle_basis,
     _is_coplanar,
     _plane_from_polygon,
@@ -165,9 +166,15 @@ def _average_color(image: bytes) -> Tuple[int, int, int]:
         return (128, 128, 128)
     try:
         with Image.open(io.BytesIO(image)) as picture:
+            w, h = picture.size
+            count = w * h
+            if count <= 0 or count > 178_956_970:
+                return (128, 128, 128)
+            grey16 = _average_pil_grey16_rgba(picture, count)
+            if grey16 is not None:
+                return grey16[:3]
             data = picture.convert("RGB").tobytes()
-        count = len(data) // 3
-        if not count:
+        if len(data) != count * 3:
             return (128, 128, 128)
         return (
             sum(data[0::3]) // count,

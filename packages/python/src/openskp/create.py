@@ -89,6 +89,7 @@ import dataclasses
 import hashlib
 import math
 import struct
+import sys
 import time
 import uuid
 import zlib
@@ -197,6 +198,50 @@ _RENDERING_OPTIONS_LEN = _BLANK_DOC.rendering_options_len
 _CCAMERA_SLOT = _BLANK_DOC.ccamera_slot
 _ATTR_CONTAINER_SLOT = _BLANK_DOC.attr_container_slot
 _ATTRIBUTE_NAMED_SLOT = _BLANK_DOC.attribute_named_slot
+
+
+def _average_pil_grey16_rgba(picture: object, count: int) -> Optional[Tuple[int, int, int, int]]:
+    """Average RGBA for 16-bit / integer greyscale Pillow modes via ``value >> 8``.
+
+    Pillow's ``convert("RGBA")`` / ``convert("RGB")`` clips ``I;16`` / ``I;16B`` /
+    ``I`` pixel values above ``255`` to ``255`` instead of shifting down to the
+    high byte like SketchUp's texture loader.
+    """
+    mode = getattr(picture, "mode", None)
+    if mode not in ("I;16", "I;16L", "I;16B", "I;16N", "I"):
+        return None
+    raw = picture.tobytes()  # type: ignore[attr-defined]
+    trns = getattr(picture, "info", {}).get("transparency")
+    has_trns = isinstance(trns, int) and not isinstance(trns, bool)
+    if mode == "I":
+        if len(raw) != count * 4:
+            raise ValueError("unexpected raw buffer length for mode I")
+        samples = struct.unpack(f"={count}i", raw)
+        avg_g = sum(
+            0 if v <= 0 else (255 if v >= 65535 else (v >> 8))
+            for v in samples
+        ) // count
+        if has_trns:
+            opaque = sum(1 for v in samples if v != trns)
+            avg_a = (255 * opaque) // count
+        else:
+            avg_a = 255
+        return (avg_g, avg_g, avg_g, avg_a)
+    if len(raw) != count * 2:
+        raise ValueError(f"unexpected raw buffer length for mode {mode}")
+    big_endian = mode == "I;16B" or (mode == "I;16N" and sys.byteorder == "big")
+    avg_g = sum(raw[0::2] if big_endian else raw[1::2]) // count
+    if has_trns and 0 <= trns <= 65535:
+        b0 = (trns >> 8) & 0xFF if big_endian else trns & 0xFF
+        b1 = trns & 0xFF if big_endian else (trns >> 8) & 0xFF
+        opaque = sum(
+            1 for i in range(0, len(raw), 2) if raw[i] != b0 or raw[i + 1] != b1
+        )
+        avg_a = (255 * opaque) // count
+    else:
+        avg_a = 255
+    return (avg_g, avg_g, avg_g, avg_a)
+
 
 _LAYER_SCHEMA = 3
 _MATERIAL_SCHEMA = 12
@@ -1100,6 +1145,9 @@ class _ArchiveWriter:
                 count = w * h
                 if count <= 0 or count > 178_956_970:
                     return (255, 255, 255, 255)
+                grey16 = _average_pil_grey16_rgba(picture, count)
+                if grey16 is not None:
+                    return grey16
                 data = picture.convert("RGBA").tobytes()
             if len(data) != count * 4:
                 return (255, 255, 255, 255)
