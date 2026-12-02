@@ -32,7 +32,6 @@ from ._core import (
     _extract_raw_material_xml_name,
     _find_tag,
     _validate_zip_entry_size,
-    extract_attribute_dictionaries,
     iter_top_level_lazy,
     parse_tlv_recursive,
     parse_var_int,
@@ -48,7 +47,6 @@ from .legacy import (
     _READERS,
     _STR_MARKER,
     _STYLE_VALUE_SIZES,
-    _extract_legacy_attribute_dictionaries,
     _read_page_record,
     _read_tag,
     _scan_pages,
@@ -93,6 +91,7 @@ _PATH_KINDS = frozenset(
         "definition_path",
         "image_path",
         "style_path",
+        "classification_path",
     }
 )
 
@@ -133,6 +132,8 @@ _VFF_PROV_CONTAINERS = frozenset(
         "D859",
         "0402",
         "9065",
+        "0502",
+        "8467",
         "0602",
         "7869",
         "7969",
@@ -299,6 +300,7 @@ class DerivedPathSummary:
     operating_systems: Tuple[str, ...]
     distinct_operating_system_count: int
     items: Tuple[ProvenanceItem, ...]
+    dictionary_paths: Tuple[Dict[str, Any], ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -311,6 +313,7 @@ class DerivedPathSummary:
             "distinct_network_share_count": self.distinct_network_share_count,
             "operating_systems": list(self.operating_systems),
             "distinct_operating_system_count": self.distinct_operating_system_count,
+            "dictionary_paths": list(self.dictionary_paths),
             "items": [item.to_dict() for item in self.items],
         }
 
@@ -375,6 +378,10 @@ class ProvenanceReport:
     @property
     def style_paths(self) -> Tuple[ProvenanceItem, ...]:
         return self.items_of_kind("style_path")
+
+    @property
+    def classification_paths(self) -> Tuple[ProvenanceItem, ...]:
+        return self.items_of_kind("classification_path")
 
     @property
     def geolocation(self) -> Tuple[ProvenanceItem, ...]:
@@ -550,6 +557,19 @@ class ProvenanceReport:
             lines.append(
                 f"  {os_n} operating systems implied by stored paths: {', '.join(d.operating_systems)}"
             )
+        if d.dictionary_paths:
+            lines.append(
+                f"  Attribute dictionaries holding folder paths ({len(d.dictionary_paths)}):"
+            )
+            for dp in d.dictionary_paths:
+                owner = (
+                    f"{dp['entity_type']} {dp['entity_name']!r}"
+                    if dp.get("entity_name")
+                    else dp["entity_type"]
+                )
+                lines.append(
+                    f"    - {dp['dictionary']!r} on {owner}: {dp['path_count']} folder path(s)  [{dp['record']}]"
+                )
 
         geos = self.geolocation
         lines.append("")
@@ -575,8 +595,13 @@ class ProvenanceReport:
         if plugs:
             for it in plugs:
                 val = it.value
+                fp_note = (
+                    f", {val['folder_path_count']} folder path(s)"
+                    if val.get("folder_path_count")
+                    else ""
+                )
                 lines.append(
-                    f"  - {val['name']} ({val['entry_count']} entries)  [{it.source.format_short()}]"
+                    f"  - {val['name']} ({val['entry_count']} entries{fp_note})  [{it.source.format_short()}]"
                 )
         else:
             lines.append("  (none)")
@@ -668,41 +693,65 @@ def _derive_from_path(raw_path: str) -> Tuple[Optional[str], Optional[str], Opti
     return None, None, None, None
 
 
-def _build_derived_summary(path_items: Sequence[ProvenanceItem]) -> DerivedPathSummary:
+def _build_derived_summary(all_items: Sequence[ProvenanceItem]) -> DerivedPathSummary:
     user_folders: List[str] = []
     drive_letters: List[str] = []
     network_shares: List[str] = []
     operating_systems: List[str] = []
+    dictionary_paths: List[Dict[str, Any]] = []
     derived_items: List[ProvenanceItem] = []
 
-    for p_item in path_items:
-        if not isinstance(p_item.value, str):
-            continue
-        uf, dl, ns, ios = _derive_from_path(p_item.value)
-        if uf is not None:
-            if uf not in user_folders:
-                user_folders.append(uf)
-            derived_items.append(
-                ProvenanceItem("derived_user_folder", uf, p_item.source, derived=True)
+    for p_item in all_items:
+        if p_item.kind in _PATH_KINDS and isinstance(p_item.value, str):
+            uf, dl, ns, ios = _derive_from_path(p_item.value)
+            if uf is not None:
+                if uf not in user_folders:
+                    user_folders.append(uf)
+                derived_items.append(
+                    ProvenanceItem("derived_user_folder", uf, p_item.source, derived=True)
+                )
+            if dl is not None:
+                if dl not in drive_letters:
+                    drive_letters.append(dl)
+                derived_items.append(
+                    ProvenanceItem("derived_drive_letter", dl, p_item.source, derived=True)
+                )
+            if ns is not None:
+                if ns not in network_shares:
+                    network_shares.append(ns)
+                derived_items.append(
+                    ProvenanceItem("derived_network_share", ns, p_item.source, derived=True)
+                )
+            if ios is not None:
+                if ios not in operating_systems:
+                    operating_systems.append(ios)
+                derived_items.append(
+                    ProvenanceItem(
+                        "derived_operating_system", ios, p_item.source, derived=True
+                    )
+                )
+        elif (
+            p_item.kind in ("plugin_dictionary", "warehouse_dictionary", "geolocation")
+            and isinstance(p_item.value, dict)
+            and p_item.value.get("folder_path_count", 0) > 0
+        ):
+            dname = str(p_item.value.get("name") or p_item.value.get("kind") or "")
+            fpc = int(p_item.value["folder_path_count"])
+            summary_val = {
+                "dictionary": dname,
+                "entity_type": p_item.source.entity_type,
+                "entity_name": p_item.source.entity_name,
+                "path_count": fpc,
+            }
+            dictionary_paths.append(
+                {**summary_val, "record": p_item.source.record}
             )
-        if dl is not None:
-            if dl not in drive_letters:
-                drive_letters.append(dl)
-            derived_items.append(
-                ProvenanceItem("derived_drive_letter", dl, p_item.source, derived=True)
-            )
-        if ns is not None:
-            if ns not in network_shares:
-                network_shares.append(ns)
-            derived_items.append(
-                ProvenanceItem("derived_network_share", ns, p_item.source, derived=True)
-            )
-        if ios is not None:
-            if ios not in operating_systems:
-                operating_systems.append(ios)
             derived_items.append(
                 ProvenanceItem(
-                    "derived_operating_system", ios, p_item.source, derived=True
+                    "derived_dictionary_path",
+                    summary_val,
+                    p_item.source,
+                    derived=True,
                 )
             )
 
@@ -716,6 +765,7 @@ def _build_derived_summary(path_items: Sequence[ProvenanceItem]) -> DerivedPathS
         operating_systems=tuple(operating_systems),
         distinct_operating_system_count=len(operating_systems),
         items=tuple(derived_items),
+        dictionary_paths=tuple(dictionary_paths),
     )
 
 
@@ -809,6 +859,85 @@ def _scan_attr_value_for_contacts(
             _scan_attr_value_for_contacts(v, source, out, seen)
 
 
+_DICT_HTTP_URL_STRIP_RE = re.compile(r"(?:https?|ftp)://[^\s<>\"')\]}]+", re.IGNORECASE)
+_DICT_FOLDER_PATH_RE = re.compile(
+    r"(?:"
+    r"(?<![A-Za-z0-9_:])[A-Za-z]:(?:\\\\|[\\/])[^\s\\/\r\n\t\"'<>|][^\r\n\t\"'<>|]*"
+    r"|\\\\(?:\\\\)?[A-Za-z0-9_.-]+\\(?:\\)?[A-Za-z0-9_$.-]+(?:[\\/]+[^\r\n\t\"'<>|]*)?"
+    r"|file:///(?:[A-Za-z]:[\\/]|(?:Users|home|Volumes|private|var|Library|Applications|System|mnt|media|opt|tmp)/)[^\s\"'<>|]+"
+    r"|(?<![A-Za-z0-9_.:/-])/(?:Users|home|Volumes|private/var|var/folders|Library|Applications|System|mnt|media|opt|tmp)/[^\r\n\t\"'<>|]+"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _count_value_folder_paths(value: Any) -> int:
+    if isinstance(value, str):
+        if not value or len(value) < 4 or ("\\" not in value and "/" not in value):
+            return 0
+        cleaned = (
+            _DICT_HTTP_URL_STRIP_RE.sub(" ", value)
+            if ("://" in value and not value.lower().startswith("file://"))
+            else value
+        )
+        return sum(1 for _ in _DICT_FOLDER_PATH_RE.finditer(cleaned))
+    if isinstance(value, (list, tuple)):
+        return sum(_count_value_folder_paths(elem) for elem in value)
+    if isinstance(value, dict):
+        return sum(
+            _count_value_folder_paths(k) + _count_value_folder_paths(v)
+            for k, v in value.items()
+        )
+    return 0
+
+
+_SUBDICTS_KEY = "\x00__subdicts__"
+
+
+def _count_dict_folder_paths(entries: Dict[str, Any]) -> int:
+    total = 0
+    for k, v in entries.items():
+        if k == _SUBDICTS_KEY and isinstance(v, dict):
+            for sd_name, sd_entries in v.items():
+                if isinstance(sd_name, str):
+                    total += _count_value_folder_paths(sd_name)
+                if isinstance(sd_entries, dict):
+                    total += _count_dict_folder_paths(sd_entries)
+            continue
+        if isinstance(k, str):
+            total += _count_value_folder_paths(k)
+        total += _count_value_folder_paths(v)
+    return total
+
+
+def _scan_subdicts_for_contacts(
+    sub_dicts: Dict[str, Any],
+    parent_rec: str,
+    entity_type: str,
+    entity_name: str,
+    contacts: List[ProvenanceItem],
+    seen_contacts: set,
+) -> None:
+    for sd_name, sd_entries in sub_dicts.items():
+        sd_rec = f"{parent_rec} > {sd_name!r}"
+        sd_src = ProvenanceSource(sd_rec, entity_type, entity_name)
+        if isinstance(sd_name, str):
+            _scan_string_for_contacts(sd_name, sd_src, contacts, seen_contacts)
+        if isinstance(sd_entries, dict):
+            nested = sd_entries.get(_SUBDICTS_KEY)
+            for k, v in sd_entries.items():
+                if k == _SUBDICTS_KEY:
+                    continue
+                esrc = ProvenanceSource(f"{sd_rec}[{k!r}]", entity_type, entity_name)
+                if isinstance(k, str):
+                    _scan_string_for_contacts(k, esrc, contacts, seen_contacts)
+                _scan_attr_value_for_contacts(v, esrc, contacts, seen_contacts)
+            if isinstance(nested, dict):
+                _scan_subdicts_for_contacts(
+                    nested, sd_rec, entity_type, entity_name, contacts, seen_contacts
+                )
+
+
 def _record_attribute_dictionaries(
     dicts: Dict[str, Any],
     record_fmt: str,
@@ -833,42 +962,54 @@ def _record_attribute_dictionaries(
                     )
                 )
             continue
+        sub_dicts = entries.get(_SUBDICTS_KEY)
+        direct_entries = (
+            {k: v for k, v in entries.items() if k != _SUBDICTS_KEY}
+            if sub_dicts is not None
+            else entries
+        )
+        fp_count = (
+            0
+            if dict_name == "GSU_ContributorsInfo"
+            else _count_dict_folder_paths(entries)
+        )
         if dict_name == "GSU_ContributorsInfo":
-            items.append(ProvenanceItem("contributor_record", dict(entries), src))
+            items.append(ProvenanceItem("contributor_record", dict(direct_entries), src))
         elif dict_name == "GeoReference":
-            items.append(
-                ProvenanceItem(
-                    "geolocation",
-                    {"kind": "GeoReference", "entries": dict(entries)},
-                    src,
-                )
-            )
+            geo_val: Dict[str, Any] = {
+                "kind": "GeoReference",
+                "entries": dict(direct_entries),
+            }
+            if fp_count > 0:
+                geo_val["folder_path_count"] = fp_count
+            items.append(ProvenanceItem("geolocation", geo_val, src))
         elif dict_name.lower() == "3dwarehouse":
-            items.append(
-                ProvenanceItem(
-                    "warehouse_dictionary",
-                    {
-                        "name": dict_name,
-                        "entry_count": len(entries),
-                        "entries": dict(entries),
-                    },
-                    src,
-                )
-            )
+            wh_val: Dict[str, Any] = {
+                "name": dict_name,
+                "entry_count": len(direct_entries),
+                "entries": dict(direct_entries),
+            }
+            if fp_count > 0:
+                wh_val["folder_path_count"] = fp_count
+            items.append(ProvenanceItem("warehouse_dictionary", wh_val, src))
         elif dict_name not in _SKETCHUP_BUILTIN_DICTS:
-            items.append(
-                ProvenanceItem(
-                    "plugin_dictionary",
-                    {"name": dict_name, "entry_count": len(entries)},
-                    src,
-                )
-            )
+            plug_val: Dict[str, Any] = {
+                "name": dict_name,
+                "entry_count": len(direct_entries),
+            }
+            if fp_count > 0:
+                plug_val["folder_path_count"] = fp_count
+            items.append(ProvenanceItem("plugin_dictionary", plug_val, src))
 
         _scan_string_for_contacts(dict_name, src, contacts, seen_contacts)
-        for k, v in entries.items():
+        for k, v in direct_entries.items():
             entry_src = ProvenanceSource(f"{rec}[{k!r}]", entity_type, entity_name)
             _scan_string_for_contacts(k, entry_src, contacts, seen_contacts)
             _scan_attr_value_for_contacts(v, entry_src, contacts, seen_contacts)
+        if isinstance(sub_dicts, dict):
+            _scan_subdicts_for_contacts(
+                sub_dicts, rec, entity_type, entity_name, contacts, seen_contacts
+            )
 
 
 # ── VFF (2021+) provenance extraction ───────────────────────────────────
@@ -899,16 +1040,130 @@ def _entity_id_from_dc05(dc05_payload: bytes) -> Optional[int]:
 
 
 _RAW_FULL_DICT_HINT_RE = re.compile(
-    rb"@|https?://|www\.|GSU_ContributorsInfo|GeoReference|3DWarehouse|ModelProperties",
+    rb"@|https?://|www\.|file://|[A-Za-z]:[\\/]|\\\\[A-Za-z0-9_.-]+\\|/(?:Users|home|Volumes|private|var|Library|Applications|System|mnt|media|opt|tmp)/|GSU_ContributorsInfo|GeoReference|3DWarehouse|ModelProperties",
     re.IGNORECASE,
 )
 
 
+def _decode_a438_bytes(pl: bytes, a0: int, a1: int) -> Any:
+    if a0 + 6 > a1:
+        return None
+    ct = pl[a0 : a0 + 2]
+    csz = read_u32(pl, a0 + 2)
+    cb0 = a0 + 6
+    cb1 = cb0 + csz
+    if cb1 > a1:
+        return None
+    if ct == b"\xad\x38":
+        return pl[cb0:cb1].decode("utf-8", errors="replace")
+    if ct == b"\xaa\x38" and csz == 1:
+        return pl[cb0] != 0
+    if ct in (b"\xaf\x38", b"\xa9\x38") and csz == 8:
+        return struct.unpack_from("<d", pl, cb0)[0]
+    if ct == b"\xa7\x38" and csz == 4:
+        return struct.unpack_from("<i", pl, cb0)[0]
+    if ct == b"\xac\x38" and csz == 4:
+        return struct.unpack_from("<I", pl, cb0)[0]
+    if ct in (b"\xb4\x38", b"\xb5\x38") and csz == 24:
+        return struct.unpack_from("<3d", pl, cb0)
+    if ct == b"\xae\x38":
+        arr: List[Any] = []
+        ep = cb0
+        while ep + 6 <= cb1:
+            et = pl[ep : ep + 2]
+            esz = read_u32(pl, ep + 2)
+            eb0 = ep + 6
+            eb1 = eb0 + esz
+            if eb1 > cb1:
+                break
+            if et == b"\xa4\x38":
+                arr.append(_decode_a438_bytes(pl, eb0, eb1))
+            ep = eb1
+        return arr
+    return None
+
+
+def _parse_dc05_dicts_bytes(pl: bytes, start: int, end: int) -> Dict[str, Dict[str, Any]]:
+    """Zero-``_TlvNode`` decoder for a ``DC05`` slice, including nested ``B336`` sub-dictionaries."""
+    pos = start
+    if end - start >= 6 and pl[start : start + 2] == b"\xde\x05":
+        id_len = read_u32(pl, start + 2)
+        if start + 6 + id_len <= end:
+            pos = start + 6 + id_len
+
+    out: Dict[str, Dict[str, Any]] = {}
+    stack: List[Tuple[int, int]] = [(pos, end)]
+    while stack:
+        cur, lim = stack.pop()
+        prev_stack_len = len(stack)
+        while cur + 6 <= lim:
+            t2 = pl[cur : cur + 2]
+            sz = read_u32(pl, cur + 2)
+            body = cur + 6
+            nxt = body + sz
+            if nxt > lim:
+                break
+            if t2 in (b"\xdd\x05", b"\xb1\x36", b"\xb2\x36"):
+                stack.append((body, nxt))
+            elif t2 == b"\xb3\x36":
+                bpos = body
+                dname: Optional[str] = None
+                entries: Dict[str, Any] = {}
+                sub_dicts: Dict[str, Dict[str, Any]] = {}
+                while bpos + 6 <= nxt:
+                    bt = pl[bpos : bpos + 2]
+                    bsz = read_u32(pl, bpos + 2)
+                    bbody = bpos + 6
+                    bnxt = bbody + bsz
+                    if bnxt > nxt:
+                        break
+                    if bt == b"\xb4\x36":
+                        dname = pl[bbody:bnxt].decode("utf-8", errors="replace")
+                    elif bt == b"\xb5\x36":
+                        epos = bbody
+                        pending_key: Optional[str] = None
+                        while epos + 6 <= bnxt:
+                            et = pl[epos : epos + 2]
+                            esz = read_u32(pl, epos + 2)
+                            ebody = epos + 6
+                            enxt = ebody + esz
+                            if enxt > bnxt:
+                                break
+                            if et == b"\xb6\x36":
+                                pending_key = pl[ebody:enxt].decode("utf-8", errors="replace")
+                            elif et == b"\xa4\x38" and pending_key is not None:
+                                entries[pending_key] = _decode_a438_bytes(pl, ebody, enxt)
+                                pending_key = None
+                            epos = enxt
+                    elif bt == b"\xb0\x36" and bsz > 0:
+                        if pl.find(b"\xb3\x36", bbody, bnxt) >= 0:
+                            # B036 may wrap DC05 or DD05 directly for nested sub-dictionaries
+                            spos = bbody
+                            while spos + 6 <= bnxt:
+                                st = pl[spos : spos + 2]
+                                ssz = read_u32(pl, spos + 2)
+                                sb0, sb1 = spos + 6, spos + 6 + ssz
+                                if sb1 > bnxt:
+                                    break
+                                if st in (b"\xdc\x05", b"\xdd\x05", b"\xb1\x36", b"\xb2\x36"):
+                                    sub_dicts.update(_parse_dc05_dicts_bytes(pl, sb0 if st == b"\xdc\x05" else spos, sb1))
+                                spos = sb1
+                    elif bt == b"\xdc\x05" and bsz > 0:
+                        if pl.find(b"\xb3\x36", bbody, bnxt) >= 0:
+                            sub_dicts.update(_parse_dc05_dicts_bytes(pl, bbody, bnxt))
+                    bpos = bnxt
+                if dname is not None:
+                    if sub_dicts:
+                        entries[_SUBDICTS_KEY] = sub_dicts
+                    out[dname] = entries
+            cur = nxt
+        if len(stack) > prev_stack_len + 1:
+            stack[prev_stack_len:] = reversed(stack[prev_stack_len:])
+    return out
+
+
 def _fast_count_b336_dicts(pl: bytes) -> Optional[Dict[str, int]]:
-    """Zero-allocation key counter for contact-free, non-special VFF B336 blocks.
-    Returns ``None`` if any unexpected nesting is encountered so the caller
-    falls back to ``extract_attribute_dictionaries``.
-    """
+    """Zero-allocation key counter for contact-free, path-free, non-special VFF B336 blocks."""
     pos = 0
     end = len(pl)
     if pl.startswith(b"\xde\x05") and end >= 6:
@@ -921,6 +1176,7 @@ def _fast_count_b336_dicts(pl: bytes) -> Optional[Dict[str, int]]:
     stack: List[Tuple[int, int]] = [(pos, end)]
     while stack:
         cur, lim = stack.pop()
+        prev_len = len(stack)
         while cur + 6 <= lim:
             t2 = pl[cur : cur + 2]
             sz = read_u32(pl, cur + 2)
@@ -964,13 +1220,15 @@ def _fast_count_b336_dicts(pl: bytes) -> Optional[Dict[str, int]]:
                             else:
                                 return None
                             epos = enxt
-                    elif bt not in (b"\xb0\x36", b"\xb7\x36"):
+                    elif bt not in (b"\xb0\x36", b"\xb7\x36", b"\xdc\x05"):
                         return None
                     bpos = bnxt
                 if dname is None or not has_b536:
                     return None
                 counts[dname] = len(seen_keys)
             cur = nxt
+        if len(stack) > prev_len + 1:
+            stack[prev_len:] = reversed(stack[prev_len:])
     return counts
 
 
@@ -984,7 +1242,7 @@ def _extract_d007_dicts_fast(d007: Any) -> Dict[str, Any]:
                 fast = _fast_count_b336_dicts(pl)
                 if fast is not None:
                     return fast
-            return extract_attribute_dictionaries(d007)
+            return _parse_dc05_dicts_bytes(pl, 0, len(pl))
     return {}
 
 
@@ -1083,12 +1341,65 @@ def _read_vff_meta_dat(zf: zipfile.ZipFile) -> Dict[str, Any]:
     return out
 
 
+def _decode_xml_attr_value(el: Any) -> Any:
+    vtype = el.get("type") or ""
+    if vtype == "11":
+        return [_decode_xml_attr_value(ch) for ch in el]
+    txt = el.text or ""
+    if vtype == "10" or not vtype:
+        return txt
+    if vtype in ("1", "2", "3", "4", "9"):
+        try:
+            return int(txt.strip())
+        except ValueError:
+            return txt
+    if vtype in ("5", "6", "7"):
+        try:
+            return float(txt.strip())
+        except ValueError:
+            return txt
+    if vtype == "8":
+        return txt.strip() not in ("0", "false", "False", "")
+    return txt
+
+
+def _parse_xml_attribute_dictionaries(parent_el: Any) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for ch in parent_el:
+        if ch.tag.split("}", 1)[-1] != "AttributeDictionaries":
+            continue
+        for ad in ch:
+            if ad.tag.split("}", 1)[-1] != "AttributeDictionary":
+                continue
+            dname = ad.get("name")
+            if dname is None:
+                continue
+            entries: Dict[str, Any] = {}
+            for attr_el in ad:
+                if attr_el.tag.split("}", 1)[-1] != "Attribute":
+                    continue
+                akey = attr_el.get("key")
+                if akey is None:
+                    continue
+                entries[akey] = _decode_xml_attr_value(attr_el)
+            sub_dicts = _parse_xml_attribute_dictionaries(ad)
+            if sub_dicts:
+                entries[_SUBDICTS_KEY] = sub_dicts
+            out[dname] = entries
+    return out
+
+
 def _read_vff_xml_entries(
     zf: zipfile.ZipFile, names: Sequence[str]
-) -> Tuple[Dict[str, Dict[str, Any]], List[Tuple[str, str, str]]]:
+) -> Tuple[
+    Dict[str, Dict[str, Any]],
+    List[Tuple[str, str, str]],
+    List[Tuple[str, str, str, str, str]],
+]:
     """Read ``materials/*/material.xml`` and ``styles/*/style.xml`` archive entries."""
     mat_xml_info: Dict[str, Dict[str, Any]] = {}
     style_xml_texts: List[Tuple[str, str, str]] = []
+    style_xml_paths: List[Tuple[str, str, str, str, str]] = []
     mat_ns = {"mat": "http://sketchup.google.com/schemas/sketchup/1.0/material"}
     sty_ns = "{http://sketchup.google.com/schemas/sketchup/1.0/style}"
     for entry_name in names:
@@ -1110,11 +1421,16 @@ def _read_vff_xml_entries(
             )
             tex_el = mat_el.find("mat:texture", mat_ns)
             tex_fn = (tex_el.get("textureFilename") or "") if tex_el is not None else ""
+            xml_dicts = _parse_xml_attribute_dictionaries(mat_el)
+            if tex_el is not None:
+                for td_k, td_v in _parse_xml_attribute_dictionaries(tex_el).items():
+                    xml_dicts.setdefault(td_k, td_v)
             mat_xml_info[folder] = {
                 "entry": entry_name,
                 "name": mat_name,
                 "texture_filename": tex_fn,
                 "has_texture": mat_el.get("hasTexture") == "1" or tex_el is not None,
+                "dicts": xml_dicts,
             }
         elif entry_name.startswith("styles/") and entry_name.endswith("/style.xml"):
             _validate_zip_entry_size(zf, entry_name)
@@ -1123,11 +1439,20 @@ def _read_vff_xml_entries(
             except (ET.ParseError, DefusedXmlException):
                 continue
             sel = sroot.find(f"{sty_ns}style")
+            sx_name = (sel.get("name") or "") if sel is not None else ""
             if sel is not None:
                 style_xml_texts.append(
-                    (entry_name, sel.get("name") or "", sel.get("desc") or "")
+                    (entry_name, sx_name, sel.get("desc") or "")
                 )
-    return mat_xml_info, style_xml_texts
+            for el in sroot.iter():
+                elem_local = el.tag.split("}", 1)[-1]
+                for ak, av in el.attrib.items():
+                    attr_local = ak.split("}", 1)[-1]
+                    if attr_local in ("info_filename", "filename") and av:
+                        style_xml_paths.append(
+                            (entry_name, sx_name, elem_local, attr_local, av)
+                        )
+    return mat_xml_info, style_xml_texts, style_xml_paths
 
 
 def _scan_vff_container_entities(
@@ -1422,6 +1747,28 @@ def _read_vff_shadow_section(el: Any) -> Optional[Dict[str, Any]]:
     }
 
 
+def _read_vff_classifications_section(el: Any) -> List[Tuple[str, str]]:
+    """Parse ``0502 > 8467 > (8567, 8667, 8767)`` loaded classification schema records."""
+    out: List[Tuple[str, str]] = []
+    for sch in el.children:
+        if sch.tag != "8467":
+            continue
+        p_node = _find_tag(sch.children, "8567")
+        n_node = _find_tag(sch.children, "8667")
+        c_path = (
+            p_node.payload.decode("utf-8", errors="replace")
+            if p_node is not None and p_node.payload
+            else ""
+        )
+        c_name = (
+            n_node.payload.decode("utf-8", errors="replace")
+            if n_node is not None and n_node.payload
+            else ""
+        )
+        out.append((c_path, c_name))
+    return out
+
+
 def _read_vff_styles_section(el: Any) -> List[Tuple[str, str, str, str]]:
     """Parse ``0602 > 7869 > 7969|7B69 > 6C6B`` style records."""
     out: List[Tuple[str, str, str, str]] = []
@@ -1668,7 +2015,9 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
             names = zf.namelist()
             if "meta/meta.dat" in names:
                 meta_info = _read_vff_meta_dat(zf)
-            mat_xml_info, style_xml_texts = _read_vff_xml_entries(zf, names)
+            mat_xml_info, style_xml_texts, style_xml_paths = _read_vff_xml_entries(
+                zf, names
+            )
             if "model.dat" not in names:
                 raise SkpParseError(
                     "Invalid ZIP container: missing model.dat", stage="zip_extract"
@@ -1753,6 +2102,7 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
 
     model_props_0902: Dict[str, Any] = {}
     shadow_info: Optional[Dict[str, Any]] = None
+    classification_records: List[Tuple[str, str]] = []
     style_records: List[Tuple[str, str, str, str]] = []
     scene_records: List[Tuple[str, str, Dict[str, Any]]] = []
     mat_id_to_folder: Dict[int, Tuple[str, int, Dict[str, Any]]] = {}
@@ -1772,6 +2122,8 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
                 model_props_0902.update(dicts.get("ModelProperties", {}))
             elif tag == "0402":
                 shadow_info = _read_vff_shadow_section(el)
+            elif tag == "0502":
+                classification_records.extend(_read_vff_classifications_section(el))
             elif tag == "0602":
                 style_records.extend(_read_vff_styles_section(el))
             elif tag == "0702":
@@ -1997,6 +2349,32 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
                     )
                 )
 
+        xml_dicts = minfo.get("dicts") or {}
+        if xml_dicts:
+            mat_etype = (
+                "image"
+                if folder in image_mat_folders
+                else ("layer" if is_layer_mat else "material")
+            )
+            mat_ename = (
+                image_mat_folders[folder]
+                if folder in image_mat_folders
+                else (
+                    layer_folder_to_name.get(folder, mname[6:])
+                    if is_layer_mat
+                    else mname
+                )
+            )
+            _record_attribute_dictionaries(
+                xml_dicts,
+                f"{entry_path} (AttributeDictionary {{name!r}})",
+                mat_etype,
+                mat_ename,
+                items,
+                contacts,
+                seen_contacts,
+            )
+
     for _mid, (folder, _owner_b, mdicts) in mat_id_to_folder.items():
         if mdicts:
             mname = mat_xml_info.get(folder, {}).get("name", folder)
@@ -2084,6 +2462,44 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
                 contacts,
                 seen_contacts,
             )
+    for entry_name, sx_name, elem_local, attr_local, sx_path in style_xml_paths:
+        items.append(
+            ProvenanceItem(
+                "style_path",
+                sx_path,
+                ProvenanceSource(
+                    f"{entry_name} ({elem_local}/@{attr_local})",
+                    "style",
+                    sx_name,
+                ),
+            )
+        )
+
+    # Classification schemas (model.dat > 0502 > 8467 > 8567)
+    for c_path, c_name in classification_records:
+        if c_name:
+            _scan_string_for_contacts(
+                c_name,
+                ProvenanceSource(
+                    "model.dat > 0502 > 8467 > 8667",
+                    "classification",
+                    c_name,
+                ),
+                contacts,
+                seen_contacts,
+            )
+        if c_path:
+            items.append(
+                ProvenanceItem(
+                    "classification_path",
+                    c_path,
+                    ProvenanceSource(
+                        "model.dat > 0502 > 8467 > 8567",
+                        "classification",
+                        c_name,
+                    ),
+                )
+            )
 
     # Scenes
     for pg_name, pg_disp, pg_dicts in scene_records:
@@ -2161,7 +2577,7 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
         )
 
     items.extend(contacts)
-    derived = _build_derived_summary([it for it in items if it.kind in _PATH_KINDS])
+    derived = _build_derived_summary(items)
 
     return ProvenanceReport(
         file=str(skp_path),
@@ -2177,6 +2593,33 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
 
 
 # ── Classic MFC (SketchUp 3–2020) provenance extraction ──────────────────
+
+
+def _extract_legacy_dicts_with_nested(raw_attrs: Any) -> Dict[str, Dict[str, Any]]:
+    """Extract classic ``CAttributeNamed`` dictionaries, including nested ``sub_attrs``."""
+    if not isinstance(raw_attrs, dict):
+        return {}
+    out: Dict[str, Dict[str, Any]] = {}
+    for _class_name, value in raw_attrs.get("children", ()):
+        if not isinstance(value, dict) or value.get("k") != "dict":
+            continue
+        name = value.get("name")
+        if not isinstance(name, str):
+            continue
+        entries: Dict[str, Any] = dict(value.get("entries") or {})
+        sub = _extract_legacy_dicts_with_nested(value.get("sub_attrs"))
+        if sub:
+            entries[_SUBDICTS_KEY] = sub
+        if name in out:
+            prev_sub = out[name].get(_SUBDICTS_KEY)
+            out[name].update(entries)
+            if isinstance(prev_sub, dict) and sub:
+                merged_sub = dict(prev_sub)
+                merged_sub.update(sub)
+                out[name][_SUBDICTS_KEY] = merged_sub
+        else:
+            out[name] = entries
+    return out
 
 
 def _read_classic_premodel_dicts_with_props(data: bytes) -> Dict[str, Dict[str, Any]]:
@@ -2249,8 +2692,15 @@ def _read_classic_premodel_dicts_with_props(data: bytes) -> Dict[str, Dict[str, 
 
     out: Dict[str, Dict[str, Any]] = {}
     for c in containers:
-        for dname, entries in _extract_legacy_attribute_dictionaries(c).items():
-            out.setdefault(dname, {}).update(entries)
+        for dname, entries in _extract_legacy_dicts_with_nested(c).items():
+            prev = out.setdefault(dname, {})
+            prev_sub = prev.get(_SUBDICTS_KEY)
+            new_sub = entries.get(_SUBDICTS_KEY)
+            prev.update(entries)
+            if isinstance(prev_sub, dict) and isinstance(new_sub, dict):
+                merged_sub = dict(prev_sub)
+                merged_sub.update(new_sub)
+                prev[_SUBDICTS_KEY] = merged_sub
     return out
 
 
@@ -2371,42 +2821,210 @@ def _read_classic_shadow_info(data: bytes, ar: _Archive) -> Optional[Dict[str, A
     return None
 
 
-def _read_classic_styles_in_tail(
+def _scan_classic_styles_and_watermarks(
     data: bytes, start_pos: int, ver: int
-) -> List[Tuple[int, str, str, str]]:
-    """Scan saved CSkpStyle declarations in the classic document tail."""
-    out: List[Tuple[int, str, str, str]] = []
-    style_decl = re.compile(rb"\xff\xff([\x01-\x04])\x00\x09\x00CSkpStyle")
-    for m in style_decl.finditer(data, start_pos):
-        schema = m.group(1)[0]
+) -> Tuple[
+    List[Tuple[int, int, int, str, str, str]],
+    List[Tuple[int, int, int, str, str]],
+]:
+    """Scan saved and working ``CSkpStyle`` records plus ``CWatermark`` entries in the classic tail."""
+    styles: List[Tuple[int, int, int, str, str, str]] = []
+    watermarks: List[Tuple[int, int, int, str, str]] = []
+    m0 = re.search(rb"\xff\xff([\x01-\x04])\x00\x09\x00CSkpStyle", data[start_pos:])
+    if m0 is None:
+        return styles, watermarks
+    schema = m0.group(1)[0]
+    tail_s = start_pos + m0.start()
+
+    def _try_style_at(
+        hdr_off: int, after_cls: int, *, require_prop: bool
+    ) -> Optional[Tuple[int, int, int, str, str, str]]:
         try:
-            r = _R(data, m.end())
+            r = _R(data, after_cls)
             if r.u16() != 0:
-                continue
+                return None
             if schema >= 2 and ver >= 17:
                 _skip_pid(r)
-            r.raw(16)  # style GUID
+            r.raw(16)
+            if data[r.pos : r.pos + 3] != _STR_MARKER:
+                return None
+            sp0 = r.pos
             st_path = r.utf16()
+            sp1 = r.pos
             fmt_ver = r.u32()
             if fmt_ver not in (1, 2, 3, 4):
-                continue
+                return None
+            if data[r.pos : r.pos + 3] != _STR_MARKER:
+                return None
             st_name = r.utf16()
+            if data[r.pos : r.pos + 3] != _STR_MARKER:
+                return None
             st_desc = r.utf16()
             prop_cnt = r.u32()
-            if prop_cnt > 500:
-                continue
-            # Verify first property header when present
+            if prop_cnt > 500 or (require_prop and prop_cnt == 0):
+                return None
             if prop_cnt > 0:
-                r.u32()
-                vcnt = r.u32()
-                if vcnt > 32:
-                    continue
+                pid0 = r.u32()
+                vcnt0 = r.u32()
+                if vcnt0 == 0 or vcnt0 > 32 or (require_prop and not (1000 <= pid0 <= 6000)):
+                    return None
+                for _ in range(vcnt0):
+                    sz0 = _STYLE_VALUE_SIZES.get(r.u32())
+                    if sz0 is None:
+                        return None
+                    r.raw(sz0)
+            return (hdr_off, sp0, sp1, st_name, st_desc, st_path)
+        except (LegacyParseError, struct.error, IndexError):
+            return None
+
+    first_st = _try_style_at(tail_s, start_pos + m0.end(), require_prop=False)
+    if first_st is not None:
+        styles.append(first_st)
+
+    pos = start_pos + m0.end()
+    while True:
+        idx = data.find(b"\x00\x00", pos)
+        if idx < 0 or idx + 36 > len(data):
+            break
+        matched = None
+        if idx >= tail_s + 2:
+            t2 = struct.unpack_from("<H", data, idx - 2)[0]
+            if (t2 & 0x8000) and t2 not in (0xFFFF, 0x7FFF):
+                matched = _try_style_at(idx - 2, idx, require_prop=True)
+        if matched is None and idx >= tail_s + 6:
+            t2, big = struct.unpack_from("<HI", data, idx - 6)
+            if t2 == 0x7FFF and (big & 0x80000000):
+                matched = _try_style_at(idx - 6, idx, require_prop=True)
+        if matched is not None:
+            styles.append(matched)
+            pos = matched[2]
+        else:
+            pos = idx + 1
+
+    wpos = tail_s
+    while True:
+        wi = data.find(b"\x89\x13\x00\x00", wpos)
+        if wi < 0 or wi + 10 > len(data):
+            break
+        vcnt = struct.unpack_from("<I", data, wi + 4)[0]
+        if 1 <= vcnt <= 32:
+            try:
+                rw = _R(data, wi + 8)
+                cur_wms: List[Tuple[int, int, int, str, str]] = []
+                ok = True
                 for _ in range(vcnt):
-                    sz = _STYLE_VALUE_SIZES.get(r.u32())
-                    if sz is None:
-                        raise LegacyParseError("unknown style property type")
-                    r.raw(sz)
-            out.append((m.start(), st_name, st_desc, st_path))
+                    w_off = rw.pos
+                    wtag = rw.u16()
+                    if wtag == 0:
+                        continue
+                    if wtag == 0x7FFF:
+                        wbig = rw.u32()
+                        if not (wbig & 0x80000000):
+                            continue
+                    elif wtag == 0xFFFF:
+                        wsch = rw.u16()
+                        wcl = rw.u16()
+                        if wsch not in (1, 2, 3, 4) or rw.raw(wcl) != b"CWatermark":
+                            ok = False
+                            break
+                    elif not (wtag & 0x8000):
+                        continue
+                    if rw.u16() != 0:
+                        ok = False
+                        break
+                    if ver >= 17:
+                        _skip_pid(rw)
+                    inf_f = rw.u8()
+                    if inf_f not in (0, 1) or data[rw.pos : rw.pos + 3] != _STR_MARKER:
+                        ok = False
+                        break
+                    fp0 = rw.pos
+                    inf_fn = rw.utf16()
+                    fp1 = rw.pos
+                    rw.raw(29)
+                    if data[rw.pos : rw.pos + 3] != _STR_MARKER:
+                        ok = False
+                        break
+                    wname = rw.utf16()
+                    dtag = rw.u16()
+                    if dtag == 0:
+                        pass
+                    elif dtag == 0xFFFF:
+                        _ds = rw.u16()
+                        dcl = rw.u16()
+                        if rw.raw(dcl) != b"CDib":
+                            ok = False
+                            break
+                        rw.u32()
+                        rw.raw(rw.u32())
+                    elif dtag == 0x7FFF:
+                        dbig = rw.u32()
+                        if dbig & 0x80000000:
+                            rw.u32()
+                            rw.raw(rw.u32())
+                    elif dtag & 0x8000:
+                        rw.u32()
+                        rw.raw(rw.u32())
+                    cur_wms.append((w_off, fp0, fp1, wname, inf_fn))
+                if ok and cur_wms:
+                    watermarks.extend(cur_wms)
+                    wpos = rw.pos
+                    continue
+            except (LegacyParseError, struct.error, IndexError):
+                pass
+        wpos = wi + 4
+    return styles, watermarks
+
+
+def _read_classic_classifications_in_tail(
+    data: bytes, start_pos: int
+) -> List[Tuple[int, str, str, str]]:
+    """Scan ``CSchemaZipFile`` (and ``CSchemaFile``) classification records in the classic document tail."""
+    out: List[Tuple[int, str, str, str]] = []
+    schema_decl = re.compile(
+        rb"\xff\xff[\x00-\x05]\x00(?:\x0e\x00CSchemaZipFile|\x0b\x00CSchemaFile)"
+    )
+    for m in schema_decl.finditer(data, start_pos):
+        if m.start() < start_pos + 4:
+            continue
+        cls_name = (
+            "CSchemaZipFile"
+            if data[m.start() + 6 : m.end()] == b"CSchemaZipFile"
+            else "CSchemaFile"
+        )
+        is_zip = cls_name == "CSchemaZipFile"
+        count = struct.unpack_from("<I", data, m.start() - 4)[0]
+        if not (1 <= count <= 1000):
+            continue
+        try:
+            r = _R(data, m.end())
+            c_path = r.utf16()
+            c_name = r.utf16()
+            blob_len = r.u32()
+            if r.pos + blob_len > len(data):
+                continue
+            if is_zip and blob_len >= 4 and data[r.pos : r.pos + 4] != b"PK\x03\x04":
+                continue
+            r.pos += blob_len
+            out.append((m.start(), cls_name, c_name, c_path))
+            for _ in range(count - 1):
+                entry_off = r.pos
+                tag = r.u16()
+                if tag == 0x7FFF:
+                    big = r.u32()
+                    if not (big & 0x80000000):
+                        break
+                elif not (tag & 0x8000) or tag == 0xFFFF:
+                    break
+                sp = r.utf16()
+                sn = r.utf16()
+                blen = r.u32()
+                if r.pos + blen > len(data):
+                    break
+                if is_zip and blen >= 4 and data[r.pos : r.pos + 4] != b"PK\x03\x04":
+                    break
+                r.pos += blen
+                out.append((entry_off, cls_name, sn, sp))
         except (LegacyParseError, struct.error, IndexError):
             continue
     return out
@@ -2597,7 +3215,7 @@ def _provenance_classic(
                         seen_contacts,
                     )
                 raw_ia = ev.get("attrs")
-                idicts = _extract_legacy_attribute_dictionaries(raw_ia) if raw_ia else {}
+                idicts = _extract_legacy_dicts_with_nested(raw_ia) if raw_ia else {}
                 if idicts:
                     _record_attribute_dictionaries(
                         idicts,
@@ -2628,7 +3246,7 @@ def _provenance_classic(
                     )
             elif k == "face":
                 raw_fa = ev.get("attrs")
-                fdicts = _extract_legacy_attribute_dictionaries(raw_fa) if raw_fa else {}
+                fdicts = _extract_legacy_dicts_with_nested(raw_fa) if raw_fa else {}
                 if fdicts:
                     _record_attribute_dictionaries(
                         fdicts,
@@ -2740,7 +3358,7 @@ def _provenance_classic(
                         ProvenanceSource("CComponentDefinition.path", detype, dname),
                     )
                 )
-            ddicts = _extract_legacy_attribute_dictionaries(d.get("attrs"))
+            ddicts = _extract_legacy_dicts_with_nested(d.get("attrs"))
             if ddicts:
                 _record_attribute_dictionaries(
                     ddicts,
@@ -2791,11 +3409,22 @@ def _provenance_classic(
                         ProvenanceSource("CMaterial.tex_file", "material", mname),
                     )
                 )
-        mdicts = _extract_legacy_attribute_dictionaries(mv.get("attrs"))
+        mdicts = _extract_legacy_dicts_with_nested(mv.get("attrs"))
         if mdicts:
             _record_attribute_dictionaries(
                 mdicts,
                 "CMaterial > CAttributeNamed {name!r}",
+                "material",
+                mname,
+                items,
+                contacts,
+                seen_contacts,
+            )
+        mtdicts = _extract_legacy_dicts_with_nested(mv.get("tex_attrs"))
+        if mtdicts:
+            _record_attribute_dictionaries(
+                mtdicts,
+                "CMaterial.texture > CAttributeNamed {name!r}",
                 "material",
                 mname,
                 items,
@@ -2822,7 +3451,7 @@ def _provenance_classic(
                     ProvenanceSource("CLayer.tex_file", "layer", lname),
                 )
             )
-        ldicts = _extract_legacy_attribute_dictionaries(lv.get("attrs"))
+        ldicts = _extract_legacy_dicts_with_nested(lv.get("attrs"))
         if ldicts:
             _record_attribute_dictionaries(
                 ldicts,
@@ -2833,12 +3462,24 @@ def _provenance_classic(
                 contacts,
                 seen_contacts,
             )
+        ltdicts = _extract_legacy_dicts_with_nested(lv.get("tex_attrs"))
+        if ltdicts:
+            _record_attribute_dictionaries(
+                ltdicts,
+                "CLayer.texture > CAttributeNamed {name!r}",
+                "layer",
+                lname,
+                items,
+                contacts,
+                seen_contacts,
+            )
 
-    # Styles & scenes in document tail
+    # Styles, watermarks & scenes in document tail
     seen_style_paths: set = set()
-    for st_off, st_name, st_desc, st_path in _read_classic_styles_in_tail(
+    tail_styles, tail_watermarks = _scan_classic_styles_and_watermarks(
         data, ar.r.pos, ar.ver
-    ):
+    )
+    for st_off, _sp0, _sp1, st_name, st_desc, st_path in tail_styles:
         if st_name:
             _scan_string_for_contacts(
                 st_name,
@@ -2864,6 +3505,24 @@ def _provenance_classic(
                     ProvenanceSource(f"CSkpStyle.path @{st_off:#06x}", "style", st_name),
                 )
             )
+    for wm_off, _fp0, _fp1, wm_name, wm_fn in tail_watermarks:
+        if wm_name:
+            _scan_string_for_contacts(
+                wm_name,
+                ProvenanceSource(f"CWatermark.name @{wm_off:#06x}", "style", wm_name),
+                contacts,
+                seen_contacts,
+            )
+        if wm_fn:
+            items.append(
+                ProvenanceItem(
+                    "style_path",
+                    wm_fn,
+                    ProvenanceSource(
+                        f"CWatermark.info_filename @{wm_off:#06x}", "style", wm_name
+                    ),
+                )
+            )
 
     for sname, sdesc in _read_classic_scene_texts(data, ar):
         if sname:
@@ -2879,6 +3538,29 @@ def _provenance_classic(
                 ProvenanceSource("CViewPage.description", "scene", sname),
                 contacts,
                 seen_contacts,
+            )
+
+    for c_off, cls_name, c_name, c_path in _read_classic_classifications_in_tail(
+        data, ar.r.pos
+    ):
+        if c_name:
+            _scan_string_for_contacts(
+                c_name,
+                ProvenanceSource(f"{cls_name}.name @{c_off:#06x}", "classification", c_name),
+                contacts,
+                seen_contacts,
+            )
+        if c_path:
+            items.append(
+                ProvenanceItem(
+                    "classification_path",
+                    c_path,
+                    ProvenanceSource(
+                        f"{cls_name}.path @{c_off:#06x}",
+                        "classification",
+                        c_name,
+                    ),
+                )
             )
 
     # ShadowInfo + premodel attribute dictionaries
@@ -2930,7 +3612,7 @@ def _provenance_classic(
         )
 
     items.extend(contacts)
-    derived = _build_derived_summary([it for it in items if it.kind in _PATH_KINDS])
+    derived = _build_derived_summary(items)
 
     return ProvenanceReport(
         file=str(skp_path),

@@ -822,7 +822,7 @@ def _read_attr_container(ar, r):
 
 
 def _read_attr_named(ar, r):
-    _preamble(ar, r)
+    pre = _preamble(ar, r)
     r.raw(4)
     dictname = r.utf16()
 
@@ -878,7 +878,10 @@ def _read_attr_named(ar, r):
     # instance GUID gate below.
     if ar.ver >= 7:
         r.u32()
-    return {'k': 'dict', 'name': dictname, 'entries': entries}
+    res_d = {'k': 'dict', 'name': dictname, 'entries': entries}
+    if pre.get('attrs') is not None:
+        res_d['sub_attrs'] = pre['attrs']
+    return res_d
 
 
 def _read_layer(ar, r):
@@ -900,9 +903,12 @@ def _read_layer(ar, r):
         r.raw(4)                     # trailing u32
         line_style = ar._read_clayer_line_style(r)
         ar._skip_clayer_parent_ref(r, ar.current_obj_slot)
-        return {'k': 'layer', 'name': name, 'hidden': mid[0] if mid else 0,
-                'rgba': tex['rgba'], 'line_style': line_style,
-                'tex_file': tex.get('tex_file', ''), 'attrs': pre.get('attrs')}
+        res_l = {'k': 'layer', 'name': name, 'hidden': mid[0] if mid else 0,
+                 'rgba': tex['rgba'], 'line_style': line_style,
+                 'tex_file': tex.get('tex_file', ''), 'attrs': pre.get('attrs')}
+        if tex.get('tex_attrs') is not None:
+            res_l['tex_attrs'] = tex['tex_attrs']
+        return res_l
     rgba = r.raw(4)
     r.utf16()
     r.raw(17 if ar.ver < _FIRST_V4 else 21)  # SketchUp 3's tail is 4 bytes shorter
@@ -951,10 +957,12 @@ def _texture_block(ar, r):
     ``tex_data`` instead)."""
     if ar.ver < _FIRST_DIB_OBJECT:
         s = None
+        tex_attrs = None
         dib = _read_dib(ar, r)
     else:
         r.pos -= 1
-        _preamble(ar, r)
+        tpre = _preamble(ar, r)
+        tex_attrs = tpre.get('attrs')
         s, n, dib = ar.read_object(r, expect='CDib')
         if not (isinstance(dib, dict) and dib.get('k') == 'dib'):
             raise LegacyParseError(f"texture object is not a dib {r.ctx()}")
@@ -978,10 +986,13 @@ def _texture_block(ar, r):
     # SUMaterialGetColorizeType (0 shift, 1 tint). The alpha byte of the image
     # average says nothing about either - it is 0xFF on plain textures too.
     colorized = blob[0] == 2
-    return {'rgba': (avg[5], avg[6], avg[7], 255), 'opacity': opacity, 'use_opacity': use_op,
-            'tex_dib': s, 'tex_data': dib['data'] if s is None else None,
-            'tex_w': w, 'tex_h': h, 'tex_file': fname,
-            'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0}
+    res_tb = {'rgba': (avg[5], avg[6], avg[7], 255), 'opacity': opacity, 'use_opacity': use_op,
+              'tex_dib': s, 'tex_data': dib['data'] if s is None else None,
+              'tex_w': w, 'tex_h': h, 'tex_file': fname,
+              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0}
+    if tex_attrs is not None:
+        res_tb['tex_attrs'] = tex_attrs
+    return res_tb
 
 
 def _read_material(ar, r):

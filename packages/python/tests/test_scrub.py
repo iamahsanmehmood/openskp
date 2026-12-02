@@ -24,11 +24,22 @@ from openskp import (
     scrub,
 )
 from openskp._vff_writer.archive import _header_word_offset
-from openskp.scrub import _compute_vff_header_word, _read_raw_vff_zip, _scrub_basename
+from openskp.scrub import (
+    _compress_like_member,
+    _compute_vff_header_word,
+    _patch_material_xml_dicts,
+    _read_raw_vff_zip,
+    _scrub_basename,
+    _scrub_classification_path,
+    _splice_tlv,
+    _write_raw_vff_zip,
+)
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 PROV_2021 = FIXTURES / "provenance_traces_2021.skp"
 PROV_2017 = FIXTURES / "provenance_traces_2017.skp"
+PROV_CLS_STYLE_2021 = FIXTURES / "provenance_classifications_style_2021.skp"
+PROV_CLS_2017 = FIXTURES / "provenance_classifications_2017.skp"
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -119,10 +130,19 @@ def test_scrub_basename_matches_sketchup_filename_semantics() -> None:
     assert _scrub_basename(r"\\example-server\share") == ""
     assert _scrub_basename(r"D:\Documents and Settings\example-winxp\My Documents\oak.png") == "oak.png"
     assert _scrub_basename("/Users/example-mac/Pictures/site_plan.png") == "site_plan.png"
+    assert _scrub_basename("/Users/example-mac/Pictures/") == ""
+    assert _scrub_basename(r"C:\Users\example-user\\") == ""
+    assert _scrub_basename("file:///Users/example-mac/") == ""
     assert _scrub_basename("components/ext_window.skp") == "ext_window.skp"
     assert _scrub_basename("brick.png") == "brick.png"
     assert _scrub_basename("file:///Users/example-mac/Textures/tile%2001.png") == "tile 01.png"
     assert _scrub_basename("") == ""
+
+    assert _scrub_classification_path("C:/Users/example-user/Classifications") == ""
+    assert _scrub_classification_path("C:/Users/example-user") == ""
+    assert _scrub_classification_path("C:/Users/example-user/Classifications/IFC 2x3.skc") == "IFC 2x3.skc"
+    assert _scrub_classification_path("IFC 2x3.skc") == "IFC 2x3.skc"
+    assert _scrub_classification_path("/Users/example-mac/Schemas/Custom.xsd") == "Custom.xsd"
 
 
 @pytest.mark.parametrize("fixture_path", [PROV_2021, PROV_2017])
@@ -500,3 +520,212 @@ def test_cli_openskp_scrub_text_json_and_errors(tmp_path: pathlib.Path) -> None:
         check=False,
     )
     assert proc_bad.returncode == 1
+
+
+@pytest.mark.parametrize("fixture_path", [PROV_CLS_STYLE_2021, PROV_CLS_2017])
+def test_scrub_classifications_style_watermarks_and_kept_dictionary_hints(
+    fixture_path: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    out_default = tmp_path / f"default_{fixture_path.name}"
+    res = scrub(fixture_path, out_default)
+    assert len(res.not_removed) == 0
+
+    after = provenance_report(out_default)
+    # Classification directory path emptied completely
+    assert after.classification_paths == ()
+    assert any(
+        it.kind == "classification_path" and it.after == ""
+        for it in res.removed
+    )
+    # Style .style path and watermark info_filename reduced to bare filenames
+    assert {it.value for it in after.style_paths} == {
+        "ExampleWatermark.style",
+        "watermark_logo.png",
+    }
+    assert after.derived.user_folders == ()
+    assert after.derived.drive_letters == ()
+    assert after.derived.operating_systems == ()
+
+    # Kept plugin dictionaries remain intact on default scrub with explicit --remove hints
+    kept_plugs = {
+        (it.value["name"], it.source.entity_type, it.source.entity_name): it
+        for it in res.kept
+        if it.kind == "plugin_dictionary"
+    }
+    assert set(kept_plugs) == {
+        ("ExampleRendererMtl", "material", "RenderBrick"),
+        ("ExampleRenderScene", "model", ""),
+    }
+    assert (
+        kept_plugs[("ExampleRendererMtl", "material", "RenderBrick")].hint
+        == "holds 2 folder path(s); use --remove plugin-dictionaries"
+    )
+    assert (
+        kept_plugs[("ExampleRenderScene", "model", "")].hint
+        == "holds 1 folder path(s); use --remove plugin-dictionaries"
+    )
+    txt = res.format_text()
+    assert "(holds 2 folder path(s); use --remove plugin-dictionaries)" in txt
+    assert "(holds 1 folder path(s); use --remove plugin-dictionaries)" in txt
+    for secret_val in ("brick_albedo.png", "brick_bump.png", "studio_4k.hdr"):
+        assert secret_val not in txt
+        assert secret_val not in json.dumps(res.to_dict())
+    assert _scene_signature(out_default) == _scene_signature(fixture_path)
+
+    # Passing remove=["plugin-dictionaries"] removes both material.xml and model.dat/classic dicts
+    out_clean = tmp_path / f"no_plugins_{fixture_path.name}"
+    res_clean = scrub(fixture_path, out_clean, remove=["plugin-dictionaries"])
+    assert len(res_clean.not_removed) == 0
+    after_clean = provenance_report(out_clean)
+    assert after_clean.plugin_dictionaries == ()
+    assert after_clean.derived.dictionary_paths == ()
+    assert after_clean.derived.items == ()
+    assert _scene_signature(out_clean) == _scene_signature(fixture_path)
+
+    raw_clean = out_clean.read_bytes()
+    assert b"example-user" not in raw_clean
+    assert b"example-mac" not in raw_clean
+    assert "example-user".encode("utf-16-le") not in raw_clean
+    assert "example-mac".encode("utf-16-le") not in raw_clean
+
+
+def test_scrub_classification_skc_filename_kept_and_mixed_material_xml_dicts(
+    tmp_path: pathlib.Path,
+) -> None:
+    import zlib
+
+    # 1. VFF with explicit .skc filename in 8567 and directory-only info_filename in style.xml
+    raw = PROV_CLS_STYLE_2021.read_bytes()
+    zo = raw.find(b"PK\x03\x04")
+    hdr = bytearray(raw[:zo])
+    members, comment = _read_raw_vff_zip(raw, zo, decompress_all=True)
+    for m in members:
+        if m.name == "model.dat":
+            def xform_top(t: int, b: bytes, s0: int, s1: int):
+                if t == 0x01F4:
+                    return _splice_tlv(b, s0, s1, xform_top)
+                if t == 0x0205:
+                    return _splice_tlv(
+                        b,
+                        s0,
+                        s1,
+                        lambda t84, b84, p0, p1: (
+                            _splice_tlv(
+                                b84,
+                                p0,
+                                p1,
+                                lambda ct, _cb, _a0, _a1: (
+                                    b"/Users/example-mac/Schemas/CustomSchema.skc"
+                                    if ct == 0x6785
+                                    else None
+                                ),
+                            )
+                            if t84 == 0x6784
+                            else None
+                        ),
+                    )
+                return None
+
+            m.uncompressed = _splice_tlv(m.uncompressed, 0, len(m.uncompressed), xform_top)
+        elif m.name == "styles/ExampleWatermarkedStyle/style.xml":
+            m.uncompressed = m.uncompressed.replace(
+                b'info_filename="/Users/example-mac/Pictures/watermark_logo.png"',
+                b'info_filename="/Users/example-mac/Pictures/"',
+            )
+        m.raw_compressed, m.method, m.flag = _compress_like_member(m.uncompressed, m)
+        m.uncompressed_size = len(m.uncompressed)
+        m.crc = zlib.crc32(m.uncompressed) & 0xFFFFFFFF
+    woff = _header_word_offset(bytes(hdr))
+    struct.pack_into("<I", hdr, woff, _compute_vff_header_word(members))
+    src_mod = tmp_path / "mod_2021.skp"
+    src_mod.write_bytes(bytes(hdr) + _write_raw_vff_zip(members, comment))
+
+    dst_mod = tmp_path / "mod_2021_scrubbed.skp"
+    res = scrub(src_mod, dst_mod)
+    assert len(res.not_removed) == 0
+    rep_after = provenance_report(dst_mod)
+    assert [it.value for it in rep_after.classification_paths] == ["CustomSchema.skc"]
+    assert rep_after.derived.user_folders == ()
+    assert any(
+        it.kind == "style_path"
+        and it.value == "/Users/example-mac/Pictures/"
+        and it.after == ""
+        for it in res.removed
+    )
+    # Second scrub is a clean no-op
+    dst_mod2 = tmp_path / "mod_2021_scrubbed2.skp"
+    res2 = scrub(dst_mod, dst_mod2)
+    assert res2.removed == ()
+    assert res2.changed_archive_entries == ()
+
+    # 2. Mixed kept (3DWarehouse) + removed (plugin) dictionaries inside material.xml
+    sample_mat_xml = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n'
+        b'<mat:materialDocument xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material" '
+        b'xmlns:n0="http://sketchup.google.com/schemas/1.0/types">\n'
+        b'  <mat:material name="MatMixed" type="0" colorRed="255" colorGreen="255" colorBlue="255" colorizeType="0" trans="0" useTrans="0" hasTexture="0">\n'
+        b'    <n0:AttributeDictionaries count="2">\n'
+        b'      <n0:AttributeDictionary count="1" name="3DWarehouse">\n'
+        b'        <n0:Attribute key="ModelID" type="10"><![CDATA[wh-123]]></n0:Attribute>\n'
+        b'      </n0:AttributeDictionary>\n'
+        b'      <n0:AttributeDictionary count="1" name="ExamplePlugin">\n'
+        b'        <n0:Attribute key="tex" type="10"><![CDATA[C:\\Users\\example-user\\a.png]]></n0:Attribute>\n'
+        b'        <n0:AttributeDictionaries count="1">\n'
+        b'          <n0:AttributeDictionary count="1" name="NestedBitmap">\n'
+        b'            <n0:Attribute key="file" type="10"><![CDATA[/Users/example-mac/Render/b.png]]></n0:Attribute>\n'
+        b'          </n0:AttributeDictionary>\n'
+        b'        </n0:AttributeDictionaries>\n'
+        b'      </n0:AttributeDictionary>\n'
+        b'    </n0:AttributeDictionaries>\n'
+        b'  </mat:material>\n'
+        b'</mat:materialDocument>\n'
+    )
+    import defusedxml.ElementTree as ET
+    from openskp.provenance import (
+        _count_dict_folder_paths,
+        _parse_dc05_dicts_bytes,
+        _parse_xml_attribute_dictionaries,
+    )
+
+    mat_root = ET.fromstring(sample_mat_xml)
+    mat_el = mat_root.find(
+        ".//{http://sketchup.google.com/schemas/sketchup/1.0/material}material"
+    )
+    parsed_xml_dicts = _parse_xml_attribute_dictionaries(mat_el)
+    assert _count_dict_folder_paths(parsed_xml_dicts["ExamplePlugin"]) == 2
+
+    patched_xml, errs = _patch_material_xml_dicts(sample_mat_xml, {"plugin-dictionaries"})
+    assert errs == []
+    assert patched_xml is not None
+    assert b'count="1"' in patched_xml
+    assert b"3DWarehouse" in patched_xml
+    assert b"ExamplePlugin" not in patched_xml
+    assert b"NestedBitmap" not in patched_xml
+
+    # 3. Nested B336 sub-dictionary inside VFF DC05
+    def _tlv(tag_u16: int, payload: bytes) -> bytes:
+        return struct.pack("<HI", tag_u16, len(payload)) + payload
+
+    str_val = _tlv(0x38A4, _tlv(0x38AD, b"/Users/example-mac/Assets/wood.jpg"))
+    child_b336 = _tlv(
+        0x36B3,
+        _tlv(0x36B4, b"ChildBitmap")
+        + _tlv(0x36B5, _tlv(0x36B6, b"file") + str_val),
+    )
+    parent_b336 = _tlv(
+        0x36B3,
+        _tlv(0x36B4, b"OuterRenderer")
+        + _tlv(
+            0x36B5,
+            _tlv(0x36B6, b"version")
+            + _tlv(0x38A4, _tlv(0x38A7, struct.pack("<i", 5))),
+        )
+        + _tlv(
+            0x36B0,
+            _tlv(0x05DC, _tlv(0x05DD, _tlv(0x36B1, _tlv(0x36B2, child_b336)))),
+        ),
+    )
+    dc05_pl = _tlv(0x05DD, _tlv(0x36B1, _tlv(0x36B2, parent_b336)))
+    parsed_dc05 = _parse_dc05_dicts_bytes(dc05_pl, 0, len(dc05_pl))
+    assert "OuterRenderer" in parsed_dc05
+    assert _count_dict_folder_paths(parsed_dc05["OuterRenderer"]) == 1

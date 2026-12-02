@@ -724,12 +724,14 @@ Developer Guide for the full per-language API.
 ### File Provenance (Python)
 
 `.skp` files routinely carry full disk paths of textures, loaded components,
-imported images, styles, and previous saves, alongside file and definition
-GUIDs, save timestamps, geo-location, 3D Warehouse and plugin dictionaries, and
-contact strings. On `main`, Python exposes `openskp.provenance_report(path)` and
-`openskp info --provenance [--json] file.skp` to list every stored item with the
-exact binary record, tag path, or ZIP entry it came from, plus path-derived
-user-folder names, drive letters, network shares, and implied operating systems:
+imported images, styles, loaded classification schemas, and previous saves,
+alongside file and definition GUIDs, save timestamps, geo-location, 3D Warehouse
+and plugin dictionaries, and contact strings. On `main`, Python exposes
+`openskp.provenance_report(path)` and `openskp info --provenance [--json] file.skp`
+to list every stored item with the exact binary record, tag path, or ZIP entry
+it came from, plus path-derived user-folder names, drive letters, network
+shares, implied operating systems, and kept attribute dictionaries that hold
+folder paths:
 
 ```python
 import openskp
@@ -744,17 +746,19 @@ print(report.derived.distinct_user_folder_count, report.derived.user_folders)
 openskp info --provenance my_model.skp
 openskp info --provenance --json my_model.skp
 
-# Write a clean copy in place (default: contributor, folder prefixes on paths, definition load times)
+# Write a copy without these traces (default: contributor, folder prefixes on paths, definition load times)
 openskp scrub my_model.skp my_model_clean.skp
 openskp scrub my_model.skp my_model_clean.skp --remove location history guids plugin-dictionaries warehouse
 ```
 
-`openskp.scrub(src, dst, *, remove=..., keep=..., dry_run=False)` edits only the
-selected records in place — without rebuilding the model via `create()` or
-`open_existing()` — and **does not remove** user-typed names, descriptions,
-leader/dimension text, kept attribute values (even when they contain email or web
-addresses), bare texture/component filenames, or embedded thumbnail pixels; those
-remain listed in `result.kept` so the user can decide.
+`openskp.scrub(src, dst, *, remove=..., keep=..., dry_run=False)` writes a copy
+to `dst` (never modifying `src`) by patching only the selected records — without
+rebuilding the model via `create()` or `open_existing()` — and **does not
+remove** user-typed names, descriptions, leader/dimension text, kept attribute
+values (even when they contain folder paths, email addresses, or web addresses),
+bare texture/component filenames, or embedded thumbnail pixels; those remain
+listed in `result.kept` (with a `--remove plugin-dictionaries` hint when a kept
+dictionary holds folder paths) so the user can decide.
 
 The report states only what is stored in the file and never guesses: it does not
 say `"created on 3 computers"` or `"written by X"`, it says `"3 different user
@@ -780,7 +784,7 @@ The full source for each topic also lives here as plain Markdown:
 | [Roadmap](ROADMAP.md) | What's next, what's known-broken, and where to start if you want to contribute |
 | [AI-Generated Models](docs/AI_MODELING.md) | Why OpenSKP's writer works well as an AI coding-agent target, real generated examples, and open directions for contributors |
 | [Observability Guide](docs/OBSERVABILITY.md) | Progress reporting + structured errors, in depth |
-| [File Provenance](docs/PROVENANCE.md) | Inspect and clean up `.skp` provenance traces in place (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
+| [File Provenance](docs/PROVENANCE.md) | Inspect `.skp` provenance traces and write a copy without them (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

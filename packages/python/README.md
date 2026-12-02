@@ -168,7 +168,7 @@ openskp info --json model.skp
 openskp info --provenance model.skp
 openskp info --provenance --json model.skp
 
-# Write an in-place scrubbed copy without provenance traces
+# Write a copy without these traces (input file is never modified)
 openskp scrub model.skp model_clean.skp
 openskp scrub model.skp model_clean.skp --remove location history guids plugin-dictionaries warehouse
 
@@ -180,7 +180,7 @@ openskp convert model.skp output.kmz            # geo-located model
 openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
 ```
 
-Programmatically, `openskp.provenance_report("model.skp")` returns a `ProvenanceReport` where every item carries `kind`, `value`, and `source` (`record`, `entity_type`, `entity_name`), and `report.derived` summarizes distinct user folders, drive letters, network shares, and implied operating systems from stored paths without guessing authorship. `openskp.scrub("model.skp", "model_clean.skp", remove=..., keep=..., dry_run=False)` writes an in-place scrubbed copy without rebuilding the model and never alters user-authored names, descriptions, text/dimension labels, kept attribute values, bare filenames, or thumbnail pixels — see [docs/PROVENANCE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PROVENANCE.md).
+Programmatically, `openskp.provenance_report("model.skp")` returns a `ProvenanceReport` where every item carries `kind`, `value`, and `source` (`record`, `entity_type`, `entity_name`), and `report.derived` summarizes distinct user folders, drive letters, network shares, implied operating systems, and kept attribute dictionaries holding folder paths (dictionary name, owner, and path count — never the values) without guessing authorship. `openskp.scrub("model.skp", "model_clean.skp", remove=..., keep=..., dry_run=False)` writes a copy without selected provenance traces (never modifying the input file or rebuilding the model) and never alters user-authored names, descriptions, text/dimension labels, kept attribute values, bare filenames, or thumbnail pixels — see [docs/PROVENANCE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PROVENANCE.md).
 
 ## Writing
 

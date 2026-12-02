@@ -1,19 +1,21 @@
 """Surgical provenance clean-up (``openskp.scrub``) for SketchUp ``.skp`` files (#731).
 
 Writes a copy of a ``.skp`` file (modern 2021+ VFF or classic SketchUp 3–2020
-MFC) with selected provenance traces removed **in place** — without rebuilding
-the model through ``create()``, ``create_vff()``, or ``open_existing()``.
+MFC) without selected provenance traces — patching only the targeted records
+without rebuilding the model through ``create()``, ``create_vff()``, or
+``open_existing()``. The input file is never modified.
 
 - In **2021+ VFF** files, only the modified records inside ``meta/meta.dat``,
-  ``model.dat``, and affected ``materials/*/material.xml`` entries are
-  re-encoded; every untouched TLV record and every untouched ZIP entry (raw
-  compressed stream, compression method, flags, and extra fields) is preserved
-  verbatim, and the 4-byte VFF header integrity word is recomputed.
-- In **classic (SketchUp 3–2020) MFC** files, strings, timestamps, GUIDs, and
-  shadow location fields are patched at their exact byte spans, and removed
-  ``CAttributeNamed`` dictionaries are replaced inside their owning
-  ``CAttributeContainer`` with an equal-slot empty preamble chain so zero MFC
-  store-map indices shift anywhere in the archive.
+  ``model.dat``, and affected ``materials/*/material.xml`` and
+  ``styles/*/style.xml`` entries are re-encoded; every untouched TLV record and
+  every untouched ZIP entry (raw compressed stream, compression method, flags,
+  and extra fields) is preserved verbatim, and the 4-byte VFF header integrity
+  word is recomputed.
+- In **classic (SketchUp 3–2020) MFC** files, strings, timestamps, GUIDs,
+  shadow location fields, and ``CSchemaZipFile`` source paths are patched at
+  their exact byte spans, and removed ``CAttributeNamed`` dictionaries are
+  replaced inside their owning ``CAttributeContainer`` with an equal-slot empty
+  preamble chain so zero MFC store-map indices shift anywhere in the archive.
 """
 
 from __future__ import annotations
@@ -56,7 +58,6 @@ from .legacy import (
     _R,
     _READERS,
     _STR_MARKER,
-    _STYLE_VALUE_SIZES,
     _bootstrap_two_materials,
     _drawbase,
     _early_preamble,
@@ -76,7 +77,9 @@ from .provenance import (
     _PATH_KINDS,
     _SKETCHUP_BUILTIN_DICTS,
     _json_safe,
+    _parse_xml_attribute_dictionaries,
     _provenance_classic,
+    _scan_classic_styles_and_watermarks,
     provenance_report,
 )
 
@@ -149,6 +152,7 @@ class ScrubActionItem:
     source: ProvenanceSource
     after: Any = None
     reason: str = ""
+    hint: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
@@ -160,6 +164,8 @@ class ScrubActionItem:
             out["after"] = _json_safe(self.after)
         if self.reason:
             out["reason"] = self.reason
+        if self.hint:
+            out["hint"] = self.hint
         return out
 
 
@@ -260,8 +266,9 @@ class ScrubResult:
         lines.append(f"Kept ({len(self.kept)}):")
         if self.kept:
             for it in self.kept:
+                hint_note = f" ({it.hint})" if it.hint else ""
                 lines.append(
-                    f"  - [{it.kind}] {it.value!r}  [{it.source.format_short()}]"
+                    f"  - [{it.kind}] {it.value!r}{hint_note}  [{it.source.format_short()}]"
                 )
         else:
             lines.append("  (none)")
@@ -317,16 +324,29 @@ def _resolve_active_categories(
     return tuple(cat for cat in ALL_SCRUB_CATEGORIES if cat in active)
 
 
+_CLASSIFICATION_FILE_EXTS = frozenset({".skc", ".xsd", ".xml", ".zip"})
+
+
 def _scrub_basename(raw_path: str) -> str:
-    """Reduce *raw_path* to its bare filename, matching ``SUTextureGetFileName``."""
+    """Reduce *raw_path* to its bare filename, matching ``SUTextureGetFileName``.
+
+    Returns ``""`` when *raw_path* ends with a directory separator and has no
+    trailing filename component.
+    """
     if not raw_path:
         return ""
     p = raw_path
+    if p.rstrip().endswith(("/", "\\")):
+        return ""
     low = p.strip().lower()
     if low.startswith("file:///"):
         p = unquote(p.strip()[8:])
+        if p.endswith(("/", "\\")):
+            return ""
     elif low.startswith("file://"):
         p = unquote(p.strip()[7:])
+        if p.endswith(("/", "\\")):
+            return ""
         # file://server/share/dir/file.png -> strip server/share
         segs = [s for s in re.split(r"[\\/]+", p) if s]
         return segs[-1] if len(segs) >= 3 else ""
@@ -335,6 +355,8 @@ def _scrub_basename(raw_path: str) -> str:
     m_unc = re.match(r"^(?:\\\\|//)[^\\/\s]+[\\/][^\\/\s]+(?:[\\/](.*))?$", p)
     if m_unc:
         tail = m_unc.group(1) or ""
+        if tail.endswith(("/", "\\")):
+            return ""
         segs = [s for s in re.split(r"[\\/]+", tail) if s]
         return segs[-1] if segs else ""
 
@@ -347,6 +369,20 @@ def _scrub_basename(raw_path: str) -> str:
 
     segs = [s for s in re.split(r"[\\/]+", p) if s]
     return segs[-1] if segs else ""
+
+
+def _scrub_classification_path(raw_path: str) -> str:
+    """Reduce a loaded classification schema path to its schema filename (e.g.
+    ``'IFC 2x3.skc'``) when one is present, or ``''`` when the record stores a
+    directory path without a filename (SketchUp writes the parent folder in
+    ``0502 > 8467 > 8567`` and ``CSchemaZipFile.path``).
+    """
+    bp = _scrub_basename(raw_path)
+    if not bp:
+        return ""
+    if pathlib.PurePosixPath(bp).suffix.lower() in _CLASSIFICATION_FILE_EXTS:
+        return bp
+    return ""
 
 
 def _should_remove_dict(dict_name: str, active: Set[str]) -> bool:
@@ -393,6 +429,7 @@ def _needs_vff_decompress(name: str) -> bool:
         name == "meta/meta.dat"
         or name == "model.dat"
         or (name.startswith("materials/") and name.endswith("/material.xml"))
+        or (name.startswith("styles/") and name.endswith("/style.xml"))
     )
 
 
@@ -863,6 +900,294 @@ def _patch_material_xml_bytes(
     return (patched if quote in (b'"', b"'") else None), None
 
 
+_XML_TOKEN_RE = re.compile(
+    rb"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(/?)([A-Za-z_][A-Za-z0-9_:.-]*)((?:[^<>\"'/]|\"[^\"]*\"|'[^']*'|/(?!>))*)(/?)>",
+    re.DOTALL,
+)
+_XML_NAME_ATTR_RE = re.compile(rb'(?<=\s)name\s*=\s*(["\'])(.*?)\1', re.DOTALL)
+_XML_COUNT_ATTR_RE = re.compile(rb'((?<=\s)count\s*=\s*)(["\'])\d+\2')
+
+
+def _decode_raw_xml_attr_bytes(quote: bytes, raw_val: bytes) -> str:
+    el = ET.fromstring(b"<x v=" + quote + raw_val + quote + b"/>")
+    return el.get("v") or ""
+
+
+def _expand_xml_line_bounds(buf: bytes, start: int, end: int) -> Tuple[int, int]:
+    s = start
+    while s > 0 and buf[s - 1] in (0x20, 0x09):
+        s -= 1
+    e = end
+    n = len(buf)
+    while e < n and buf[e] in (0x20, 0x09):
+        e += 1
+    if e < n and buf[e] == 0x0D:
+        e += 1
+    if e < n and buf[e] == 0x0A:
+        e += 1
+    return s, e
+
+
+def _scan_top_xml_attr_dicts_blocks(
+    xml_bytes: bytes,
+) -> Optional[List[Tuple[int, int, int, int, List[Tuple[int, int, str]]]]]:
+    """Locate outer ``<AttributeDictionaries>`` blocks and their direct ``<AttributeDictionary>`` children."""
+    blocks: List[Tuple[int, int, int, int, List[Tuple[int, int, str]]]] = []
+    dicts_depth = 0
+    dict_depth = 0
+    outer_open: Optional[Tuple[int, int]] = None
+    cur_child_start = 0
+    cur_child_name: Optional[str] = None
+    children: List[Tuple[int, int, str]] = []
+
+    for m in _XML_TOKEN_RE.finditer(xml_bytes):
+        qname = m.group(2)
+        if qname is None:
+            continue
+        is_close = m.group(1) == b"/"
+        is_self = m.group(4) == b"/"
+        attrs_b = m.group(3) or b""
+        local = qname.split(b":", 1)[-1]
+
+        if local == b"AttributeDictionaries":
+            if not is_close and not is_self:
+                if dicts_depth == 0:
+                    outer_open = (m.start(), m.end())
+                    children = []
+                    dict_depth = 0
+                dicts_depth += 1
+            elif is_close:
+                if dicts_depth <= 0:
+                    return None
+                dicts_depth -= 1
+                if dicts_depth == 0 and outer_open is not None:
+                    blocks.append(
+                        (outer_open[0], outer_open[1], m.start(), m.end(), children)
+                    )
+                    outer_open = None
+                    children = []
+        elif local == b"AttributeDictionary" and dicts_depth >= 1:
+            if not is_close and not is_self:
+                if dicts_depth == 1 and dict_depth == 0:
+                    cur_child_start = m.start()
+                    cur_child_name = None
+                    nm = _XML_NAME_ATTR_RE.search(b" " + attrs_b)
+                    if nm is not None:
+                        try:
+                            cur_child_name = _decode_raw_xml_attr_bytes(
+                                nm.group(1), nm.group(2)
+                            )
+                        except (ET.ParseError, DefusedXmlException):
+                            cur_child_name = None
+                dict_depth += 1
+            elif not is_close and is_self:
+                if dicts_depth == 1 and dict_depth == 0:
+                    nm = _XML_NAME_ATTR_RE.search(b" " + attrs_b)
+                    cname = None
+                    if nm is not None:
+                        try:
+                            cname = _decode_raw_xml_attr_bytes(nm.group(1), nm.group(2))
+                        except (ET.ParseError, DefusedXmlException):
+                            cname = None
+                    if cname is None:
+                        return None
+                    children.append((m.start(), m.end(), cname))
+            elif is_close:
+                if dict_depth <= 0:
+                    return None
+                dict_depth -= 1
+                if dicts_depth == 1 and dict_depth == 0:
+                    if cur_child_name is None:
+                        return None
+                    children.append((cur_child_start, m.end(), cur_child_name))
+
+    if dicts_depth != 0 or dict_depth != 0:
+        return None
+    return blocks
+
+
+def _patch_material_xml_dicts(
+    xml_bytes: bytes, active: Set[str]
+) -> Tuple[Optional[bytes], List[Tuple[str, str]]]:
+    """Remove targeted ``<AttributeDictionary>`` blocks inside ``material.xml``."""
+    mat_ns = {"mat": "http://sketchup.google.com/schemas/sketchup/1.0/material"}
+    try:
+        root = ET.fromstring(xml_bytes)
+    except (ET.ParseError, DefusedXmlException) as exc:
+        return None, [("*", f"material.xml failed XML parse: {exc}")]
+    mat_el = root.find(".//mat:material", mat_ns)
+    if mat_el is None:
+        return None, []
+    tex_el = mat_el.find("mat:texture", mat_ns)
+    orig_mat_dicts = _parse_xml_attribute_dictionaries(mat_el)
+    orig_tex_dicts = _parse_xml_attribute_dictionaries(tex_el) if tex_el is not None else {}
+    remove_names = [
+        dname
+        for dname in list(orig_mat_dicts) + [k for k in orig_tex_dicts if k not in orig_mat_dicts]
+        if _should_remove_dict(dname, active)
+    ]
+    if not remove_names:
+        return None, []
+    kept_mat_dicts = {
+        k: v for k, v in orig_mat_dicts.items() if not _should_remove_dict(k, active)
+    }
+    kept_tex_dicts = {
+        k: v for k, v in orig_tex_dicts.items() if not _should_remove_dict(k, active)
+    }
+
+    blocks = _scan_top_xml_attr_dicts_blocks(xml_bytes)
+    if not blocks:
+        return None, [
+            (dname, "could not locate AttributeDictionaries block in material.xml")
+            for dname in remove_names
+        ]
+
+    splices: List[Tuple[int, int, bytes]] = []
+    for o_s0, o_s1, _c_s0, c_s1, children in blocks:
+        rem_children = [ch for ch in children if _should_remove_dict(ch[2], active)]
+        if not rem_children:
+            continue
+        kept_children = [ch for ch in children if not _should_remove_dict(ch[2], active)]
+        if not kept_children:
+            bs, be = _expand_xml_line_bounds(xml_bytes, o_s0, c_s1)
+            splices.append((bs, be, b""))
+        else:
+            open_tag = _XML_COUNT_ATTR_RE.sub(
+                lambda mc, kc=len(kept_children): (
+                    mc.group(1) + mc.group(2) + str(kc).encode("ascii") + mc.group(2)
+                ),
+                xml_bytes[o_s0:o_s1],
+                count=1,
+            )
+            if open_tag != xml_bytes[o_s0:o_s1]:
+                splices.append((o_s0, o_s1, open_tag))
+            prev_rem_end = -1
+            for cs, ce, _cn in rem_children:
+                rs, re_ = _expand_xml_line_bounds(xml_bytes, cs, ce)
+                if rs < prev_rem_end:
+                    rs = prev_rem_end
+                prev_rem_end = re_
+                splices.append((rs, re_, b""))
+
+    if not splices:
+        return None, [
+            (dname, "could not match targeted AttributeDictionary block in material.xml")
+            for dname in remove_names
+        ]
+
+    splices.sort(key=lambda x: (x[0], x[1]))
+    out = bytearray()
+    cur = 0
+    for s0, s1, rep in splices:
+        if s0 < cur:
+            return None, [
+                (dname, "overlapping XML splice ranges in material.xml")
+                for dname in remove_names
+            ]
+        out += xml_bytes[cur:s0]
+        out += rep
+        cur = s1
+    out += xml_bytes[cur:]
+    patched = bytes(out)
+
+    try:
+        new_root = ET.fromstring(patched)
+        new_mat_el = new_root.find(".//mat:material", mat_ns)
+        new_tex_el = new_mat_el.find("mat:texture", mat_ns) if new_mat_el is not None else None
+        after_mat = _parse_xml_attribute_dictionaries(new_mat_el) if new_mat_el is not None else None
+        after_tex = _parse_xml_attribute_dictionaries(new_tex_el) if new_tex_el is not None else {}
+        if new_mat_el is None or after_mat != kept_mat_dicts or after_tex != kept_tex_dicts:
+            return None, [
+                (dname, "patched material.xml did not round-trip kept AttributeDictionaries cleanly")
+                for dname in remove_names
+            ]
+    except (ET.ParseError, DefusedXmlException) as exc:
+        return None, [
+            (dname, f"patched material.xml failed XML validation: {exc}")
+            for dname in remove_names
+        ]
+    return patched, []
+
+
+_XML_CHUNK_RE = re.compile(
+    rb"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<[A-Za-z_][A-Za-z0-9_:.-]*(?:\s+(?:[^<>\"']|\"[^\"]*\"|'[^']*')*)?\s*/?>",
+    re.DOTALL,
+)
+_STYLE_XML_FILENAME_ATTR_RE = re.compile(
+    rb'((?<=\s)(?:[A-Za-z0-9_]+:)?(?:info_filename|filename)\s*=\s*)(["\'])(.*?)\2',
+    re.DOTALL,
+)
+
+
+def _patch_style_xml_bytes(
+    xml_bytes: bytes,
+) -> Tuple[Optional[bytes], List[Tuple[str, str]]]:
+    """Shorten ``@info_filename`` and ``@filename`` attributes inside ``style.xml``."""
+    try:
+        sroot = ET.fromstring(xml_bytes)
+    except (ET.ParseError, DefusedXmlException):
+        return None, []
+
+    targets: List[Tuple[str, str, str]] = []
+    for el in sroot.iter():
+        elem_local = el.tag.split("}", 1)[-1]
+        for ak, av in el.attrib.items():
+            attr_local = ak.split("}", 1)[-1]
+            if attr_local in ("info_filename", "filename") and av:
+                if _scrub_basename(av) != av:
+                    targets.append((elem_local, attr_local, av))
+    if not targets:
+        return None, []
+
+    changed = False
+
+    def _repl_attr(ma: re.Match[bytes]) -> bytes:
+        nonlocal changed
+        quote = ma.group(2)
+        raw_val = ma.group(3)
+        try:
+            decoded = _decode_raw_xml_attr_bytes(quote, raw_val)
+        except (ET.ParseError, DefusedXmlException):
+            return ma.group(0)
+        bp = _scrub_basename(decoded)
+        if bp == decoded:
+            return ma.group(0)
+        changed = True
+        escaped = _xml_escape(bp, {'"': "&quot;", "'": "&apos;"}).encode("utf-8")
+        return ma.group(1) + quote + escaped + quote
+
+    def _repl_chunk(mc: re.Match[bytes]) -> bytes:
+        chunk = mc.group(0)
+        if chunk.startswith((b"<!--", b"<![", b"<?", b"</")):
+            return chunk
+        return _STYLE_XML_FILENAME_ATTR_RE.sub(_repl_attr, chunk)
+
+    patched = _XML_CHUNK_RE.sub(_repl_chunk, xml_bytes)
+    if not changed:
+        return None, [
+            (f"{el_loc}/@{at_loc}", f"could not locate {at_loc} attribute in style.xml")
+            for el_loc, at_loc, _av in targets
+        ]
+
+    try:
+        new_sroot = ET.fromstring(patched)
+        for el in new_sroot.iter():
+            for ak, av in el.attrib.items():
+                attr_local = ak.split("}", 1)[-1]
+                if attr_local in ("info_filename", "filename") and av:
+                    if _scrub_basename(av) != av:
+                        return None, [
+                            (f"{el_loc}/@{at_loc}", "patched style.xml retained unshortened filename attribute")
+                            for el_loc, at_loc, _av in targets
+                        ]
+    except (ET.ParseError, DefusedXmlException) as exc:
+        return None, [
+            (f"{el_loc}/@{at_loc}", f"patched style.xml failed XML validation: {exc}")
+            for el_loc, at_loc, _av in targets
+        ]
+    return patched, []
+
+
 def _scrub_vff(
     raw: bytes,
     active: Set[str],
@@ -921,26 +1246,55 @@ def _scrub_vff(
                 ),
             )
 
+        elif m.name.startswith("materials/") and m.name.endswith("/material.xml"):
+            cur_xml = orig_data
+            if "paths" in active:
+                mat_ns = {"mat": "http://sketchup.google.com/schemas/sketchup/1.0/material"}
+                try:
+                    root = ET.fromstring(cur_xml)
+                    tex_el = root.find(".//mat:texture", mat_ns)
+                except (ET.ParseError, DefusedXmlException):
+                    tex_el = None
+                if tex_el is not None:
+                    cur_fn = tex_el.get("textureFilename") or ""
+                    base_fn = _scrub_basename(cur_fn)
+                    if cur_fn and base_fn != cur_fn:
+                        patched_xml, err = _patch_material_xml_bytes(cur_xml, base_fn)
+                        if patched_xml is not None:
+                            cur_xml = patched_xml
+                        elif err:
+                            not_removed_reasons[
+                                (f"{m.name} (mat:texture/@textureFilename)", cur_fn)
+                            ] = err
+            if any_dict_cat and b"AttributeDictionaries" in cur_xml:
+                patched_xml, dict_errs = _patch_material_xml_dicts(cur_xml, active)
+                if patched_xml is not None:
+                    cur_xml = patched_xml
+                for dname, err in dict_errs:
+                    not_removed_reasons[
+                        (f"{m.name} (AttributeDictionary {dname!r})", dname)
+                    ] = err
+            new_data = cur_xml
+
         elif (
             "paths" in active
-            and m.name.startswith("materials/")
-            and m.name.endswith("/material.xml")
+            and m.name.startswith("styles/")
+            and m.name.endswith("/style.xml")
         ):
-            mat_ns = {"mat": "http://sketchup.google.com/schemas/sketchup/1.0/material"}
-            try:
-                root = ET.fromstring(orig_data)
-                tex_el = root.find(".//mat:texture", mat_ns)
-            except (ET.ParseError, DefusedXmlException):
-                tex_el = None
-            if tex_el is not None:
-                cur_fn = tex_el.get("textureFilename") or ""
-                base_fn = _scrub_basename(cur_fn)
-                if cur_fn and base_fn != cur_fn:
-                    patched_xml, err = _patch_material_xml_bytes(orig_data, base_fn)
-                    if patched_xml is not None:
-                        new_data = patched_xml
-                    elif err:
-                        not_removed_reasons[(f"{m.name} (mat:texture/@textureFilename)", cur_fn)] = err
+            patched_style, style_errs = _patch_style_xml_bytes(orig_data)
+            if patched_style is not None:
+                new_data = patched_style
+            for attr_ref, err in style_errs:
+                try:
+                    sroot = ET.fromstring(orig_data)
+                    for el in sroot.iter():
+                        el_loc = el.tag.split("}", 1)[-1]
+                        for ak, av in el.attrib.items():
+                            at_loc = ak.split("}", 1)[-1]
+                            if f"{el_loc}/@{at_loc}" == attr_ref and av:
+                                not_removed_reasons[(f"{m.name} ({attr_ref})", av)] = err
+                except (ET.ParseError, DefusedXmlException):
+                    pass
 
         elif m.name == "model.dat":
             def xform_7c15(b_def: bytes, d0: int, d1: int) -> Optional[bytes]:
@@ -994,6 +1348,27 @@ def _scrub_vff(
                         s1,
                         lambda t90, b90, p0, p1: (
                             _splice_tlv(b90, p0, p1, xform_9065) if t90 == 0x6590 else None
+                        ),
+                    )
+                    return None if res == b[s0:s1] else res
+
+                if tag_u16 == 0x0205 and "paths" in active:  # 0502 classifications -> 8467 -> 8567 path
+                    def xform_8467(ct: int, cb: bytes, a0: int, a1: int) -> Optional[bytes]:
+                        if ct == 0x6785 and a1 > a0:  # 8567
+                            cp = cb[a0:a1].decode("utf-8", errors="replace")
+                            bp = _scrub_classification_path(cp)
+                            if bp != cp:
+                                return bp.encode("utf-8")
+                        return None
+
+                    res = _splice_tlv(
+                        b,
+                        s0,
+                        s1,
+                        lambda t84, b84, p0, p1: (
+                            _splice_tlv(b84, p0, p1, xform_8467)
+                            if t84 == 0x6784
+                            else None
                         ),
                     )
                     return None if res == b[s0:s1] else res
@@ -1437,10 +1812,12 @@ def _scrub_classic(
     def _rec_tex_block(ar_inst: _Archive, r_inst: _R) -> Dict[str, Any]:
         if ar_inst.ver < _FIRST_DIB_OBJECT:
             s = None
+            tex_attrs = None
             dib = _READERS["CDib"](ar_inst, r_inst)
         else:
             r_inst.pos -= 1
-            _preamble(ar_inst, r_inst)
+            tpre = _preamble(ar_inst, r_inst)
+            tex_attrs = tpre.get("attrs")
             s, _n, dib = ar_inst.read_object(r_inst, expect="CDib")
             if not (isinstance(dib, dict) and dib.get("k") == "dib"):
                 raise LegacyParseError(f"texture object is not a dib {r_inst.ctx()}")
@@ -1465,7 +1842,7 @@ def _scrub_classic(
         blob = r_inst.raw(8)
         opacity = r_inst.f64()
         use_op = r_inst.u8()
-        return {
+        res_tb = {
             "rgba": (avg[5], avg[6], avg[7], 255),
             "opacity": opacity,
             "use_opacity": use_op,
@@ -1478,6 +1855,9 @@ def _scrub_classic(
             "colorized": blob[0] == 2,
             "colorize_type": 1 if blob[4] == 1 else 0,
         }
+        if tex_attrs is not None:
+            res_tb["tex_attrs"] = tex_attrs
+        return res_tb
 
     def _rec_material(ar_inst: _Archive, r_inst: _R):
         pre = _early_preamble(ar_inst, r_inst)
@@ -1522,6 +1902,8 @@ def _scrub_classic(
                 "tex_file": tex.get("tex_file", ""),
                 "attrs": pre.get("attrs"),
             }
+            if tex.get("tex_attrs") is not None:
+                out_l["tex_attrs"] = tex["tex_attrs"]
             if sfn is not None:
                 dict_mutations.append(lambda d=out_l, v=sfn: d.__setitem__("tex_file", v))
             return out_l
@@ -1807,83 +2189,101 @@ def _scrub_classic(
         )
 
     if "paths" in active:
-        # Patch both saved CSkpStyle (0xFFFF) and working CSkpStyle (0x8000 | style_cls) in the tail
-        style_decl = re.compile(rb"\xff\xff([\x01-\x04])\x00\x09\x00CSkpStyle")
-        for m_st in style_decl.finditer(data, ar.r.pos):
-            schema = m_st.group(1)[0]
+        # Patch all saved/working CSkpStyle paths and CWatermark.info_filename entries in the tail
+        tail_styles, tail_watermarks = _scan_classic_styles_and_watermarks(
+            data, ar.r.pos, ar.ver
+        )
+        for _st_off, sp0, sp1, _st_name, _st_desc, st_path in tail_styles:
+            if st_path:
+                bp = _scrub_basename(st_path)
+                if bp != st_path:
+                    edits.append((sp0, sp1, _encode_utf16_mfc(bp)))
+        for _wm_off, fp0, fp1, _wm_name, wm_fn in tail_watermarks:
+            if wm_fn:
+                bp = _scrub_basename(wm_fn)
+                if bp != wm_fn:
+                    edits.append((fp0, fp1, _encode_utf16_mfc(bp)))
+
+        # Patch CSchemaZipFile / CSchemaFile classification paths in the classic tail
+        schema_decl = re.compile(
+            rb"\xff\xff[\x00-\x05]\x00(?:\x0e\x00CSchemaZipFile|\x0b\x00CSchemaFile)"
+        )
+        for m_sc in schema_decl.finditer(data, ar.r.pos):
+            if m_sc.start() < ar.r.pos + 4:
+                continue
+            is_zip = data[m_sc.start() + 6 : m_sc.end()] == b"CSchemaZipFile"
+            sc_count = struct.unpack_from("<I", data, m_sc.start() - 4)[0]
+            if not (1 <= sc_count <= 1000):
+                continue
             try:
-                rs = _R(data, m_st.end())
-                if rs.u16() != 0:
+                rsc = _R(data, m_sc.end())
+                cp0 = rsc.pos
+                c_path = rsc.utf16()
+                cp1 = rsc.pos
+                _c_name = rsc.utf16()
+                blob_len = rsc.u32()
+                if rsc.pos + blob_len > len(data):
                     continue
-                if schema >= 2 and ar.ver >= 17:
-                    _skip_pid(rs)
-                rs.raw(16)
-                sp0 = rs.pos
-                st_path = rs.utf16()
-                sp1 = rs.pos
-                fmt_ver = rs.u32()
-                if fmt_ver not in (1, 2, 3, 4):
+                if is_zip and blob_len >= 4 and data[rsc.pos : rsc.pos + 4] != b"PK\x03\x04":
                     continue
-                rs.utf16()
-                rs.utf16()
-                prop_cnt = rs.u32()
-                if prop_cnt > 500:
-                    continue
-                for _ in range(prop_cnt):
-                    rs.u32()
-                    vcnt = rs.u32()
-                    if vcnt > 32:
-                        raise LegacyParseError("bad style prop")
-                    for _ in range(vcnt):
-                        sz = _STYLE_VALUE_SIZES.get(rs.u32())
-                        if sz is None:
-                            raise LegacyParseError("bad style prop type")
-                        rs.raw(sz)
-                if st_path:
-                    bp = _scrub_basename(st_path)
-                    if bp != st_path:
-                        edits.append((sp0, sp1, _encode_utf16_mfc(bp)))
-                # Check working CSkpStyle immediately after selected-style backref (2 or 6 bytes)
-                for ref_len in (2, 6):
-                    wpos = rs.pos + ref_len
-                    if wpos + 24 <= len(data):
-                        rw = _R(data, wpos)
-                        wtag = rw.u16()
-                        if wtag == 0x7FFF:
-                            wbig = rw.u32()
-                            if not (wbig & 0x80000000):
-                                continue
-                        elif not (wtag & 0x8000) or wtag == 0xFFFF:
-                            continue
-                        if rw.u16() != 0:
-                            continue
-                        if schema >= 2 and ar.ver >= 17:
-                            _skip_pid(rw)
-                        rw.raw(16)
-                        wp0 = rw.pos
-                        w_path = rw.utf16()
-                        wp1 = rw.pos
-                        wfmt = rw.u32()
-                        if wfmt in (1, 2, 3, 4) and w_path:
-                            wbp = _scrub_basename(w_path)
-                            if wbp != w_path:
-                                edits.append((wp0, wp1, _encode_utf16_mfc(wbp)))
+                rsc.pos += blob_len
+                cand_edits: List[Tuple[int, int, bytes]] = []
+                if c_path:
+                    bp = _scrub_classification_path(c_path)
+                    if bp != c_path:
+                        cand_edits.append((cp0, cp1, _encode_utf16_mfc(bp)))
+                for _ in range(sc_count - 1):
+                    tag = rsc.u16()
+                    if tag == 0x7FFF:
+                        big = rsc.u32()
+                        if not (big & 0x80000000):
+                            break
+                    elif not (tag & 0x8000) or tag == 0xFFFF:
                         break
+                    sp0 = rsc.pos
+                    sp = rsc.utf16()
+                    sp1 = rsc.pos
+                    _sn = rsc.utf16()
+                    blen = rsc.u32()
+                    if rsc.pos + blen > len(data):
+                        break
+                    if is_zip and blen >= 4 and data[rsc.pos : rsc.pos + 4] != b"PK\x03\x04":
+                        break
+                    rsc.pos += blen
+                    if sp:
+                        sbp = _scrub_classification_path(sp)
+                        if sbp != sp:
+                            cand_edits.append((sp0, sp1, _encode_utf16_mfc(sbp)))
+                edits.extend(cand_edits)
             except (LegacyParseError, struct.error, IndexError):
                 continue
 
-    # 4. Slot-preserving CAttributeNamed removal across all recorded CAttributeContainers
+    # 4. Slot-preserving CAttributeNamed removal across top-level entity CAttributeContainers.
+    # Nested CAttributeContainers inside a CAttributeNamed child (e.g. V-Ray sub-dictionaries)
+    # are already covered by their enclosing CAttributeNamed child's byte span and slot count.
+    top_containers: List[_ClassicContainerRecord] = []
+    enclosing_child_spans: List[Tuple[int, int]] = []
+    for crec in sorted(containers, key=lambda r: (r.pre_ref_start, -r.children_end)):
+        if any(
+            cs <= crec.pre_ref_start and crec.children_end <= ce
+            for cs, ce in enclosing_child_spans
+        ):
+            continue
+        top_containers.append(crec)
+        for c0, c1, _su, _dn, _decl in crec.children:
+            enclosing_child_spans.append((c0, c1))
+
     # Check whether any kept CAttributeNamed exists later in the file (for 0xFFFF class-decl safety)
-    kept_named_after: List[bool] = [False] * len(containers)
+    kept_named_after: List[bool] = [False] * len(top_containers)
     seen_later_kept = False
-    for idx in range(len(containers) - 1, -1, -1):
+    for idx in range(len(top_containers) - 1, -1, -1):
         kept_named_after[idx] = seen_later_kept
-        for _c0, _c1, _su, dname, _decl in containers[idx].children:
+        for _c0, _c1, _su, dname, _decl in top_containers[idx].children:
             if not _should_remove_dict(dname, active):
                 seen_later_kept = True
 
     has_pid = ver >= 17
-    for idx, crec in enumerate(containers):
+    for idx, crec in enumerate(top_containers):
         to_remove = [
             ch for ch in crec.children if _should_remove_dict(ch[3], active)
         ]
@@ -1927,10 +2327,10 @@ def _scrub_classic(
             else:
                 new_children_bytes += data[c0:c1]
 
-        if removed_slots > 50:
+        if removed_slots > 500:
             for _c0, _c1, _su, dname, _decl in to_remove:
                 not_removed_reasons[("classic_dict", dname)] = (
-                    "entity has more than 50 dictionaries to remove in a single classic CAttributeContainer"
+                    "entity has more than 500 dictionary slots to remove in a single classic CAttributeContainer"
                 )
             continue
 
@@ -2098,7 +2498,11 @@ def _classify_items(
                 kept.append(ScrubActionItem(k, it.value, it.source))
         elif k in _PATH_KINDS:
             if "paths" in active:
-                bp = _scrub_basename(it.value)
+                bp = (
+                    _scrub_classification_path(it.value)
+                    if k == "classification_path"
+                    else _scrub_basename(it.value)
+                )
                 err_reason = not_removed_reasons.get((it.source.record, it.value))
                 if bp == it.value:
                     kept.append(ScrubActionItem(k, it.value, it.source))
@@ -2118,7 +2522,10 @@ def _classify_items(
         elif k == "contributor_record":
             if "contributor" in active:
                 if (k, repr(it.value), nsrc) in after_items_exact:
-                    reason = not_removed_reasons.get(("classic_dict", "GSU_ContributorsInfo"))
+                    reason = (
+                        not_removed_reasons.get((it.source.record, "GSU_ContributorsInfo"))
+                        or not_removed_reasons.get(("classic_dict", "GSU_ContributorsInfo"))
+                    )
                     not_removed.append(
                         ScrubActionItem(
                             k,
@@ -2138,7 +2545,10 @@ def _classify_items(
                     reason = (
                         not_removed_reasons.get(("CShadowInfo", "ShadowInfo"))
                         if d_kind == "ShadowInfo"
-                        else not_removed_reasons.get(("classic_dict", "GeoReference"))
+                        else (
+                            not_removed_reasons.get((it.source.record, "GeoReference"))
+                            or not_removed_reasons.get(("classic_dict", "GeoReference"))
+                        )
                     )
                     not_removed.append(
                         ScrubActionItem(
@@ -2151,12 +2561,21 @@ def _classify_items(
                 else:
                     removed.append(ScrubActionItem(k, it.value, it.source))
             else:
-                kept.append(ScrubActionItem(k, it.value, it.source))
+                fpc = it.value.get("folder_path_count", 0) if isinstance(it.value, dict) else 0
+                hint = (
+                    f"holds {fpc} folder path(s); use --remove location"
+                    if fpc > 0
+                    else ""
+                )
+                kept.append(ScrubActionItem(k, it.value, it.source, hint=hint))
         elif k == "warehouse_dictionary":
             if "warehouse" in active:
                 if (k, repr(it.value), nsrc) in after_items_exact:
                     dname = it.value.get("name", "3DWarehouse") if isinstance(it.value, dict) else "3DWarehouse"
-                    reason = not_removed_reasons.get(("classic_dict", dname))
+                    reason = (
+                        not_removed_reasons.get((it.source.record, dname))
+                        or not_removed_reasons.get(("classic_dict", dname))
+                    )
                     not_removed.append(
                         ScrubActionItem(
                             k,
@@ -2168,12 +2587,21 @@ def _classify_items(
                 else:
                     removed.append(ScrubActionItem(k, it.value, it.source))
             else:
-                kept.append(ScrubActionItem(k, it.value, it.source))
+                fpc = it.value.get("folder_path_count", 0) if isinstance(it.value, dict) else 0
+                hint = (
+                    f"holds {fpc} folder path(s); use --remove warehouse"
+                    if fpc > 0
+                    else ""
+                )
+                kept.append(ScrubActionItem(k, it.value, it.source, hint=hint))
         elif k == "plugin_dictionary":
             if "plugin-dictionaries" in active:
                 if (k, repr(it.value), nsrc) in after_items_exact:
                     dname = it.value.get("name", "") if isinstance(it.value, dict) else ""
-                    reason = not_removed_reasons.get(("classic_dict", dname))
+                    reason = (
+                        not_removed_reasons.get((it.source.record, dname))
+                        or not_removed_reasons.get(("classic_dict", dname))
+                    )
                     not_removed.append(
                         ScrubActionItem(
                             k,
@@ -2185,7 +2613,13 @@ def _classify_items(
                 else:
                     removed.append(ScrubActionItem(k, it.value, it.source))
             else:
-                kept.append(ScrubActionItem(k, it.value, it.source))
+                fpc = it.value.get("folder_path_count", 0) if isinstance(it.value, dict) else 0
+                hint = (
+                    f"holds {fpc} folder path(s); use --remove plugin-dictionaries"
+                    if fpc > 0
+                    else ""
+                )
+                kept.append(ScrubActionItem(k, it.value, it.source, hint=hint))
         elif k in ("email_address", "web_address"):
             if (k, it.value, nsrc) in after_contacts:
                 kept.append(ScrubActionItem(k, it.value, it.source))
@@ -2208,13 +2642,14 @@ def scrub(
     keep: Optional[Iterable[str] | str] = None,
     dry_run: bool = False,
 ) -> ScrubResult:
-    """Write a copy of *src* to *dst* with selected provenance traces removed in place.
+    """Write a copy of *src* to *dst* without selected provenance traces.
 
-    By default removes:
+    The input file *src* is never modified. By default removes:
     - ``"contributor"``: ``GSU_ContributorsInfo`` contributor records;
-    - ``"paths"``: directory prefixes on texture, definition, imported-image, and
-      style paths (keeping only the filename, as ``SUTextureGetFileName`` does),
-      plus emptying the saved model file path;
+    - ``"paths"``: directory prefixes on texture, definition, imported-image,
+      style, and loaded classification-schema paths (keeping only the filename
+      when one is present, or emptying directory-only records), plus emptying
+      the saved model file path;
     - ``"definition-load-times"``: component/group/image definition load timestamps.
 
     Optional categories enabled via ``remove=[...]``:

@@ -263,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     scrub_parser = subparsers.add_parser(
         "scrub",
         help=(
-            "Write a copy of a .skp file with provenance traces removed in place "
+            "Write a copy of a .skp file without selected provenance traces "
             f"(default: {', '.join(DEFAULT_SCRUB_CATEGORIES)})"
         ),
     )
