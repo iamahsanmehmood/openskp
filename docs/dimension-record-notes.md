@@ -134,11 +134,11 @@ A second SDK helper (`mktext`) settled the text record. Key findings:
   too long by the anchor's position); later writers store the vector.
 - A label anchored to a vertex (type 2) stores a zeroed point. Its position
   is the vertex's, taken out through the instances of the first path
-  (outermost first). The C++ reader resolves it once the archive is read,
+  (outermost first). The readers resolve it once the archive is read,
   since both the vertex and the instances can be forward references.
 - The model's own camera is the first `CCamera` of the document prefix, the
-  one that declares the class; its body is the scene cameras'. The C++
-  reader exposes it as `SkpModel.camera`, as it does for modern files.
+  one that declares the class; its body is the scene cameras'. The readers
+  expose it as `SkpModel.camera`, as they do for modern files.
 
 ## Legacy C++ reader: inline vertices and plane offsets
 

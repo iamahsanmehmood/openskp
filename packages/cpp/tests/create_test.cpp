@@ -1549,6 +1549,11 @@ TEST(Create, DefaultDefinitionGuidsAreDistinctAndStable) {
     EXPECT_EQ(entry.second.guid, second.definitions.at(entry.first).guid);
 }
 
+template <typename CharT, std::size_t N>
+std::string utf8_str(const CharT (&s)[N]) {
+  return std::string(reinterpret_cast<const char*>(s), N - 1);
+}
+
 TEST(Create, AttributeStringsCrossMfcLengthBoundaries) {
   for (const std::size_t length : {254u, 255u, 256u, 65533u, 65534u, 65535u, 65536u}) {
     SCOPED_TRACE(length);
@@ -1559,7 +1564,7 @@ TEST(Create, AttributeStringsCrossMfcLengthBoundaries) {
     InstanceOptions options;
     options.attribute_dict_name = "RoundTrip";
     const std::string ascii(length, 'x');
-    const std::string unicode = std::string(length - 2, 'x') + u8"\U0001F600";
+    const std::string unicode = std::string(length - 2, 'x') + utf8_str(u8"\U0001F600");
     options.attributes["ascii"] = ascii;
     options.attributes["unicode"] = unicode;
     builder->add_instance(definition, options);
@@ -1592,7 +1597,7 @@ TEST(Create, MalformedUtf16AttributeStringsUseReplacementCharacters) {
   const auto parsed = SkpFile::from_buffer(bytes).parse();
   ASSERT_EQ(parsed.root().instances.size(), 1u);
   const auto& attrs = parsed.root().instances.front().attribute_dictionaries.at("RoundTrip");
-  EXPECT_EQ(attrs.at("damaged").text, u8"\uFFFD\uFFFDY\U0001F600");
+  EXPECT_EQ(attrs.at("damaged").text, utf8_str(u8"\uFFFD\uFFFDY\U0001F600"));
   EXPECT_EQ(attrs.at("intact").text, "still readable");
 
   // A trailing high surrogate cannot read into the next archive field.
@@ -1601,7 +1606,7 @@ TEST(Create, MalformedUtf16AttributeStringsUseReplacementCharacters) {
   ASSERT_EQ(trailing.root().instances.size(), 1u);
   EXPECT_EQ(
       trailing.root().instances.front().attribute_dictionaries.at("RoundTrip").at("damaged").text,
-      u8"\uFFFD\uFFFDY\uFFFD\uFFFD");
+      utf8_str(u8"\uFFFD\uFFFDY\uFFFD\uFFFD"));
 }
 
 TEST(Create, MultipleAttributeDictsPreserveOrderAndRoundTripAcrossEntities) {
@@ -2167,6 +2172,78 @@ TEST(Create, AddSceneRejectsInvalidNameDuplicateAndForeignLayer) {
 
   builder->add_scene("View 1", SceneOptions{});
   EXPECT_THROW(builder->add_scene("View 1", SceneOptions{}), SkpWriteError);
+}
+
+TEST(Create, TexturedMaterialAverageColorPngJpegAndTiffFallback) {
+  auto from_hex = [](const char* hex) -> ByteBuffer {
+    ByteBuffer out;
+    const std::size_t n = std::strlen(hex);
+    out.reserve(n / 2);
+    for (std::size_t i = 0; i + 1 < n; i += 2) {
+      auto nibble = [](char c) -> unsigned {
+        if (c >= '0' && c <= '9') return static_cast<unsigned>(c - '0');
+        if (c >= 'a' && c <= 'f') return static_cast<unsigned>(c - 'a' + 10);
+        return static_cast<unsigned>(c - 'A' + 10);
+      };
+      out.push_back(static_cast<std::uint8_t>((nibble(hex[i]) << 4) | nibble(hex[i + 1])));
+    }
+    return out;
+  };
+
+  const ByteBuffer png_frac = from_hex(
+      "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a73"
+      "0000001649444154789c63b863a3a1517187c1664bf0e7531a00273705e5b95b39c2"
+      "0000000049454e44ae426082");
+  const ByteBuffer png_rgba = from_hex(
+      "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24"
+      "0000001849444154789c633c91a2f19f8181818191e1d70910cd00002f850418ec31f950"
+      "0000000049454e44ae426082");
+  const ByteBuffer jpg_tile = from_hex(
+      "ffd8ffe000104a46494600010100000100010000ffdb004300020101010101020101010202020202040302020202"
+      "0504040304060506060605060606070908060709070606080b08090a0a0a0a0a06080b0c0b0a0c090a0a0affdb00"
+      "4301020202020202050303050a0706070a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+      "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0affc00011080008001003011100021101031101ffc4001f000001"
+      "05"
+      "01010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d"
+      "01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a2526"
+      "2728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485"
+      "868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6"
+      "d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f010003010101010101010101000000000000"
+      "0102030405060708090a0bffc400b511000201020404030407050404000102770001020311040521310612415107"
+      "61711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a4344"
+      "45464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798"
+      "999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9"
+      "eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00f27afe6b3fd483b0aff590ff009d73ffd9");
+  const ByteBuffer tif_solid = from_hex(
+      "49492a00080000000a00000104000100000002000000010104000100000002000000020103000300000086000000"
+      "03010300010000000100000006010300010000000200000011010400010000008c00000015010300010000000300"
+      "000016010400010000000200000017010400010000000c0000001c01030001000000010000000000000008000800"
+      "08003c8cd23c8cd23c8cd23c8cd2");
+
+  auto b = create();
+  const int m_frac = b->add_texture_material_bytes("PngFrac", png_frac);
+  const int m_rgba = b->add_texture_material_bytes("PngRgba", png_rgba);
+  const int m_jpg = b->add_texture_material_bytes("JpgTile", jpg_tile);
+  const int m_tif = b->add_texture_material_bytes("TifSolid", tif_solid);
+  const std::array<int, 4> mats{m_frac, m_rgba, m_jpg, m_tif};
+  for (std::size_t i = 0; i < mats.size(); ++i) {
+    const double x0 = static_cast<double>(i) * 20.0;
+    FaceOptions fo;
+    fo.material = mats[i];
+    b->add_face({{x0, 0, 0}, {x0 + 10.0, 0, 0}, {x0 + 10.0, 10.0, 0}}, fo);
+  }
+
+  const ByteBuffer raw = b->to_bytes();
+  const SkpModel parsed = SkpFile::from_buffer(raw).parse();
+  std::map<std::string, Color4> by_name;
+  for (const auto& m : parsed.materials) by_name[m.name] = m.color;
+  EXPECT_EQ(by_name.at("PngFrac"), (Color4{140, 140, 95, 255}));
+  EXPECT_EQ(by_name.at("PngRgba"), (Color4{100, 175, 120, 255}));
+  EXPECT_EQ(by_name.at("JpgTile"), (Color4{130, 100, 125, 255}));
+  EXPECT_EQ(by_name.at("TifSolid"), (Color4{255, 255, 255, 255}));
+
+  const ByteBuffer needle{100, 175, 120, 127, 0, 100, 175, 120, 255};
+  EXPECT_NE(std::search(raw.begin(), raw.end(), needle.begin(), needle.end()), raw.end());
 }
 
 }  // namespace

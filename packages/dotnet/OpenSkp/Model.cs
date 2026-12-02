@@ -124,6 +124,13 @@ namespace OpenSkp
         /// <summary>Name of the layer (tag) this face is assigned to, or "" when the face carries no
         /// explicit layer reference (default layer).</summary>
         public string Layer { get; set; } = "";
+
+        /// <summary>Attribute dictionaries attached directly to this face, keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to this face, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
     /// <summary>A SketchUp layer (tag), carrying a display colour and default visibility.</summary>
@@ -143,6 +150,22 @@ namespace OpenSkp
 
         /// <summary>Name of the tag's line style (such as <c>"Dash"</c> or <c>"Dot"</c>), or <c>""</c> when the tag has no line style.</summary>
         public string LineStyle { get; set; } = "";
+
+        /// <summary>Attribute dictionaries attached directly to this layer (tag), keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to this layer, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
+    }
+
+    /// <summary>One <c>&lt;sty:item&gt;</c> option of a SketchUp <see cref="Style"/>.</summary>
+    public sealed class StyleItem
+    {
+        /// <summary>Variant type attribute (1 bool, 3/4 int32, 5 ABGR colour, 6 float, 7 double, 13 nested XML).</summary>
+        public int Type { get; set; }
+        /// <summary>Trimmed variant text (nested XML preserved verbatim).</summary>
+        public string Value { get; set; } = "";
     }
 
     /// <summary>A SketchUp visual style bundled inside the model.</summary>
@@ -150,10 +173,22 @@ namespace OpenSkp
     {
         /// <summary>Style name.</summary>
         public string Name { get; set; } = "";
+        /// <summary>Style description.</summary>
+        public string Description { get; set; } = "";
         /// <summary>Default front-face RGB colour (0-255) stored on this style, or <c>null</c>.</summary>
         public (int R, int G, int B)? FrontColor { get; set; }
         /// <summary>Default back-face RGB colour (0-255) stored on this style, or <c>null</c>.</summary>
         public (int R, int G, int B)? BackColor { get; set; }
+        /// <summary>Every option of the style keyed by SketchUp item id.</summary>
+        public Dictionary<int, StyleItem> Items { get; set; } = new Dictionary<int, StyleItem>();
+        /// <summary>Style folder under <c>styles/</c> in 2021+ VFF files; empty for classic files.</summary>
+        public string Folder { get; set; } = "";
+        /// <summary><c>true</c> on the model's current style in its list of styles.</summary>
+        public bool Active { get; set; }
+        /// <summary><c>true</c> on the working copy holding the model's displayed settings.</summary>
+        public bool WorkingCopy { get; set; }
+        /// <summary><c>true</c> on the active style when edited without updating it.</summary>
+        public bool Modified { get; set; }
     }
 
     /// <summary>An image texture embedded in a SketchUp <see cref="Material"/>.</summary>
@@ -201,6 +236,11 @@ namespace OpenSkp
         public bool Colorized { get; set; }
         /// <summary>Colour-tinting mode (<c>0</c> = shift, <c>1</c> = tint) when <see cref="Colorized"/> is <c>true</c>.</summary>
         public int ColorizeType { get; set; }
+        /// <summary>Attribute dictionaries attached directly to this material, keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+        /// <summary>Lossless ordered attribute dictionaries attached to this material, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
     /// <summary>A placement of a <see cref="Definition"/> (component instance or group) inside a parent definition or model root.</summary>
@@ -237,6 +277,16 @@ namespace OpenSkp
         /// on this specific component/group placement, not a layer/tag
         /// visibility toggle).</summary>
         public bool Hidden { get; set; }
+
+        /// <summary><c>true</c> when this placement was serialized as a <c>CGroup</c> rather than a <c>CComponentInstance</c>.</summary>
+        public bool IsGroup { get; set; }
+
+        /// <summary>Every attribute dictionary attached directly to this placement, keyed by dictionary name.</summary>
+        public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
+            new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to this placement, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
     }
 
     /// <summary>A SketchUp section plane (<c>ax + by + cz + d = 0</c> in owner-local inches).</summary>
@@ -420,6 +470,9 @@ namespace OpenSkp
         /// <summary>Persistent ids of the entities this scene hides, in file order.</summary>
         public List<long> HiddenEntityIds { get; set; } = new List<long>();
 
+        /// <summary><c>true</c> for the scene selected when the model was saved (at most one).</summary>
+        public bool Selected { get; set; }
+
         /// <summary>Which properties the scene saves ("Properties to save" in SketchUp's Scenes
         /// panel), as the u32 the file stores, or null when unknown.</summary>
         public uint? CaptureFlags { get; set; }
@@ -472,6 +525,7 @@ namespace OpenSkp
                 && Fov.Equals(other.Fov)
                 && Parallel == other.Parallel
                 && OrthoHeight.Equals(other.OrthoHeight)
+                && Selected == other.Selected
                 && CaptureFlags == other.CaptureFlags
                 && System.Linq.Enumerable.SequenceEqual(HiddenLayers, other.HiddenLayers)
                 && System.Linq.Enumerable.SequenceEqual(HiddenEntityIds, other.HiddenEntityIds);
@@ -492,6 +546,7 @@ namespace OpenSkp
                 hash = (hash * 397) ^ Fov.GetHashCode();
                 hash = (hash * 397) ^ Parallel.GetHashCode();
                 hash = (hash * 397) ^ OrthoHeight.GetHashCode();
+                hash = (hash * 397) ^ Selected.GetHashCode();
                 hash = (hash * 397) ^ CaptureFlags.GetHashCode();
                 foreach (var layer in HiddenLayers)
                 {
@@ -501,6 +556,59 @@ namespace OpenSkp
                 {
                     hash = (hash * 397) ^ id.GetHashCode();
                 }
+                return hash;
+            }
+        }
+    }
+
+    /// <summary>A view camera (VFF <c>34BC</c> record or classic prefix <c>CCamera</c>), as scenes and the model's current view store it.</summary>
+    public sealed class ViewCamera : IEquatable<ViewCamera>
+    {
+        /// <summary>Camera position in inches.</summary>
+        public (double X, double Y, double Z) Eye { get; set; } = (0.0, 0.0, 1.0);
+
+        /// <summary>Point the camera looks at, in inches.</summary>
+        public (double X, double Y, double Z) Target { get; set; } = (0.0, 0.0, 0.0);
+
+        /// <summary>Camera up vector.</summary>
+        public (double X, double Y, double Z) Up { get; set; } = (0.0, 0.0, 1.0);
+
+        /// <summary>Field of view in degrees (SketchUp default 35).</summary>
+        public double Fov { get; set; } = 35.0;
+
+        /// <summary><c>true</c> for parallel (orthographic) projection.</summary>
+        public bool Parallel { get; set; }
+
+        /// <summary>Visible height in inches when <see cref="Parallel"/> is <c>true</c>.</summary>
+        public double OrthoHeight { get; set; }
+
+        /// <inheritdoc />
+        public bool Equals(ViewCamera? other)
+        {
+            if (ReferenceEquals(this, other)) return true;
+            if (other is null) return false;
+            return Eye.Equals(other.Eye)
+                && Target.Equals(other.Target)
+                && Up.Equals(other.Up)
+                && Fov.Equals(other.Fov)
+                && Parallel == other.Parallel
+                && OrthoHeight.Equals(other.OrthoHeight);
+        }
+
+        /// <inheritdoc />
+        public override bool Equals(object? obj) => Equals(obj as ViewCamera);
+
+        /// <inheritdoc />
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int hash = Eye.GetHashCode();
+                hash = (hash * 397) ^ Target.GetHashCode();
+                hash = (hash * 397) ^ Up.GetHashCode();
+                hash = (hash * 397) ^ Fov.GetHashCode();
+                hash = (hash * 397) ^ Parallel.GetHashCode();
+                hash = (hash * 397) ^ OrthoHeight.GetHashCode();
                 return hash;
             }
         }
@@ -554,6 +662,8 @@ namespace OpenSkp
         /// <summary>Native definition attribute dictionaries from VFF and classic pre-2021 files, preserving typed values.</summary>
         public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
             new Dictionary<string, Dictionary<string, object?>>();
+        /// <summary>Lossless ordered attribute dictionaries attached to this definition, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
 
         /// <summary>Groups this definition's LOOSE edges (edges no face uses)
         /// into ordered polyline runs, using the file's own <c>Edge#curve</c>
@@ -590,6 +700,9 @@ namespace OpenSkp
 
         /// <summary>The file's saved scenes, from VFF files and from classic pre-2021 files.</summary>
         public List<Page> Pages { get; set; } = new List<Page>();
+
+        /// <summary>The view the model was saved with (VFF <c>FA01</c> &gt; <c>34BC</c>; in a classic pre-2021 file, the document prefix's <c>CCamera</c>). SketchUp reopens the file at this view whichever scene is selected, even when the scene was not updated.</summary>
+        public ViewCamera? Camera { get; set; }
 
         /// <summary>Model-level linear dimensions with world-space endpoints
         /// (VFF files). Legacy files surface text-only dimensions per
@@ -632,6 +745,9 @@ namespace OpenSkp
         /// and shared on <c>Root.AttributeDictionaries</c>.</summary>
         public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries { get; set; } =
             new Dictionary<string, Dictionary<string, object?>>();
+
+        /// <summary>Lossless ordered attribute dictionaries attached to the model itself, preserving exact classic value tags.</summary>
+        public List<AttributeDict> TypedAttributeDictionaries { get; set; } = new List<AttributeDict>();
 
         /// <summary>How many top-level entities of a classic (pre-2021) file
         /// the reader couldn't read. It keeps what it read before the first

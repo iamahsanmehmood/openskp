@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import pathlib
 import re
@@ -24,6 +25,8 @@ from openskp import (
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 PROV_2021 = FIXTURES / "provenance_traces_2021.skp"
 PROV_2017 = FIXTURES / "provenance_traces_2017.skp"
+PROV_CLS_STYLE_2021 = FIXTURES / "provenance_classifications_style_2021.skp"
+PROV_CLS_2017 = FIXTURES / "provenance_classifications_2017.skp"
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -180,7 +183,10 @@ def test_sdk_provenance_fixtures_complete(
         assert forbidden_phrase not in text.lower()
 
 
-@pytest.mark.parametrize("fixture_path", [PROV_2021, PROV_2017])
+@pytest.mark.parametrize(
+    "fixture_path",
+    [PROV_2021, PROV_2017, PROV_CLS_STYLE_2021, PROV_CLS_2017],
+)
 def test_provenance_fixtures_contain_only_synthetic_traces(
     fixture_path: pathlib.Path,
 ) -> None:
@@ -190,9 +196,27 @@ def test_provenance_fixtures_contain_only_synthetic_traces(
     if b"PK\x03\x04" in raw[:4096]:
         with zipfile.ZipFile(fixture_path, "r") as zf:
             for name in zf.namelist():
-                blobs.append((name, zf.read(name)))
+                zb = zf.read(name)
+                blobs.append((name, zb))
+                if name.endswith(".skc"):
+                    with zipfile.ZipFile(io.BytesIO(zb), "r") as zskc:
+                        for sname in zskc.namelist():
+                            blobs.append((f"{name}:{sname}", zskc.read(sname)))
 
-    forbidden = ("devs", "admin", ".gemini", "prov_probe", "prov_fixture_stage", "lanes")
+    forbidden = (
+        "devs",
+        "admin",
+        ".gemini",
+        "prov_probe",
+        "prov_fixture_stage",
+        "fixture_gen",
+        "stage_skc",
+        "stage_style",
+        "lanes",
+        "programdata",
+        "program files",
+        "bryces",
+    )
     for label, blob in blobs:
         low_ascii = blob.decode("latin-1").lower()
         low_u16le = blob.decode("utf-16-le", errors="ignore").lower()
@@ -201,6 +225,78 @@ def test_provenance_fixtures_contain_only_synthetic_traces(
             assert tok not in low_ascii, f"Forbidden token {tok!r} in {fixture_path.name}:{label}"
             assert tok not in low_u16le, f"Forbidden UTF-16LE token {tok!r} in {fixture_path.name}:{label}"
             assert tok not in low_u16be, f"Forbidden UTF-16BE token {tok!r} in {fixture_path.name}:{label}"
+
+
+@pytest.mark.parametrize(
+    ("fixture_path", "expected_format"),
+    [
+        (PROV_CLS_STYLE_2021, "vff"),
+        (PROV_CLS_2017, "classic"),
+    ],
+)
+def test_classifications_style_watermark_and_dictionary_paths(
+    fixture_path: pathlib.Path,
+    expected_format: str,
+) -> None:
+    rep = provenance_report(fixture_path)
+    assert rep.format == expected_format
+    # Fixture rule: no contributor key in these fixtures
+    assert rep.contributor_records == ()
+    assert b"GSU_ContributorsInfo" not in fixture_path.read_bytes()
+
+    # 1. Classification schema path (0502 > 8467 > 8567 in VFF; CSchemaZipFile.path in classic)
+    assert len(rep.classification_paths) == 1
+    cls_item = rep.classification_paths[0]
+    assert cls_item.kind == "classification_path"
+    assert cls_item.value == "C:/Users/example-user/Classifications"
+    assert cls_item.source.entity_type == "classification"
+    assert cls_item.source.entity_name == "ExampleSchema"
+    if expected_format == "vff":
+        assert cls_item.source.record == "model.dat > 0502 > 8467 > 8567"
+    else:
+        assert cls_item.source.record.startswith("CSchemaZipFile.path @0x")
+    assert cls_item in rep.paths
+
+    # 2. Style paths: both .style file path and watermark screenimage/@info_filename (or CWatermark)
+    st_vals = [it.value for it in rep.style_paths]
+    assert "/Users/example-mac/Styles/ExampleWatermark.style" in st_vals
+    assert "/Users/example-mac/Pictures/watermark_logo.png" in st_vals
+    wm_items = [
+        it
+        for it in rep.style_paths
+        if it.value == "/Users/example-mac/Pictures/watermark_logo.png"
+    ]
+    if expected_format == "vff":
+        assert {it.source.record for it in wm_items} == {
+            "styles/ExampleWatermarkedStyle/style.xml (screenimage/@info_filename)",
+            "styles/ExampleWatermarkedStyle_1/style.xml (screenimage/@info_filename)",
+        }
+    else:
+        assert len(wm_items) == 1
+        assert wm_items[0].source.record.startswith("CWatermark.info_filename @0x")
+
+    # 3. Attribute dictionaries holding folder paths (dictionary name, owner, count — never values)
+    dict_paths = {
+        (d["dictionary"], d["entity_type"], d["entity_name"]): d["path_count"]
+        for d in rep.derived.dictionary_paths
+    }
+    assert dict_paths == {
+        ("ExampleRendererMtl", "material", "RenderBrick"): 2,
+        ("ExampleRenderScene", "model", ""): 1,
+    }
+    derived_dp_items = [
+        it for it in rep.derived.items if it.kind == "derived_dictionary_path"
+    ]
+    assert len(derived_dp_items) == 2
+    assert all(it.derived is True for it in derived_dp_items)
+
+    # Never expose kept plugin dictionary path values in report JSON or formatted text
+    serialized_json = json.dumps(rep.to_dict())
+    formatted_text = rep.format_text()
+    assert "Attribute dictionaries holding folder paths (2):" in formatted_text
+    for secret_val in ("brick_albedo.png", "brick_bump.png", "studio_4k.hdr", "HDRI"):
+        assert secret_val not in serialized_json
+        assert secret_val not in formatted_text
 
 
 def test_writer_annotations_linux_paths_and_retina_filenames(
@@ -279,6 +375,8 @@ def test_vff_multi_save_history_and_classic_real_fixture() -> None:
     assert gondola.derived.drive_letters == ("B:", "C:")
     assert len(gondola.warehouse_dictionaries) == 1
     assert len(gondola.contributor_records) == 3
+    assert len(gondola.classification_paths) == 1
+    assert gondola.classification_paths[0].source.entity_name == "IFC 2x3"
 
 
 def test_cli_info_provenance_text_and_json(

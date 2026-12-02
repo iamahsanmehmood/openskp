@@ -1877,5 +1877,101 @@ void main() {
         dir.deleteSync(recursive: true);
       }
     });
+
+    test('textured material stores SketchUp floor average colour for PNG and white for JPEG/TIFF', () {
+      Uint8List fromHex(String hex) {
+        final out = Uint8List(hex.length ~/ 2);
+        for (var i = 0; i < out.length; i++) {
+          out[i] = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+        }
+        return out;
+      }
+
+      final pngFrac = fromHex(
+        '89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a73'
+        '0000001649444154789c63b863a3a1517187c1664bf0e7531a00273705e5b95b39c2'
+        '0000000049454e44ae426082',
+      );
+      final pngRgba = fromHex(
+        '89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24'
+        '0000001849444154789c633c91a2f19f8181818191e1d70910cd00002f850418ec31f950'
+        '0000000049454e44ae426082',
+      );
+      final jpgTile = fromHex(
+        'ffd8ffe000104a46494600010100000100010000ffdb004300020101010101020101010202020202040302020202'
+        '0504040304060506060605060606070908060709070606080b08090a0a0a0a0a06080b0c0b0a0c090a0a0affdb00'
+        '4301020202020202050303050a0706070a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a'
+        '0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0affc00011080008001003011100021101031101ffc4001f00000105'
+        '01010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d'
+        '01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a2526'
+        '2728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485'
+        '868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6'
+        'd7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f010003010101010101010101000000000000'
+        '0102030405060708090a0bffc400b511000201020404030407050404000102770001020311040521310612415107'
+        '61711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a4344'
+        '45464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798'
+        '999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9'
+        'eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00f27afe6b3fd483b0aff590ff009d73ffd9',
+      );
+      final tifSolid = fromHex(
+        '49492a00080000000a00000104000100000002000000010104000100000002000000020103000300000086000000'
+        '03010300010000000100000006010300010000000200000011010400010000008c00000015010300010000000300'
+        '000016010400010000000200000017010400010000000c0000001c01030001000000010000000000000008000800'
+        '08003c8cd23c8cd23c8cd23c8cd2',
+      );
+
+      final dir = Directory.systemTemp.createTempSync('openskp_texcol_');
+      try {
+        final pFrac = '${dir.path}/frac.png';
+        final pRgba = '${dir.path}/rgba.png';
+        final pJpg = '${dir.path}/tile.jpg';
+        final pTif = '${dir.path}/solid.tif';
+        File(pFrac).writeAsBytesSync(pngFrac);
+        File(pRgba).writeAsBytesSync(pngRgba);
+        File(pJpg).writeAsBytesSync(jpgTile);
+        File(pTif).writeAsBytesSync(tifSolid);
+
+        final b = create();
+        final mFrac = b.addTextureMaterial('PngFrac', pFrac, filename: 'frac.png');
+        final mRgba = b.addTextureMaterial('PngRgba', pRgba, filename: 'rgba.png');
+        final mJpg = b.addTextureMaterial('JpgTile', pJpg, filename: 'tile.jpg');
+        final mTif = b.addTextureMaterial('TifSolid', pTif, filename: 'solid.tif');
+        final mats = [mFrac, mRgba, mJpg, mTif];
+        for (var i = 0; i < mats.length; i++) {
+          final x0 = i * 20.0;
+          b.addFace(
+            [(x0, 0.0, 0.0), (x0 + 10.0, 0.0, 0.0), (x0 + 10.0, 10.0, 0.0)],
+            material: mats[i],
+          );
+        }
+
+        final raw = b.toBytes();
+        final parsed = SkpFile.fromBuffer(raw).parse();
+        final byName = {for (final m in parsed.materials) m.name: m.color};
+        expect(byName['PngFrac'], (140, 140, 95, 255));
+        expect(byName['PngRgba'], (100, 175, 120, 255));
+        expect(byName['JpgTile'], (255, 255, 255, 255));
+        expect(byName['TifSolid'], (255, 255, 255, 255));
+
+        const needle = [100, 175, 120, 127, 0, 100, 175, 120, 255];
+        var found = false;
+        for (var i = 0; i <= raw.length - needle.length; i++) {
+          var ok = true;
+          for (var j = 0; j < needle.length; j++) {
+            if (raw[i + j] != needle[j]) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            found = true;
+            break;
+          }
+        }
+        expect(found, isTrue);
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
   });
 }

@@ -4,6 +4,268 @@ import 'dart:typed_data';
 
 import 'curves.dart' as curves;
 
+/// Classic `CAttributeNamed` `0x00` (`SUTypedValueType_Empty` / `nil`) value.
+class AttrNull {
+  const AttrNull();
+  static const AttrNull instance = AttrNull();
+
+  @override
+  bool operator ==(Object other) => other is AttrNull;
+
+  @override
+  int get hashCode => 0x5A170000;
+
+  @override
+  String toString() => 'AttrNull()';
+}
+
+/// Classic `CAttributeNamed` `0x02` (`SUTypedValueType_Byte`, unsigned `0..255`).
+class AttrByte {
+  final int value;
+  const AttrByte(this.value);
+
+  @override
+  bool operator ==(Object other) => other is AttrByte && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrByte, value);
+
+  @override
+  String toString() => 'AttrByte($value)';
+}
+
+/// Classic `CAttributeNamed` `0x03` (`SUTypedValueType_Short`, signed `-32768..32767`).
+class AttrShort {
+  final int value;
+  const AttrShort(this.value);
+
+  @override
+  bool operator ==(Object other) => other is AttrShort && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrShort, value);
+
+  @override
+  String toString() => 'AttrShort($value)';
+}
+
+/// Classic `CAttributeNamed` `0x04` (`SUTypedValueType_Int32`, signed 32-bit int).
+class AttrInt32 {
+  final int value;
+  const AttrInt32(this.value);
+
+  @override
+  bool operator ==(Object other) => other is AttrInt32 && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrInt32, value);
+
+  @override
+  String toString() => 'AttrInt32($value)';
+}
+
+/// Classic `CAttributeNamed` `0x05` (`SUTypedValueType_Float`, IEEE-754 binary32).
+class AttrFloat {
+  final double value;
+  const AttrFloat(this.value);
+
+  double get f32Value =>
+      (ByteData(4)..setFloat32(0, value, Endian.little)).getFloat32(0, Endian.little);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AttrFloat && other.f32Value == f32Value;
+
+  @override
+  int get hashCode => Object.hash(AttrFloat, f32Value);
+
+  @override
+  String toString() => 'AttrFloat($value)';
+}
+
+/// Classic `CAttributeNamed` `0x06` (`SUTypedValueType_Double`, IEEE-754 binary64).
+class AttrDouble {
+  final double value;
+  const AttrDouble(this.value);
+
+  @override
+  bool operator ==(Object other) => other is AttrDouble && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrDouble, value);
+
+  @override
+  String toString() => 'AttrDouble($value)';
+}
+
+/// Classic `CAttributeNamed` `0x07` (`SUTypedValueType_Bool`).
+class AttrBool {
+  final bool value;
+  const AttrBool(this.value);
+
+  @override
+  bool operator ==(Object other) => other is AttrBool && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrBool, value);
+
+  @override
+  String toString() => 'AttrBool($value)';
+}
+
+/// Classic `CAttributeNamed` `0x08` (`SUTypedValueType_Color`, 4-byte RGBA `0..255`).
+class AttrColor {
+  final int r, g, b, a;
+  const AttrColor(this.r, this.g, this.b, [this.a = 255]);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AttrColor &&
+      other.r == r &&
+      other.g == g &&
+      other.b == b &&
+      other.a == a;
+
+  @override
+  int get hashCode => Object.hash(AttrColor, r, g, b, a);
+
+  @override
+  String toString() => 'AttrColor($r, $g, $b, $a)';
+}
+
+/// Classic `CAttributeNamed` `0x09` (`SUTypedValueType_Time`, unsigned 32-bit `time_t`).
+class AttrTimestamp {
+  final int value;
+  const AttrTimestamp(this.value);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AttrTimestamp && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrTimestamp, value);
+
+  @override
+  String toString() => 'AttrTimestamp($value)';
+}
+
+/// Classic `CAttributeNamed` `0x0A` (`SUTypedValueType_String`).
+class AttrString {
+  final String value;
+  const AttrString(this.value);
+
+  @override
+  bool operator ==(Object other) => other is AttrString && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrString, value);
+
+  @override
+  String toString() => 'AttrString($value)';
+}
+
+/// Classic `CAttributeNamed` `0x0B` (`SUTypedValueType_Array`).
+class AttrArray {
+  final List<Object> items;
+  const AttrArray(this.items);
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! AttrArray || other.items.length != items.length) return false;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] != other.items[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(AttrArray, Object.hashAll(items));
+
+  @override
+  String toString() => 'AttrArray($items)';
+}
+
+/// Classic `CAttributeNamed` `0x0C` (`Length`, double in inches, `SUTypedValueType_Double` in C API).
+class AttrLength {
+  final double value;
+  const AttrLength(this.value);
+
+  @override
+  bool operator ==(Object other) => other is AttrLength && other.value == value;
+
+  @override
+  int get hashCode => Object.hash(AttrLength, value);
+
+  @override
+  String toString() => 'AttrLength($value)';
+}
+
+/// Classic `CAttributeNamed` `0x11` (`Geom::Point3d`, 3 doubles in inches).
+class AttrPoint3d {
+  final double x, y, z;
+  const AttrPoint3d(this.x, this.y, this.z);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AttrPoint3d && other.x == x && other.y == y && other.z == z;
+
+  @override
+  int get hashCode => Object.hash(AttrPoint3d, x, y, z);
+
+  @override
+  String toString() => 'AttrPoint3d($x, $y, $z)';
+}
+
+/// Classic `CAttributeNamed` `0x12` (`Geom::Vector3d`, 3 doubles).
+class AttrVector3d {
+  final double x, y, z;
+  const AttrVector3d(this.x, this.y, this.z);
+
+  @override
+  bool operator ==(Object other) =>
+      other is AttrVector3d && other.x == x && other.y == y && other.z == z;
+
+  @override
+  int get hashCode => Object.hash(AttrVector3d, x, y, z);
+
+  @override
+  String toString() => 'AttrVector3d($x, $y, $z)';
+}
+
+/// Ordered attribute dictionary with lossless typed values for every entry.
+class TypedAttributeDict {
+  final String name;
+  final List<(String, Object)> entries;
+  const TypedAttributeDict(this.name, [this.entries = const []]);
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! TypedAttributeDict ||
+        other.name != name ||
+        other.entries.length != entries.length) {
+      return false;
+    }
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].$1 != other.entries[i].$1 ||
+          entries[i].$2 != other.entries[i].$2) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        name,
+        Object.hashAll([for (final e in entries) Object.hash(e.$1, e.$2)]),
+      );
+
+  @override
+  String toString() => 'TypedAttributeDict($name, $entries)';
+}
+
 class Vertex {
   final int id;
   final double x, y, z;
@@ -129,6 +391,12 @@ class Face {
   /// carries no explicit layer reference (default layer).
   final String layer;
 
+  /// Attribute dictionaries attached directly to this face.
+  final Map<String, Map<String, Object?>> attributeDictionaries;
+
+  /// Ordered attribute dictionaries with lossless classic value types.
+  final List<TypedAttributeDict> typedAttributeDictionaries;
+
   Face({
     required this.id,
     this.loops = const [],
@@ -142,6 +410,8 @@ class Face {
     this.hidden = false,
     this.persistentId = 0,
     this.layer = '',
+    this.attributeDictionaries = const {},
+    this.typedAttributeDictionaries = const [],
   });
 }
 
@@ -156,20 +426,50 @@ class Layer {
   /// tag has no line style.
   final String lineStyle;
 
+  /// Attribute dictionaries attached directly to this layer (tag).
+  final Map<String, Map<String, Object?>> attributeDictionaries;
+
+  /// Ordered attribute dictionaries with lossless classic value types.
+  final List<TypedAttributeDict> typedAttributeDictionaries;
+
   Layer(
       {required this.name,
       this.colorR = 200,
       this.colorG = 200,
       this.colorB = 200,
       this.hidden = false,
-      this.lineStyle = ''});
+      this.lineStyle = '',
+      this.attributeDictionaries = const {},
+      this.typedAttributeDictionaries = const []});
+}
+
+class StyleItem {
+  final int type;
+  final String value;
+  const StyleItem({this.type = 0, this.value = ''});
 }
 
 class Style {
   final String name;
+  final String description;
   final (int, int, int)? frontColor;
   final (int, int, int)? backColor;
-  Style({this.name = '', this.frontColor, this.backColor});
+  final Map<int, StyleItem> items;
+  final String folder;
+  final bool active;
+  final bool workingCopy;
+  final bool modified;
+  Style({
+    this.name = '',
+    this.description = '',
+    this.frontColor,
+    this.backColor,
+    this.items = const {},
+    this.folder = '',
+    this.active = false,
+    this.workingCopy = false,
+    this.modified = false,
+  });
 }
 
 class Texture {
@@ -202,6 +502,12 @@ class Material {
   final bool colorized;
   final int colorizeType;
 
+  /// Attribute dictionaries attached directly to this material.
+  final Map<String, Map<String, Object?>> attributeDictionaries;
+
+  /// Ordered attribute dictionaries with lossless classic value types.
+  final List<TypedAttributeDict> typedAttributeDictionaries;
+
   Material({
     required this.name,
     this.color = (200, 200, 200, 255),
@@ -210,6 +516,8 @@ class Material {
     this.texture,
     this.colorized = false,
     this.colorizeType = 0,
+    this.attributeDictionaries = const {},
+    this.typedAttributeDictionaries = const [],
   });
 }
 
@@ -240,6 +548,16 @@ class Instance {
   /// toggle).
   final bool hidden;
 
+  /// True when this placement was serialized as a `CGroup` rather than a
+  /// `CComponentInstance`.
+  final bool isGroup;
+
+  /// Every attribute dictionary attached directly to this instance or group.
+  final Map<String, Map<String, Object?>> attributeDictionaries;
+
+  /// Ordered attribute dictionaries with lossless classic value types.
+  final List<TypedAttributeDict> typedAttributeDictionaries;
+
   Instance({
     this.id,
     this.name = '',
@@ -250,6 +568,9 @@ class Instance {
     this.properties = const {},
     this.materialId,
     this.hidden = false,
+    this.isGroup = false,
+    this.attributeDictionaries = const {},
+    this.typedAttributeDictionaries = const [],
   });
 }
 
@@ -460,6 +781,9 @@ class Page {
   /// [Instance.id], [Edge.persistentId] and [Face.persistentId]).
   final List<int> hiddenEntityIds;
 
+  /// True for the scene selected when the model was saved (at most one).
+  final bool selected;
+
   /// Which properties the scene saves ("Properties to save" in SketchUp's
   /// Scenes panel), as the u32 the file stores, or null when unknown.
   final int? captureFlags;
@@ -474,6 +798,7 @@ class Page {
     this.orthoHeight = 0.0,
     this.hiddenLayers = const [],
     this.hiddenEntityIds = const [],
+    this.selected = false,
     this.captureFlags,
   });
 
@@ -527,6 +852,7 @@ class Page {
         fov != other.fov ||
         parallel != other.parallel ||
         orthoHeight != other.orthoHeight ||
+        selected != other.selected ||
         captureFlags != other.captureFlags ||
         hiddenLayers.length != other.hiddenLayers.length ||
         hiddenEntityIds.length != other.hiddenEntityIds.length) {
@@ -550,9 +876,63 @@ class Page {
         fov,
         parallel,
         orthoHeight,
+        selected,
         captureFlags,
         Object.hashAll(hiddenLayers),
         Object.hashAll(hiddenEntityIds),
+      );
+}
+
+/// A view camera (VFF `34BC` record or classic prefix `CCamera`), as scenes and
+/// the model's current view store it.
+class ViewCamera {
+  /// Camera position (x, y, z) in inches.
+  final (double, double, double) eye;
+
+  /// Point the camera looks at, in inches.
+  final (double, double, double) target;
+
+  /// Camera up vector.
+  final (double, double, double) up;
+
+  /// Field of view in degrees (SketchUp default 35).
+  final double fov;
+
+  /// True for parallel (orthographic) projection.
+  final bool parallel;
+
+  /// Visible height in inches when [parallel].
+  final double orthoHeight;
+
+  const ViewCamera({
+    this.eye = (0.0, 0.0, 1.0),
+    this.target = (0.0, 0.0, 0.0),
+    this.up = (0.0, 0.0, 1.0),
+    this.fov = 35.0,
+    this.parallel = false,
+    this.orthoHeight = 0.0,
+  });
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is ViewCamera &&
+        eye == other.eye &&
+        target == other.target &&
+        up == other.up &&
+        fov == other.fov &&
+        parallel == other.parallel &&
+        orthoHeight == other.orthoHeight;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        eye,
+        target,
+        up,
+        fov,
+        parallel,
+        orthoHeight,
       );
 }
 
@@ -591,6 +971,9 @@ class Definition {
   /// files, preserving typed values.
   final Map<String, Map<String, Object?>> attributeDictionaries;
 
+  /// Ordered definition attribute dictionaries with lossless classic value types.
+  final List<TypedAttributeDict> typedAttributeDictionaries;
+
   Definition({
     this.id = 0,
     this.guid = '',
@@ -600,7 +983,9 @@ class Definition {
     this.isImage = false,
     this.isGroup = false,
     Map<String, Map<String, Object?>>? attributeDictionaries,
-  }) : attributeDictionaries = attributeDictionaries ?? {};
+    List<TypedAttributeDict>? typedAttributeDictionaries,
+  })  : attributeDictionaries = attributeDictionaries ?? {},
+        typedAttributeDictionaries = typedAttributeDictionaries ?? const [];
 
   /// Groups this definition's LOOSE edges (edges no face uses) into ordered
   /// polyline runs, using the file's own `Edge#curve` ([Edge.curveId])
@@ -634,6 +1019,12 @@ class SkpModel {
 
   /// The file's saved scenes, from VFF files and from classic pre-2021 files.
   final List<Page> pages = [];
+
+  /// The view the model was saved with (VFF `FA01` > `34BC`; in a classic
+  /// pre-2021 file, the document prefix's `CCamera`). SketchUp reopens the file
+  /// at this view whichever scene is selected, even when the scene was not
+  /// updated.
+  ViewCamera? camera;
 
   /// Model-level linear dimensions with world-space endpoints (VFF
   /// files). Legacy files surface text-only dimensions per definition
@@ -671,6 +1062,9 @@ class SkpModel {
   /// (VFF) and classic (pre-2021 MFC) files, and shared on
   /// `root.attributeDictionaries`.
   Map<String, Map<String, Object?>> attributeDictionaries = {};
+
+  /// Ordered model attribute dictionaries with lossless classic value types.
+  List<TypedAttributeDict> typedAttributeDictionaries = [];
 
   /// How many top-level entities of a classic (pre-2021) file the reader
   /// couldn't read. It keeps what it read before the first root record it

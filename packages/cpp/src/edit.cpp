@@ -99,42 +99,70 @@ std::pair<double, double> compute_face_uv(Point3 p, Point3 xr, Point3 yr,
 // Material/layer replay.
 // ---------------------------------------------------------------------------------------------
 
+AttributeValue parsed_attr_to_typed(const ParsedAttribute& p) {
+  switch (p.kind) {
+    case ParsedAttribute::Kind::Null:
+      return AttributeNull{};
+    case ParsedAttribute::Kind::String:
+      return p.text;
+    case ParsedAttribute::Kind::Integer: {
+      if (p.integer >= std::numeric_limits<std::int32_t>::min() &&
+          p.integer <= std::numeric_limits<std::int32_t>::max()) {
+        return static_cast<std::int32_t>(p.integer);
+      }
+      if (p.integer >= 0 && p.integer <= std::numeric_limits<std::uint32_t>::max()) {
+        return AttributeTimestamp{static_cast<std::uint32_t>(p.integer)};
+      }
+      return static_cast<double>(p.integer);
+    }
+    case ParsedAttribute::Kind::Float:
+      return p.number;
+    case ParsedAttribute::Kind::Boolean:
+      return AttributeBool{p.integer != 0};
+    case ParsedAttribute::Kind::Length:
+      return AttributeLength{p.number};
+    case ParsedAttribute::Kind::Vec:
+      return AttributePoint3d{p.vec};
+    case ParsedAttribute::Kind::Array: {
+      std::vector<AttributeValue> items;
+      items.reserve(p.array.size());
+      for (const auto& elem : p.array) items.push_back(parsed_attr_to_typed(elem));
+      return AttributeArray{std::move(items)};
+    }
+  }
+  return AttributeNull{};
+}
+
+OrderedAttributeDictList resolve_entity_dicts(const OrderedAttributeDictList& typed_dicts,
+                                              const ParsedAttrDictionaries& parsed_dicts) {
+  if (!typed_dicts.empty()) return typed_dicts;
+  OrderedAttributeDictList out;
+  out.reserve(parsed_dicts.size());
+  for (const auto& [dname, dentries] : parsed_dicts) {
+    OrderedAttributeDict d{dname, {}};
+    d.entries.reserve(dentries.size());
+    for (const auto& [k, v] : dentries) d.entries.emplace_back(k, parsed_attr_to_typed(v));
+    out.push_back(std::move(d));
+  }
+  return out;
+}
+
 std::map<const Material*, int> replay_materials(SkpBuilder& builder, const SkpModel& model,
                                                 std::vector<std::string>& warnings) {
   std::map<const Material*, int> slots;
-  std::mt19937_64 rng{std::random_device{}()};
   for (const auto& mat : model.materials) {
     int slot;
+    OrderedAttributeDictList mat_dicts =
+        resolve_entity_dicts(mat.typed_attribute_dictionaries, mat.attribute_dictionaries);
     if (mat.texture && mat.texture->data) {
-      std::string suffix = ".png";
-      auto dot = mat.texture->filename.find_last_of('.');
-      if (dot != std::string::npos) suffix = mat.texture->filename.substr(dot);
-      if (suffix.empty()) suffix = ".png";
-      std::ostringstream name_stream;
-      name_stream << "openskp_edit_tex_" << rng() << suffix;
-      std::filesystem::path tmp_path = std::filesystem::temp_directory_path() / name_stream.str();
-      {
-        std::ofstream f(tmp_path, std::ios::binary);
-        if (!f) throw SkpWriteError("cannot create temporary texture file: " + tmp_path.string());
-        f.write(reinterpret_cast<const char*>(mat.texture->data->data()),
-                static_cast<std::streamsize>(mat.texture->data->size()));
-      }
-      try {
-        // The source's real applied size travels with the material, and the
-        // replayed pins - in tiles, from compute_face_uv - are scaled by it
-        // inside add_face, so the read-side division by the applied size
-        // lands back on the same UV.
-        double app_h = mat.texture->height != 0.0 ? mat.texture->height : 1.0;
-        double app_w = mat.texture->width != 0.0 ? mat.texture->width : 1.0;
-        slot = builder.add_texture_material(mat.name, tmp_path, app_h, app_w, std::nullopt,
-                                            mat.texture->filename);
-      } catch (...) {
-        std::error_code ec;
-        std::filesystem::remove(tmp_path, ec);
-        throw;
-      }
-      std::error_code ec;
-      std::filesystem::remove(tmp_path, ec);
+      double app_h = mat.texture->height != 0.0 ? mat.texture->height : 1.0;
+      double app_w = mat.texture->width != 0.0 ? mat.texture->width : 1.0;
+      TextureMaterialOptions tex_opts;
+      tex_opts.width = app_w;
+      tex_opts.height = app_h;
+      tex_opts.stored_filename = mat.texture->filename;
+      tex_opts.ordered_attribute_dicts = std::move(mat_dicts);
+      slot = builder.add_texture_material_bytes(mat.name, *mat.texture->data, tex_opts);
       if (mat.colorized) {
         warnings.push_back("material '" + mat.name +
                            "': colorized tint not reproduced (base texture only)");
@@ -144,7 +172,9 @@ std::map<const Material*, int> replay_materials(SkpBuilder& builder, const SkpMo
         warnings.push_back("material '" + mat.name +
                            "': texture image data missing - replayed as solid color");
       }
-      slot = builder.add_material(mat.name, mat.color);
+      MaterialOptions mat_opts;
+      mat_opts.ordered_attribute_dicts = std::move(mat_dicts);
+      slot = builder.add_material(mat.name, mat.color, mat_opts);
     }
     slots[&mat] = slot;
   }
@@ -164,15 +194,22 @@ std::optional<int> material_slot(std::optional<EntityId> material_id,
 
 std::map<std::string, int> replay_layers(SkpBuilder& builder, const SkpModel& model) {
   std::map<std::string, int> slots;
+  slots["Layer0"] = builder.register_builtin_layer0();
   for (const auto& layer : model.layers) {
+    if (layer.name == "Layer0") continue;
     LayerOptions options;
     options.color = Color4{layer.color[0], layer.color[1], layer.color[2], 255};
     options.hidden = layer.hidden;
-    for (const auto& d : layer.attribute_dictionaries) {
-      AttributeDict bag;
-      for (const auto& kv : d.second) bag[kv.first] = kv.second;
-      options.extra_dictionaries[d.first] = std::move(bag);
+    OrderedAttributeDictList ldicts =
+        resolve_entity_dicts(layer.typed_attribute_dictionaries, layer.parsed_dictionaries);
+    if (ldicts.empty() && !layer.attribute_dictionaries.empty()) {
+      for (const auto& d : layer.attribute_dictionaries) {
+        OrderedAttributeDict bag{d.first, {}};
+        for (const auto& kv : d.second) bag.entries.emplace_back(kv.first, kv.second);
+        ldicts.push_back(std::move(bag));
+      }
     }
+    options.ordered_attribute_dicts = std::move(ldicts);
     slots[layer.name] = builder.add_layer(layer.name, options);
   }
   return slots;
@@ -321,7 +358,8 @@ template <class Target>
 void replay_face(Target& target, const Face& face, const Definition& defn, const EdgeMap& edges,
                  const std::map<EntityId, const Material*>& by_id,
                  const std::map<const Material*, int>& material_slots,
-                 std::vector<std::string>& warnings, const std::string& context) {
+                 const std::map<std::string, int>& layer_slots, std::vector<std::string>& warnings,
+                 const std::string& context) {
   if (face.loops.empty()) {
     warnings.push_back(context + ": face " + std::to_string(face.id) + " has no loops - skipped");
     return;
@@ -378,6 +416,10 @@ void replay_face(Target& target, const Face& face, const Definition& defn, const
   FaceOptions options;
   options.material = material_slot(face.material_id, by_id, material_slots);
   options.back_material = material_slot(face.back_material_id, by_id, material_slots);
+  if (!face.layer.empty()) {
+    auto lit = layer_slots.find(face.layer);
+    if (lit != layer_slots.end()) options.layer = lit->second;
+  }
   options.hidden = face.hidden;
   options.soft_edges = soft_edges;
   options.smooth_edges = smooth_edges;
@@ -387,6 +429,8 @@ void replay_face(Target& target, const Face& face, const Definition& defn, const
   options.back_uv = replay_uv(face.back_material_id, face.uv_transform_back, face.uv_projected_back,
                               points, face.normal, by_id, warnings, context, "back");
   options.holes = holes;
+  options.ordered_attribute_dicts =
+      resolve_entity_dicts(face.typed_attribute_dictionaries, face.attribute_dictionaries);
 
   try {
     target.add_face(points, options);
@@ -397,7 +441,7 @@ void replay_face(Target& target, const Face& face, const Definition& defn, const
 }
 
 template <class Target>
-void replay_instance(Target& target, const Instance& inst,
+void replay_instance(Target& target, const Instance& inst, const SkpModel& model,
                      const std::map<EntityId, ComponentDefinitionBuilder*>& def_builders,
                      const std::map<EntityId, const Material*>& by_id,
                      const std::map<const Material*, int>& material_slots,
@@ -426,38 +470,52 @@ void replay_instance(Target& target, const Instance& inst,
     translation = {inst.matrix[9], inst.matrix[10], inst.matrix[11]};
   }
 
-  InstanceOptions options;
-  // options.name = inst.name unconditionally, not `if (!inst.name.empty())
-  // ...` - an explicit empty string is a real, valid instance name
-  // (SketchUp itself stores it that way when a placement was never
-  // renamed, showing the definition's name in the Outliner only as a
-  // UI-level fallback); add_instance's own `options.name.value_or(
-  // definition.name())` fallback only triggers when options.name has NO
-  // value at all, so leaving it unset here for an empty name lets that
-  // name get silently replaced with the definition's own name instead.
-  options.name = inst.name;
-  options.translation = translation;
-  options.matrix3x3 = matrix3x3;
-  options.material = material_slot(inst.material_id, by_id, material_slots);
+  std::optional<int> layer_slot;
   if (!inst.layer.empty()) {
     auto it = layer_slots.find(inst.layer);
-    if (it != layer_slots.end()) options.layer = it->second;
+    if (it != layer_slots.end()) layer_slot = it->second;
   }
-  options.hidden = inst.hidden;
-  if (!inst.properties.empty()) {
-    for (const auto& [key, value] : inst.properties) options.attributes[key] = value;
-    options.attribute_dict_name = "dynamic_attributes";
+  OrderedAttributeDictList inst_dicts =
+      resolve_entity_dicts(inst.typed_attribute_dictionaries, inst.attribute_dictionaries);
+  if (inst_dicts.empty() && !inst.properties.empty()) {
+    OrderedAttributeDict dyn{"dynamic_attributes", {}};
+    for (const auto& [key, value] : inst.properties) dyn.entries.emplace_back(key, value);
+    inst_dicts.push_back(std::move(dyn));
   }
 
+  auto ref_it = model.definitions.find(*inst.ref_idx);
+  const bool as_group =
+      inst.is_group || (ref_it != model.definitions.end() && ref_it->second.is_group);
+
   try {
-    target.add_instance(*def_builder, options);
+    if (as_group) {
+      GroupInstanceOptions gopts;
+      gopts.name = inst.name;
+      gopts.translation = translation;
+      gopts.matrix3x3 = matrix3x3;
+      gopts.material = material_slot(inst.material_id, by_id, material_slots);
+      gopts.layer = layer_slot;
+      gopts.hidden = inst.hidden;
+      gopts.ordered_attribute_dicts = std::move(inst_dicts);
+      target.add_group_instance(*def_builder, gopts);
+    } else {
+      InstanceOptions options;
+      options.name = inst.name;
+      options.translation = translation;
+      options.matrix3x3 = matrix3x3;
+      options.material = material_slot(inst.material_id, by_id, material_slots);
+      options.layer = layer_slot;
+      options.hidden = inst.hidden;
+      options.ordered_attribute_dicts = std::move(inst_dicts);
+      target.add_instance(*def_builder, options);
+    }
   } catch (const SkpWriteError& exc) {
     warnings.push_back(context + ": instance '" + inst.name + "' skipped (" + exc.what() + ")");
   }
 }
 
 template <class Target>
-void replay_body(Target& target, const Definition& defn,
+void replay_body(Target& target, const Definition& defn, const SkpModel& model,
                  const std::map<EntityId, const Material*>& by_id,
                  const std::map<const Material*, int>& material_slots,
                  const std::map<std::string, int>& layer_slots, std::vector<std::string>& warnings,
@@ -466,10 +524,10 @@ void replay_body(Target& target, const Definition& defn,
   EdgeMap edges = build_edge_map(defn);
   for (const auto& [id, face] : defn.faces) {
     (void)id;
-    replay_face(target, face, defn, edges, by_id, material_slots, warnings, context);
+    replay_face(target, face, defn, edges, by_id, material_slots, layer_slots, warnings, context);
   }
   for (const auto& inst : defn.instances) {
-    replay_instance(target, inst, def_builders, by_id, material_slots, layer_slots, warnings,
+    replay_instance(target, inst, model, def_builders, by_id, material_slots, layer_slots, warnings,
                     context);
   }
   auto guide_options = [&](const std::string& layer, bool hidden) {
@@ -532,6 +590,8 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
     if (lay.name == "Layer0") {
       defaults.layer0_color = {lay.color[0], lay.color[1], lay.color[2], 255};
       defaults.layer0_hidden = lay.hidden;
+      defaults.layer0_attribute_dicts =
+          resolve_entity_dicts(lay.typed_attribute_dictionaries, lay.parsed_dictionaries);
       break;
     }
   }
@@ -585,15 +645,20 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
     // ever used for a human-readable warning message.
     DefinitionOptions options;
     options.no_scale_mask = defn.no_scale_mask;
+    options.always_faces_camera = defn.always_faces_camera;
+    options.shadows_face_sun = defn.shadows_face_sun;
+    options.is_group = defn.is_group;
+    options.ordered_attribute_dicts =
+        resolve_entity_dicts(defn.typed_attribute_dictionaries, defn.parsed_dictionaries);
     ComponentDefinitionBuilder& db = builder.add_component_definition(defn.name, options);
-    replay_body(db, defn, by_id, material_slots, layer_slots, result.warnings, context,
+    replay_body(db, defn, model, by_id, material_slots, layer_slots, result.warnings, context,
                 def_builders);
     db.close();
     def_builders[def_id] = &db;
   }
 
-  replay_body(builder, model.root(), by_id, material_slots, layer_slots, result.warnings, "root",
-              def_builders);
+  replay_body(builder, model.root(), model, by_id, material_slots, layer_slots, result.warnings,
+              "root", def_builders);
 
   for (const auto& [def_id, db] : def_builders) {
     const std::string& n = model.definitions.at(def_id).name;

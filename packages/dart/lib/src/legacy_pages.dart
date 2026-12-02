@@ -124,6 +124,8 @@ void _skipPid(LR r) => r.raw(_popcount(r.u8()));
 /// to one class must carry the same slot, which catches a record read from the
 /// wrong offset early.
 class _PageClasses {
+  int used = 0;
+
   // CCamera and CDib are declared in the document prefix; the scene records
   // only refer to them, at the schemas every v6+ file uses.
   final Map<String, int> _schema = {'CCamera': 5, 'CDib': 3};
@@ -132,6 +134,7 @@ class _PageClasses {
   /// After a decl or class tag: the declaration's header (if any); returns the
   /// schema the object was written with.
   int object(LR r, _TagKind kind, int slot, String name) {
+    used += kind == _TagKind.decl ? 2 : 1;
     if (kind == _TagKind.decl) {
       final schema = r.u16();
       final n = r.u16();
@@ -216,14 +219,27 @@ List<int> _readRefs(LR r, int n) {
   return refs;
 }
 
-RawPage _readRecord(Archive ar, LR r, _PageClasses classes) {
+class _PageLayout {
+  final bool pid;
+  final bool compact;
+  const _PageLayout(this.pid, this.compact);
+}
+
+RawPage _readRecord(
+  Archive ar,
+  LR r,
+  _PageClasses classes, [
+  _PageLayout? forced,
+]) {
   var (kind, slot) = _readTag(r);
   if (kind != _TagKind.decl && kind != _TagKind.classRef) {
     throw LegacyParseError('expected a CViewPage record ${r.ctx()}');
   }
   final schema = classes.object(r, kind, slot, 'CViewPage');
   if (r.u16() != 0) throw LegacyParseError('scene with attributes ${r.ctx()}');
-  final hasPid = schema >= 13 && ar.ver >= 17;
+  final layout =
+      forced ?? _PageLayout(schema >= 13 && ar.ver >= 17, schema >= 15);
+  final hasPid = layout.pid;
   if (hasPid) _skipPid(r);
   final page = RawPage()..name = r.utf16();
   r.utf16(); // description
@@ -233,7 +249,7 @@ RawPage _readRecord(Archive ar, LR r, _PageClasses classes) {
     throw LegacyParseError(
         'scene capture flags 0x${flags.toRadixString(16)} ${r.ctx()}');
   }
-  if (schema >= 15) {
+  if (layout.compact) {
     // saved through SketchUp's C API: the camera is there when its flag is, and
     // there is no thumbnail
     if ((flags & 0x01) != 0) {
@@ -262,7 +278,7 @@ RawPage _readRecord(Archive ar, LR r, _PageClasses classes) {
     if (base == null) {
       throw LegacyParseError('rendering options of a v${ar.ver} scene');
     }
-    r.raw(base + (schema >= 15 ? (hasPid ? 3 : 2) : 0));
+    r.raw(base + (layout.compact ? (hasPid ? 3 : 2) : 0));
     (kind, slot) = _readTag(r);
     if (kind == _TagKind.decl || kind == _TagKind.classRef) {
       _skipStyle(r, classes.object(r, kind, slot, 'CSkpStyle'), hasPid);
@@ -280,7 +296,7 @@ RawPage _readRecord(Archive ar, LR r, _PageClasses classes) {
   if ((flags & 0x10) != 0) page.hiddenEntityIds.addAll(_readRefs(r, r.u32()));
   if ((flags & 0x20) != 0) page.hiddenLayerIds.addAll(_readRefs(r, r.u32()));
   if ((flags & 0x40) != 0) _readRefs(r, r.u32());
-  if (schema >= 15) {
+  if (layout.compact) {
     r.raw(_trailerLen - 1);
     return page;
   }
@@ -303,47 +319,75 @@ List<RawPage>? readPageList(Uint8List data, Archive ar) {
     final found = _findBytesIn(data, _className, ar.r.pos);
     return found >= 0 ? null : <RawPage>[];
   }
-  try {
-    final count =
-        ByteData.sublistView(data).getUint32(start - 4, Endian.little);
-    if (count < 1 || count > 10000) {
-      throw LegacyParseError('implausible scene count $count');
-    }
-    final r = LR(data, start);
-    final classes = _PageClasses();
-    final pages = <RawPage>[];
-    for (var i = 0; i < count; i++) {
-      pages.add(_readRecord(ar, r, classes));
-    }
-    // the list ends with a ref to the selected scene (or a null ref)
-    final (kind, _) = _readTag(r);
-    if (kind != _TagKind.obj && kind != _TagKind.nullTag) {
-      throw LegacyParseError(
-          'no selected-scene ref after the scenes ${r.ctx()}');
-    }
-    for (final page in pages) {
-      final kept = page.hiddenLayerIds.where((id) {
-        final ent = ar.slots[id];
-        return ent != null && ent.kind == 'obj' && ent.name == 'CLayer';
-      }).toList();
-      page.hiddenLayerIds
-        ..clear()
-        ..addAll(kept);
-      final resolvedEntities = <int>[];
-      for (final id in page.hiddenEntityIds) {
-        final pid = ar.resolveEntityPid(id);
-        if (pid != null) resolvedEntities.add(pid);
+  if (start < 4) return null;
+  const layouts = <_PageLayout?>[
+    null,
+    _PageLayout(true, true),
+    _PageLayout(true, false),
+    _PageLayout(false, true),
+    _PageLayout(false, false),
+  ];
+  for (final layout in layouts) {
+    try {
+      final count =
+          ByteData.sublistView(data).getUint32(start - 4, Endian.little);
+      if (count < 1 || count > 10000) {
+        throw LegacyParseError('implausible scene count $count');
       }
-      page.hiddenEntityIds
-        ..clear()
-        ..addAll(resolvedEntities);
+      final r = LR(data, start);
+      final classes = _PageClasses();
+      final pages = <RawPage>[];
+      final numbers = <int>[];
+      for (var i = 0; i < count; i++) {
+        numbers.add(classes.used + (i == 0 ? 1 : 0));
+        pages.add(_readRecord(ar, r, classes, layout));
+      }
+      // the list ends with a ref to the selected scene (or a null ref)
+      final (kind, selV) = _readTag(r);
+      if (kind != _TagKind.obj && kind != _TagKind.nullTag) {
+        throw LegacyParseError(
+            'no selected-scene ref after the scenes ${r.ctx()}');
+      }
+      for (final page in pages) {
+        final kept = page.hiddenLayerIds.where((id) {
+          final ent = ar.slots[id];
+          return ent != null && ent.kind == 'obj' && ent.name == 'CLayer';
+        }).toList();
+        if (layout != null && kept.length != page.hiddenLayerIds.length) {
+          throw LegacyParseError('hidden layer that is no layer');
+        }
+        page.hiddenLayerIds
+          ..clear()
+          ..addAll(kept);
+        final resolvedEntities = <int>[];
+        for (final id in page.hiddenEntityIds) {
+          final pid = ar.resolveEntityPid(id);
+          if (pid != null) resolvedEntities.add(pid);
+        }
+        page.hiddenEntityIds
+          ..clear()
+          ..addAll(resolvedEntities);
+      }
+      if (kind == _TagKind.obj) {
+        if (count == 1) {
+          pages[0].selected = true;
+        } else {
+          final declared = classes._slot['CViewPage'];
+          if (declared != null) {
+            for (var i = 0; i < count; i++) {
+              pages[i].selected = declared + numbers[i] == selV;
+            }
+          }
+        }
+      }
+      return pages;
+    } on LegacyParseError {
+      continue;
+    } on RangeError {
+      continue;
     }
-    return pages;
-  } on LegacyParseError {
-    return null;
-  } on RangeError {
-    return null;
   }
+  return null;
 }
 
 String _decodeScanUtf16Le(Uint8List data, int start, int end) {

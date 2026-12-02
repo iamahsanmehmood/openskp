@@ -59,7 +59,7 @@ jobs:
       - name: Build language packages
         run: |
           python -m pip install --upgrade pip
-          pip install -e packages/python
+          pip install -e "packages/python[textures]"
           (cd packages/typescript && npm ci && npm run build)
           dotnet build packages/dotnet/OpenSkp/OpenSkp.csproj --configuration Release
           (cd packages/dart && dart pub get)
@@ -410,8 +410,7 @@ jobs:
 
               # 5. C++
               cpp_dir = work / "cpp_driver"
-              (cpp_dir / "include/openskp").mkdir(parents=True)
-              (cpp_dir / "include/openskp/export.hpp").write_text("#pragma once\n#define OPENSKP_EXPORT\n", encoding="utf-8")
+              cpp_dir.mkdir(parents=True)
               (cpp_dir / "driver.cpp").write_text("""#include <openskp/create.hpp>
           int main() {
             {
@@ -511,16 +510,26 @@ jobs:
             return 0;
           }
           """, encoding="utf-8")
-              cpp_bin = cpp_dir / "driver"
+              (cpp_dir / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 3.21)
+          project(writer_parity_driver LANGUAGES C CXX)
+          if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            add_compile_options(-ffp-contract=off)
+          endif()
+          add_subdirectory("{repo.as_posix()}/packages/cpp" openskp_build)
+          add_executable(driver driver.cpp)
+          target_link_libraries(driver PRIVATE OpenSkp::OpenSkp)
+          """, encoding="utf-8")
+              cpp_build = cpp_dir / "build"
               subprocess.check_call([
-                  "g++", "-std=c++17", "-O2", "-ffp-contract=off",
-                  f"-I{cpp_dir / 'include'}",
-                  f"-I{repo / 'packages/cpp/include'}",
-                  f"-I{repo / 'packages/cpp/src'}",
-                  str(repo / "packages/cpp/src/create.cpp"),
-                  str(cpp_dir / "driver.cpp"),
-                  "-o", str(cpp_bin),
+                  "cmake", "-S", str(cpp_dir), "-B", str(cpp_build),
+                  "-DOPENSKP_BUILD_TESTS=OFF", "-DCMAKE_BUILD_TYPE=Release",
               ])
+              subprocess.check_call([
+                  "cmake", "--build", str(cpp_build), "--config", "Release", "--target", "driver", "--parallel", "2",
+              ])
+              cpp_bin = cpp_build / "driver"
+              if not cpp_bin.exists():
+                  cpp_bin = cpp_build / "Release" / "driver.exe"
               subprocess.check_call([str(cpp_bin)], cwd=str(work))
 
               # 6. Rust

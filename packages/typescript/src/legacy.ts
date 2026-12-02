@@ -17,6 +17,23 @@
 
 import { RawPage } from './pages-dimensions';
 import {
+  TypedAttributeValue,
+  attrArray,
+  attrBool,
+  attrByte,
+  attrColor,
+  attrDouble,
+  attrFloat,
+  attrInt32,
+  attrLength,
+  attrNull,
+  attrPoint3d,
+  attrShort,
+  attrString,
+  attrTime,
+  attrVector3d,
+} from './blank-document';
+import {
   ArcFrame,
   GeometryBuilder,
   GeometryBuilderFace,
@@ -28,7 +45,7 @@ import {
 import { EdgeFlagStore } from './edge-flags';
 import { DefaultVertexStore, type VertexStore } from './vertex-store';
 import { DefaultEdgeStore, type EdgeStore } from './edge-store';
-import { Material, Texture, ParsedRawData } from './model';
+import { Material, Texture, ParsedRawData, Style, ViewCamera } from './model';
 import { SkpParseError } from './errors';
 import { ParseOptions, PROGRESS_INTERVAL, emitLog, emitProgress } from './observability';
 import { transformPoint } from './transforms';
@@ -257,6 +274,12 @@ export class R {
     return v;
   }
 
+  i16(): number {
+    const v = this.view.getInt16(this.pos, true);
+    this.pos += 2;
+    return v;
+  }
+
   u32(): number {
     const v = this.view.getUint32(this.pos, true);
     this.pos += 4;
@@ -265,6 +288,12 @@ export class R {
 
   i32(): number {
     const v = this.view.getInt32(this.pos, true);
+    this.pos += 4;
+    return v;
+  }
+
+  f32(): number {
+    const v = this.view.getFloat32(this.pos, true);
     this.pos += 4;
     return v;
   }
@@ -336,6 +365,7 @@ export class Archive {
   pids = new Map<number, number>();
   nextSlot = 0;
   walkBase = 0;
+  walkStart = 0;
   readers: Record<string, (ar: Archive, r: R) => any> = {};
   currentLoop: number | null = null;
   inEntityList = false;
@@ -600,7 +630,7 @@ export class Archive {
   /** Map a FILE store-map index to the walker's numbering through the burn
    * bands. Returns the walker slot, or `null` when the reference points
    * INTO a band (a phantom, never-serialized connection point). */
-  private translateRef(slot: number): number | null {
+  translateRef(slot: number): number | null {
     let offset = 0;
     for (const [start, width] of this.burns) {
       if (slot < start) break;
@@ -948,14 +978,48 @@ function readAttrNamed(ar: Archive, r: R): any {
   r.raw(4);
   const dictname = r.utf16();
 
-  function readTyped(t: number, depth = 0): any {
-    if (t === 0x00) return null;
-    if (t === 0x04) return r.i32();
-    if (t === 0x06) return r.f64();
-    if (t === 0x07) return r.u8();
-    if (t === 0x09) return r.u32(); // time_t
-    if (t === 0x0a) return r.utf16();
-    if (t === 0x0c) return r.f64(); // Length (a double, inches)
+  function readTyped(t: number, depth = 0): [any, TypedAttributeValue] {
+    if (t === 0x00) return [null, attrNull()];
+    if (t === 0x02) {
+      const v = r.u8();
+      return [v, attrByte(v)];
+    }
+    if (t === 0x03) {
+      const v = r.i16();
+      return [v, attrShort(v)];
+    }
+    if (t === 0x04) {
+      const v = r.i32();
+      return [v, attrInt32(v)];
+    }
+    if (t === 0x05) {
+      const v = r.f32();
+      return [v, attrFloat(v)];
+    }
+    if (t === 0x06) {
+      const v = r.f64();
+      return [v, attrDouble(v)];
+    }
+    if (t === 0x07) {
+      const v = r.u8();
+      return [v, attrBool(v !== 0)];
+    }
+    if (t === 0x08) {
+      const c = r.raw(4);
+      return [[c[0], c[1], c[2], c[3]], attrColor(c[0], c[1], c[2], c[3])];
+    }
+    if (t === 0x09) {
+      const v = r.u32(); // time_t
+      return [v, attrTime(v)];
+    }
+    if (t === 0x0a) {
+      const v = r.utf16();
+      return [v, attrString(v)];
+    }
+    if (t === 0x0c) {
+      const v = r.f64(); // Length (a double, inches)
+      return [v, attrLength(v)];
+    }
     if (t === 0x0b) {
       if (depth >= MAX_LEGACY_DEPTH) {
         throw new SkpParseError(
@@ -968,19 +1032,33 @@ function readAttrNamed(ar: Archive, r: R): any {
         throw new LegacyParseError(`implausible attr array count ${r.ctx()}`);
       }
       const arr: any[] = [];
-      for (let i = 0; i < n; i++) arr.push(readTyped(r.u8(), depth + 1));
-      return arr;
+      const typedArr: TypedAttributeValue[] = [];
+      for (let i = 0; i < n; i++) {
+        const [pv, tv] = readTyped(r.u8(), depth + 1);
+        arr.push(pv);
+        typedArr.push(tv);
+      }
+      return [arr, attrArray(typedArr)];
     }
-    if (t === 0x11) return r.f64s(3); // 3D point (Geom::Point3d)
-    if (t === 0x12) return r.f64s(3); // 3D vector (Geom::Vector3d)
+    if (t === 0x11) {
+      const p = r.f64s(3); // 3D point (Geom::Point3d)
+      return [p, attrPoint3d(p[0], p[1], p[2])];
+    }
+    if (t === 0x12) {
+      const p = r.f64s(3); // 3D vector (Geom::Vector3d)
+      return [p, attrVector3d(p[0], p[1], p[2])];
+    }
     throw new LegacyParseError(`unknown attribute value type 0x${t.toString(16)} ${r.ctx()}`);
   }
 
   const entries: Record<string, any> = {};
+  const typedEntries: Array<[string, TypedAttributeValue]> = [];
   while (true) {
     const key = r.utf16();
     if (key === '') break;
-    entries[key] = readTyped(r.u8());
+    const [plainVal, typedVal] = readTyped(r.u8());
+    entries[key] = plainVal;
+    typedEntries.push([key, typedVal]);
   }
   // CAttributeNamed's own trailing u32 is a v7+ addition: a real SketchUp 6
   // file ends the record at the empty-key terminator with nothing after it.
@@ -990,7 +1068,7 @@ function readAttrNamed(ar: Archive, r: R): any {
   // observed (it is learned from the unwalked pre-model region), so the
   // file's version is the only signal available.
   if (ar.ver >= 7) r.u32();
-  return { k: 'dict', name: dictname, entries };
+  return { k: 'dict', name: dictname, entries, typedEntries };
 }
 
 // SketchUp's Dynamic Components extension stores its data in an attribute
@@ -1044,13 +1122,35 @@ export function extractLegacyAttributeDictionaries(attrs: any): Record<string, R
     if (!value || typeof value !== 'object') continue;
     const name = value.name;
     if (typeof name !== 'string') continue;
-    out[name] = { ...(value.entries || {}) };
+    out[name] = { ...(out[name] || {}), ...(value.entries || {}) };
+  }
+  return out;
+}
+
+export function extractLegacyTypedAttributeDictionaries(
+  attrs: any
+): Array<[string, Record<string, TypedAttributeValue>]> {
+  const out: Array<[string, Record<string, TypedAttributeValue>]> = [];
+  const byName = new Map<string, number>();
+  if (!attrs || typeof attrs !== 'object') return out;
+  for (const [, value] of attrs.children || []) {
+    if (!value || typeof value !== 'object' || typeof value.name !== 'string') continue;
+    let idx = byName.get(value.name);
+    if (idx === undefined) {
+      idx = out.length;
+      byName.set(value.name, idx);
+      out.push([value.name, {}]);
+    }
+    const target = out[idx][1];
+    for (const [k, tv] of (value.typedEntries || []) as Array<[string, TypedAttributeValue]>) {
+      target[k] = tv;
+    }
   }
   return out;
 }
 
 function readLayer(ar: Archive, r: R): any {
-  earlyPreamble(ar, r);
+  const pre = earlyPreamble(ar, r);
   const name = r.utf16();
   const mid: number[] = [];
   while (mid.length < 8 && !bytesEqual(r.peek(3), STR_MARKER)) {
@@ -1069,7 +1169,7 @@ function readLayer(ar: Archive, r: R): any {
     r.raw(4); // trailing u32
     const lineStyle = ar.readClayerLineStyle(r);
     ar.skipClayerParentRef(ar.currentObjSlot);
-    return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: tex.rgba, lineStyle };
+    return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: tex.rgba, lineStyle, attrs: pre.attrs };
   }
   const rgba = r.raw(4);
   r.utf16();
@@ -1077,7 +1177,7 @@ function readLayer(ar: Archive, r: R): any {
   const lineStyle = ar.readClayerLineStyle(r);
   ar.skipClayerColourExt();
   ar.skipClayerParentRef(ar.currentObjSlot);
-  return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: Array.from(rgba), lineStyle };
+  return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: Array.from(rgba), lineStyle, attrs: pre.attrs };
 }
 
 /** A tag's line style (SketchUp 2019 and 2020, "Dash", "Solid Basic", ...).
@@ -1178,10 +1278,10 @@ function textureBlock(
 }
 
 function readMaterial(ar: Archive, r: R): any {
-  earlyPreamble(ar, r);
+  const pre = earlyPreamble(ar, r);
   const name = r.utf16();
   const texflag = r.u16();
-  const out: Record<string, any> = { k: 'material', name };
+  const out: Record<string, any> = { k: 'material', name, attrs: pre.attrs };
   if (texflag === 0) {
     const rgba = r.raw(4);
     r.utf16(); // texture path (empty)
@@ -1308,6 +1408,31 @@ function entityRef(ar: Archive, r: R): number | null {
   return tag;
 }
 
+function connectionPathsFull(
+  ar: Archive,
+  r: R
+): [number | null, (number | null)[], (number | null)[], boolean[]] {
+  const extra = entityRef(ar, r);
+  const count1 = r.u32();
+  if (count1 > 1000) {
+    throw new LegacyParseError(`implausible dimension path length ${r.ctx()}`);
+  }
+  const first: (number | null)[] = [];
+  const firstNew: boolean[] = [];
+  for (let i = 0; i < count1; i++) {
+    const [s, isNew] = pathRefFull(ar, r, i === 0);
+    first.push(s);
+    firstNew.push(isNew);
+  }
+  const count2 = r.u32();
+  if (count2 > 1000) {
+    throw new LegacyParseError(`implausible dimension path length ${r.ctx()}`);
+  }
+  const second: (number | null)[] = [];
+  for (let i = 0; i < count2; i++) second.push(pathRef(ar, r, i === 0));
+  return [extra, first, second, firstNew];
+}
+
 /**
  * What follows a dimension connection ref (see readDimLinear):
  * [entity ref][u32 n1][n1 refs][u32 n2][n2 refs]. Returns
@@ -1318,18 +1443,26 @@ export function connectionPaths(
   ar: Archive,
   r: R
 ): [number | null, number[], number[]] {
-  const extra = entityRef(ar, r);
-  const lists: number[][] = [];
-  for (let k = 0; k < 2; k++) {
-    const count = r.u32();
-    if (count > 1000) {
-      throw new LegacyParseError(`implausible dimension path length ${r.ctx()}`);
-    }
-    const refs: number[] = [];
-    for (let i = 0; i < count; i++) refs.push(pathRef(ar, r, i === 0));
-    lists.push(refs);
+  const [extra, first, second] = connectionPathsFull(ar, r);
+  return [extra, first as number[], second as number[]];
+}
+
+function pathRefFull(ar: Archive, r: R, member = false): [number | null, boolean] {
+  const tag = r.peekU16();
+  let isNew = tag === 0xffff || (tag !== 0x7fff && (tag & 0x8000) !== 0);
+  if (tag === 0x7fff) {
+    const view = new DataView(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+    isNew = (view.getUint32(r.pos + 2, true) & 0x80000000) !== 0;
   }
-  return [extra, lists[0], lists[1]];
+  if (isNew) {
+    const [slot] = ar.readObject(r);
+    const inline = ar.inlineStack;
+    if (member && inline && inline.length > 0) {
+      inline[inline.length - 1].add(slot as number);
+    }
+    return [slot as number, true];
+  }
+  return [entityRef(ar, r), false];
 }
 
 /**
@@ -1343,21 +1476,7 @@ export function connectionPaths(
  * here in full is noted for that list (see readEntityList).
  */
 function pathRef(ar: Archive, r: R, member = false): number {
-  const tag = r.peekU16();
-  let isNew = tag === 0xffff || (tag !== 0x7fff && (tag & 0x8000) !== 0);
-  if (tag === 0x7fff) {
-    const view = new DataView(r.data.buffer, r.data.byteOffset, r.data.byteLength);
-    isNew = (view.getUint32(r.pos + 2, true) & 0x80000000) !== 0;
-  }
-  if (isNew) {
-    const [slot] = ar.readObject(r);
-    const inline = ar.inlineStack;
-    if (member && inline && inline.length > 0) {
-      inline[inline.length - 1].add(slot as number);
-    }
-    return slot as number;
-  }
-  return entityRef(ar, r) as number;
+  return pathRefFull(ar, r, member)[0] as number;
 }
 
 function readRelationship(ar: Archive, r: R): any {
@@ -1639,6 +1758,7 @@ function readText(ar: Archive, r: R): any {
   let labelPoint: [number, number, number] | null = null;
   let screenPosition: [number, number] | null = null;
   let vertex: number | null = null;
+  let vertexPath: { slot: number; walker: boolean }[] = [];
   let faceAnchor: {
     face: number;
     path: number[];
@@ -1657,17 +1777,27 @@ function readText(ar: Archive, r: R): any {
     ];
     r.raw(16 + 32);
     connect = entityRef(ar, r);
-    paths = connectionPaths(ar, r);
-    if (connKind === 2 && paths[0] === null && paths[1].length === 0 && paths[2].length === 0) {
+    const [extra, first, second, firstNew] = connectionPathsFull(ar, r);
+    paths = [extra, first as number[], second as number[]];
+    if (connKind === 2 && extra === null && first.length === 0 && second.length === 0) {
       vertex = connect;
+    } else if (
+      connKind === 2 &&
+      connect !== null &&
+      extra === null &&
+      second.length === 0 &&
+      first.every((p): p is number => p !== null)
+    ) {
+      vertex = connect;
+      vertexPath = first.map((s, i) => ({ slot: s, walker: firstNew[i] }));
     } else if (
       connKind === 7 &&
       connect !== null &&
-      paths[0] === null &&
-      paths[2].length === 0 &&
-      paths[1].every((p) => p !== null)
+      extra === null &&
+      second.length === 0 &&
+      first.every((p): p is number => p !== null)
     ) {
-      faceAnchor = { face: connect, path: [...paths[1]], params: connParams };
+      faceAnchor = { face: connect, path: [...first], params: connParams };
     }
   }
   const idx = textDelimiter(r);
@@ -1742,6 +1872,7 @@ function readText(ar: Archive, r: R): any {
     arrowType,
     displayLeader,
     vertex,
+    vertexPath,
     faceAnchor,
     connect,
     paths,
@@ -1822,8 +1953,8 @@ function readEntityListInner(
     try {
       const [s, n, v] = ar.readObject(r);
       ar.inEntityList = prevFlag;
-      inline?.delete(s as number);
-      ents.push([s as number, n, v]);
+      if (s !== null) inline?.delete(s);
+      ents.push([s ?? 0, n, v]);
     } catch (e) {
       ar.inEntityList = prevFlag;
       if (!(e instanceof LegacyParseError)) {
@@ -2035,7 +2166,7 @@ export const READERS: Record<string, (ar: Archive, r: R) => any> = {
   CComponentDefinition: readDefinition,
   CImage: readImage,
   CComponentInstance: readInstance,
-  CGroup: readInstance,
+  CGroup: (ar, r) => ({ ...readInstance(ar, r), is_group: true }),
   CFaceTextureCoords: readFtc,
   CConstructionLine: readConstructionLine,
   CConstructionPoint: readConstructionPoint,
@@ -2235,7 +2366,7 @@ const RELEASED_ENTITIES = new Map<string, SlotEntry>(
 function buildAndReleaseDefinition(ar: Archive, slot: number, def: any): void {
   const builder = new LegacyBuilder();
   try {
-    fillBuilder(builder, def.ents, ar.slots, ar.pids, ar.prebuilt);
+    fillBuilder(builder, def.ents, ar.slots, ar.pids, ar.prebuilt, ar);
   } catch (e) {
     throw new SkpParseError(`Failed while building component definitions: ${(e as Error).message}`, {
       stage: 'legacy_defs',
@@ -2274,6 +2405,7 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
   Object.assign(ar.readers, READERS);
   ar.nextSlot = base;
   ar.walkBase = base;
+  ar.walkStart = start;
   ar.onDefinitionDone = (slot, def) => buildAndReleaseDefinition(ar, slot, def);
   const r = ar.r;
 
@@ -2489,6 +2621,8 @@ function skipPid(r: R): void {
  * seen, the slot its class-refs use - every class-ref to one class must carry the same slot, which
  * catches a record read from the wrong offset early. */
 class PageClasses {
+  // How many archive numbers the list has used so far: one per class declaration and one per object.
+  used = 0;
   // CCamera and CDib are declared in the document prefix; the scene records only refer to them, at
   // the schemas every v6+ file uses.
   schema = new Map<string, number>([
@@ -2500,6 +2634,7 @@ class PageClasses {
   /** After a 'decl' or 'class' tag: the declaration's header (if any); returns the schema the
    * object was written with. */
   object(r: R, kind: PageTagKind, slot: number, name: string): number {
+    this.used += kind === 'decl' ? 2 : 1;
     if (kind === 'decl') {
       const schema = r.u16();
       const n = r.u16();
@@ -2578,12 +2713,23 @@ function readPageRefs(r: R, n: number): number[] {
   return refs;
 }
 
-function readPageRecord(ar: Archive, r: R, classes: PageClasses): RawPage {
+interface PageLayout {
+  pid: boolean;
+  compact: boolean;
+}
+
+function readPageRecord(
+  ar: Archive,
+  r: R,
+  classes: PageClasses,
+  forced: PageLayout | null = null
+): RawPage {
   let [kind, slot] = readTag(r);
   if (kind !== 'decl' && kind !== 'class') throw new LegacyParseError(`expected a CViewPage record ${r.ctx()}`);
   const schema = classes.object(r, kind, slot, 'CViewPage');
   if (r.u16() !== 0) throw new LegacyParseError(`scene with attributes ${r.ctx()}`);
-  const hasPid = schema >= 13 && ar.ver >= 17;
+  const layout: PageLayout = forced ?? { pid: schema >= 13 && ar.ver >= 17, compact: schema >= 15 };
+  const hasPid = layout.pid;
   if (hasPid) skipPid(r);
   const page: RawPage = {
     name: r.utf16(),
@@ -2595,6 +2741,7 @@ function readPageRecord(ar: Archive, r: R, classes: PageClasses): RawPage {
     orthoHeight: 0.0,
     hiddenLayerIds: [],
     hiddenEntityIds: [],
+    selected: false,
     captureFlags: null,
   };
   r.utf16(); // description
@@ -2614,7 +2761,7 @@ function readPageRecord(ar: Archive, r: R, classes: PageClasses): RawPage {
       page.orthoHeight = c.orthoHeight;
     }
   };
-  if (schema >= 15) {
+  if (layout.compact) {
     // saved through SketchUp's C API: the camera is there when its flag is, and there is no
     // thumbnail
     if (flags & 0x01) {
@@ -2641,7 +2788,7 @@ function readPageRecord(ar: Archive, r: R, classes: PageClasses): RawPage {
   if (flags & 0x02) {
     const base = RENDERING_OPTIONS_LEN[ar.ver];
     if (base === undefined) throw new LegacyParseError(`rendering options of a v${ar.ver} scene`);
-    r.raw(base + (schema >= 15 ? (hasPid ? 3 : 2) : 0));
+    r.raw(base + (layout.compact ? (hasPid ? 3 : 2) : 0));
     [kind, slot] = readTag(r);
     if (kind === 'decl' || kind === 'class') skipPageStyle(r, classes.object(r, kind, slot, 'CSkpStyle'), hasPid);
   }
@@ -2657,7 +2804,7 @@ function readPageRecord(ar: Archive, r: R, classes: PageClasses): RawPage {
   if (flags & 0x10) page.hiddenEntityIds = readPageRefs(r, r.u32());
   if (flags & 0x20) page.hiddenLayerIds = readPageRefs(r, r.u32());
   if (flags & 0x40) readPageRefs(r, r.u32());
-  if (schema >= 15) {
+  if (layout.compact) {
     r.raw(PAGE_TRAILER_LEN - 1);
     return page;
   }
@@ -2677,36 +2824,67 @@ function readPageList(data: Uint8Array, ar: Archive): RawPage[] | null {
     // a scene list in a schema this reader doesn't know
     return findBytes(data, new TextEncoder().encode('CViewPage'), ar.r.pos, data.length) >= 0 ? null : [];
   }
-  try {
-    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    const count = view.getUint32(start - 4, true);
-    if (count < 1 || count > 10000) throw new LegacyParseError(`implausible scene count ${count}`);
-    const r = new R(data, start);
-    const classes = new PageClasses();
-    const pages: RawPage[] = [];
-    for (let i = 0; i < count; i++) pages.push(readPageRecord(ar, r, classes));
-    // the list ends with a ref to the selected scene (or a null ref)
-    const [kind] = readTag(r);
-    if (kind !== 'obj' && kind !== 'null') {
-      throw new LegacyParseError(`no selected-scene ref after the scenes ${r.ctx()}`);
-    }
-    for (const page of pages) {
-      page.hiddenLayerIds = page.hiddenLayerIds.filter((id) => {
-        const ent = ar.slots.get(id);
-        return ent !== undefined && ent[0] === 'obj' && ent[1] === 'CLayer';
-      });
-      const pids: number[] = [];
-      for (const id of page.hiddenEntityIds) {
-        const pid = ar.resolveEntityPid(id);
-        if (pid !== null) pids.push(pid);
+  if (start < 4) return null;
+  const layouts: (PageLayout | null)[] = [
+    null,
+    { pid: true, compact: true },
+    { pid: true, compact: false },
+    { pid: false, compact: true },
+    { pid: false, compact: false },
+  ];
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (const layout of layouts) {
+    try {
+      const count = view.getUint32(start - 4, true);
+      if (count < 1 || count > 10000) throw new LegacyParseError(`implausible scene count ${count}`);
+      const r = new R(data, start);
+      const classes = new PageClasses();
+      const pages: RawPage[] = [];
+      const numbers: number[] = [];
+      for (let i = 0; i < count; i++) {
+        numbers.push(classes.used + (i === 0 ? 1 : 0));
+        pages.push(readPageRecord(ar, r, classes, layout));
       }
-      page.hiddenEntityIds = pids;
+      // the list ends with a ref to the selected scene (or a null ref)
+      const [kind, selV] = readTag(r);
+      if (kind !== 'obj' && kind !== 'null') {
+        throw new LegacyParseError(`no selected-scene ref after the scenes ${r.ctx()}`);
+      }
+      for (const page of pages) {
+        const kept = page.hiddenLayerIds.filter((id) => {
+          const ent = ar.slots.get(id);
+          return ent !== undefined && ent[0] === 'obj' && ent[1] === 'CLayer';
+        });
+        if (layout !== null && kept.length !== page.hiddenLayerIds.length) {
+          throw new LegacyParseError('hidden layer that is no layer');
+        }
+        page.hiddenLayerIds = kept;
+        const pids: number[] = [];
+        for (const id of page.hiddenEntityIds) {
+          const pid = ar.resolveEntityPid(id);
+          if (pid !== null) pids.push(pid);
+        }
+        page.hiddenEntityIds = pids;
+      }
+      if (kind === 'obj') {
+        if (count === 1) {
+          pages[0].selected = true;
+        } else {
+          const declared = classes.slot.get('CViewPage');
+          if (declared !== undefined) {
+            for (let i = 0; i < count; i++) {
+              pages[i].selected = declared + numbers[i] === selV;
+            }
+          }
+        }
+      }
+      return pages;
+    } catch (e) {
+      if (e instanceof LegacyParseError || e instanceof RangeError) continue;
+      throw e;
     }
-    return pages;
-  } catch (e) {
-    if (e instanceof LegacyParseError || e instanceof RangeError) return null;
-    throw e;
   }
+  return null;
 }
 
 function skipTypedRef(ar: Archive, r: R, clsName: string, readerFn: (ar: Archive, r: R) => void): void {
@@ -2835,6 +3013,57 @@ function colorByTagDistanceAfterCamera(ver: number): number | null {
   return null;
 }
 
+/** The view the model was saved on: the document prefix's first `CCamera`
+ * ahead of `end`, or `null` when absent or unusable. */
+function readModelCamera(data: Uint8Array, end: number): ViewCamera | null {
+  const bodyLen = 105; // up to orthoHeight
+  const limit = Math.min(end, data.length);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (let i = 0; i + 13 + bodyLen <= limit; i++) {
+    if (
+      data[i] !== 0xff ||
+      data[i + 1] !== 0xff ||
+      data[i + 3] !== 0x00 ||
+      data[i + 4] !== 0x07 ||
+      data[i + 5] !== 0x00 ||
+      data[i + 6] !== 0x43 || // 'C'
+      data[i + 7] !== 0x43 || // 'C'
+      data[i + 8] !== 0x61 || // 'a'
+      data[i + 9] !== 0x6d || // 'm'
+      data[i + 10] !== 0x65 || // 'e'
+      data[i + 11] !== 0x72 || // 'r'
+      data[i + 12] !== 0x61 // 'a'
+    ) {
+      continue;
+    }
+    const at = i + 13;
+    const vec = (off: number): [number, number, number] => [
+      view.getFloat64(at + off, true),
+      view.getFloat64(at + off + 8, true),
+      view.getFloat64(at + off + 16, true),
+    ];
+    const eye = vec(0);
+    const target = vec(24);
+    const up = vec(48);
+    const parallel = data[at + 88] === 0;
+    const fov = view.getFloat64(at + 89, true);
+    const orthoHeight = view.getFloat64(at + 97, true);
+    let sight = 0;
+    let upSq = 0;
+    let finite = Number.isFinite(fov) && Number.isFinite(orthoHeight);
+    for (let axis = 0; axis < 3; axis++) {
+      finite = finite && Number.isFinite(eye[axis]) && Number.isFinite(target[axis]) && Number.isFinite(up[axis]);
+      sight += (target[axis] - eye[axis]) * (target[axis] - eye[axis]);
+      upSq += up[axis] * up[axis];
+    }
+    if (!finite || !(sight > 0) || !(upSq > 0) || !(fov > 0) || !(fov < 180) || (parallel && !(orthoHeight > 0))) {
+      return null;
+    }
+    return { eye, target, up, fov, parallel, orthoHeight };
+  }
+  return null;
+}
+
 function cameraEndOffset(data: Uint8Array, ver: number): number | null {
   let camEnd = -1;
   for (let i = 0; i + 13 <= data.length; i++) {
@@ -2933,6 +3162,7 @@ class LegacyBuilder {
   edgeCurves = new Map<number, number>();
   edgePids = new Map<number, number>();
   arcCurves = new Map<number, ArcFrame>();
+  pendingTexts: { idx: number; v: any }[] = [];
 }
 
 function addEdge(
@@ -3122,12 +3352,55 @@ function resolveLegacyFaceAnchor(
   return pt;
 }
 
+function attachedTextPoint(
+  v: any,
+  slots: Map<number, SlotEntry>,
+  prebuilt?: Map<number, LegacyBuilder>,
+  ar?: Archive
+): [number, number, number] | null {
+  if (v.vertex === null || v.vertex === undefined) return null;
+  const vent = slots.get(v.vertex);
+  if (!vent || vent[0] !== 'obj' || vent[1] !== 'CVertex') return null;
+
+  const path: { slot: number; walker: boolean }[] = v.vertexPath || [];
+  let pt: [number, number, number] | null = null;
+  if (vent[2] && Array.isArray(vent[2].xyz) && vent[2].xyz.length >= 3) {
+    pt = [vent[2].xyz[0], vent[2].xyz[1], vent[2].xyz[2]];
+  } else if (vent[2] === null && prebuilt && path.length > 0) {
+    const last = path[path.length - 1];
+    const leafSlot = last.walker || !ar ? last.slot : ar.translateRef(last.slot);
+    if (leafSlot === null) return null;
+    const leafInst = slots.get(leafSlot);
+    if (!leafInst || leafInst[0] !== 'obj' || !leafInst[2] || leafInst[2].k !== 'instance') {
+      return null;
+    }
+    const leafBuilder = prebuilt.get(leafInst[2].def);
+    const vpt = leafBuilder?.vertices.get(v.vertex);
+    if (!vpt) return null;
+    pt = [vpt[0], vpt[1], vpt[2]];
+  }
+  if (pt === null) return null;
+
+  for (let i = path.length - 1; i >= 0; i--) {
+    const entry = path[i];
+    const instSlot = entry.walker || !ar ? entry.slot : ar.translateRef(entry.slot);
+    if (instSlot === null) return null;
+    const ient = slots.get(instSlot);
+    if (!ient || ient[0] !== 'obj' || !ient[2] || ient[2].k !== 'instance') return null;
+    const xf = ient[2].xf as number[] | undefined;
+    if (!xf || xf.length < 13) return null;
+    pt = transformPoint(xf, pt);
+  }
+  return pt;
+}
+
 function fillBuilder(
   builder: LegacyBuilder,
   ents: [number, string | null, any][],
   slots: Map<number, SlotEntry>,
   pids?: Map<number, number>,
-  prebuilt?: Map<number, LegacyBuilder>
+  prebuilt?: Map<number, LegacyBuilder>,
+  ar?: Archive
 ): void {
   for (const [s, , v] of ents) {
     if (v === null || typeof v !== 'object') continue;
@@ -3166,6 +3439,8 @@ function fillBuilder(
         layerId: v.db.layer || null,
       };
       const attrs = v.attrs;
+      face.attributeDicts = extractLegacyAttributeDictionaries(attrs);
+      face.typedAttributeDicts = extractLegacyTypedAttributeDictionaries(attrs);
       if (attrs && typeof attrs === 'object') {
         for (const [, cv] of attrs.children || []) {
           if (cv && typeof cv === 'object' && cv.k === 'ftc') {
@@ -3188,9 +3463,11 @@ function fillBuilder(
         materialId: v.db.mat || null,
         layerId: v.db.layer || null,
         hidden: Boolean(v.db.hidden),
+        isGroup: Boolean(v.is_group),
         children: [],
         properties: extractLegacyDynamicProperties(v.attrs),
         attributeDicts: extractLegacyAttributeDictionaries(v.attrs),
+        typedAttributeDicts: extractLegacyTypedAttributeDictionaries(v.attrs),
       });
     } else if (k === 'image') {
       // Placed exactly like an ordinary component instance - same
@@ -3225,13 +3502,14 @@ function fillBuilder(
     } else if (k === 'text') {
       let pt: [number, number, number] | null = v.point ?? null;
       if (pt === null && v.vertex != null) {
-        const ent = slots.get(v.vertex);
-        if (ent && ent[0] === 'obj' && ent[1] === 'CVertex' && ent[2] && Array.isArray(ent[2].xyz)) {
-          pt = [ent[2].xyz[0], ent[2].xyz[1], ent[2].xyz[2]];
-        }
+        pt = attachedTextPoint(v, slots, prebuilt, ar);
       }
       if (pt === null && v.faceAnchor != null) {
         pt = resolveLegacyFaceAnchor(v.faceAnchor, slots, prebuilt);
+      }
+      const idx = builder.texts.length;
+      if (pt === null && (v.vertex != null || v.faceAnchor != null)) {
+        builder.pendingTexts.push({ idx, v });
       }
       builder.texts.push({
         text: v.text || '',
@@ -3311,8 +3589,9 @@ function findBytesRange(hay: Uint8Array, needle: Uint8Array, from: number, to: n
 function premodelAttributeDictionaries(
   data: Uint8Array,
   ver: number
-): Record<string, Record<string, VffAttrValue>> {
+): [Record<string, Record<string, VffAttrValue>>, Array<[string, Record<string, TypedAttributeValue>]>] {
   const out: Record<string, Record<string, VffAttrValue>> = {};
+  const typedOut: Array<[string, Record<string, TypedAttributeValue>]> = [];
 
   let end = data.length;
   for (const clsName of ['CMaterial', 'CLayer', 'CComponentDefinition']) {
@@ -3347,7 +3626,7 @@ function premodelAttributeDictionaries(
     }
     cls = findBytesRange(data, newClassTag, cls + 1, end);
   }
-  if (cls < 0) return out;
+  if (cls < 0) return [out, typedOut];
 
   const gap = ver >= 17 ? 5 : 4;
   const counts = new Map<number, number>();
@@ -3355,6 +3634,7 @@ function premodelAttributeDictionaries(
     const ok =
       data[i] !== 0 &&
       (data[i + 1] & 0x80) !== 0 &&
+      !(data[i] === 0xff && data[i + 1] === 0xff) &&
       data[i + 2] === 0 &&
       data[i + 3] === 0 &&
       (ver < 17 || data[i + 4] === 0) &&
@@ -3387,10 +3667,37 @@ function premodelAttributeDictionaries(
     const [, cname, val] = ar.readObject(ar.r);
     if (cname === 'CAttributeContainer' && val) containers.push(val);
   } catch {
-    return out;
+    return [out, typedOut];
   }
 
-  const cslot = ar.classSlot.get('CAttributeContainer');
+  let cslot = ar.classSlot.get('CAttributeContainer');
+  if (!(containers.length > 0 && Array.isArray(containers[0].children) && containers[0].children.length > 0)) {
+    const namedTail = new Uint8Array(2 + 15);
+    namedTail[0] = 0x0f;
+    namedTail[1] = 0x00;
+    for (let i = 0; i < 15; i++) namedTail[2 + i] = 'CAttributeNamed'.charCodeAt(i);
+    let ndFrom = ar.r.pos;
+    while (true) {
+      const ndAt = findBytesRange(data, namedTail, ndFrom + 4, end);
+      if (ndAt < 0) break;
+      if (data[ndAt - 4] === 0xff && data[ndAt - 3] === 0xff) {
+        const ndAbs = ndAt - 4;
+        const back = ver >= 17 ? 5 : 4;
+        if (ndAbs >= back) {
+          const candRef = data[ndAbs - back] | (data[ndAbs - back + 1] << 8);
+          if ((candRef & 0x8000) !== 0 && candRef !== 0xffff) {
+            cslot = candRef & 0x7fff;
+            ar.classSlot.set('CAttributeContainer', cslot);
+            ar.slots.set(cslot, ['class', 'CAttributeContainer', 0]);
+            if (counts.size > 0) ar.nextSlot = Math.max(named - 1, cslot + 1);
+          }
+        }
+        break;
+      }
+      ndFrom = ndAt - 3;
+    }
+  }
+
   if (cslot !== undefined && (0x8000 | cslot) <= 0xffff) {
     const tagVal = 0x8000 | cslot;
     const tagBytes = new Uint8Array([tagVal & 0xff, (tagVal >> 8) & 0xff]);
@@ -3411,17 +3718,28 @@ function premodelAttributeDictionaries(
     }
   }
 
+  const typedByName = new Map<string, number>();
   for (const c of containers) {
     const dicts = extractLegacyAttributeDictionaries(c);
     for (const dictName of Object.keys(dicts)) {
       if (!out[dictName]) out[dictName] = {};
       Object.assign(out[dictName], dicts[dictName]);
     }
+    for (const [dictName, tEntries] of extractLegacyTypedAttributeDictionaries(c)) {
+      if (dictName === 'ModelProperties') continue;
+      let idx = typedByName.get(dictName);
+      if (idx === undefined) {
+        idx = typedOut.length;
+        typedByName.set(dictName, idx);
+        typedOut.push([dictName, {}]);
+      }
+      Object.assign(typedOut[idx][1], tEntries);
+    }
   }
   // `ModelProperties` (Name, Description, IsDynamic, ...) is SketchUp's own
   // model-info record, not listed by `Sketchup::Model#attribute_dictionaries`.
   delete out['ModelProperties'];
-  return out;
+  return [out, typedOut];
 }
 
 export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): ParsedRawData {
@@ -3509,6 +3827,8 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
       texture,
       colorized,
       colorizeType: v.colorize_type ?? 0,
+      attributeDictionaries: extractLegacyAttributeDictionaries(v.attrs),
+      typedAttributeDictionaries: extractLegacyTypedAttributeDictionaries(v.attrs),
     };
     materialsMap.set(v.name, matObj);
     materialIdToName.set(s, v.name);
@@ -3518,6 +3838,8 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
   const layerColors = new Map<string, [number, number, number]>();
   const layerHidden = new Map<string, boolean>();
   const layerLineStyles = new Map<string, string>();
+  const layerAttributeDictionaries = new Map<string, Record<string, Record<string, VffAttrValue>>>();
+  const layerTypedAttributeDictionaries = new Map<string, Array<[string, Record<string, TypedAttributeValue>]>>();
   const layerIdToName = new Map<number, string>();
   for (const [s, v] of layers) {
     const rgba: number[] = v.rgba || [136, 136, 136, 255];
@@ -3526,6 +3848,10 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     if (v.lineStyle) {
       layerLineStyles.set(v.name, v.lineStyle);
     }
+    const ldicts = extractLegacyAttributeDictionaries(v.attrs);
+    if (Object.keys(ldicts).length > 0) layerAttributeDictionaries.set(v.name, ldicts);
+    const ltdicts = extractLegacyTypedAttributeDictionaries(v.attrs);
+    if (ltdicts.length > 0) layerTypedAttributeDictionaries.set(v.name, ltdicts);
     layerIdToName.set(s, v.name);
   }
   if (!layerColors.has('Layer0')) {
@@ -3548,7 +3874,16 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
         let b = ar.prebuilt.get(s);
         if (b === undefined) {
           b = new LegacyBuilder();
-          fillBuilder(b, d.ents, slots, ar.pids, ar.prebuilt);
+          fillBuilder(b, d.ents, slots, ar.pids, ar.prebuilt, ar);
+        } else if (b.pendingTexts.length > 0) {
+          for (const pending of b.pendingTexts) {
+            let pt = attachedTextPoint(pending.v, slots, ar.prebuilt, ar);
+            if (pt === null && pending.v.faceAnchor != null) {
+              pt = resolveLegacyFaceAnchor(pending.v.faceAnchor, slots, ar.prebuilt);
+            }
+            if (pt !== null) b.texts[pending.idx].point = pt;
+          }
+          b.pendingTexts = [];
         }
         defsDict.set(s, {
           guid: d.guid,
@@ -3558,6 +3893,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
           alwaysFacesCamera: d.faces_camera || false,
           shadowsFaceSun: d.shadows_face_sun || false,
           attributeDictionaries: extractLegacyAttributeDictionaries(d.attrs),
+          typedAttributeDictionaries: extractLegacyTypedAttributeDictionaries(d.attrs),
           builder: b,
         });
         processed++;
@@ -3577,7 +3913,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
 
   const rootBuilder = new LegacyBuilder();
   try {
-    fillBuilder(rootBuilder, root, slots, ar.pids, ar.prebuilt);
+    fillBuilder(rootBuilder, root, slots, ar.pids, ar.prebuilt, ar);
   } catch (e) {
     throw new SkpParseError(`Failed while building root entities: ${(e as Error).message}`, {
       stage: 'legacy_defs',
@@ -3586,10 +3922,12 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     });
   }
   let modelAttributeDictionaries: Record<string, Record<string, VffAttrValue>>;
+  let modelTypedAttributeDictionaries: Array<[string, Record<string, TypedAttributeValue>]>;
   try {
-    modelAttributeDictionaries = premodelAttributeDictionaries(data, ar.ver);
+    [modelAttributeDictionaries, modelTypedAttributeDictionaries] = premodelAttributeDictionaries(data, ar.ver);
   } catch {
     modelAttributeDictionaries = {};
+    modelTypedAttributeDictionaries = [];
   }
 
   defsDict.set('ROOT', {
@@ -3600,15 +3938,25 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     alwaysFacesCamera: false,
     shadowsFaceSun: false,
     attributeDictionaries: modelAttributeDictionaries,
+    typedAttributeDictionaries: modelTypedAttributeDictionaries,
     builder: rootBuilder,
   });
 
+  let camera: ViewCamera | null;
+  try {
+    camera = readModelCamera(data, ar.walkStart);
+  } catch {
+    camera = null;
+  }
+
+  const tail = ar.r.pos;
   let pages: RawPage[];
   try {
     pages = readPageList(data, ar) ?? scanPages(data, ar);
   } catch {
     pages = [];
   }
+  const styles = readModelStyles(data, tail);
 
   let faceColors: [[number, number, number], [number, number, number]] | null;
   try {
@@ -3638,21 +3986,264 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     layerColors,
     layerHidden,
     layerLineStyles,
+    layerAttributeDictionaries,
+    layerTypedAttributeDictionaries,
     layerIdToName,
     // Scenes come from the scene list in the document tail (see readPageList).
     // Classic files carry no model-level linear dimensions - they surface as
     // text-only dimensions per definition, via each entity list's own
     // CDimensionLinear reads.
     pages,
+    camera,
     dimensions: [],
     materialIdToName,
     materialsMap,
     materialsByFolder: new Map(),
-    styles: [],
+    styles,
     faceColors,
     colorByTag,
     modelAttributeDictionaries,
+    modelTypedAttributeDictionaries,
     defsDict,
     unreadRootEntities: ar.unreadRootEntities,
   };
+}
+
+// ── Model styles (#739) ──────────────────────────────────────────────────
+
+function spellRyuGeneral(rawDigits: string, exp10: number, neg: boolean): string {
+  const digits = rawDigits.replace(/0+$/, '') || '0';
+  const sciMant = digits.length === 1 ? digits : `${digits[0]}.${digits.slice(1)}`;
+  const expSign = exp10 >= 0 ? '+' : '-';
+  const expDigits = String(Math.abs(exp10)).padStart(2, '0');
+  const sci = `${sciMant}e${expSign}${expDigits}`;
+  let chosen = sci;
+  if (exp10 >= -10 && exp10 <= 30) {
+    const dlen = digits.length;
+    let fixed: string;
+    if (exp10 >= dlen - 1) {
+      fixed = digits + '0'.repeat(exp10 - dlen + 1);
+    } else if (exp10 >= 0) {
+      const split = exp10 + 1;
+      fixed = `${digits.slice(0, split)}.${digits.slice(split)}`;
+    } else {
+      fixed = `0.${'0'.repeat(-exp10 - 1)}${digits}`;
+    }
+    if (fixed.length <= sci.length) chosen = fixed;
+  }
+  return neg ? `-${chosen}` : chosen;
+}
+
+function spellF32(bits: number, val: number): string {
+  const neg = (bits >>> 31) !== 0;
+  if (Number.isNaN(val)) return 'nan';
+  if (!Number.isFinite(val)) return neg ? '-inf' : 'inf';
+  const aval = Math.abs(val);
+  if (aval === 0) return neg ? '-0' : '0';
+  for (let prec = 1; prec <= 9; prec++) {
+    const cand = aval.toExponential(prec - 1);
+    if (Math.fround(Number(cand)) === aval) {
+      const [mant, expStr] = cand.split('e');
+      return spellRyuGeneral(mant.replace('.', ''), parseInt(expStr, 10), neg);
+    }
+  }
+  const [mant, expStr] = aval.toExponential(8).split('e');
+  return spellRyuGeneral(mant.replace('.', ''), parseInt(expStr, 10), neg);
+}
+
+function spellF64(val: number): string {
+  if (Number.isNaN(val)) return 'nan';
+  const neg = val < 0 || Object.is(val, -0);
+  if (!Number.isFinite(val)) return neg ? '-inf' : 'inf';
+  const aval = Math.abs(val);
+  if (aval === 0) return neg ? '-0' : '0';
+  const s = aval.toString();
+  if (s.includes('e')) {
+    const [mant, expStr] = s.split('e');
+    return spellRyuGeneral(mant.replace('.', ''), parseInt(expStr, 10), neg);
+  }
+  const dotIdx = s.indexOf('.');
+  const intPart = dotIdx < 0 ? s : s.slice(0, dotIdx);
+  const fracPart = dotIdx < 0 ? '' : s.slice(dotIdx + 1);
+  if (intPart !== '0') {
+    return spellRyuGeneral(intPart + fracPart, intPart.length - 1, neg);
+  }
+  const stripped = fracPart.replace(/^0+/, '');
+  return spellRyuGeneral(stripped, -(fracPart.length - stripped.length + 1), neg);
+}
+
+function readStyleValue(r: R, type: number): string | null {
+  switch (type) {
+    case 1:
+      if (r.pos + 1 > r.data.length) return null;
+      return r.u8() !== 0 ? '1' : '0';
+    case 3:
+      if (r.pos + 2 > r.data.length) return null;
+      return String(r.i16());
+    case 4:
+    case 5:
+      if (r.pos + 4 > r.data.length) return null;
+      return String(r.i32());
+    case 6: {
+      if (r.pos + 4 > r.data.length) return null;
+      const view = new DataView(r.data.buffer, r.data.byteOffset + r.pos, 4);
+      const bits = view.getUint32(0, true);
+      const val = view.getFloat32(0, true);
+      r.pos += 4;
+      return spellF32(bits, val);
+    }
+    case 7:
+      if (r.pos + 8 > r.data.length) return null;
+      return spellF64(r.f64());
+    default:
+      return null;
+  }
+}
+
+function styleHeadPrecedes(data: Uint8Array, at: number): boolean {
+  const kClass = 'CSkpStyle';
+  const kGuidLen = 16;
+  const tagEndsAt = (q: number): boolean => {
+    if (q < 2) return false;
+    if ((data[q - 1] & 0x80) !== 0) return data[q - 1] !== 0xff || data[q - 2] !== 0xff;
+    return q >= kClass.length && matchesAscii(data, q - kClass.length, kClass);
+  };
+  const nullAttrsEndAt = (q: number): boolean =>
+    q >= 2 && data[q - 1] === 0 && data[q - 2] === 0 && tagEndsAt(q - 2);
+
+  if (at < kGuidLen) return false;
+  const guid = at - kGuidLen;
+  if (nullAttrsEndAt(guid)) return true;
+  for (let k = 0; k <= 8 && guid >= k + 1; k++) {
+    if (popcount8(data[guid - k - 1]) === k && nullAttrsEndAt(guid - k - 1)) return true;
+  }
+  return false;
+}
+
+function readStyleString(r: R): string | null {
+  const p = r.pos;
+  const d = r.data;
+  if (p + 4 > d.length || d[p] !== 0xff || d[p + 1] !== 0xfe || d[p + 2] !== 0xff) return null;
+  let chars = d[p + 3];
+  let hdr = 4;
+  if (chars === 255) {
+    if (p + 6 > d.length) return null;
+    chars = d[p + 4] | (d[p + 5] << 8);
+    hdr = 6;
+  }
+  if (chars > 4096 || p + hdr + chars * 2 > d.length) return null;
+  return r.utf16();
+}
+
+function readModelStyle(data: Uint8Array, at: number): { style: Style; end: number } | null {
+  if (!styleHeadPrecedes(data, at)) return null;
+  try {
+    const r = new R(data, at);
+    if (readStyleString(r) === null) return null;
+    if (r.pos + 4 > data.length) return null;
+    r.u32();
+    const name = readStyleString(r);
+    if (name === null) return null;
+    const description = readStyleString(r);
+    if (description === null) return null;
+    if (r.pos + 4 > data.length) return null;
+    const count = r.u32();
+    if (count < 8 || count > 512) return null;
+    const items: Record<number, { type: number; value: string }> = {};
+    let frontColor: [number, number, number] | null = null;
+    let backColor: [number, number, number] | null = null;
+    let lastId = 0;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    for (let i = 0; i < count; i++) {
+      if (r.pos + 8 > data.length) return null;
+      const id = r.u32();
+      const values = r.u32();
+      if (id < 1000 || id > 0xffff || id <= lastId || values > 4) return null;
+      lastId = id;
+      for (let j = 0; j < values; j++) {
+        if (r.pos + 4 > data.length) return null;
+        const type = r.u32();
+        const valueAt = r.pos;
+        const value = readStyleValue(r, type);
+        if (value === null) return null;
+        if (j > 0) continue;
+        if ((id === 2002 || id === 2003) && (type === 4 || type === 5)) {
+          const n = view.getUint32(valueAt, true);
+          const c: [number, number, number] = [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff];
+          if (id === 2002) frontColor = c;
+          else backColor = c;
+        }
+        items[id] = { type, value };
+      }
+    }
+    return {
+      style: {
+        name,
+        description,
+        frontColor,
+        backColor,
+        items,
+        folder: '',
+        active: false,
+        workingCopy: false,
+        modified: false,
+      },
+      end: r.pos,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function styleItemsEqual(
+  a: Record<number, { type: number; value: string }>,
+  b: Record<number, { type: number; value: string }>
+): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    const numK = Number(k);
+    const va = a[numK];
+    const vb = b[numK];
+    if (!vb || va.type !== vb.type || va.value !== vb.value) return false;
+  }
+  return true;
+}
+
+function readModelStyles(data: Uint8Array, tail: number): Style[] {
+  const kGuidLen = 16;
+  const styles: Style[] = [];
+  const guids: Uint8Array[] = [];
+  for (let i = Math.max(tail, kGuidLen); i + 3 <= data.length; ) {
+    let hit: { style: Style; end: number } | null = null;
+    if (data[i] === 0xff && data[i + 1] === 0xfe && data[i + 2] === 0xff) {
+      hit = readModelStyle(data, i);
+    }
+    if (!hit) {
+      i++;
+      continue;
+    }
+    guids.push(data.subarray(i - kGuidLen, i));
+    styles.push(hit.style);
+    i = hit.end;
+  }
+  if (styles.length < 2) {
+    if (styles.length > 0) styles[0].active = true;
+    return styles;
+  }
+  const copy = styles.length - 1;
+  styles[copy].workingCopy = true;
+  let current = copy;
+  for (let i = 0; i < copy && current === copy; i++) {
+    if (bytesEqual(guids[i], guids[copy])) current = i;
+  }
+  for (let i = 0; i < copy && current === copy; i++) {
+    if (styles[i].name === styles[copy].name) current = i;
+  }
+  if (current === copy && copy === 1) current = 0;
+  if (current === copy) return styles;
+  styles[current].active = true;
+  styles[current].modified = !styleItemsEqual(styles[current].items, styles[copy].items);
+  return styles;
 }

@@ -4789,6 +4789,8 @@ def test_header_counter_for_two_groups_matches_the_other_ports():
 
 
 def test_opaque_textured_material_uses_alpha_255_and_pid_starts_at_6(tmp_path):
+    import importlib.util
+
     png = tmp_path / "tex.png"
     png.write_bytes(_make_test_png())
     builder = create()
@@ -4799,7 +4801,8 @@ def test_opaque_textured_material_uses_alpha_255_and_pid_starts_at_6(tmp_path):
     builder.save(str(out))
     model = SkpFile.open(str(out)).parse()
     assert len(model.materials) == 1
-    assert model.materials[0].color == (255, 255, 255, 255)
+    expected_rgb = (200, 50, 50) if importlib.util.find_spec("PIL") else (255, 255, 255)
+    assert model.materials[0].color == (*expected_rgb, 255)
     assert model.materials[0].colorized is False
 
 
@@ -5198,3 +5201,202 @@ def test_curves_leave_existing_and_retracing_edges_out_of_new_curves(tmp_path):
     b3.save(str(out3))
     parsed3 = SkpFile.open(str(out3)).parse()
     assert len(parsed3.root.arcs) == 3  # 1 full circle + 2 two-segment sub-arcs
+
+
+def test_textured_material_average_color_png_jpeg_tiff_and_fallback(tmp_path, monkeypatch):
+    import builtins
+    import importlib.util
+
+    has_pil = importlib.util.find_spec("PIL") is not None
+    png_frac = bytes.fromhex(
+        "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a73"
+        "0000001649444154789c63b863a3a1517187c1664bf0e7531a00273705e5b95b39c2"
+        "0000000049454e44ae426082"
+    )
+    png_rgba = bytes.fromhex(
+        "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24"
+        "0000001849444154789c633c91a2f19f8181818191e1d70910cd00002f850418ec31f950"
+        "0000000049454e44ae426082"
+    )
+    jpg_2tile = bytes.fromhex(
+        "ffd8ffe000104a46494600010100000100010000ffdb004300020101010101020101010202020202040302020202"
+        "0504040304060506060605060606070908060709070606080b08090a0a0a0a0a06080b0c0b0a0c090a0a0affdb00"
+        "4301020202020202050303050a0706070a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+        "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0affc00011080008001003011100021101031101ffc4001f00000105"
+        "01010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d"
+        "01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a2526"
+        "2728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485"
+        "868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6"
+        "d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f010003010101010101010101000000000000"
+        "0102030405060708090a0bffc400b511000201020404030407050404000102770001020311040521310612415107"
+        "61711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a4344"
+        "45464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798"
+        "999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9"
+        "eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00f27afe6b3fd483b0aff590ff009d73ffd9"
+    )
+    tif_2x2 = bytes.fromhex(
+        "49492a00080000000a00000104000100000002000000010104000100000002000000020103000300000086000000"
+        "03010300010000000100000006010300010000000200000011010400010000008c00000015010300010000000300"
+        "000016010400010000000200000017010400010000000c0000001c01030001000000010000000000000008000800"
+        "08003c8cd23c8cd23c8cd23c8cd2"
+    )
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"\x42" * 32
+
+    p_frac = tmp_path / "frac.png"
+    p_rgba = tmp_path / "rgba.png"
+    p_jpg = tmp_path / "tile.jpg"
+    p_tif = tmp_path / "solid.tif"
+    p_fake = tmp_path / "fake.png"
+    p_frac.write_bytes(png_frac)
+    p_rgba.write_bytes(png_rgba)
+    p_jpg.write_bytes(jpg_2tile)
+    p_tif.write_bytes(tif_2x2)
+    p_fake.write_bytes(fake_png)
+
+    b = create()
+    m_frac = b.add_texture_material("PngFrac", str(p_frac), filename="frac.png")
+    m_rgba = b.add_texture_material("PngRgba", str(p_rgba), filename="rgba.png")
+    m_jpg = b.add_texture_material("JpgTile", str(p_jpg), filename="tile.jpg")
+    m_tif = b.add_texture_material("TifSolid", str(p_tif), filename="solid.tif")
+    m_fake = b.add_texture_material("FakePng", str(p_fake), filename="fake.png")
+    for idx, m in enumerate((m_frac, m_rgba, m_jpg, m_tif, m_fake)):
+        x0 = idx * 20.0
+        b.add_face([(x0, 0.0, 0.0), (x0 + 10.0, 0.0, 0.0), (x0 + 10.0, 10.0, 0.0)], material=m)
+
+    raw = b.to_bytes()
+    out_skp = tmp_path / "tex_avg_colors.skp"
+    out_skp.write_bytes(raw)
+    parsed = SkpFile.open(str(out_skp)).parse()
+    by_name = {m.name: m.color for m in parsed.materials}
+    if has_pil:
+        assert by_name == {
+            "PngFrac": (140, 140, 95, 255),
+            "PngRgba": (100, 175, 120, 255),
+            "JpgTile": (130, 100, 125, 255),
+            "TifSolid": (60, 140, 210, 255),
+            "FakePng": (255, 255, 255, 255),
+        }
+        assert bytes([100, 175, 120, 127, 0, 100, 175, 120, 255]) in raw
+    else:
+        assert all(c == (255, 255, 255, 255) for c in by_name.values())
+
+    # Without Pillow installed, every format falls back to white (255, 255, 255, 255).
+    real_import = builtins.__import__
+
+    def _block_pil(name, *args, **kwargs):
+        if name == "PIL" or name.startswith("PIL."):
+            raise ImportError("PIL blocked for fallback test")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _block_pil)
+    b_nopil = create()
+    m_np = b_nopil.add_texture_material("NoPilPng", str(p_frac), filename="frac.png")
+    b_nopil.add_face(SQUARE, material=m_np)
+    out_np = tmp_path / "tex_nopil.skp"
+    out_np.write_bytes(b_nopil.to_bytes())
+    parsed_np = SkpFile.open(str(out_np)).parse()
+    assert parsed_np.materials[0].color == (255, 255, 255, 255)
+
+
+def test_textured_material_average_color_16bit_greyscale_modes(tmp_path):
+    import importlib.util
+    import random
+    import zlib
+
+    if importlib.util.find_spec("PIL") is None:
+        pytest.skip("Pillow not installed")
+    from PIL import Image
+
+    def _png_chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+    def _make_png_g16(rows_u16, trns=None) -> bytes:
+        h = len(rows_u16)
+        w = len(rows_u16[0])
+        ihdr = struct.pack(">IIBBBBB", w, h, 16, 0, 0, 0, 0)
+        scan = bytearray()
+        for row in rows_u16:
+            scan.append(0)
+            for v in row:
+                scan += struct.pack(">H", v)
+        out = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr)
+        if trns is not None:
+            out += _png_chunk(b"tRNS", struct.pack(">H", trns))
+        out += _png_chunk(b"IDAT", zlib.compress(bytes(scan)))
+        out += _png_chunk(b"IEND", b"")
+        return out
+
+    def _make_tiff_g16_be(rows_u16) -> bytes:
+        h = len(rows_u16)
+        w = len(rows_u16[0])
+        pix = b"".join(struct.pack(f">{w}H", *r) for r in rows_u16)
+        ifd_count = 9
+        pix_off = 8 + 2 + ifd_count * 12 + 4
+
+        def _entry(tag: int, typ: int, cnt: int, val: int) -> bytes:
+            vb = struct.pack(">HH", val, 0) if (typ == 3 and cnt == 1) else struct.pack(">I", val)
+            return struct.pack(">HHI", tag, typ, cnt) + vb
+
+        entries = b"".join([
+            _entry(256, 4, 1, w),
+            _entry(257, 4, 1, h),
+            _entry(258, 3, 1, 16),
+            _entry(259, 3, 1, 1),
+            _entry(262, 3, 1, 1),
+            _entry(273, 4, 1, pix_off),
+            _entry(277, 3, 1, 1),
+            _entry(278, 4, 1, h),
+            _entry(279, 4, 1, len(pix)),
+        ])
+        return b"MM\x00*" + struct.pack(">I", 8) + struct.pack(">H", ifd_count) + entries + struct.pack(">I", 0) + pix
+
+    known_rows = [[0x1020, 0x4080], [0x84FF, 0xF610]]  # (0x10 + 0x40 + 0x84 + 0xF6) // 4 == 114
+    half_rows = [[0x7FFF, 0x7FFF], [0x7FFF, 0x7FFF]]   # 0x7FFF >> 8 == 127 (not 128 or 255)
+    rng = random.Random(34)
+    noise_rows = [[rng.randrange(0, 65536) for _ in range(16)] for _ in range(16)]  # >>8 mean 131 vs clipped 254
+
+    p_known = tmp_path / "g16_known.png"
+    p_half = tmp_path / "g16_half.png"
+    p_trns = tmp_path / "g16_trns.png"
+    p_noise = tmp_path / "g16_noise.png"
+    p_tif_be = tmp_path / "g16_be.tif"
+    p_known.write_bytes(_make_png_g16(known_rows))
+    p_half.write_bytes(_make_png_g16(half_rows))
+    p_trns.write_bytes(_make_png_g16(known_rows, trns=0x4080))
+    p_noise.write_bytes(_make_png_g16(noise_rows))
+    p_tif_be.write_bytes(_make_tiff_g16_be(known_rows))
+
+    b = create()
+    handles = [
+        b.add_texture_material("Known", str(p_known), filename="g16_known.png"),
+        b.add_texture_material("Half", str(p_half), filename="g16_half.png"),
+        b.add_texture_material("Trns", str(p_trns), filename="g16_trns.png"),
+        b.add_texture_material("Noise", str(p_noise), filename="g16_noise.png"),
+        b.add_texture_material("TifBE", str(p_tif_be), filename="g16_be.tif"),
+    ]
+    for idx, mh in enumerate(handles):
+        x0 = idx * 20.0
+        b.add_face([(x0, 0.0, 0.0), (x0 + 10.0, 0.0, 0.0), (x0 + 10.0, 10.0, 0.0)], material=mh)
+
+    raw = b.to_bytes()
+    out_skp = tmp_path / "tex_g16.skp"
+    out_skp.write_bytes(raw)
+    parsed = SkpFile.open(str(out_skp)).parse()
+    by_name = {m.name: m.color for m in parsed.materials}
+    assert by_name == {
+        "Known": (114, 114, 114, 255),
+        "Half": (127, 127, 127, 255),
+        "Trns": (114, 114, 114, 255),
+        "Noise": (131, 131, 131, 255),
+        "TifBE": (114, 114, 114, 255),
+    }
+    # 16-bit PNG tRNS key 0x4080 makes 1 of 4 pixels transparent: (255 * 3) // 4 == 191.
+    assert bytes([114, 114, 114, 191, 0, 114, 114, 114, 255]) in raw
+
+    # Direct check on Pillow I;16L and signed 32-bit I (including clamping and transparency).
+    im_i16l = Image.frombytes("I;16L", (2, 2), struct.pack("<4H", 0x1020, 0x4080, 0x84FF, 0xF610))
+    assert create_module._average_pil_grey16_rgba(im_i16l, 4) == (114, 114, 114, 255)
+    im_i = Image.frombytes("I", (2, 2), struct.pack("=4i", -50, 0x4080, 0x84FF, 0x20000))
+    im_i.info["transparency"] = 0x4080
+    assert create_module._average_pil_grey16_rgba(im_i, 4) == (112, 112, 112, 191)

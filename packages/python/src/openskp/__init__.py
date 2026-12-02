@@ -35,7 +35,7 @@ from .instanced_scene import (
     LocalPrimitive,
     SceneBounds,
 )
-from .model import ArcCurve, SkpFile, SkpModel, loose_edge_runs
+from .model import ArcCurve, Page, SkpFile, SkpModel, Style, StyleItem, ViewCamera, loose_edge_runs
 from .provenance import (
     DerivedPathSummary,
     ProvenanceItem,
@@ -44,6 +44,15 @@ from .provenance import (
     provenance_report,
 )
 from .scene import Scene, InstanceNode, MeshMetadata, GlbPrimitive, SceneTexture
+from .scrub import (
+    ALL_SCRUB_CATEGORIES,
+    DEFAULT_SCRUB_CATEGORIES,
+    OPTIONAL_SCRUB_CATEGORIES,
+    ArchiveEntryDiff,
+    ScrubActionItem,
+    ScrubResult,
+    scrub,
+)
 
 logging.getLogger("openskp").addHandler(logging.NullHandler())
 
@@ -54,6 +63,10 @@ except PackageNotFoundError:
 __all__: list[str] = [
     "SkpFile",
     "SkpModel",
+    "Style",
+    "StyleItem",
+    "Page",
+    "ViewCamera",
     "ArcCurve",
     "Scene",
     "InstanceNode",
@@ -84,6 +97,13 @@ __all__: list[str] = [
     "ProvenanceItem",
     "ProvenanceSource",
     "DerivedPathSummary",
+    "scrub",
+    "ScrubResult",
+    "ScrubActionItem",
+    "ArchiveEntryDiff",
+    "DEFAULT_SCRUB_CATEGORIES",
+    "OPTIONAL_SCRUB_CATEGORIES",
+    "ALL_SCRUB_CATEGORIES",
     "__version__",
 ]
 

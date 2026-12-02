@@ -280,6 +280,82 @@ pub fn stringify_attr_dictionaries(src: &ParsedAttrDictionaries) -> StringDictio
         .collect()
 }
 
+/// A custom attribute value covering all 13 classic `CAttributeNamed` value types:
+/// `0x00` `Null`, `0x02` `Byte`, `0x03` `Short`, `0x04` `Int32`, `0x05` `Float`,
+/// `0x06` `Double`, `0x07` `Bool`, `0x08` `Color`, `0x09` `Timestamp`, `0x0A` `String`,
+/// `0x0B` `Array`, `0x0C` `Length`, `0x11` `Point3d`, `0x12` `Vector3d`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AttributeValue {
+    /// Null / Empty (`0x00`).
+    Null,
+    /// Unsigned 8-bit byte (`0x02`).
+    Byte(u8),
+    /// Signed 16-bit integer (`0x03`).
+    Short(i16),
+    /// Signed 32-bit integer (`0x04`).
+    Int32(i32),
+    /// IEEE 754 32-bit float (`0x05`).
+    Float(f32),
+    /// IEEE 754 64-bit double (`0x06`).
+    Double(f64),
+    /// Boolean (`0x07`).
+    Bool(bool),
+    /// RGBA colour (`0x08`).
+    Color(Color4),
+    /// Unsigned 32-bit Unix timestamp in seconds (`0x09`).
+    Timestamp(u32),
+    /// UTF-16 string (`0x0A`).
+    String(String),
+    /// Nested array of typed attribute values (`0x0B`).
+    Array(Vec<AttributeValue>),
+    /// SketchUp `Length` in inches (`0x0C`).
+    Length(f64),
+    /// SketchUp `Geom::Point3d` (`0x11`).
+    Point3d(Vec3),
+    /// SketchUp `Geom::Vector3d` (`0x12`).
+    Vector3d(Vec3),
+}
+
+impl From<&str> for AttributeValue {
+    fn from(v: &str) -> Self {
+        AttributeValue::String(v.to_owned())
+    }
+}
+
+impl From<String> for AttributeValue {
+    fn from(v: String) -> Self {
+        AttributeValue::String(v)
+    }
+}
+
+impl From<i32> for AttributeValue {
+    fn from(v: i32) -> Self {
+        AttributeValue::Int32(v)
+    }
+}
+
+impl From<f64> for AttributeValue {
+    fn from(v: f64) -> Self {
+        AttributeValue::Double(v)
+    }
+}
+
+impl From<bool> for AttributeValue {
+    fn from(v: bool) -> Self {
+        AttributeValue::Bool(v)
+    }
+}
+
+/// One ordered `CAttributeNamed` dictionary preserving exact classic value types and entry order.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct OrderedAttributeDict {
+    pub name: String,
+    pub entries: Vec<(String, AttributeValue)>,
+}
+
+/// Ordered list of [`OrderedAttributeDict`]s on an entity or model.
+pub type OrderedAttributeDictList = Vec<OrderedAttributeDict>;
+
 // ── geometry ─────────────────────────────────────────────────────────────
 
 /// 3D point in raw SketchUp space (Z-up, inches).
@@ -401,6 +477,10 @@ pub struct Face {
     /// SketchUp's persistent entity id (`0` when the file predates SketchUp
     /// 2017 persistent ids). Matches entries in [`Page::hidden_entity_ids`].
     pub persistent_id: u64,
+    /// Named attribute dictionaries attached directly to this face.
+    pub attribute_dictionaries: ParsedAttrDictionaries,
+    /// Ordered typed attribute dictionaries preserving all 13 classic value types.
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
 // ── layers, materials, styles ───────────────────────────────────────────
@@ -416,6 +496,10 @@ pub struct Layer {
     pub line_style: String,
     /// Named `CAttributeNamed` dictionaries on this `CLayer` (legacy only).
     pub attribute_dictionaries: StringDictionaries,
+    /// Typed parsed attribute dictionaries on this `CLayer`.
+    pub parsed_dictionaries: ParsedAttrDictionaries,
+    /// Ordered typed attribute dictionaries preserving all 13 classic value types.
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
 impl Default for Layer {
@@ -426,6 +510,8 @@ impl Default for Layer {
             hidden: false,
             line_style: String::new(),
             attribute_dictionaries: BTreeMap::new(),
+            parsed_dictionaries: BTreeMap::new(),
+            typed_attribute_dictionaries: Vec::new(),
         }
     }
 }
@@ -474,6 +560,8 @@ pub struct Material {
     pub texture: Option<Texture>,
     pub colorized: bool,
     pub colorize_type: i32,
+    pub attribute_dictionaries: ParsedAttrDictionaries,
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
 impl Default for Material {
@@ -486,6 +574,8 @@ impl Default for Material {
             texture: None,
             colorized: false,
             colorize_type: 0,
+            attribute_dictionaries: BTreeMap::new(),
+            typed_attribute_dictionaries: Vec::new(),
         }
     }
 }
@@ -528,6 +618,7 @@ pub struct Style {
     pub items: BTreeMap<i32, StyleItem>,
     pub watermarks: Vec<StyleWatermark>,
     /// Folder of this style in the SKP ZIP ("styles/<folder>/style.xml").
+    /// Empty for a classic (SketchUp 2020 and older) file, which has no folders.
     pub folder: String,
     /// The model's current style.
     pub active: bool,
@@ -562,6 +653,10 @@ pub struct Instance {
     pub hidden: bool,
     /// The placement's own persistent entity id (VFF and 2017+ classic).
     pub id: Option<EntityId>,
+    /// True when this placement was read from a classic `CGroup` record.
+    pub is_group: bool,
+    /// Ordered typed attribute dictionaries preserving all 13 classic value types.
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
 /// Section plane entity.
@@ -591,7 +686,9 @@ pub struct TextEntity {
     pub hidden: bool,
     /// Explicit tag name, or empty for the default tag.
     pub layer: String,
-    /// Anchor position in owner-local inches; `None` when unresolved.
+    /// Anchor position in owner-local inches; `None` when unresolved. For a
+    /// label attached to a vertex it is that vertex's position, taken out
+    /// through the instances the label reaches it through.
     pub point: Option<Vec3>,
     /// Same stored 3-vector as [`Self::leader`] in inches, or `None` when
     /// unresolved; kept for compatibility (earlier OpenSKP writers stored
@@ -831,7 +928,7 @@ impl Page {
     }
 }
 
-/// A view camera (VFF `34BC` record).
+/// A view camera (VFF `34BC` record or classic document-prefix `CCamera`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewCamera {
     pub eye: Vec3,
@@ -896,6 +993,8 @@ pub struct Definition {
     pub is_group: bool,
     /// Native definition attributes from VFF files, preserving booleans, nil and arrays.
     pub parsed_dictionaries: ParsedAttrDictionaries,
+    /// Ordered typed attribute dictionaries preserving all 13 classic value types.
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
 impl Definition {
@@ -1030,7 +1129,10 @@ pub struct SkpModel {
     pub layers: Vec<Layer>,
     /// Saved scenes.
     pub pages: Vec<Page>,
-    /// The view the model was saved with (VFF only).
+    /// The view the model was saved with (VFF `FA01` > `34BC`; in a classic
+    /// pre-2021 file, the document prefix's `CCamera`). SketchUp reopens the
+    /// file at this view whichever scene is selected, even when the scene was
+    /// not updated.
     pub camera: Option<ViewCamera>,
     /// How many top-level entities of a classic (pre-2021) file the reader
     /// couldn't read. It keeps what it read before the first root record it
@@ -1061,8 +1163,11 @@ pub struct SkpModel {
     pub color_by_tag: bool,
     /// Dictionaries attached to the model itself (VFF and classic), values typed.
     pub attribute_dictionaries: ParsedAttrDictionaries,
+    /// Ordered typed attribute dictionaries on the model preserving all 13 classic value types.
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
     pub(crate) root: Definition,
     pub(crate) material_indices: HashMap<EntityId, usize>,
+    pub(crate) layer_names: BTreeMap<EntityId, String>,
 }
 
 impl Default for SkpModel {
@@ -1082,6 +1187,7 @@ impl Default for SkpModel {
             face_back_color: None,
             color_by_tag: false,
             attribute_dictionaries: BTreeMap::new(),
+            typed_attribute_dictionaries: Vec::new(),
             root: Definition {
                 id: 0,
                 guid: "ROOT".into(),
@@ -1089,6 +1195,7 @@ impl Default for SkpModel {
                 ..Default::default()
             },
             material_indices: HashMap::new(),
+            layer_names: BTreeMap::new(),
         }
     }
 }

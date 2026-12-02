@@ -2130,3 +2130,115 @@ fn curves_over_existing_and_retracing_edges_omit_shared_edges() {
     assert_eq!(m3.root().edges.len(), 8);
     assert_eq!(m3.root().arcs.len(), 1);
 }
+
+#[test]
+fn textured_material_stores_sketchup_floor_average_color_for_png_and_white_for_jpeg_tiff() {
+    fn from_hex(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    let png_frac = from_hex(concat!(
+        "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a73",
+        "0000001649444154789c63b863a3a1517187c1664bf0e7531a00273705e5b95b39c2",
+        "0000000049454e44ae426082",
+    ));
+    let png_rgba = from_hex(concat!(
+        "89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d24",
+        "0000001849444154789c633c91a2f19f8181818191e1d70910cd00002f850418ec31f950",
+        "0000000049454e44ae426082",
+    ));
+    let jpg_tile = from_hex(concat!(
+        "ffd8ffe000104a46494600010100000100010000ffdb004300020101010101020101010202020202040302020202",
+        "0504040304060506060605060606070908060709070606080b08090a0a0a0a0a06080b0c0b0a0c090a0a0affdb00",
+        "4301020202020202050303050a0706070a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0affc00011080008001003011100021101031101ffc4001f00000105",
+        "01010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d",
+        "01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a2526",
+        "2728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485",
+        "868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6",
+        "d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f010003010101010101010101000000000000",
+        "0102030405060708090a0bffc400b511000201020404030407050404000102770001020311040521310612415107",
+        "61711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a4344",
+        "45464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798",
+        "999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9",
+        "eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00f27afe6b3fd483b0aff590ff009d73ffd9",
+    ));
+    let tif_solid = from_hex(concat!(
+        "49492a00080000000a00000104000100000002000000010104000100000002000000020103000300000086000000",
+        "03010300010000000100000006010300010000000200000011010400010000008c00000015010300010000000300",
+        "000016010400010000000200000017010400010000000c0000001c01030001000000010000000000000008000800",
+        "08003c8cd23c8cd23c8cd23c8cd2",
+    ));
+
+    let dir = std::env::temp_dir().join(format!(
+        "openskp_rust_texcol_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p_frac = dir.join("frac.png");
+    let p_rgba = dir.join("rgba.png");
+    let p_jpg = dir.join("tile.jpg");
+    let p_tif = dir.join("solid.tif");
+    std::fs::write(&p_frac, &png_frac).unwrap();
+    std::fs::write(&p_rgba, &png_rgba).unwrap();
+    std::fs::write(&p_jpg, &jpg_tile).unwrap();
+    std::fs::write(&p_tif, &tif_solid).unwrap();
+
+    let mut b = create();
+    let opts_fn = |name: &str| openskp::create::TextureMaterialOptions {
+        filename: Some(name.to_owned()),
+        ..Default::default()
+    };
+    let m_frac = b
+        .add_texture_material_with_options("PngFrac", &p_frac, &opts_fn("frac.png"))
+        .unwrap();
+    let m_rgba = b
+        .add_texture_material_with_options("PngRgba", &p_rgba, &opts_fn("rgba.png"))
+        .unwrap();
+    let m_jpg = b
+        .add_texture_material_with_options("JpgTile", &p_jpg, &opts_fn("tile.jpg"))
+        .unwrap();
+    let m_tif = b
+        .add_texture_material_with_options("TifSolid", &p_tif, &opts_fn("solid.tif"))
+        .unwrap();
+    for (i, m) in [m_frac, m_rgba, m_jpg, m_tif].into_iter().enumerate() {
+        let x0 = (i as f64) * 20.0;
+        b.add_face(
+            &[
+                [x0, 0.0, 0.0],
+                [x0 + 10.0, 0.0, 0.0],
+                [x0 + 10.0, 10.0, 0.0],
+            ],
+            &FaceOptions {
+                material: Some(m),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    let raw = b.to_bytes().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let parsed = SkpFile::from_buffer(raw.clone())
+        .parse(&ParseOptions::default())
+        .unwrap();
+    let by_name: std::collections::BTreeMap<_, _> = parsed
+        .materials
+        .iter()
+        .map(|m| (m.name.as_str(), m.color))
+        .collect();
+    assert_eq!(by_name["PngFrac"], [140, 140, 95, 255]);
+    assert_eq!(by_name["PngRgba"], [100, 175, 120, 255]);
+    assert_eq!(by_name["JpgTile"], [255, 255, 255, 255]);
+    assert_eq!(by_name["TifSolid"], [255, 255, 255, 255]);
+
+    let needle = [100u8, 175, 120, 127, 0, 100, 175, 120, 255];
+    assert!(raw.windows(needle.len()).any(|w| w == needle));
+}

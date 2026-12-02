@@ -125,15 +125,20 @@ namespace OpenSkp
         /// carry the same slot, which catches a record read from the wrong offset early.</summary>
         private sealed class Classes
         {
+            public ulong Used;
+
             // CCamera and CDib are declared in the document prefix; the scene records only refer to
             // them, at the schemas every v6+ file uses.
             private readonly Dictionary<string, int> _schema = new Dictionary<string, int> { ["CCamera"] = 5, ["CDib"] = 3 };
             private readonly Dictionary<string, uint> _slot = new Dictionary<string, uint>();
 
+            public bool TryGetSlot(string name, out uint slot) => _slot.TryGetValue(name, out slot);
+
             /// <summary>After a Decl or Class tag: the declaration's header (if any); returns the
             /// schema the object was written with.</summary>
             public int Object(LR r, TagKind kind, uint slot, string name)
             {
+                Used += kind == TagKind.Decl ? 2UL : 1UL;
                 if (kind == TagKind.Decl)
                 {
                     int schema = r.U16();
@@ -226,7 +231,19 @@ namespace OpenSkp
             return refs;
         }
 
-        private static RawPage ReadRecord(Archive ar, LR r, Classes classes)
+        private readonly struct PageLayout
+        {
+            public readonly bool Pid;
+            public readonly bool Compact;
+
+            public PageLayout(bool pid, bool compact)
+            {
+                Pid = pid;
+                Compact = compact;
+            }
+        }
+
+        private static RawPage ReadRecord(Archive ar, LR r, Classes classes, PageLayout? forced = null)
         {
             var (kind, slot) = ReadTag(r);
             if (kind != TagKind.Decl && kind != TagKind.Class)
@@ -235,7 +252,8 @@ namespace OpenSkp
             }
             int schema = classes.Object(r, kind, slot, "CViewPage");
             if (r.U16() != 0) throw new LegacyParseError($"scene with attributes {r.Ctx()}");
-            bool hasPid = schema >= 13 && ar.Ver >= 17;
+            var layout = forced ?? new PageLayout(schema >= 13 && ar.Ver >= 17, schema >= 15);
+            bool hasPid = layout.Pid;
             if (hasPid) SkipPid(r);
             var page = new RawPage { Name = r.Utf16() };
             r.Utf16(); // description
@@ -245,7 +263,7 @@ namespace OpenSkp
             {
                 throw new LegacyParseError($"scene capture flags 0x{flags:x} {r.Ctx()}");
             }
-            if (schema >= 15)
+            if (layout.Compact)
             {
                 // saved through SketchUp's C API: the camera is there when its flag is, and there
                 // is no thumbnail
@@ -282,7 +300,7 @@ namespace OpenSkp
                 {
                     throw new LegacyParseError($"rendering options of a v{ar.Ver} scene");
                 }
-                r.Raw(baseLen + (schema >= 15 ? (hasPid ? 3 : 2) : 0));
+                r.Raw(baseLen + (layout.Compact ? (hasPid ? 3 : 2) : 0));
                 (kind, slot) = ReadTag(r);
                 if (kind == TagKind.Decl || kind == TagKind.Class)
                 {
@@ -302,7 +320,7 @@ namespace OpenSkp
             if ((flags & 0x10) != 0) page.HiddenEntityIds = ReadRefs(r, r.U32());
             if ((flags & 0x20) != 0) page.HiddenLayerIds = ReadRefs(r, r.U32());
             if ((flags & 0x40) != 0) ReadRefs(r, r.U32());
-            if (schema >= 15)
+            if (layout.Compact)
             {
                 r.Raw(TrailerLen - 1);
                 return page;
@@ -328,38 +346,74 @@ namespace OpenSkp
                 // a scene list in a schema this reader doesn't know
                 return LegacyBytes.FindBytes(data, ClassName, ar.R.Pos, data.Length) >= 0 ? null : new List<RawPage>();
             }
-            try
+            if (start < 4) return null;
+            var layouts = new PageLayout?[]
             {
-                uint count = BitConverter.ToUInt32(data, start - 4);
-                if (count < 1 || count > 10000) throw new LegacyParseError($"implausible scene count {count}");
-                var r = new LR(data, start);
-                var classes = new Classes();
-                var pages = new List<RawPage>();
-                for (uint i = 0; i < count; i++) pages.Add(ReadRecord(ar, r, classes));
-                // the list ends with a ref to the selected scene (or a null ref)
-                var (kind, _) = ReadTag(r);
-                if (kind != TagKind.Obj && kind != TagKind.Null)
+                null,
+                new PageLayout(true, true),
+                new PageLayout(true, false),
+                new PageLayout(false, true),
+                new PageLayout(false, false),
+            };
+            foreach (var layout in layouts)
+            {
+                try
                 {
-                    throw new LegacyParseError($"no selected-scene ref after the scenes {r.Ctx()}");
-                }
-                foreach (var page in pages)
-                {
-                    page.HiddenLayerIds = page.HiddenLayerIds.FindAll(id =>
-                        ar.Slots.TryGetValue((int)id, out var ent) && ent.Kind == "obj" && ent.Name == "CLayer");
-                    var pids = new List<long>();
-                    foreach (var id in page.HiddenEntityIds)
+                    uint count = Tlv.ReadU32(data, start - 4);
+                    if (count < 1 || count > 10000) throw new LegacyParseError($"implausible scene count {count}");
+                    var r = new LR(data, start);
+                    var classes = new Classes();
+                    var pages = new List<RawPage>();
+                    var numbers = new List<ulong>();
+                    for (uint i = 0; i < count; i++)
                     {
-                        var pid = ar.ResolveEntityPid((int)id);
-                        if (pid.HasValue) pids.Add(pid.Value);
+                        numbers.Add(classes.Used + (i == 0 ? 1UL : 0UL));
+                        pages.Add(ReadRecord(ar, r, classes, layout));
                     }
-                    page.HiddenEntityIds = pids;
+                    // the list ends with a ref to the selected scene (or a null ref)
+                    var (kind, selV) = ReadTag(r);
+                    if (kind != TagKind.Obj && kind != TagKind.Null)
+                    {
+                        throw new LegacyParseError($"no selected-scene ref after the scenes {r.Ctx()}");
+                    }
+                    foreach (var page in pages)
+                    {
+                        var kept = page.HiddenLayerIds.FindAll(id =>
+                            ar.Slots.TryGetValue((int)id, out var ent) && ent.Kind == "obj" && ent.Name == "CLayer");
+                        if (layout.HasValue && kept.Count != page.HiddenLayerIds.Count)
+                        {
+                            throw new LegacyParseError("hidden layer that is no layer");
+                        }
+                        page.HiddenLayerIds = kept;
+                        var pids = new List<long>();
+                        foreach (var id in page.HiddenEntityIds)
+                        {
+                            var pid = ar.ResolveEntityPid((int)id);
+                            if (pid.HasValue) pids.Add(pid.Value);
+                        }
+                        page.HiddenEntityIds = pids;
+                    }
+                    if (kind == TagKind.Obj)
+                    {
+                        if (count == 1)
+                        {
+                            pages[0].Selected = true;
+                        }
+                        else if (classes.TryGetSlot("CViewPage", out uint declared))
+                        {
+                            for (int i = 0; i < (int)count; i++)
+                            {
+                                pages[i].Selected = declared + numbers[i] == selV;
+                            }
+                        }
+                    }
+                    return pages;
                 }
-                return pages;
+                catch (Exception e) when (e is LegacyParseError || e is ArgumentException || e is IndexOutOfRangeException)
+                {
+                }
             }
-            catch (Exception e) when (e is LegacyParseError || e is ArgumentException || e is IndexOutOfRangeException)
-            {
-                return null;
-            }
+            return null;
         }
 
         private static void SkipTypedRef(Archive ar, LR r, string clsName, Action<Archive, LR> readerFn)

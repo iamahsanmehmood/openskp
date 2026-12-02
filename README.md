@@ -138,6 +138,7 @@ OpenSKP isn't just a library — it's the SketchUp-parsing engine behind real, a
 | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/users/rayscaper-dark.svg" /><img width="120" alt="Rayscaper" src="assets/users/rayscaper-light.svg" /></picture> [Rayscaper](https://rayscaper.com/) | A photorealistic render plugin for SketchUp that updates live as you model. | Reads `.skp` models through OpenSKP. |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="assets/users/modlumi-dark.svg" /><img width="120" alt="Modlumi" src="assets/users/modlumi-light.svg" /></picture> [Modlumi](https://modlumi.com/) | A practical 3D modeling app for independent designers and craftspeople, on Windows and in the browser. | Opens and imports existing `.skp` models through OpenSKP. |
 | [Sawhorse](https://sawhorse3d.com/) | A free, local-first, SketchUp-style push/pull modeler for woodworkers and makers, in the browser and on the desktop. | Opens `.skp` files through the `openskp` npm package. |
+| <img width="56" height="56" alt="DrawPull" src="assets/users/drawpull.svg" /> [DrawPull](https://drawpull3d.com/) | A fast, cross-platform 3D push/pull modeler for architecture and design on desktop and tablets. | Imports and exports `.skp` models natively through OpenSKP's C++ library. |
 
 Using OpenSKP in your own project? [Open an issue](https://github.com/iamahsanmehmood/openskp/issues) or a PR to add it here.
 
@@ -221,7 +222,7 @@ for anything specific to FreeCAD/Blender behavior.
 
 All five languages are on **1.7.0** as of the 2026-11-25 synchronized
 release. The version number is the same, the capability nearly so: Python alone
-writes scenes (`add_scene`) — and, on `main`, 2021+ VFF files (`create_vff`) and a CLI (`openskp info` / `convert`) — and a few smaller differences are listed below. All five parse both the modern VFF (2021+)
+writes scenes (`add_scene`) — and, on `main`, 2021+ VFF files (`create_vff`) and a CLI (`openskp info` / `convert` / `scrub`) — and a few smaller differences are listed below. All five parse both the modern VFF (2021+)
 and classic MFC (SketchUp 4–2020) `.skp` containers, and support the same
 opt-in scene-baking (`buildScene()`) and observability APIs. Full detail
 on what differs between languages, and which real SketchUp file versions
@@ -724,12 +725,14 @@ Developer Guide for the full per-language API.
 ### File Provenance (Python)
 
 `.skp` files routinely carry full disk paths of textures, loaded components,
-imported images, styles, and previous saves, alongside file and definition
-GUIDs, save timestamps, geo-location, 3D Warehouse and plugin dictionaries, and
-contact strings. On `main`, Python exposes `openskp.provenance_report(path)` and
-`openskp info --provenance [--json] file.skp` to list every stored item with the
-exact binary record, tag path, or ZIP entry it came from, plus path-derived
-user-folder names, drive letters, network shares, and implied operating systems:
+imported images, styles, loaded classification schemas, and previous saves,
+alongside file and definition GUIDs, save timestamps, geo-location, 3D Warehouse
+and plugin dictionaries, and contact strings. On `main`, Python exposes
+`openskp.provenance_report(path)` and `openskp info --provenance [--json] file.skp`
+to list every stored item with the exact binary record, tag path, or ZIP entry
+it came from, plus path-derived user-folder names, drive letters, network
+shares, implied operating systems, and kept attribute dictionaries that hold
+folder paths:
 
 ```python
 import openskp
@@ -743,13 +746,27 @@ print(report.derived.distinct_user_folder_count, report.derived.user_folders)
 ```bash
 openskp info --provenance my_model.skp
 openskp info --provenance --json my_model.skp
+
+# Write a copy without these traces (default: contributor, folder prefixes on paths, definition load times)
+openskp scrub my_model.skp my_model_clean.skp
+openskp scrub my_model.skp my_model_clean.skp --remove location history guids plugin-dictionaries warehouse
 ```
+
+`openskp.scrub(src, dst, *, remove=..., keep=..., dry_run=False)` writes a copy
+to `dst` (never modifying `src`) by patching only the selected records — without
+rebuilding the model via `create()` or `open_existing()` — and **does not
+remove** user-typed names, descriptions, leader/dimension text, kept attribute
+values (even when they contain folder paths, email addresses, or web addresses),
+bare texture/component filenames, or embedded thumbnail pixels; those remain
+listed in `result.kept` (with a `--remove plugin-dictionaries` hint when a kept
+dictionary holds folder paths) so the user can decide.
 
 The report states only what is stored in the file and never guesses: it does not
 say `"created on 3 computers"` or `"written by X"`, it says `"3 different user
 folders appear in stored paths"` and lists where — a user-folder name in a
 texture or component path is not proof of authorship. See
-**[docs/PROVENANCE.md](docs/PROVENANCE.md)** for all item kinds and sources.
+**[docs/PROVENANCE.md](docs/PROVENANCE.md)** for all item kinds, sources, and
+clean-up guarantees.
 
 ---
 
@@ -768,7 +785,7 @@ The full source for each topic also lives here as plain Markdown:
 | [Roadmap](ROADMAP.md) | What's next, what's known-broken, and where to start if you want to contribute |
 | [AI-Generated Models](docs/AI_MODELING.md) | Why OpenSKP's writer works well as an AI coding-agent target, real generated examples, and open directions for contributors |
 | [Observability Guide](docs/OBSERVABILITY.md) | Progress reporting + structured errors, in depth |
-| [File Provenance](docs/PROVENANCE.md) | Everything a `.skp` file records about where it came from (`provenance_report`, `openskp info --provenance`) |
+| [File Provenance](docs/PROVENANCE.md) | Inspect `.skp` provenance traces and write a copy without them (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

@@ -49,6 +49,7 @@ def _convert_pages(parsed: Dict[str, Any]) -> List["Page"]:
                 if i in layer_id_to_name
             ],
             hidden_entity_ids=list(pg.get("hidden_entity_ids", [])),
+            selected=bool(pg.get("selected", False)),
             capture_flags=pg.get("capture_flags"),
         )
         for pg in (parsed.get("pages") or [])
@@ -200,6 +201,7 @@ class Face:
     hidden: bool = False
     layer: Optional[int] = None
     persistent_id: int = 0
+    attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 # ── Layers & Materials ────────────────────────────────────────────────────
@@ -233,6 +235,15 @@ class Layer:
     color_b: int = 200
     hidden: bool = False
     line_style: str = ""
+    attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass
+class StyleItem:
+    """One ``<sty:item>`` of a style (``style.xml`` or classic ``CSkpStyle``)."""
+
+    type: int = 0
+    value: str = ""
 
 
 @dataclass
@@ -246,11 +257,23 @@ class Style:
         back_color: Back face color ``(r, g, b)`` 0-255, or ``None``.
             Unpainted faces seen from behind show it — an author may e.g.
             pick a green back color so unpainted garden faces read as grass.
+        description: Style description.
+        items: Every option of the style keyed by SketchUp item id.
+        folder: Folder under ``styles/`` in 2021+ VFF files; empty for classic files.
+        active: ``True`` on the model's current style in its list of styles.
+        working_copy: ``True`` on the working copy holding displayed settings.
+        modified: ``True`` on the active style when edited without updating it.
     """
 
     name: str = ""
     front_color: Optional[Tuple[int, int, int]] = None
     back_color: Optional[Tuple[int, int, int]] = None
+    description: str = ""
+    items: Dict[int, StyleItem] = field(default_factory=dict)
+    folder: str = ""
+    active: bool = False
+    working_copy: bool = False
+    modified: bool = False
 
 
 @dataclass
@@ -323,6 +346,7 @@ class Material:
     texture: Optional[Texture] = None
     colorized: bool = False
     colorize_type: int = 0
+    attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
 # ── Component hierarchy ───────────────────────────────────────────────────
@@ -403,6 +427,7 @@ class Instance:
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     material_id: Optional[int] = None
     hidden: bool = False
+    is_group: bool = False
     id: Optional[int] = None
 
 
@@ -510,6 +535,8 @@ class Page:
         hidden_entity_ids: Persistent ids of the entities this scene hides
             (see ``Instance.id``, ``Edge.persistent_id`` and
             ``Face.persistent_id``).
+        selected: ``True`` for the scene selected when the model was saved
+            (at most one).
         capture_flags: Which properties the scene saves (the boxes ticked
             under "Properties to save" in SketchUp's Scenes panel), as the
             u32 the file stores, or ``None`` when the reader found none
@@ -529,6 +556,7 @@ class Page:
     ortho_height: float = 0.0
     hidden_layers: List[str] = field(default_factory=list)
     hidden_entity_ids: List[int] = field(default_factory=list)
+    selected: bool = False
     capture_flags: Optional[int] = None
 
     def _flag(self, bit: int) -> Optional[bool]:
@@ -609,6 +637,28 @@ PAGE_USE_HIDDEN_LAYERS = 0x020
 PAGE_USE_SECTION_PLANES = 0x040
 PAGE_USE_HIDDEN_GEOMETRY = 0x080
 PAGE_USE_HIDDEN_OBJECTS = 0x100
+
+
+@dataclass
+class ViewCamera:
+    """A view camera (VFF ``34BC`` record or classic prefix ``CCamera``), as
+    scenes and the model's saved view store it.
+
+    Attributes:
+        eye: Camera position ``(x, y, z)`` in inches.
+        target: Point the camera looks at, in inches.
+        up: Camera up vector.
+        fov: Field of view in degrees (SketchUp default 35).
+        parallel: ``True`` for parallel (orthographic) projection.
+        ortho_height: Visible height in inches when ``parallel``.
+    """
+
+    eye: Tuple[float, float, float] = (0.0, 0.0, 1.0)
+    target: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    up: Tuple[float, float, float] = (0.0, 0.0, 1.0)
+    fov: float = 35.0
+    parallel: bool = False
+    ortho_height: float = 0.0
 
 
 @dataclass
@@ -836,6 +886,10 @@ class SkpModel:
         layers: List of :class:`Layer` objects found in the file.
         pages: List of :class:`Page` objects — the file's saved scenes
             (from VFF files and from classic pre-2021 files).
+        camera: The view the model was saved with (VFF ``FA01`` > ``34BC``;
+            in a classic pre-2021 file, the document prefix's ``CCamera``).
+            SketchUp reopens the file at this view whichever scene is
+            selected, even when the scene was not updated.
         dimensions: Model-level linear dimensions with world-space
             endpoints (VFF files). Legacy files surface text-only
             dimensions per definition instead (``Definition.dimensions``).
@@ -885,6 +939,7 @@ class SkpModel:
     root: Definition = field(default_factory=Definition)
     layers: List[Layer] = field(default_factory=list)
     pages: List[Page] = field(default_factory=list)
+    camera: Optional[ViewCamera] = None
     dimensions: List[Dimension] = field(default_factory=list)
     materials: List[Material] = field(default_factory=list)
     materials_by_id: Dict[int, Material] = field(default_factory=dict)
@@ -1071,6 +1126,7 @@ class SkpFile:
                     uv_projected_back=f_data.get("uv_projected_back", False),
                     hidden=f_data.get("hidden", False),
                     persistent_id=f_id if is_vff else f_data.get("persistent_id", 0),
+                    attribute_dictionaries=f_data.get("attribute_dictionaries") or {},
                 )
             # Populate instances
             for inst in builder.instances:
@@ -1082,6 +1138,7 @@ class SkpFile:
                     matrix=inst.get("matrix", []),
                     material_id=inst.get("material_id"),
                     hidden=inst.get("hidden", False),
+                    is_group=bool(inst.get("is_group", False)),
                     layer=layer_id_to_name.get(layer_id, "") if layer_id is not None else "",
                     properties=inst.get("properties", {}),
                     attribute_dictionaries=inst.get("attribute_dictionaries", {}),
@@ -1160,6 +1217,7 @@ class SkpFile:
         # Convert layers
         layer_hidden = parsed.get("layer_hidden", {})
         layer_line_styles = parsed.get("layer_line_styles", {})
+        layer_attr_dicts = parsed.get("layer_attribute_dictionaries", {})
         for name, (r, g, b) in parsed["layer_colors"].items():
             model.layers.append(
                 Layer(
@@ -1169,12 +1227,24 @@ class SkpFile:
                     color_b=b,
                     hidden=layer_hidden.get(name, False),
                     line_style=layer_line_styles.get(name, ""),
+                    attribute_dictionaries=layer_attr_dicts.get(name) or {},
                 )
             )
 
         # Convert pages (saved scenes) — hidden layer ids resolve to names;
         # unknown ids (stale refs) are dropped.
         model.pages = _convert_pages(parsed)
+
+        raw_cam = parsed.get("camera")
+        if raw_cam is not None:
+            model.camera = ViewCamera(
+                eye=tuple(raw_cam["eye"]),
+                target=tuple(raw_cam["target"]),
+                up=tuple(raw_cam.get("up") or (0.0, 0.0, 1.0)),
+                fov=float(raw_cam.get("fov", 35.0)),
+                parallel=bool(raw_cam.get("parallel", False)),
+                ortho_height=float(raw_cam.get("ortho_height", 0.0)),
+            )
 
         # Convert model-level linear dimensions (VFF; world space).
         for dm in parsed.get("dimensions") or []:
@@ -1208,6 +1278,7 @@ class SkpFile:
                 texture=texture,
                 colorized=mat_data.get("colorized", False),
                 colorize_type=mat_data.get("colorize_type", 0),
+                attribute_dictionaries=mat_data.get("attribute_dictionaries") or {},
             )
             model.materials.append(mat)
             mat_for_data[id(mat_data)] = mat
@@ -1228,10 +1299,21 @@ class SkpFile:
 
         # Convert styles
         for st in parsed.get("styles", []):
+            raw_items = st.get("items") or {}
+            items = {
+                int(k): (v if isinstance(v, StyleItem) else StyleItem(type=int(v["type"]), value=str(v["value"])))
+                for k, v in raw_items.items()
+            }
             model.styles.append(Style(
                 name=st.get("name", ""),
                 front_color=st.get("front_color"),
                 back_color=st.get("back_color"),
+                description=st.get("description", ""),
+                items=items,
+                folder=st.get("folder", ""),
+                active=bool(st.get("active", False)),
+                working_copy=bool(st.get("working_copy", False)),
+                modified=bool(st.get("modified", False)),
             ))
 
         face_colors = parsed.get("face_colors")

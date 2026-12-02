@@ -40,6 +40,16 @@ import struct
 import time
 from typing import Any, Dict, Optional
 
+from ._blank_document import (
+    AttrByte,
+    AttrColor,
+    AttrFloat,
+    AttrShort,
+    Length,
+    Point3d,
+    Timestamp,
+    Vector3d,
+)
 from .errors import SkpParseError
 from ._core import (
     guid_from_windows_bytes as _guid_from_windows_bytes,
@@ -140,6 +150,7 @@ class _Archive:
         self.pids: Dict[int, int] = {}
         self.next_slot = 0
         self.walk_base = 0            # slots below this are unwalked pre-model
+        self.walk_start = 0           # byte offset where the model walk starts
         self.readers: Dict[str, Any] = {}
         self.current_loop: Optional[int] = None
         self.in_entity_list = False
@@ -822,25 +833,33 @@ def _read_attr_container(ar, r):
 
 
 def _read_attr_named(ar, r):
-    _preamble(ar, r)
+    pre = _preamble(ar, r)
     r.raw(4)
     dictname = r.utf16()
 
     def read_typed(t, depth=0):
         if t == 0x00:
             return None
+        if t == 0x02:
+            return AttrByte(r.u8())
+        if t == 0x03:
+            return AttrShort(struct.unpack('<h', r.raw(2))[0])
         if t == 0x04:
             return struct.unpack('<i', r.raw(4))[0]
+        if t == 0x05:
+            return AttrFloat(struct.unpack('<f', r.raw(4))[0])
         if t == 0x06:
             return r.f64()
         if t == 0x07:
-            return r.u8()
+            return bool(r.u8())
+        if t == 0x08:
+            return AttrColor(*r.raw(4))
         if t == 0x09:
-            return r.u32()           # time_t
+            return Timestamp(r.u32())  # time_t
         if t == 0x0A:
             return r.utf16()
         if t == 0x0C:
-            return r.f64()           # Length (a double, inches)
+            return Length(r.f64())     # Length (a double, inches)
         if t == 0x0B:
             if depth >= _MAX_LEGACY_DEPTH:
                 raise SkpParseError(
@@ -853,9 +872,9 @@ def _read_attr_named(ar, r):
                 raise LegacyParseError(f"implausible attr array count {r.ctx()}")
             return [read_typed(r.u8(), depth + 1) for _ in range(n)]
         if t == 0x11:
-            return r.f64s(3)         # 3D point (Geom::Point3d)
+            return Point3d(*r.f64s(3))   # 3D point (Geom::Point3d)
         if t == 0x12:
-            return r.f64s(3)         # 3D vector (Geom::Vector3d)
+            return Vector3d(*r.f64s(3))  # 3D vector (Geom::Vector3d)
         raise LegacyParseError(f"unknown attribute value type {t:#x} {r.ctx()}")
 
     entries = {}
@@ -878,7 +897,10 @@ def _read_attr_named(ar, r):
     # instance GUID gate below.
     if ar.ver >= 7:
         r.u32()
-    return {'k': 'dict', 'name': dictname, 'entries': entries}
+    res_d = {'k': 'dict', 'name': dictname, 'entries': entries}
+    if pre.get('attrs') is not None:
+        res_d['sub_attrs'] = pre['attrs']
+    return res_d
 
 
 def _read_layer(ar, r):
@@ -900,9 +922,12 @@ def _read_layer(ar, r):
         r.raw(4)                     # trailing u32
         line_style = ar._read_clayer_line_style(r)
         ar._skip_clayer_parent_ref(r, ar.current_obj_slot)
-        return {'k': 'layer', 'name': name, 'hidden': mid[0] if mid else 0,
-                'rgba': tex['rgba'], 'line_style': line_style,
-                'tex_file': tex.get('tex_file', ''), 'attrs': pre.get('attrs')}
+        res_l = {'k': 'layer', 'name': name, 'hidden': mid[0] if mid else 0,
+                 'rgba': tex['rgba'], 'line_style': line_style,
+                 'tex_file': tex.get('tex_file', ''), 'attrs': pre.get('attrs')}
+        if tex.get('tex_attrs') is not None:
+            res_l['tex_attrs'] = tex['tex_attrs']
+        return res_l
     rgba = r.raw(4)
     r.utf16()
     r.raw(17 if ar.ver < _FIRST_V4 else 21)  # SketchUp 3's tail is 4 bytes shorter
@@ -951,10 +976,12 @@ def _texture_block(ar, r):
     ``tex_data`` instead)."""
     if ar.ver < _FIRST_DIB_OBJECT:
         s = None
+        tex_attrs = None
         dib = _read_dib(ar, r)
     else:
         r.pos -= 1
-        _preamble(ar, r)
+        tpre = _preamble(ar, r)
+        tex_attrs = tpre.get('attrs')
         s, n, dib = ar.read_object(r, expect='CDib')
         if not (isinstance(dib, dict) and dib.get('k') == 'dib'):
             raise LegacyParseError(f"texture object is not a dib {r.ctx()}")
@@ -978,10 +1005,13 @@ def _texture_block(ar, r):
     # SUMaterialGetColorizeType (0 shift, 1 tint). The alpha byte of the image
     # average says nothing about either - it is 0xFF on plain textures too.
     colorized = blob[0] == 2
-    return {'rgba': (avg[5], avg[6], avg[7], 255), 'opacity': opacity, 'use_opacity': use_op,
-            'tex_dib': s, 'tex_data': dib['data'] if s is None else None,
-            'tex_w': w, 'tex_h': h, 'tex_file': fname,
-            'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0}
+    res_tb = {'rgba': (avg[5], avg[6], avg[7], 255), 'opacity': opacity, 'use_opacity': use_op,
+              'tex_dib': s, 'tex_data': dib['data'] if s is None else None,
+              'tex_w': w, 'tex_h': h, 'tex_file': fname,
+              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0}
+    if tex_attrs is not None:
+        res_tb['tex_attrs'] = tex_attrs
+    return res_tb
 
 
 def _read_material(ar, r):
@@ -1410,6 +1440,9 @@ class _PageClasses:
     record read from the wrong offset early."""
 
     def __init__(self):
+        # How many archive numbers the list has used so far: one per class
+        # declaration and one per object.
+        self.used = 0
         # CCamera and CDib are declared in the document prefix; the scene
         # records only refer to them, at the schemas every v6+ file uses.
         self.schema = {'CCamera': 5, 'CDib': 3}
@@ -1418,6 +1451,7 @@ class _PageClasses:
     def object(self, r, kind, slot, name):
         """After a 'decl' or 'class' tag: the declaration's header (if
         any); returns the schema the object was written with."""
+        self.used += 2 if kind == 'decl' else 1
         if kind == 'decl':
             schema = r.u16()
             n = r.u16()
@@ -1481,14 +1515,17 @@ def _read_refs(r, n):
     return refs
 
 
-def _read_page_record(r, classes, ver):
+def _read_page_record(r, classes, ver, forced=None):
     kind, slot = _read_tag(r)
     if kind not in ('decl', 'class'):
         raise LegacyParseError(f"expected a CViewPage record {r.ctx()}")
     schema = classes.object(r, kind, slot, 'CViewPage')
     if r.u16() != 0:
         raise LegacyParseError(f"scene with attributes {r.ctx()}")
-    has_pid = schema >= 13 and ver >= 17
+    has_pid, compact = (
+        forced if forced is not None
+        else (schema >= 13 and ver >= 17, schema >= 15)
+    )
     if has_pid:
         _skip_pid(r)
     page = {'name': r.utf16(), 'hidden_layer_ids': [], 'hidden_entity_ids': []}
@@ -1496,7 +1533,7 @@ def _read_page_record(r, classes, ver):
     flags = page['capture_flags'] = r.u32()
     if flags & ~_PAGE_KNOWN_FLAGS:
         raise LegacyParseError(f"scene capture flags {flags:#x} {r.ctx()}")
-    if schema >= 15:
+    if compact:
         # saved through SketchUp's C API: the camera is there when its flag
         # is, and there is no thumbnail
         if flags & 0x01:
@@ -1519,7 +1556,7 @@ def _read_page_record(r, classes, ver):
     if flags & 0x02:
         if ver not in _RENDERING_OPTIONS_LEN:
             raise LegacyParseError(f"rendering options of a v{ver} scene")
-        r.raw(_RENDERING_OPTIONS_LEN[ver] + ((3 if has_pid else 2) if schema >= 15 else 0))
+        r.raw(_RENDERING_OPTIONS_LEN[ver] + ((3 if has_pid else 2) if compact else 0))
         kind, slot = _read_tag(r)
         if kind in ('decl', 'class'):
             _skip_style(r, classes.object(r, kind, slot, 'CSkpStyle'), has_pid)
@@ -1538,7 +1575,7 @@ def _read_page_record(r, classes, ver):
         page['hidden_layer_ids'] = _read_refs(r, r.u32())
     if flags & 0x40:
         _read_refs(r, r.u32())
-    if schema >= 15:
+    if compact:
         r.raw(_PAGE_TRAILER_LEN - 1)
         return page
     r.raw(_PAGE_TRAILER_LEN)
@@ -1559,30 +1596,61 @@ def _read_page_list(data: bytes, ar):
         # a scene list in a schema this reader doesn't know: let the
         # narrow scan try
         return None if data.find(b'CViewPage', ar.r.pos) >= 0 else []
-    try:
-        count = struct.unpack_from('<I', data, m.start() - 4)[0]
-        if not 1 <= count <= 10000:
-            raise LegacyParseError(f"implausible scene count {count}")
-        r = _R(data, m.start())
-        classes = _PageClasses()
-        pages = [_read_page_record(r, classes, ar.ver) for _ in range(count)]
-        # the list ends with a ref to the selected scene (or a null ref)
-        if _read_tag(r)[0] not in ('obj', 'null'):
-            raise LegacyParseError(f"no selected-scene ref after the scenes {r.ctx()}")
-        for page in pages:
-            page['hidden_layer_ids'] = [
-                i for i in page['hidden_layer_ids']
-                if (ar.slots.get(i) or ('',))[0] == 'obj' and ar.slots[i][1] == 'CLayer']
-            pids = []
-            for i in page['hidden_entity_ids']:
-                pid = ar.resolve_entity_pid(i)
-                if pid is not None:
-                    pids.append(pid)
-            page['hidden_entity_ids'] = pids
-    except (LegacyParseError, struct.error, IndexError, ValueError) as e:
-        logger.debug("scene list not fully readable, falling back to the scan: %s", e)
+    start = m.start()
+    if start < 4:
         return None
-    return pages
+    # the layout the schema and the version stand for, then the others
+    layouts = (None, (True, True), (True, False), (False, True), (False, False))
+    last_err = None
+    for layout in layouts:
+        try:
+            count = struct.unpack_from('<I', data, start - 4)[0]
+            if not 1 <= count <= 10000:
+                raise LegacyParseError(f"implausible scene count {count}")
+            r = _R(data, start)
+            classes = _PageClasses()
+            pages = []
+            numbers = []
+            for i in range(count):
+                # a record's own tag comes first: a declaration takes one
+                # number before the object's
+                numbers.append(classes.used + (1 if i == 0 else 0))
+                pages.append(_read_page_record(r, classes, ar.ver, layout))
+            # the list ends with a ref to the selected scene (or a null ref)
+            sel_kind, sel_v = _read_tag(r)
+            if sel_kind not in ('obj', 'null'):
+                raise LegacyParseError(
+                    f"no selected-scene ref after the scenes {r.ctx()}")
+            for page in pages:
+                kept = [
+                    i for i in page['hidden_layer_ids']
+                    if (ar.slots.get(i) or ('',))[0] == 'obj'
+                    and ar.slots[i][1] == 'CLayer'
+                ]
+                # a layout that was guessed has to make sense throughout
+                if layout is not None and len(kept) != len(page['hidden_layer_ids']):
+                    raise LegacyParseError("hidden layer that is no layer")
+                page['hidden_layer_ids'] = kept
+                pids = []
+                for i in page['hidden_entity_ids']:
+                    pid = ar.resolve_entity_pid(i)
+                    if pid is not None:
+                        pids.append(pid)
+                page['hidden_entity_ids'] = pids
+                page['selected'] = False
+            if sel_kind == 'obj':
+                if count == 1:
+                    pages[0]['selected'] = True
+                elif 'CViewPage' in classes.slot:
+                    declared = classes.slot['CViewPage']
+                    for i in range(count):
+                        pages[i]['selected'] = (declared + numbers[i] == sel_v)
+            return pages
+        except (LegacyParseError, struct.error, IndexError, ValueError) as e:
+            last_err = e
+    logger.debug(
+        "scene list not fully readable, falling back to the scan: %s", last_err)
+    return None
 
 
 def _entity_ref(ar, r):
@@ -1680,19 +1748,50 @@ def _read_dimlinear(ar, r):
     return out
 
 
+def _connection_paths_full(ar, r):
+    """Like ``_connection_paths``, also returning whether each entry in
+    ``refs1`` was serialized inline (walker slot) rather than as a file
+    store-map reference."""
+    extra = _entity_ref(ar, r)
+    first = []
+    first_new = []
+    count1 = r.u32()
+    if count1 > 1000:
+        raise LegacyParseError(
+            f"implausible dimension path length {r.ctx()}")
+    for i in range(count1):
+        s, is_new = _path_ref_full(ar, r, member=not i)
+        first.append(s)
+        first_new.append(is_new)
+    count2 = r.u32()
+    if count2 > 1000:
+        raise LegacyParseError(
+            f"implausible dimension path length {r.ctx()}")
+    second = [_path_ref(ar, r, member=not i) for i in range(count2)]
+    return extra, first, second, first_new
+
+
 def _connection_paths(ar, r):
     """What follows a dimension connection ref (see ``_read_dimlinear``):
     [entity ref][u32 n1][n1 refs][u32 n2][n2 refs]. Returns
     ``(ref, refs1, refs2)``."""
-    extra = _entity_ref(ar, r)
-    lists = []
-    for _ in range(2):
-        count = r.u32()
-        if count > 1000:
-            raise LegacyParseError(
-                f"implausible dimension path length {r.ctx()}")
-        lists.append([_path_ref(ar, r, member=not i) for i in range(count)])
-    return extra, lists[0], lists[1]
+    extra, first, second, _ = _connection_paths_full(ar, r)
+    return extra, first, second
+
+
+def _path_ref_full(ar, r, member=False):
+    tag = r.peek_u16()
+    new = tag == 0xFFFF or (tag != 0x7FFF and bool(tag & 0x8000))
+    if tag == 0x7FFF:
+        big = struct.unpack_from('<I', r.data, r.pos + 2)[0]
+        new = bool(big & 0x80000000)
+    if new:
+        slot, _name, _value = ar.read_object(r)
+        inline = getattr(ar, 'inline_stack', None)
+        if member and inline:
+            inline[-1][slot] = None
+        return slot, True
+    return _entity_ref(ar, r), False
 
 
 def _path_ref(ar, r, member=False):
@@ -1705,18 +1804,7 @@ def _path_ref(ar, r, member=False):
     instance in, so its first one (*member*) is an entity of the list the
     annotation is in; one written here in full is noted for that list
     (see _read_entity_list)."""
-    tag = r.peek_u16()
-    new = tag == 0xFFFF or (tag != 0x7FFF and tag & 0x8000)
-    if tag == 0x7FFF:
-        big = struct.unpack_from('<I', r.data, r.pos + 2)[0]
-        new = bool(big & 0x80000000)
-    if new:
-        slot, _name, _value = ar.read_object(r)
-        inline = getattr(ar, 'inline_stack', None)
-        if member and inline:
-            inline[-1][slot] = None
-        return slot
-    return _entity_ref(ar, r)
+    return _path_ref_full(ar, r, member=member)[0]
 
 
 def _text_delimiter(r):
@@ -1758,6 +1846,7 @@ def _read_text(ar, r):
     label = None
     screen_position = None
     vertex = None
+    vertex_path = []
     face_anchor = None
     connect = None
     paths = None
@@ -1777,13 +1866,19 @@ def _read_text(ar, r):
         conn_params = struct.unpack_from('<3d', r.data, font_end + 24)
         r.raw(16 + 32)
         connect = _entity_ref(ar, r)
-        paths = _connection_paths(ar, r)
-        if conn_kind == 2 and paths[0] is None and not paths[1] and not paths[2]:
+        extra, first, second, first_new = _connection_paths_full(ar, r)
+        paths = (extra, first, second)
+        if conn_kind == 2 and extra is None and not first and not second:
             vertex = connect
+        elif (conn_kind == 2 and connect is not None
+              and extra is None and not second
+              and all(p is not None for p in first)):
+            vertex = connect
+            vertex_path = list(zip(first, first_new))
         elif (conn_kind == 7 and connect is not None
-              and paths[0] is None and not paths[2]
-              and all(p is not None for p in paths[1])):
-            face_anchor = (connect, list(paths[1]), conn_params)
+              and extra is None and not second
+              and all(p is not None for p in first)):
+            face_anchor = (connect, list(first), conn_params)
     idx = _text_delimiter(r)
     display_leader = r.data[idx - 1] != 0
     leader_type = 2
@@ -1831,7 +1926,8 @@ def _read_text(ar, r):
             'p': point, 'lp': label, 'screen_position': screen_position,
             'leader_type': leader_type, 'arrow_type': arrow_type,
             'display_leader': display_leader, 'vertex': vertex,
-            'face_anchor': face_anchor, 'connect': connect, 'paths': paths}
+            'vertex_path': vertex_path, 'face_anchor': face_anchor,
+            'connect': connect, 'paths': paths}
 
 
 def _read_entity_list(ar, r, count, owner):
@@ -2272,6 +2368,7 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
     ar.readers.update(_READERS)
     ar.next_slot = base
     ar.walk_base = base
+    ar.walk_start = start
     r = ar.r
 
     # material manager
@@ -2394,6 +2491,8 @@ def _stringify_attr_value(value):
     produces."""
     if value is None:
         return ''
+    if isinstance(value, bool):
+        return '1' if value else '0'
     if isinstance(value, (list, tuple)):
         return ','.join(_stringify_attr_value(v) for v in value)
     return str(value)
@@ -2565,7 +2664,38 @@ def _resolve_legacy_face_anchor(face_anchor, slots):
     return pt
 
 
-def _fill_builder(builder, ents, slots, pids=None):
+def _attached_text_point(v, slots, ar=None):
+    """The point of the vertex a classic text label is attached to, in the
+    space of the entity list the label is in: the vertex's own point, taken out
+    through the instances of the label's path."""
+    vtx = v.get('vertex')
+    if vtx is None:
+        return None
+    ent = slots.get(vtx)
+    if not (ent and ent[0] == 'obj' and ent[1] == 'CVertex'
+            and isinstance(ent[2], dict) and 'xyz' in ent[2]):
+        return None
+    xyz = ent[2]['xyz']
+    pt = (xyz[0], xyz[1], xyz[2])
+    for inst_slot, is_walker in reversed(v.get('vertex_path') or ()):
+        resolved = (
+            inst_slot if is_walker or ar is None
+            else ar._translate_ref(inst_slot)
+        )
+        if resolved is None:
+            return None
+        ient = slots.get(resolved)
+        if not (ient and ient[0] == 'obj' and isinstance(ient[2], dict)
+                and ient[2].get('k') == 'instance'):
+            return None
+        xf = ient[2].get('xf')
+        if not xf or len(xf) < 13:
+            return None
+        pt = _transform_point(pt, xf)
+    return pt
+
+
+def _fill_builder(builder, ents, slots, pids=None, ar=None):
     for s, n, v in ents:
         if not isinstance(v, dict):
             continue
@@ -2604,6 +2734,7 @@ def _fill_builder(builder, ents, slots, pids=None):
                     # semantic typing could never fire on layer names.
                     'layer': v['db'].get('layer')}
             attrs = v.get('attrs')
+            face['attribute_dictionaries'] = _extract_legacy_attribute_dictionaries(attrs)
             if isinstance(attrs, dict):
                 for cn, cv in attrs.get('children', []):
                     if isinstance(cv, dict) and cv.get('k') == 'ftc':
@@ -2622,6 +2753,7 @@ def _fill_builder(builder, ents, slots, pids=None):
                 'material_id': v['db']['mat'] or None,
                 'layer_id': v['db']['layer'] or None,
                 'hidden': bool(v['db']['hidden']),
+                'is_group': n == 'CGroup',
                 'children': [],
                 'attribute_dictionaries': attr_dicts,
                 # Backward-compatible view: the one dictionary SketchUp's
@@ -2646,6 +2778,7 @@ def _fill_builder(builder, ents, slots, pids=None):
                 'material_id': v['db']['mat'] or None,
                 'layer_id': v['db']['layer'] or None,
                 'hidden': bool(v['db']['hidden']),
+                'is_group': n == 'CGroup',
                 'children': [], 'properties': {}})
         elif k == 'sectionplane':
             builder.section_planes.append({
@@ -2656,11 +2789,8 @@ def _fill_builder(builder, ents, slots, pids=None):
             })
         elif k == 'text':
             pt = v.get('p')
-            vtx = v.get('vertex')
-            if pt is None and vtx is not None:
-                ent = slots.get(vtx)
-                if ent and ent[0] == 'obj' and ent[1] == 'CVertex' and isinstance(ent[2], dict) and 'xyz' in ent[2]:
-                    pt = tuple(ent[2]['xyz'])
+            if pt is None:
+                pt = _attached_text_point(v, slots, ar)
             if pt is None and v.get('face_anchor') is not None:
                 pt = _resolve_legacy_face_anchor(v['face_anchor'], slots)
             builder.texts.append({
@@ -2777,6 +2907,51 @@ _COLOR_BY_TAG_AFTER_CAMERA.update({v: 31 for v in range(6, 17)})
 _CAMERA_DECL_RE = re.compile(rb'\xff\xff..\x07\x00CCamera', re.DOTALL)
 
 
+def _read_model_camera(data: bytes, end: int):
+    """The view the model was saved on: the document prefix's first CCamera
+    ahead of ``end``, or ``None`` when absent or unusable."""
+    body_len = 105  # up to ortho_height
+    end = min(end, len(data))
+    pos = 0
+    while True:
+        m = _CAMERA_DECL_RE.search(data, pos, end)
+        if m is None:
+            return None
+        if data[m.start() + 3] != 0:
+            pos = m.start() + 1
+            continue
+        at = m.end()
+        if at + body_len > end:
+            return None
+        eye = struct.unpack_from('<3d', data, at)
+        target = struct.unpack_from('<3d', data, at + 24)
+        up = struct.unpack_from('<3d', data, at + 48)
+        parallel = data[at + 88] == 0
+        fov = struct.unpack_from('<d', data, at + 89)[0]
+        ortho_height = struct.unpack_from('<d', data, at + 97)[0]
+        finite = (
+            math.isfinite(fov)
+            and math.isfinite(ortho_height)
+            and all(math.isfinite(x) for x in eye)
+            and all(math.isfinite(x) for x in target)
+            and all(math.isfinite(x) for x in up)
+        )
+        sight = sum((target[a] - eye[a]) ** 2 for a in range(3))
+        up_sq = sum(up[a] ** 2 for a in range(3))
+        if (not finite or not (sight > 0.0) or not (up_sq > 0.0)
+                or not (0.0 < fov < 180.0)
+                or (parallel and not (ortho_height > 0.0))):
+            return None
+        return {
+            'eye': eye,
+            'target': target,
+            'up': up,
+            'fov': fov,
+            'parallel': parallel,
+            'ortho_height': ortho_height,
+        }
+
+
 def _camera_end(data: bytes, ver: int) -> Optional[int]:
     m = _CAMERA_DECL_RE.search(data)
     if m is None:
@@ -2876,6 +3051,19 @@ def _premodel_attribute_dictionaries(data: bytes) -> Dict[str, Dict[str, Any]]:
     if n == 'CAttributeContainer' and isinstance(v, dict):
         containers.append(v)
     cslot = ar.class_slot.get('CAttributeContainer')
+    if not (containers and containers[0].get('children')):
+        m_nd = re.search(rb'\xff\xff..\x0f\x00CAttributeNamed', data[r.pos:end], re.DOTALL)
+        if m_nd is not None:
+            nd_abs = r.pos + m_nd.start()
+            back = 5 if ver >= 17 else 4
+            if nd_abs >= back:
+                cand_ref = struct.unpack_from('<H', data, nd_abs - back)[0]
+                if (cand_ref & 0x8000) != 0 and cand_ref != 0xFFFF:
+                    cslot = cand_ref & 0x7FFF
+                    ar.class_slot['CAttributeContainer'] = cslot
+                    ar.slots[cslot] = ('class', 'CAttributeContainer', 0)
+                    if named_refs:
+                        ar.next_slot = max(named - 1, cslot + 1)
     if cslot is not None:
         tag = struct.pack('<H', 0x8000 | cslot)
         pos = r.pos
@@ -2971,6 +3159,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
             'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': rgba[3]},
             'transparency': trans,
             'colorized': colorized, 'colorize_type': v.get('colorize_type', 0),
+            'attribute_dictionaries': _extract_legacy_attribute_dictionaries(v.get('attrs')),
         }
         if 'tex_dib' in v:
             dib = slots.get(v['tex_dib']) if v['tex_dib'] is not None else None
@@ -2988,6 +3177,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
     layer_colors = {}
     layer_hidden = {}
     layer_line_styles = {}
+    layer_attribute_dicts = {}
     layer_id_to_name = {}
     for s, v in layers:
         rgba = v.get('rgba', (136, 136, 136, 255))
@@ -2995,6 +3185,9 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         layer_hidden[v['name']] = bool(v.get('hidden', 0))
         if v.get('line_style'):
             layer_line_styles[v['name']] = v['line_style']
+        ldicts = _extract_legacy_attribute_dictionaries(v.get('attrs'))
+        if ldicts:
+            layer_attribute_dicts[v['name']] = ldicts
         layer_id_to_name[s] = v['name']
     if 'Layer0' not in layer_colors:
         layer_colors['Layer0'] = (136, 136, 136)
@@ -3011,7 +3204,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
             if ent[0] == 'obj' and ent[1] == 'CComponentDefinition' and ent[2]:
                 d = ent[2]
                 b = _Builder()
-                _fill_builder(b, d['ents'], slots, ar.pids)
+                _fill_builder(b, d['ents'], slots, ar.pids, ar)
                 defs_dict[s] = {'guid': d['guid'], 'name': d['name'],
                                 'is_image': s in image_def_ids,
                                 'is_group': d.get('is_group', False),
@@ -3033,7 +3226,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
 
     root_builder = _Builder()
     try:
-        _fill_builder(root_builder, root, slots, ar.pids)
+        _fill_builder(root_builder, root, slots, ar.pids, ar)
     except (SkpParseError, RecursionError, MemoryError):
         raise
     except Exception as e:
@@ -3063,6 +3256,14 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         color_by_tag = False
 
     try:
+        camera = _read_model_camera(data, ar.walk_start)
+    except (RecursionError, MemoryError):
+        raise
+    except Exception:
+        camera = None
+
+    tail = ar.r.pos
+    try:
         pages = _read_page_list(data, ar)
         if pages is None:
             pages = _scan_pages(data, ar)
@@ -3070,6 +3271,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         raise
     except Exception:
         pages = []
+    styles = _read_model_styles(data, tail)
 
     logger.info(
         "Parse complete: %s (%d defs, %.2fs)",
@@ -3084,6 +3286,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         'layer_colors': layer_colors,
         'layer_hidden': layer_hidden,
         'layer_line_styles': layer_line_styles,
+        'layer_attribute_dictionaries': layer_attribute_dicts,
         'layer_id_to_name': layer_id_to_name,
         'material_id_to_name': material_id_to_name,
         'materials': mats,
@@ -3091,8 +3294,9 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         'defs_dict': defs_dict,
         'elements': [],
         'pages': pages,
+        'camera': camera,
         'thumbnail_data': None,
-        'styles': [],
+        'styles': styles,
         'face_colors': face_colors,
         'color_by_tag': color_by_tag,
         'unread_root_entities': ar.unread_root_entities,
@@ -3101,3 +3305,225 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         # for the model's unit-system string here.
         'units': None,
     }
+
+
+# ── Model styles (#739) ──────────────────────────────────────────────────
+
+
+def _spell_ryu_general(digits: str, exp10: int, neg: bool) -> str:
+    digits = digits.rstrip('0') or '0'
+    sci_mant = digits if len(digits) == 1 else f"{digits[0]}.{digits[1:]}"
+    exp_sign = '+' if exp10 >= 0 else '-'
+    sci = f"{sci_mant}e{exp_sign}{abs(exp10):02d}"
+    if -10 <= exp10 <= 30:
+        dlen = len(digits)
+        if exp10 >= dlen - 1:
+            fixed = digits + ('0' * (exp10 - dlen + 1))
+        elif exp10 >= 0:
+            split = exp10 + 1
+            fixed = f"{digits[:split]}.{digits[split:]}"
+        else:
+            fixed = '0.' + ('0' * (-exp10 - 1)) + digits
+        chosen = fixed if len(fixed) <= len(sci) else sci
+    else:
+        chosen = sci
+    return f"-{chosen}" if neg else chosen
+
+
+def _spell_f32(raw4: bytes) -> str:
+    bits = struct.unpack('<I', raw4)[0]
+    val = struct.unpack('<f', raw4)[0]
+    neg = bool(bits >> 31)
+    if math.isnan(val):
+        return 'nan'
+    if math.isinf(val):
+        return '-inf' if neg else 'inf'
+    aval = abs(val)
+    if aval == 0.0:
+        return '-0' if neg else '0'
+    target = struct.pack('<f', aval)
+    for prec in range(1, 10):
+        cand = format(aval, f'.{prec - 1}e')
+        if struct.pack('<f', float(cand)) == target:
+            mant, exp_s = cand.split('e')
+            return _spell_ryu_general(mant.replace('.', ''), int(exp_s), neg)
+    mant, exp_s = format(aval, '.8e').split('e')
+    return _spell_ryu_general(mant.replace('.', ''), int(exp_s), neg)
+
+
+def _spell_f64(val: float) -> str:
+    if math.isnan(val):
+        return 'nan'
+    neg = math.copysign(1.0, val) < 0
+    if math.isinf(val):
+        return '-inf' if neg else 'inf'
+    aval = abs(val)
+    if aval == 0.0:
+        return '-0' if neg else '0'
+    s = repr(aval)
+    if 'e' in s:
+        mant, exp_s = s.split('e')
+        return _spell_ryu_general(mant.replace('.', ''), int(exp_s), neg)
+    int_p, _, frac_p = s.partition('.')
+    if int_p != '0':
+        exp10 = len(int_p) - 1
+        digits = int_p + frac_p
+    else:
+        stripped = frac_p.lstrip('0')
+        exp10 = -(len(frac_p) - len(stripped) + 1)
+        digits = stripped
+    return _spell_ryu_general(digits, exp10, neg)
+
+
+def _read_style_value(r: _R, vtype: int) -> Optional[str]:
+    if vtype == 1:
+        return '1' if r.u8() else '0'
+    if vtype == 3:
+        return str(struct.unpack('<h', r.raw(2))[0])
+    if vtype in (4, 5):
+        return str(struct.unpack('<i', r.raw(4))[0])
+    if vtype == 6:
+        return _spell_f32(r.raw(4))
+    if vtype == 7:
+        return _spell_f64(r.f64())
+    return None
+
+
+def _style_head_precedes(data: bytes, at: int) -> bool:
+    if at < 16:
+        return False
+    guid = at - 16
+
+    def _tag_ends_at(q: int) -> bool:
+        if q < 2:
+            return False
+        if data[q - 1] & 0x80:
+            return data[q - 1] != 0xFF or data[q - 2] != 0xFF
+        return q >= 9 and data[q - 9:q] == b'CSkpStyle'
+
+    def _null_attrs_end_at(q: int) -> bool:
+        return q >= 2 and data[q - 1] == 0 and data[q - 2] == 0 and _tag_ends_at(q - 2)
+
+    if _null_attrs_end_at(guid):
+        return True
+    for k in range(9):
+        if guid >= k + 1 and data[guid - k - 1].bit_count() == k and _null_attrs_end_at(guid - k - 1):
+            return True
+    return False
+
+
+def _read_style_string(r: _R) -> Optional[str]:
+    p = r.pos
+    d = r.data
+    if p + 4 > len(d) or d[p] != 0xFF or d[p + 1] != 0xFE or d[p + 2] != 0xFF:
+        return None
+    chars = d[p + 3]
+    if chars == 255:
+        if p + 6 > len(d):
+            return None
+        chars = struct.unpack_from('<H', d, p + 4)[0]
+    if chars > 4096:
+        return None
+    return r.utf16()
+
+
+def _read_model_style(data: bytes, at: int):
+    if not _style_head_precedes(data, at):
+        return None
+    try:
+        r = _R(data, at)
+        if _read_style_string(r) is None:
+            return None
+        r.u32()
+        name = _read_style_string(r)
+        if name is None:
+            return None
+        description = _read_style_string(r)
+        if description is None:
+            return None
+        count = r.u32()
+        if count < 8 or count > 512:
+            return None
+        items: Dict[int, Dict[str, Any]] = {}
+        front_color = None
+        back_color = None
+        last_id = 0
+        for _ in range(count):
+            oid = r.u32()
+            values = r.u32()
+            if oid < 1000 or oid > 0xFFFF or oid <= last_id or values > 4:
+                return None
+            last_id = oid
+            for j in range(values):
+                vtype = r.u32()
+                value_at = r.pos
+                val = _read_style_value(r, vtype)
+                if val is None:
+                    return None
+                if j > 0:
+                    continue
+                if oid in (2002, 2003) and vtype in (4, 5):
+                    n = struct.unpack_from('<I', data, value_at)[0]
+                    c = (n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF)
+                    if oid == 2002:
+                        front_color = c
+                    else:
+                        back_color = c
+                items[oid] = {'type': vtype, 'value': val}
+        return (
+            {
+                'name': name,
+                'description': description,
+                'front_color': front_color,
+                'back_color': back_color,
+                'items': items,
+                'folder': '',
+                'active': False,
+                'working_copy': False,
+                'modified': False,
+            },
+            r.pos,
+        )
+    except (LegacyParseError, struct.error, IndexError):
+        return None
+
+
+def _read_model_styles(data: bytes, tail: int) -> list:
+    styles = []
+    guids = []
+    i = max(tail, 16)
+    while True:
+        idx = data.find(b'\xff\xfe\xff', i)
+        if idx < 0:
+            break
+        res = _read_model_style(data, idx)
+        if res is None:
+            i = idx + 1
+            continue
+        style, end = res
+        guids.append(data[idx - 16:idx])
+        styles.append(style)
+        i = end
+    if len(styles) < 2:
+        if styles:
+            styles[0]['active'] = True
+        return styles
+    copy = len(styles) - 1
+    styles[copy]['working_copy'] = True
+    current = copy
+    for idx in range(copy):
+        if guids[idx] == guids[copy]:
+            current = idx
+            break
+    if current == copy:
+        for idx in range(copy):
+            if styles[idx]['name'] == styles[copy]['name']:
+                current = idx
+                break
+    if current == copy and copy == 1:
+        current = 0
+    if current == copy:
+        return styles
+    styles[current]['active'] = True
+    styles[current]['modified'] = styles[current]['items'] != styles[copy]['items']
+    return styles

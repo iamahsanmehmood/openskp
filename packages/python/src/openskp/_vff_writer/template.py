@@ -22,7 +22,19 @@ from typing import Dict, Iterable, KeysView, List, Optional, Sequence, Tuple, Un
 from xml.sax.saxutils import escape as _xml_escape
 
 from .._blank_document_vff import (
+    _DEFAULT_CAMERA_EYE,
+    _DEFAULT_CAMERA_FOV,
+    _DEFAULT_CAMERA_ORTHO_HEIGHT,
+    _DEFAULT_CAMERA_PERSPECTIVE,
+    _DEFAULT_CAMERA_TARGET,
+    _DEFAULT_CAMERA_UP,
     _DEFAULT_NEW_LAYER_COLOR_RGB,
+    _DEFAULT_THUMBNAIL_CAMERA_EYE,
+    _DEFAULT_THUMBNAIL_CAMERA_FOV,
+    _DEFAULT_THUMBNAIL_CAMERA_ORTHO_HEIGHT,
+    _DEFAULT_THUMBNAIL_CAMERA_SCALE_2D,
+    _DEFAULT_THUMBNAIL_CAMERA_TARGET,
+    _DEFAULT_THUMBNAIL_CAMERA_UP,
     BlankDocumentVff,
     build_plain_png,
 )
@@ -402,9 +414,11 @@ def _drawing(
     return Record(T_DRAWING, children=children)
 
 
-def _material_record(entity_id: int, name: str, owner: int) -> Record:
+def _material_record(
+    entity_id: int, name: str, owner: int, attributes: Optional[Record] = None
+) -> Record:
     children = [
-        _entity_base(entity_id),
+        _entity_base(entity_id, attributes),
         record(T_MATERIAL_NAME, name.encode("utf-8")),
         record(T_MATERIAL_OWNER, u8(owner)),
         record(T_MATERIAL_EMPTY, b""),
@@ -412,12 +426,12 @@ def _material_record(entity_id: int, name: str, owner: int) -> Record:
     return Record(T_MATERIAL, children=children)
 
 
-_THUMBNAIL_CAMERA_EYE: Tuple[float, float, float] = (0.0, 0.0, 1.0)
-_THUMBNAIL_CAMERA_TARGET: Tuple[float, float, float] = (0.0, 0.0, 2.0)
-_THUMBNAIL_CAMERA_UP: Tuple[float, float, float] = (0.0, 1.0, 0.0)
-_THUMBNAIL_CAMERA_FOV = 30.0
-_THUMBNAIL_CAMERA_ORTHO_HEIGHT = 1.0
-_THUMBNAIL_CAMERA_SCALE_2D = 1.0
+_THUMBNAIL_CAMERA_EYE = _DEFAULT_THUMBNAIL_CAMERA_EYE
+_THUMBNAIL_CAMERA_TARGET = _DEFAULT_THUMBNAIL_CAMERA_TARGET
+_THUMBNAIL_CAMERA_UP = _DEFAULT_THUMBNAIL_CAMERA_UP
+_THUMBNAIL_CAMERA_FOV = _DEFAULT_THUMBNAIL_CAMERA_FOV
+_THUMBNAIL_CAMERA_ORTHO_HEIGHT = _DEFAULT_THUMBNAIL_CAMERA_ORTHO_HEIGHT
+_THUMBNAIL_CAMERA_SCALE_2D = _DEFAULT_THUMBNAIL_CAMERA_SCALE_2D
 
 
 def _definition_thumbnail() -> Record:
@@ -1089,15 +1103,20 @@ class Template:
         return name
 
     def add_material(
-        self, name: str, rgb: Tuple[int, int, int], opacity: float = 1.0
+        self,
+        name: str,
+        rgb: Tuple[int, int, int],
+        opacity: float = 1.0,
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         _validate_xml_name(name, "material")
         if name in self.materials:
             return self.materials[name]
+        attr_rec = _attribute_container(attribute_dicts)
         name = self._unique_material_name(name)
         folder = _material_folder_for(name, self._material_folder_keys)
         identifier = self.alloc_id()
-        self._material_list().children.append(_material_record(identifier, folder, 0))
+        self._material_list().children.append(_material_record(identifier, folder, 0, attr_rec))
         self.material_ids[identifier] = name
         self.material_folders.append(folder)
         self._material_folder_keys.add(folder.lower())
@@ -1120,17 +1139,19 @@ class Template:
         opacity: float,
         average_rgb: Tuple[int, int, int],
         texture_filename: str,
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Append an image-textured material and its two archive entries."""
         if name in self.materials:
             return self.materials[name]
         if width <= 0 or height <= 0:
             raise SkpWriteError("a texture's applied size must be positive")
+        attr_rec = _attribute_container(attribute_dicts)
         name = self._unique_material_name(name)
         folder = _material_folder_for(name, self._material_folder_keys)
         identifier = self.alloc_id()
         self._material_list().children.append(
-            _material_record(identifier, folder, 0)
+            _material_record(identifier, folder, 0, attr_rec)
         )
         self.material_ids[identifier] = name
         self.material_folders.append(folder)
@@ -1164,6 +1185,7 @@ class Template:
         name: str,
         color: Optional[Tuple[int, int, int]] = None,
         hidden: bool = False,
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         _validate_xml_name(name, "tag")
         if name in self.layers:
@@ -1172,6 +1194,7 @@ class Template:
             # SketchUp's layer manager is case-insensitive: "wood" after
             # "Wood" returns the same tag rather than creating a second one.
             return self.layers[self._layer_names[name.lower()]]
+        attr_rec = _attribute_container(attribute_dicts)
         colour = color if color is not None else self._default_layer_color
         identifier = self.alloc_id()
         material_id = self.alloc_id()
@@ -1181,7 +1204,7 @@ class Template:
         layer = Record(
             T_LAYER,
             children=[
-                _entity_base(identifier),
+                _entity_base(identifier, attr_rec),
                 record(T_LAYER_NAME, name.encode("utf-8")),
                 record(T_LAYER_HIDDEN, u8(1 if hidden else 0)),
                 Record(
@@ -1537,12 +1560,12 @@ class Template:
         camera = self.camera
         if camera is None:
             camera = {
-                "eye": (100.0, -100.0, 100.0),
-                "target": (0.0, 0.0, 0.0),
-                "up": self._default_up((100.0, -100.0, 100.0), (0.0, 0.0, 0.0)),
-                "perspective": False,
-                "fov": 35.0,
-                "ortho_height": 200.0,
+                "eye": _DEFAULT_CAMERA_EYE,
+                "target": _DEFAULT_CAMERA_TARGET,
+                "up": _DEFAULT_CAMERA_UP,
+                "perspective": _DEFAULT_CAMERA_PERSPECTIVE,
+                "fov": _DEFAULT_CAMERA_FOV,
+                "ortho_height": _DEFAULT_CAMERA_ORTHO_HEIGHT,
             }
         section = self.sections.get(T_CAMERA_MODEL)
         if section is None:

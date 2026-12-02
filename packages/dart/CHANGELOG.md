@@ -5,6 +5,46 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Classic model styles and full `Style` metadata:** `SkpModel.styles` is now
+  populated for classic SketchUp 6–2020 files (`lib/src/legacy_styles.dart`)
+  with `name`, `description`, `frontColor`, `backColor`, `items` (`Map<int,
+  StyleItem>` with `style.xml`-spelled values, including item `2005` Material
+  Transparency), empty `folder`, and `active`, `workingCopy`, and `modified`
+  flags, matching C++ (#739); 2021+ VFF styles (`styles/<folder>/style.xml` and
+  `0602 > 7869`) now also populate `description`, `items`, `folder`, `active`,
+  `workingCopy`, and `modified` (**Changed results** for `SkpModel.styles` on
+  classic SketchUp 6–2020 files and additional `Style` fields on 2021+ files)
+  (#285).
+- **Textured-material average colour in the classic writer:** `create()` and
+  `openExisting()` (`writeTexturedMaterial()`) now decode PNG textures via the
+  built-in `package:archive` PNG decoder and write SketchUp's unweighted
+  integer-floor RGBA average `[avg_r, avg_g, avg_b, avg_a, 0, avg_r, avg_g,
+  avg_b, 255]` into `CMaterial` instead of hardcoded white `(255, 255, 255)`,
+  matching `SUMaterialGetColor` and `SUTextureGetAverageColor` in `SketchUpAPI`;
+  JPEG, TIFF, and undecodable or oversize (`> 178,956,970` pixels) images keep
+  `(255, 255, 255, 255)` (**Changed results** for `Material.color` on PNG
+  textured materials written by `create()` / `openExisting()`) (#285).
+- **Classic scenes, `Page.selected`, nested-component vertex labels, and `SkpModel.camera`:**
+  `readPageList` now tries the four `(pid, compact)` scene-record layouts after
+  the schema/version default so SketchUp 2018 schema-12 compact scene lists
+  parse, `Page.selected` marks the active scene in both classic and 2021+ VFF
+  (`6D62`) files, classic `CText` labels attached to a vertex inside nested
+  components compose their instance path transforms into `TextEntity.point`,
+  `ViewCamera` / `SkpModel.camera` exposes the saved view across classic
+  (`CCamera`) and 2021+ VFF (`FA01 > 34BC`) files, and `_readEntityListInner`
+  guards null tags (`0x0000`) during slot-base candidate probing (**Changed
+  results** for classic scene lists, `Page.selected`, nested vertex label
+  points, and `SkpModel.camera`) (#754).
+- **Model and entity attribute dictionaries in `openExisting()`:**
+  `extractClassicDefaults()`, `buildBlankV17()`, `create()`, `openExisting()`,
+  and `parseLegacy()` now preserve every non-`ModelProperties` model attribute
+  dictionary (not only `GeoReference`, including empty `""` names and 0-key
+  dictionaries) and typed entity attribute dictionaries across component and
+  group definitions (`isGroup`), component instances, groups (`addGroupInstance`),
+  faces, solid and textured materials, and `Layer0` plus custom tags across all
+  13 classic `CAttributeNamed` value types (`Null`, `Byte`, `Short`, `Int32`,
+  `Float`, `Double`, `Bool`, `Color`, `Time`, `String`, `Array`, `Length`,
+  `Point3d`, `Vector3d`) (#559).
 - **Classic `openExisting()` settings across SketchUp 3–2020 and TIFF textures:**
   `extractClassicDefaults()`, `buildBlankV17()`, `create()`, and `parseLegacy()`
   now derive `AreaUnit = LengthUnit`, `VolumeUnit = LengthUnit`, and

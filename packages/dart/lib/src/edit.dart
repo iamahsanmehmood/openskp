@@ -51,19 +51,17 @@
 /// * Per-face material/layer painting: only a face's front/back *material*
 ///   is replayed - this package's reader doesn't expose a per-face layer
 ///   assignment at all.
-/// * Every placed thing (originally a group or a component instance alike)
-///   is replayed as a plain component instance - structurally simpler, and
-///   visually identical, but no longer shows as a "Group" in SketchUp's
-///   Outliner afterward.
 /// * Section planes, text entities, and dimensions aren't carried over on
-///   replay (only faces, instances, and replayable construction guides are).
+///   replay (only faces, instances, groups, and replayable construction guides are).
 /// * A circle/arc/polyline's original `CArcCurve`/`CCurve` grouping is
 ///   lost - this package's reader doesn't preserve that grouping in its
 ///   public [Face]/[Edge] model, so a round-tripped circle becomes an
 ///   ordinary straight-edged face.
-/// * Definition-level and face-level custom attributes aren't reproduced -
-///   the reader's public model doesn't expose either (only an instance's
-///   own `properties` are).
+/// * Standalone per-edge custom attribute dictionaries aren't replayed -
+///   [create] builds edges implicitly via polygon `addFace` calls rather than
+///   standalone `addEdge` records. Custom attribute dictionaries on the model,
+///   component definitions, instances, groups, faces, materials, and layers
+///   are preserved with their typed values.
 library;
 
 import 'dart:io';
@@ -111,13 +109,17 @@ OpenExistingResult openExisting(String path) {
 
   final materialSlots = _replayMaterials(builder, model, warnings);
   final layerSlots = <String, int>{
-    for (final layer in model.layers)
-      layer.name: builder.addLayer(
-        layer.name,
-        color: [layer.colorR, layer.colorG, layer.colorB],
-        hidden: layer.hidden,
-      ),
+    'Layer0': builder.registerBuiltInLayer0(),
   };
+  for (final layer in model.layers) {
+    if (layer.name == 'Layer0') continue;
+    layerSlots[layer.name] = builder.addLayer(
+      layer.name,
+      color: [layer.colorR, layer.colorG, layer.colorB],
+      hidden: layer.hidden,
+      typedAttributeDicts: layer.typedAttributeDictionaries,
+    );
+  }
 
   final defBuilders = <int, ComponentDefinitionBuilder>{};
   for (final defId in _definitionOrder(model)) {
@@ -133,9 +135,17 @@ OpenExistingResult openExisting(String path) {
     // component definitions (unlike Components, which SketchUp
     // auto-names), so an empty name is common in real files - same
     // reasoning as _replayInstance's own name handling below.
-    final db = builder.addComponentDefinition(defn.name, (b) {
-      _replayBody(b, defn, model, materialSlots, layerSlots, warnings, context, defBuilders);
-    });
+    final db = builder.addComponentDefinition(
+      defn.name,
+      (b) {
+        _replayBody(b, defn, model, materialSlots, layerSlots, warnings, context, defBuilders);
+      },
+      typedAttributeDicts: defn.typedAttributeDictionaries,
+      guid: defn.guid.isNotEmpty ? defn.guid : null,
+      isGroup: defn.isGroup,
+      alwaysFacesCamera: defn.alwaysFacesCamera,
+      shadowsFaceSun: defn.shadowsFaceSun,
+    );
     defBuilders[defId] = db;
   }
 
@@ -172,6 +182,7 @@ Map<Material, int> _replayMaterials(SkpBuilder builder, SkpModel model, List<Str
           appliedHeight: _tileDimension(tex.height),
           appliedWidth: _tileDimension(tex.width),
           filename: tex.filename,
+          typedAttributeDicts: mat.typedAttributeDictionaries,
         );
       } finally {
         tmpDir.deleteSync(recursive: true);
@@ -183,7 +194,11 @@ Map<Material, int> _replayMaterials(SkpBuilder builder, SkpModel model, List<Str
       if (tex != null) {
         warnings.add("material '${mat.name}': texture image data missing - replayed as solid color");
       }
-      slot = builder.addMaterial(mat.name, [mat.color.$1, mat.color.$2, mat.color.$3, mat.color.$4]);
+      slot = builder.addMaterial(
+        mat.name,
+        [mat.color.$1, mat.color.$2, mat.color.$3, mat.color.$4],
+        typedAttributeDicts: mat.typedAttributeDictionaries,
+      );
     }
     slots[mat] = slot;
   }
@@ -390,6 +405,7 @@ void _replayFace(
       backUv: backUv,
       attributes: null,
       attributeDictName: 'attributes',
+      typedAttributeDicts: face.typedAttributeDictionaries,
       autoTriangulate: false,
       holes: holes,
     );
@@ -491,6 +507,12 @@ void _replayInstance(
   }
   final material = _materialSlot(inst.materialId, model, materialSlots);
   final layer = inst.layer.isNotEmpty ? layerSlots[inst.layer] : null;
+  final hasTypedDicts = inst.typedAttributeDictionaries.isNotEmpty;
+  final fallbackProps = !hasTypedDicts && inst.properties.isNotEmpty
+      ? Map<String, Object>.from(inst.properties)
+      : null;
+  final refDefn = inst.refIdx != null ? model.definitions[inst.refIdx] : null;
+  final isGroup = inst.isGroup || (refDefn != null && refDefn.isGroup);
   try {
     // name: inst.name, not `inst.name.isNotEmpty ? inst.name : null` - an
     // explicit empty string is a real, valid instance name (SketchUp
@@ -500,18 +522,35 @@ void _replayInstance(
     // only triggers on null, so passing '' through must not be converted
     // to null here or that name gets silently replaced with the
     // definition's own name instead.
-    target.addInstance(
-      defBuilder,
-      name: inst.name,
-      translation: translation,
-      matrix3x3: matrix3x3,
-      rotation: null,
-      material: material,
-      layer: layer,
-      attributes: inst.properties.isNotEmpty ? Map<String, Object>.from(inst.properties) : null,
-      attributeDictName: 'dynamic_attributes',
-      hidden: inst.hidden,
-    );
+    if (isGroup) {
+      target.addGroupInstance(
+        defBuilder,
+        name: inst.name,
+        translation: translation,
+        matrix3x3: matrix3x3,
+        rotation: null,
+        material: material,
+        layer: layer,
+        attributes: fallbackProps,
+        attributeDictName: 'dynamic_attributes',
+        typedAttributeDicts: inst.typedAttributeDictionaries,
+        hidden: inst.hidden,
+      );
+    } else {
+      target.addInstance(
+        defBuilder,
+        name: inst.name,
+        translation: translation,
+        matrix3x3: matrix3x3,
+        rotation: null,
+        material: material,
+        layer: layer,
+        attributes: fallbackProps,
+        attributeDictName: 'dynamic_attributes',
+        typedAttributeDicts: inst.typedAttributeDictionaries,
+        hidden: inst.hidden,
+      );
+    }
   } on SkpWriteError catch (exc) {
     warnings.add("$context: instance '${inst.name}' skipped ($exc)");
   }

@@ -1,4 +1,5 @@
 import { foldScale, transformPoint, multiplyMatrices } from './transforms';
+import { TypedAttributeValue } from './blank-document';
 import { extractAttributeDictionaries, isGenericDefinitionName, findNameOverride, stringifyVffAttrValue, summarizeFaceLayers, FaceLayerSummary, ParsedDefinition, VffAttrValue } from './geometry';
 import {
   buildLocalFaceGroups,
@@ -33,6 +34,11 @@ export interface SkpModel {
   layers: Layer[];
   /** The file's saved scenes, from VFF files and from classic pre-2021 files. */
   pages: Page[];
+  /** The view the model was saved with (VFF `FA01` > `34BC`; in a classic
+   * pre-2021 file, the document prefix's `CCamera`). SketchUp reopens the file
+   * at this view whichever scene is selected, even when the scene was not
+   * updated. `null` when absent. */
+  camera: ViewCamera | null;
   /** Model-level linear dimensions with world-space endpoints (VFF
    * files). Legacy files surface text-only dimensions per definition
    * instead (`Definition.dimensions`). */
@@ -64,6 +70,7 @@ export interface SkpModel {
    * declared name, preserving native value types. Populated for both VFF
    * (2021+) and classic (pre-2021 MFC) files, and shared on `root.attributeDictionaries`. */
   attributeDictionaries: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
   /** How many top-level entities of a classic (pre-2021) file the reader
    * couldn't read. It keeps what it read before the first root record it
    * can't parse and drops that record and everything after it, so a nonzero
@@ -259,6 +266,25 @@ export interface Page extends Partial<PageCaptureFlags> {
   /** Persistent ids of the entities this scene hides (groups, component
    * instances, and edges or faces hidden as geometry), in file order. */
   hiddenEntityIds?: number[];
+  /** True for the scene selected when the model was saved (at most one). */
+  selected: boolean;
+}
+
+/** A view camera (VFF `34BC` record or classic prefix `CCamera`), as scenes and
+ * the model's current view store it. */
+export interface ViewCamera {
+  /** Camera position [x, y, z] in inches. */
+  eye: [number, number, number];
+  /** Point the camera looks at, in inches. */
+  target: [number, number, number];
+  /** Camera up vector. */
+  up: [number, number, number];
+  /** Field of view in degrees (SketchUp default 35). */
+  fov: number;
+  /** True for parallel (orthographic) projection. */
+  parallel: boolean;
+  /** Visible height in inches when `parallel`. */
+  orthoHeight: number;
 }
 
 export interface Definition {
@@ -290,6 +316,7 @@ export interface Definition {
   shadowsFaceSun: boolean;
   /** Native definition attribute dictionaries from VFF and classic pre-2021 files, preserving booleans, null and arrays. */
   attributeDictionaries: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
 }
 
 /**
@@ -433,6 +460,8 @@ export interface Face {
   /** Name of the layer (tag) this face is assigned to, or `""` when the face
    * carries no explicit layer reference (default layer). */
   layer?: string;
+  attributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
 }
 
 /**
@@ -503,6 +532,9 @@ export interface Instance {
    * baking (see buildScene's InstanceNode.properties) rather than at
    * parse time. */
   properties: Record<string, string>;
+  isGroup?: boolean;
+  attributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
 }
 
 export interface Layer {
@@ -512,6 +544,8 @@ export interface Layer {
   hidden: boolean;
   /** Name of the tag's line style (e.g. `"Dash"`, `"Dot"`), or `""` when the tag has no line style. */
   lineStyle: string;
+  attributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
 }
 
 /** A material's texture image, extracted from the SKP container. */
@@ -522,11 +556,23 @@ export interface Texture {
   data: Uint8Array | null;
 }
 
+/** One `<sty:item>` of a style (`style.xml` or classic `CSkpStyle`). */
+export interface StyleItem {
+  type: number;
+  value: string;
+}
+
 /** A rendering style bundled in the file (SketchUp's Styles browser). */
 export interface Style {
   name: string;
+  description: string;
   frontColor: [number, number, number] | null;
   backColor: [number, number, number] | null;
+  items: Record<number, StyleItem>;
+  folder: string;
+  active: boolean;
+  workingCopy: boolean;
+  modified: boolean;
 }
 
 export interface Material {
@@ -537,6 +583,8 @@ export interface Material {
   texture: Texture | null;
   colorized: boolean;
   colorizeType: number;
+  attributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
+  typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
 }
 
 export interface InstanceNode {
@@ -829,8 +877,11 @@ export interface ParsedRawData {
   layerColors: Map<string, [number, number, number]>;
   layerHidden: Map<string, boolean>;
   layerLineStyles?: Map<string, string>;
+  layerAttributeDictionaries?: Map<string, Record<string, Record<string, VffAttrValue>>>;
+  layerTypedAttributeDictionaries?: Map<string, ReadonlyArray<[string, Record<string, TypedAttributeValue>]>>;
   layerIdToName: Map<number, string>;
   pages: RawPage[];
+  camera?: ViewCamera | null;
   dimensions: RawDimension[];
   materialIdToName: Map<number, string>;
   materialsMap: Map<string, Material>;
@@ -839,6 +890,7 @@ export interface ParsedRawData {
   faceColors?: [[number, number, number], [number, number, number]] | null;
   colorByTag?: boolean;
   modelAttributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
+  modelTypedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
   defsDict: Map<number | string, ParsedDefinition>;
   unreadRootEntities?: number;
 }
@@ -877,6 +929,8 @@ export function buildModelFromParsed(parsed: ParsedRawData): SkpModel {
     color: { r: c[0], g: c[1], b: c[2] },
     hidden: layerHidden.get(name) ?? false,
     lineStyle: parsed.layerLineStyles?.get(name) ?? '',
+    attributeDictionaries: parsed.layerAttributeDictionaries?.get(name) ?? {},
+    typedAttributeDictionaries: parsed.layerTypedAttributeDictionaries?.get(name) ?? [],
   }));
 
   const finalMaterialsList: Material[] = Array.from(materialsMap.values());
@@ -910,6 +964,7 @@ export function buildModelFromParsed(parsed: ParsedRawData): SkpModel {
   }
 
   const modelAttributeDictionaries = parsed.modelAttributeDictionaries ?? {};
+  const modelTypedAttributeDictionaries = parsed.modelTypedAttributeDictionaries ?? [];
 
   return {
     version,
@@ -919,9 +974,10 @@ export function buildModelFromParsed(parsed: ParsedRawData): SkpModel {
     // group). Kept out of `definitions` (which is numeric-ID-only, one
     // entry per real component/group definition) and exposed here instead,
     // matching the .NET and Dart ports' `Root`/`root` field.
-    root: rootDefinition ?? { id: 0, guid: 'ROOT', name: 'ROOT_MODEL', vertices: [], edges: [], faces: [], instances: [], sectionPlanes: [], texts: [], dimensions: [], constructionLines: [], constructionPoints: [], arcs: new Map(), isImage: false, isGroup: false, alwaysFacesCamera: false, shadowsFaceSun: false, attributeDictionaries: modelAttributeDictionaries },
+    root: rootDefinition ?? { id: 0, guid: 'ROOT', name: 'ROOT_MODEL', vertices: [], edges: [], faces: [], instances: [], sectionPlanes: [], texts: [], dimensions: [], constructionLines: [], constructionPoints: [], arcs: new Map(), isImage: false, isGroup: false, alwaysFacesCamera: false, shadowsFaceSun: false, attributeDictionaries: modelAttributeDictionaries, typedAttributeDictionaries: modelTypedAttributeDictionaries },
     layers: finalLayersList,
     pages: finalPagesList,
+    camera: parsed.camera ?? null,
     dimensions: finalDimensionsList,
     materials: finalMaterialsList,
     materialsById,
@@ -930,6 +986,7 @@ export function buildModelFromParsed(parsed: ParsedRawData): SkpModel {
     faceBackColor: parsed.faceColors?.[1] ?? null,
     colorByTag: Boolean(parsed.colorByTag),
     attributeDictionaries: modelAttributeDictionaries,
+    typedAttributeDictionaries: modelTypedAttributeDictionaries,
     units,
     unreadRootEntities: parsed.unreadRootEntities ?? 0,
   };
@@ -1003,6 +1060,8 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     hidden: fData.hidden ?? false,
     persistentId: isLegacy ? (fData.persistentId ?? 0) : fId,
     layer: fData.layerId != null ? (layerIdToName?.get(fData.layerId) ?? String(fData.layerId)) : '',
+    attributeDictionaries: fData.attributeDicts ?? {},
+    typedAttributeDictionaries: fData.typedAttributeDicts ?? [],
   }));
   const instances: Instance[] = d.builder.instances.map((inst) => ({
     id: inst.id ?? null,
@@ -1012,8 +1071,11 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     matrix: inst.matrix,
     materialId: inst.materialId,
     hidden: inst.hidden ?? false,
+    isGroup: inst.isGroup ?? false,
     layer: (inst.layerId != null ? layerIdToName?.get(inst.layerId) : undefined) ?? '',
     properties: inst.properties ?? {},
+    attributeDictionaries: inst.attributeDicts ?? {},
+    typedAttributeDictionaries: inst.typedAttributeDicts ?? [],
   }));
 
   const sectionPlanes: SectionPlane[] = (d.builder.sectionPlanes || []).map((sp) => ({
@@ -1078,6 +1140,7 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     alwaysFacesCamera: d.alwaysFacesCamera,
     shadowsFaceSun: d.shadowsFaceSun || false,
     attributeDictionaries: d.attributeDictionaries ?? {},
+    typedAttributeDictionaries: d.typedAttributeDictionaries ?? [],
   };
 }
 
@@ -1805,6 +1868,7 @@ export function buildPagesFromRaw(parsed: ParsedRawData): Page[] {
       .map((id) => parsed.layerIdToName?.get(id))
       .filter((name): name is string => name !== undefined),
     hiddenEntityIds: [...(pg.hiddenEntityIds ?? [])],
+    selected: Boolean(pg.selected),
     ...pageCaptureFlags(pg.captureFlags ?? null),
   }));
 }

@@ -44,38 +44,32 @@
 //!   projection.
 //! * A colorized (tinted) material variant is replayed as its plain source texture, losing the
 //!   tint.
-//! * Per-face material/layer painting: only a face's front/back *material* is replayed - the
-//!   reader doesn't expose a per-face layer assignment for legacy files (only instances carry an
-//!   explicit layer).
-//! * Every placed thing (originally a group or a component instance alike) is replayed as a plain
-//!   component instance - structurally simpler, and visually identical, but no longer shows as a
-//!   "Group" in SketchUp's Outliner afterward.
 //! * Section planes, text entities, and dimensions aren't carried over at all.
 //! * A circle/arc/polyline's original `CArcCurve`/`CCurve` grouping is lost - a round-tripped
 //!   circle becomes an ordinary straight-edged face.
-//! * Definition-level and face-level custom attributes aren't reproduced - only an instance's own
-//!   `properties` are.
+//! * Standalone per-edge custom attributes aren't reproduced (edges are emitted implicitly from
+//!   face boundaries); model, definition, instance, group, face, material, and layer (including
+//!   `Layer0`) attribute dictionaries are preserved across all 13 classic value types.
 //!
 //! Every one of these gaps is surfaced in the returned `warnings` list wherever it actually
 //! affected the specific source file being replayed, not just documented here.
 
-use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
-use std::hash::{BuildHasher, Hasher};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
 use crate::create::{
-    AttributeDict, AttributeValue, ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions,
-    FaceOptions, GuideOptions, InstanceOptions, LayerOptions, Matrix3x3, Point3, SkpBuilder,
-    SkpWriteError, UvCorrespondence,
+    AttributeValue, ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions, FaceOptions,
+    GroupInstanceOptions, GuideOptions, InstanceOptions, LayerOptions, MaterialOptions, Matrix3x3,
+    OrderedAttributeDict, OrderedAttributeDictList, Point3, SkpBuilder, SkpWriteError,
+    TextureMaterialOptions, UvCorrespondence,
 };
 use crate::errors::SkpParseError;
 use crate::internal::is_legacy;
 use crate::model::{
-    CoEdge, ConstructionLine, Definition, EntityId, Face, Instance, SkpModel, Vec3,
+    CoEdge, ConstructionLine, Definition, EntityId, Face, Instance, Layer, ParsedAttrDictionaries,
+    ParsedAttribute, SkpModel, Vec3,
 };
 use crate::observability::ParseOptions;
 use crate::parser::parse_skp;
@@ -244,17 +238,66 @@ fn compute_face_uv(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Material/layer replay.
+// Attribute-dictionary & material/layer replay.
 // ---------------------------------------------------------------------------------------------
 
-/// A process-unique random number for temp file names (the C++ port seeds an `mt19937_64` from
-/// `std::random_device`; std's `RandomState` keys are the zero-dependency equivalent).
-fn random_u64() -> u64 {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let mut h = RandomState::new().build_hasher();
-    h.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
-    h.write_u32(std::process::id());
-    h.finish()
+fn parsed_attr_to_typed(attr: &ParsedAttribute) -> AttributeValue {
+    match attr {
+        ParsedAttribute::Null => AttributeValue::Null,
+        ParsedAttribute::String(s) => AttributeValue::String(s.clone()),
+        ParsedAttribute::Integer(n) => match i32::try_from(*n) {
+            Ok(i) => AttributeValue::Int32(i),
+            Err(_) => AttributeValue::Double(*n as f64),
+        },
+        ParsedAttribute::Float(f) => AttributeValue::Double(*f),
+        ParsedAttribute::Length(l) => AttributeValue::Length(*l),
+        ParsedAttribute::Boolean(b) => AttributeValue::Bool(*b),
+        ParsedAttribute::Time(t) => AttributeValue::Timestamp(*t as u32),
+        ParsedAttribute::Point3d(p) => AttributeValue::Point3d(*p),
+        ParsedAttribute::Vector3d(v) => AttributeValue::Vector3d(*v),
+        ParsedAttribute::Array(items) => {
+            AttributeValue::Array(items.iter().map(parsed_attr_to_typed).collect())
+        }
+    }
+}
+
+fn resolve_entity_dicts(
+    typed_dicts: &[OrderedAttributeDict],
+    parsed_dicts: &ParsedAttrDictionaries,
+) -> OrderedAttributeDictList {
+    if !typed_dicts.is_empty() {
+        return typed_dicts.to_vec();
+    }
+    parsed_dicts
+        .iter()
+        .map(|(name, dict)| OrderedAttributeDict {
+            name: name.clone(),
+            entries: dict
+                .iter()
+                .map(|(k, v)| (k.clone(), parsed_attr_to_typed(v)))
+                .collect(),
+        })
+        .collect()
+}
+
+fn resolve_layer_dicts(layer: &Layer) -> OrderedAttributeDictList {
+    if !layer.typed_attribute_dictionaries.is_empty() {
+        return layer.typed_attribute_dictionaries.clone();
+    }
+    if !layer.parsed_dictionaries.is_empty() {
+        return resolve_entity_dicts(&[], &layer.parsed_dictionaries);
+    }
+    layer
+        .attribute_dictionaries
+        .iter()
+        .map(|(name, dict)| OrderedAttributeDict {
+            name: name.clone(),
+            entries: dict
+                .iter()
+                .map(|(k, v)| (k.clone(), AttributeValue::String(v.clone())))
+                .collect(),
+        })
+        .collect()
 }
 
 /// The image's file-name suffix (from the last `.`), `.png` if there is none.
@@ -270,17 +313,12 @@ fn replay_materials(
 ) -> Result<Vec<i32>, SkpWriteError> {
     let mut slots = Vec::with_capacity(model.materials.len());
     for mat in &model.materials {
+        let mat_dicts = resolve_entity_dicts(
+            &mat.typed_attribute_dictionaries,
+            &mat.attribute_dictionaries,
+        );
         let texture_data = mat.texture.as_ref().and_then(|t| t.data.as_deref());
         let slot = if let (Some(texture), Some(data)) = (&mat.texture, texture_data) {
-            let suffix = texture_suffix(&texture.filename);
-            let tmp_path: PathBuf =
-                std::env::temp_dir().join(format!("openskp_edit_tex_{}{suffix}", random_u64()));
-            std::fs::write(&tmp_path, data).map_err(|_| {
-                SkpWriteError::new(format!(
-                    "cannot create temporary texture file: {}",
-                    tmp_path.display()
-                ))
-            })?;
             // The source's real applied size travels with the material, and the replayed pins -
             // in tiles, from compute_face_uv - are scaled by it inside add_face, so the read-side
             // division by the applied size lands back on the same UV.
@@ -294,15 +332,18 @@ fn replay_materials(
             } else {
                 1.0
             };
-            let tex_opts = crate::create::TextureMaterialOptions {
+            let tex_opts = TextureMaterialOptions {
                 applied_height: Some(app_h),
                 applied_width: Some(app_w),
+                opacity: None,
                 filename: Some(texture.filename.clone()),
+            };
+            let mat_opts = MaterialOptions {
+                ordered_attribute_dicts: mat_dicts,
                 ..Default::default()
             };
-            let result = builder.add_texture_material_with_options(&mat.name, &tmp_path, &tex_opts);
-            let _ = std::fs::remove_file(&tmp_path);
-            let slot = result?;
+            let slot =
+                builder.add_texture_material_bytes(&mat.name, data, &tex_opts, Some(&mat_opts))?;
             if mat.colorized {
                 warnings.push(format!(
                     "material '{}': colorized tint not reproduced (base texture only)",
@@ -317,7 +358,11 @@ fn replay_materials(
                     mat.name
                 ));
             }
-            builder.add_material(&mat.name, mat.color, None)?
+            let mat_opts = MaterialOptions {
+                ordered_attribute_dicts: mat_dicts,
+                ..Default::default()
+            };
+            builder.add_material_with_options(&mat.name, mat.color, &mat_opts)?
         };
         slots.push(slot);
     }
@@ -329,22 +374,17 @@ fn replay_layers(
     model: &SkpModel,
 ) -> Result<BTreeMap<String, i32>, SkpWriteError> {
     let mut slots = BTreeMap::new();
+    let layer0_slot = builder.register_builtin_layer0()?;
+    slots.insert("Layer0".to_owned(), layer0_slot);
     for layer in &model.layers {
-        let extra_dictionaries = layer
-            .attribute_dictionaries
-            .iter()
-            .map(|(name, dict)| {
-                let bag: AttributeDict = dict
-                    .iter()
-                    .map(|(k, v)| (k.clone(), AttributeValue::String(v.clone())))
-                    .collect();
-                (name.clone(), bag)
-            })
-            .collect();
+        if layer.name == "Layer0" {
+            continue;
+        }
         let options = LayerOptions {
             color: Some([layer.color[0], layer.color[1], layer.color[2], 255]),
             hidden: layer.hidden,
-            extra_dictionaries,
+            extra_dictionaries: BTreeMap::new(),
+            ordered_attribute_dicts: resolve_layer_dicts(layer),
         };
         slots.insert(
             layer.name.clone(),
@@ -467,6 +507,11 @@ trait ReplayTarget {
         definition: DefinitionHandle,
         options: &InstanceOptions,
     ) -> Result<(), SkpWriteError>;
+    fn add_group_instance(
+        &mut self,
+        definition: DefinitionHandle,
+        options: &GroupInstanceOptions,
+    ) -> Result<(), SkpWriteError>;
     fn add_construction_point(
         &mut self,
         position: Point3,
@@ -491,6 +536,13 @@ impl ReplayTarget for SkpBuilder {
         options: &InstanceOptions,
     ) -> Result<(), SkpWriteError> {
         SkpBuilder::add_instance(self, definition, options)
+    }
+    fn add_group_instance(
+        &mut self,
+        definition: DefinitionHandle,
+        options: &GroupInstanceOptions,
+    ) -> Result<(), SkpWriteError> {
+        SkpBuilder::add_group_instance(self, definition, options)
     }
     fn add_construction_point(
         &mut self,
@@ -520,6 +572,13 @@ impl ReplayTarget for ComponentDefinitionBuilder<'_> {
         options: &InstanceOptions,
     ) -> Result<(), SkpWriteError> {
         ComponentDefinitionBuilder::add_instance(self, definition, options)
+    }
+    fn add_group_instance(
+        &mut self,
+        definition: DefinitionHandle,
+        options: &GroupInstanceOptions,
+    ) -> Result<(), SkpWriteError> {
+        ComponentDefinitionBuilder::add_group_instance(self, definition, options)
     }
     fn add_construction_point(
         &mut self,
@@ -710,8 +769,21 @@ impl ReplayContext<'_> {
             smooth_edges |= edge.smooth;
         }
 
+        let face_layer = if !face.layer.is_empty() && face.layer != "Layer0" {
+            self.layer_slots.get(&face.layer).copied()
+        } else if let Some(lid) = face.layer_id.filter(|&id| id != 0) {
+            self.model
+                .layer_names
+                .get(&lid)
+                .filter(|n| n.as_str() != "Layer0")
+                .and_then(|n| self.layer_slots.get(n).copied())
+        } else {
+            None
+        };
+
         let options = FaceOptions {
             material: self.material_slot(face.material_id),
+            layer: face_layer,
             back_material: self.material_slot(face.back_material_id),
             hidden: face.hidden,
             soft_edges,
@@ -736,6 +808,10 @@ impl ReplayContext<'_> {
                 warnings,
                 context,
                 "back",
+            ),
+            ordered_attribute_dicts: resolve_entity_dicts(
+                &face.typed_attribute_dictionaries,
+                &face.attribute_dictionaries,
             ),
             holes,
             ..FaceOptions::default()
@@ -772,33 +848,61 @@ impl ReplayContext<'_> {
             .get(9..12)
             .map_or([0.0; 3], |t| [t[0], t[1], t[2]]);
 
-        let mut options = InstanceOptions {
-            // inst.name unconditionally, even when empty - an explicit empty string is a real,
-            // valid instance name (SketchUp stores it that way when a placement was never
-            // renamed); leaving `name` unset would make add_instance fall back to the
-            // definition's own name instead.
-            name: Some(inst.name.clone()),
-            translation,
-            matrix3x3,
-            material: self.material_slot(inst.material_id),
-            hidden: inst.hidden,
-            ..InstanceOptions::default()
-        };
-        if !inst.layer.is_empty() {
-            if let Some(&slot) = self.layer_slots.get(&inst.layer) {
-                options.layer = Some(slot);
-            }
-        }
-        if !inst.properties.is_empty() {
-            options.attributes = inst
-                .properties
-                .iter()
-                .map(|(k, v)| (k.clone(), AttributeValue::String(v.clone())))
-                .collect();
-            options.attribute_dict_name = "dynamic_attributes".to_owned();
+        let layer_slot = (!inst.layer.is_empty())
+            .then(|| self.layer_slots.get(&inst.layer).copied())
+            .flatten();
+        let mut inst_dicts = resolve_entity_dicts(
+            &inst.typed_attribute_dictionaries,
+            &inst.attribute_dictionaries,
+        );
+        if inst_dicts.is_empty() && !inst.properties.is_empty() {
+            inst_dicts.push(OrderedAttributeDict {
+                name: "dynamic_attributes".to_owned(),
+                entries: inst
+                    .properties
+                    .iter()
+                    .map(|(k, v)| (k.clone(), AttributeValue::String(v.clone())))
+                    .collect(),
+            });
         }
 
-        if let Err(exc) = target.add_instance(definition, &options) {
+        let as_group = inst.is_group
+            || inst
+                .ref_idx
+                .and_then(|r| self.model.definitions.get(&r))
+                .is_some_and(|d| d.is_group);
+
+        let res = if as_group {
+            let gopts = GroupInstanceOptions {
+                name: Some(inst.name.clone()),
+                translation,
+                matrix3x3,
+                material: self.material_slot(inst.material_id),
+                layer: layer_slot,
+                ordered_attribute_dicts: inst_dicts,
+                hidden: inst.hidden,
+                ..GroupInstanceOptions::default()
+            };
+            target.add_group_instance(definition, &gopts)
+        } else {
+            let options = InstanceOptions {
+                // inst.name unconditionally, even when empty - an explicit empty string is a real,
+                // valid instance name (SketchUp stores it that way when a placement was never
+                // renamed); leaving `name` unset would make add_instance fall back to the
+                // definition's own name instead.
+                name: Some(inst.name.clone()),
+                translation,
+                matrix3x3,
+                material: self.material_slot(inst.material_id),
+                layer: layer_slot,
+                ordered_attribute_dicts: inst_dicts,
+                hidden: inst.hidden,
+                ..InstanceOptions::default()
+            };
+            target.add_instance(definition, &options)
+        };
+
+        if let Err(exc) = res {
             warnings.push(format!(
                 "{context}: instance '{}' skipped ({exc})",
                 inst.name
@@ -855,10 +959,19 @@ impl ReplayContext<'_> {
 
 #[cfg(test)]
 fn replay_model(model: &SkpModel) -> Result<OpenExistingResult, SkpWriteError> {
-    let defaults = crate::create::ClassicDefaults {
+    let mut defaults = crate::create::ClassicDefaults {
         no_scale_mask: model.root().no_scale_mask,
+        model_attribute_dicts: resolve_entity_dicts(
+            &model.typed_attribute_dictionaries,
+            &model.attribute_dictionaries,
+        ),
         ..crate::create::ClassicDefaults::default()
     };
+    if let Some(lay) = model.layers.iter().find(|l| l.name == "Layer0") {
+        defaults.layer0_color = [lay.color[0], lay.color[1], lay.color[2], 255];
+        defaults.layer0_hidden = lay.hidden;
+        defaults.layer0_attribute_dicts = resolve_layer_dicts(lay);
+    }
     let doc = crate::create::build_blank_v17_with_defaults(&defaults);
     replay_model_with_builder(model, SkpBuilder::with_blank_document(doc, None))
 }
@@ -902,6 +1015,13 @@ fn replay_model_with_builder(
         };
         let options = DefinitionOptions {
             no_scale_mask: defn.no_scale_mask,
+            always_faces_camera: defn.always_faces_camera,
+            shadows_face_sun: defn.shadows_face_sun,
+            is_group: defn.is_group,
+            ordered_attribute_dicts: resolve_entity_dicts(
+                &defn.typed_attribute_dictionaries,
+                &defn.parsed_dictionaries,
+            ),
             ..DefinitionOptions::default()
         };
         let mut db = builder.add_component_definition(&defn.name, &options)?;
@@ -957,9 +1077,16 @@ pub fn open_existing(path: impl AsRef<Path>) -> Result<OpenExistingResult, OpenE
     let mut defaults = crate::create::extract_classic_defaults(&data);
     let model = parse_skp(&data, &ParseOptions::default())?;
     defaults.no_scale_mask = model.root().no_scale_mask;
+    if defaults.model_attribute_dicts.is_empty() && !model.attribute_dictionaries.is_empty() {
+        defaults.model_attribute_dicts = resolve_entity_dicts(
+            &model.typed_attribute_dictionaries,
+            &model.attribute_dictionaries,
+        );
+    }
     if let Some(lay) = model.layers.iter().find(|l| l.name == "Layer0") {
         defaults.layer0_color = [lay.color[0], lay.color[1], lay.color[2], 255];
         defaults.layer0_hidden = lay.hidden;
+        defaults.layer0_attribute_dicts = resolve_layer_dicts(lay);
     }
     if !defaults.parsed_rendering_options {
         if let Some(fc) = model.face_front_color {

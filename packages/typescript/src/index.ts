@@ -29,6 +29,7 @@ import {
   InstanceNode,
   MeshMetadata,
   ParsedRawData,
+  ViewCamera,
   buildModelFromParsed,
   buildSceneFromParsed,
   SceneOptions,
@@ -38,6 +39,7 @@ import {
   scanVertexPositions,
   findPageNode,
   parsePages,
+  parseViewCamera,
   assignVffAnnotations,
   RawDimension,
 } from './pages-dimensions';
@@ -80,15 +82,34 @@ export {
   SkpBuilder,
   ComponentDefinitionBuilder,
   SkpWriteError,
+  attrNull,
+  attrByte,
+  attrShort,
+  attrInt32,
+  attrFloat,
+  attrDouble,
+  attrBool,
+  attrColor,
+  attrTime,
+  attrString,
+  attrArray,
+  attrLength,
+  attrPoint3d,
+  attrVector3d,
+  isTypedAttributeValue,
 } from './create';
 export type {
   Point3,
   Matrix3x3,
   UvPair,
   Rotation,
+  TypedAttributeValue,
   AttributeValue,
   AttributeDict,
   DocumentOptions,
+  CreateOptions,
+  AddMaterialOptions,
+  AddLayerOptions,
   AddFaceOptions,
   AddCircleOptions,
   AddArcOptions,
@@ -219,17 +240,23 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
   // signed-int32 ABGR variants under item id 2002 (front) / 2003 (back).
   const styles: Style[] = [];
   for (const [name, xmlBytes] of Object.entries(materialFiles)) {
-    const lowerName = name.toLowerCase();
-    if (lowerName.startsWith('styles/') && lowerName.endsWith('style.xml')) {
+    if (name.startsWith('styles/') && name.endsWith('style.xml')) {
       try {
         const decoder = new TextDecoder('utf-8');
         const xmlText = decoder.decode(xmlBytes);
         const parsedStyle = parseStyleXml(xmlText);
         if (parsedStyle) {
+          const folder = name.length > 17 ? name.slice(7, -10) : '';
           styles.push({
             name: parsedStyle.name,
+            description: parsedStyle.description,
             frontColor: parsedStyle.frontColor,
             backColor: parsedStyle.backColor,
+            items: parsedStyle.items,
+            folder,
+            active: false,
+            workingCopy: false,
+            modified: false,
           });
         }
       } catch (e) {
@@ -286,7 +313,67 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
   const layerStyles = new Map<string, number>();
   const lineStyles = new Map<number, string>();
   let pageNode: TlvNode | null = null;
+  let camera: ViewCamera | null = null;
+  let currentStyle = { folder: '', workingCopy: '', modified: false };
   let modelAttributeDictionaries: Record<string, Record<string, VffAttrValue>> = {};
+
+  function parseFlatRecords(buf: Uint8Array): Array<[string, Uint8Array]> {
+    const out: Array<[string, Uint8Array]> = [];
+    let p = 0;
+    while (p + 6 <= buf.length) {
+      const b0 = buf[p].toString(16).toUpperCase().padStart(2, '0');
+      const b1 = buf[p + 1].toString(16).toUpperCase().padStart(2, '0');
+      const sz = readU32(buf, p + 2);
+      p += 6;
+      if (sz > buf.length - p) break;
+      out.push([b0 + b1, buf.subarray(p, p + sz)]);
+      p += sz;
+    }
+    return out;
+  }
+
+  function parseCurrentStyleCatalog(catalog: Uint8Array): { folder: string; workingCopy: string; modified: boolean } {
+    const findField = (entry: Uint8Array, wanted: string): Uint8Array | null => {
+      for (const [t, v] of parseFlatRecords(entry)) {
+        if (t === wanted) return v;
+      }
+      return null;
+    };
+    const listed: Array<[Uint8Array, string]> = [];
+    let currentId: Uint8Array | null = null;
+    const out = { folder: '', workingCopy: '', modified: false };
+    const utf8 = new TextDecoder('utf-8');
+    for (const [tag, value] of parseFlatRecords(catalog)) {
+      if (tag === '7969') {
+        for (const [t, entry] of parseFlatRecords(value)) {
+          if (t !== '6C6B') continue;
+          const nm = findField(entry, '6F6B');
+          const ids = findField(entry, 'DC05');
+          const eid = ids ? findField(ids, 'DE05') : null;
+          if (nm && eid) listed.push([eid, utf8.decode(nm)]);
+        }
+      } else if (tag === '7A69') {
+        currentId = value;
+      } else if (tag === '7C69') {
+        out.modified = value.length > 0 && value[0] !== 0;
+      } else if (tag === '7B69') {
+        for (const [t, entry] of parseFlatRecords(value)) {
+          if (t === '6C6B') {
+            const nm = findField(entry, '6F6B');
+            if (nm) out.workingCopy = utf8.decode(nm);
+          }
+        }
+      }
+    }
+    if (currentId) {
+      for (const [eid, fname] of listed) {
+        if (eid.length === currentId.length && eid.every((b, idx) => b === currentId![idx])) {
+          out.folder = fname;
+        }
+      }
+    }
+    return out;
+  }
 
   for (const { index, total, node: el } of iterTopLevelLazy(modelData, 0, modelData.length)) {
     try {
@@ -297,6 +384,15 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
       scanVertexPositions(el, vertexPositions);
       if (pageNode === null) {
         pageNode = findPageNode(el);
+      }
+      if (el.tag === 'FA01') {
+        const cam = parseViewCamera(el.payload);
+        if (cam !== null) camera = cam;
+      }
+      if (el.tag === '0602') {
+        for (const [t, catalog] of parseFlatRecords(el.payload)) {
+          if (t === '7869') currentStyle = parseCurrentStyleCatalog(catalog);
+        }
       }
       if (el.tag === 'F601') {
         extractGeometryFromNodes(el.children, rootBuilder, options);
@@ -324,6 +420,12 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
     'info',
     `Parse complete: ${defsDict.size} defs (${((Date.now() - t0) / 1000).toFixed(2)}s)`
   );
+
+  for (const s of styles) {
+    s.active = currentStyle.folder.length > 0 && s.folder === currentStyle.folder;
+    s.modified = s.active && currentStyle.modified;
+    s.workingCopy = currentStyle.workingCopy.length > 0 && s.folder === currentStyle.workingCopy;
+  }
 
   const layerLineStyles = new Map<string, string>();
   for (const [layerName, sid] of layerStyles.entries()) {
@@ -384,6 +486,7 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
     layerLineStyles,
     layerIdToName,
     pages: parsePages(pageNode),
+    camera,
     dimensions: vffDimensions,
     materialIdToName,
     materialsMap,

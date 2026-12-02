@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:openskp/openskp.dart';
 import 'package:test/test.dart';
@@ -146,6 +147,103 @@ void main() {
       } finally {
         tmpDir.deleteSync(recursive: true);
       }
+    });
+
+    (double, double, double) onSavedView(
+      SkpModel model,
+      (double, double, double) leader,
+    ) {
+      final cam = model.camera!;
+      (double, double, double) unit((double, double, double) v) {
+        final len = math.sqrt(v.$1 * v.$1 + v.$2 * v.$2 + v.$3 * v.$3);
+        return (v.$1 / len, v.$2 / len, v.$3 / len);
+      }
+
+      (double, double, double) cross(
+        (double, double, double) a,
+        (double, double, double) b,
+      ) => (
+        a.$2 * b.$3 - a.$3 * b.$2,
+        a.$3 * b.$1 - a.$1 * b.$3,
+        a.$1 * b.$2 - a.$2 * b.$1,
+      );
+
+      final sight = unit((
+        cam.target.$1 - cam.eye.$1,
+        cam.target.$2 - cam.eye.$2,
+        cam.target.$3 - cam.eye.$3,
+      ));
+      final right = unit(cross(sight, cam.up));
+      final up = cross(right, sight);
+      return (
+        leader.$1 * right.$1 + leader.$2 * up.$1,
+        leader.$1 * right.$2 + leader.$2 * up.$2,
+        leader.$1 * right.$3 + leader.$2 * up.$3,
+      );
+    }
+
+    void expectNear3(
+      (double, double, double)? actual,
+      (double, double, double) expected, [
+      double tol = 1e-3,
+    ]) {
+      expect(actual, isNotNull);
+      expect(actual!.$1, closeTo(expected.$1, tol));
+      expect(actual.$2, closeTo(expected.$2, tol));
+      expect(actual.$3, closeTo(expected.$3, tol));
+    }
+
+    for (final name in const ['text_labels_2018.skp', 'text_labels_2027.skp']) {
+      test('resolves nested component vertex labels and leaders on $name', () {
+        final model = SkpFile.open('test/fixtures/$name').parse();
+        expect(model.root.texts, hasLength(4));
+        expect(model.camera, isNotNull);
+        expectNear3(model.camera!.eye, (189.1816, -240.1043, 74.0176));
+        expect(model.camera!.parallel, isFalse);
+        expect(model.camera!.fov, closeTo(35.0, 1e-6));
+
+        final byText = {for (final t in model.root.texts) t.text: t};
+        expectNear3(byText['Free view']!.point, (30.0, 0.0, 0.0));
+        expectNear3(byText['Free pin']!.point, (40.0, -20.0, 5.0));
+        expectNear3(
+          byText['Attached view']!.point,
+          (110.0, 66.3205, 21.7321),
+        );
+        expectNear3(
+          byText['Attached pin']!.point,
+          (110.0, 66.3205, 21.7321),
+        );
+
+        expect(byText['Free pin']!.leaderType, equals(2));
+        expectNear3(byText['Free pin']!.leader, (-10.0, -5.0, 30.0));
+        expectNear3(byText['Attached pin']!.leader, (12.0, -8.0, 18.0));
+
+        expect(byText['Free view']!.leaderType, equals(1));
+        expectNear3(
+          onSavedView(model, byText['Free view']!.leader!),
+          (5.4023, 5.5902, 14.9105),
+        );
+        expectNear3(
+          onSavedView(model, byText['Attached view']!.leader!),
+          (6.476, 8.0151, 27.257),
+        );
+      });
+    }
+
+    test('reads classic parallel and VFF saved views', () {
+      final classic = SkpFile.open('test/fixtures/classic_scenes_2018.skp').parse();
+      expect(classic.camera, isNotNull);
+      expect(classic.camera!.eye, equals((50.0, 30.0, 400.0)));
+      expect(classic.camera!.target, equals((50.0, 30.0, 0.0)));
+      expect(classic.camera!.parallel, isTrue);
+      expect(classic.camera!.orthoHeight, closeTo(150.0, 1e-6));
+
+      final vff = SkpFile.open('test/fixtures/Untitled.skp').parse();
+      expect(vff.camera, isNotNull);
+      expectNear3(vff.camera!.eye, (452.09, -974.12, 367.93), 0.01);
+      expect(vff.camera!.target.$1, closeTo(226.24, 0.01));
+      expect(vff.camera!.parallel, isFalse);
+      expect(vff.camera!.fov, closeTo(35.0, 1e-6));
     });
   });
 }

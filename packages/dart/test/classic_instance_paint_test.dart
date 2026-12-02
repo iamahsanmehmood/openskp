@@ -419,7 +419,7 @@ void main() {
     ];
 
     for (final (label, skp) in sources) {
-      final brickRgba = label == 'writer' ? (255, 255, 255, 255) : (184, 102, 84, 255);
+      const brickRgba = (184, 102, 84, 255);
       final texturedParts =
           <(String, (int, int, int, int), bool, (double, double, double, double))>[
         ('BrickTex', brickRgba, true, (0.0, 1.0, 0.0, 1.0)),

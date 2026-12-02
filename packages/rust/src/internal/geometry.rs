@@ -366,6 +366,7 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
                         f.material_id = Some(varint_all(&x.payload)? as EntityId);
                     } else if x.tag == "DC05" {
                         (f.uv_transform, f.uv_transform_back) = uv(&x.payload);
+                        extract_attribute_dictionaries(&x.payload, &mut f.attribute_dicts);
                     } else if x.tag == "D307" && !x.payload.is_empty() {
                         // D307 = display flags, same record edges read (base
                         // 0x06, +0x01 hidden).

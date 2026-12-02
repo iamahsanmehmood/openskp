@@ -39,12 +39,63 @@
  * downstream object references.
  */
 import {
+  ATTR_ARRAY,
+  ATTR_BOOL,
+  ATTR_BYTE,
+  ATTR_COLOR,
+  ATTR_DOUBLE,
+  ATTR_FLOAT,
+  ATTR_INT32,
+  ATTR_LENGTH,
+  ATTR_NULL,
+  ATTR_POINT3D,
+  ATTR_SHORT,
+  ATTR_STRING,
+  ATTR_TIME,
+  ATTR_VECTOR3D,
   BlankDocument,
+  TypedAttributeValue,
+  attrArray,
+  attrBool,
+  attrByte,
+  attrColor,
+  attrDouble,
+  attrFloat,
+  attrInt32,
+  attrLength,
+  attrNull,
+  attrPoint3d,
+  attrShort,
+  attrString,
+  attrTime,
+  attrVector3d,
   buildBlankV17,
+  encodeClassicAttrDicts,
+  isTypedAttributeValue,
   packCameraBody,
   packSkFontBody,
 } from './blank-document';
+
+export {
+  attrArray,
+  attrBool,
+  attrByte,
+  attrColor,
+  attrDouble,
+  attrFloat,
+  attrInt32,
+  attrLength,
+  attrNull,
+  attrPoint3d,
+  attrShort,
+  attrString,
+  attrTime,
+  attrVector3d,
+  isTypedAttributeValue,
+};
+export type { TypedAttributeValue };
 import { nodeFs } from './node-builtins';
+import { decodePngRgba } from './glb-textures';
 import { faceUvBasis } from './model';
 
 // This package has no hard dependency on @types/node (it targets the
@@ -75,7 +126,7 @@ export interface Rotation {
  * Python's writer (which raises for an out-of-range `int` rather than
  * silently widening it) this widens instead - a deliberate, documented
  * judgment call. */
-export type AttributeValue = string | number;
+export type AttributeValue = string | number | TypedAttributeValue;
 export type AttributeDict = Record<string, AttributeValue>;
 
 /** Drawing properties for linear dimensions. */
@@ -156,10 +207,6 @@ const CLINE_INFINITE = 1e30;
 const CCAMERA_SLOT = BLANK_DOC.ccameraSlot;
 const ATTR_CONTAINER_SLOT = BLANK_DOC.attrContainerSlot;
 const ATTRIBUTE_NAMED_SLOT = BLANK_DOC.attributeNamedSlot;
-
-const ATTR_TYPE_INT32 = 0x04;
-const ATTR_TYPE_DOUBLE = 0x06;
-const ATTR_TYPE_STRING = 0x0a;
 
 /** Unit camera body serialized inside each CComponentDefinition's CThumbnail. */
 const THUMBNAIL_CAMERA_BODY = packCameraBody({
@@ -382,6 +429,12 @@ class GrowableBytes {
   }
 }
 
+function f32Bytes(v: number): number[] {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setFloat32(0, v, true);
+  return Array.from(b);
+}
+
 function f64Bytes(v: number): number[] {
   const b = new Uint8Array(8);
   new DataView(b.buffer).setFloat64(0, v, true);
@@ -589,8 +642,16 @@ class ArchiveWriter {
     this.bytes.push(...u32Bytes(v));
   }
 
+  private pushI16(v: number): void {
+    this.pushU16(v & 0xffff);
+  }
+
   private pushI32(v: number): void {
     this.pushU32(v);
+  }
+
+  private pushF32(v: number): void {
+    this.bytes.push(...f32Bytes(v));
   }
 
   private pushF64(v: number): void {
@@ -703,17 +764,167 @@ class ArchiveWriter {
     this.pushBytes(this.encodePid(realPid));
   }
 
+  private validateSingleAttributeValue(key: string, value: AttributeValue, depth = 0): void {
+    if (depth > 64) {
+      throw new SkpWriteError(`attribute ${JSON.stringify(key)}: array nesting exceeds maximum depth`);
+    }
+    if (typeof value === 'boolean') {
+      throw new SkpWriteError(
+        `attribute ${JSON.stringify(key)}: bool is not a supported bare value type - use 0/1 or attrBool(...) instead`
+      );
+    }
+    if (typeof value === 'string') return;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) {
+        throw new SkpWriteError(`attribute ${JSON.stringify(key)}: non-finite float ${value}`);
+      }
+      return;
+    }
+    if (isTypedAttributeValue(value)) {
+      switch (value.kind) {
+        case 'null':
+        case 'bool':
+        case 'string':
+          return;
+        case 'byte':
+          if (!Number.isInteger(value.value) || value.value < 0 || value.value > 0xff) {
+            throw new SkpWriteError(`attribute ${JSON.stringify(key)}: byte ${value.value} is out of 0..255 range`);
+          }
+          return;
+        case 'short':
+          if (!Number.isInteger(value.value) || value.value < -32768 || value.value > 32767) {
+            throw new SkpWriteError(`attribute ${JSON.stringify(key)}: int16 ${value.value} is out of signed 16-bit range`);
+          }
+          return;
+        case 'int32':
+          if (!Number.isInteger(value.value) || value.value < -(2 ** 31) || value.value >= 2 ** 31) {
+            throw new SkpWriteError(`attribute ${JSON.stringify(key)}: int32 ${value.value} is out of signed 32-bit range`);
+          }
+          return;
+        case 'time':
+          if (!Number.isInteger(value.value) || value.value < 0 || value.value >= 2 ** 32) {
+            throw new SkpWriteError(`attribute ${JSON.stringify(key)}: Timestamp ${value.value} is out of unsigned 32-bit range`);
+          }
+          return;
+        case 'float':
+        case 'double':
+        case 'length':
+          if (!Number.isFinite(value.value)) {
+            throw new SkpWriteError(`attribute ${JSON.stringify(key)}: non-finite float ${value.value}`);
+          }
+          return;
+        case 'color':
+          if (
+            value.value.length !== 4 ||
+            !value.value.every((c) => Number.isInteger(c) && c >= 0 && c <= 255)
+          ) {
+            throw new SkpWriteError(`attribute ${JSON.stringify(key)}: color channels must be 4 integers in 0..255`);
+          }
+          return;
+        case 'point3d':
+        case 'vector3d':
+          if (value.value.length !== 3 || !value.value.every(Number.isFinite)) {
+            throw new SkpWriteError(`attribute ${JSON.stringify(key)}: ${value.kind} must contain 3 finite numbers`);
+          }
+          return;
+        case 'array':
+          for (const item of value.items) {
+            this.validateSingleAttributeValue(key, item, depth + 1);
+          }
+          return;
+      }
+    }
+    throw new SkpWriteError(`attribute ${JSON.stringify(key)}: unsupported value type`);
+  }
+
   /** Shares writeAttributeDict's own exact validation rules so a caller
    * can check every attribute dict a multi-part write will need BEFORE
    * that write starts mutating this.bytes. */
   validateAttributeEntries(entries: AttributeDict): void {
     for (const [key, value] of Object.entries(entries)) {
-      if (typeof value === 'boolean') {
-        throw new SkpWriteError(`attribute ${JSON.stringify(key)}: bool is not a supported value type - use 0/1 instead`);
+      this.validateSingleAttributeValue(key, value, 0);
+    }
+  }
+
+  private writeSingleAttributeValue(value: AttributeValue): void {
+    if (typeof value === 'string') {
+      this.pushU8(ATTR_STRING);
+      this.writeStr(value);
+      return;
+    }
+    if (typeof value === 'number') {
+      if (Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31) {
+        this.pushU8(ATTR_INT32);
+        this.pushI32(value);
+      } else {
+        this.pushU8(ATTR_DOUBLE);
+        this.pushF64(value);
       }
-      if (typeof value !== 'string' && typeof value !== 'number') {
-        throw new SkpWriteError(`attribute ${JSON.stringify(key)}: unsupported value type (only str and number are supported)`);
-      }
+      return;
+    }
+    switch (value.kind) {
+      case 'null':
+        this.pushU8(ATTR_NULL);
+        return;
+      case 'byte':
+        this.pushU8(ATTR_BYTE);
+        this.pushU8(value.value);
+        return;
+      case 'short':
+        this.pushU8(ATTR_SHORT);
+        this.pushI16(value.value);
+        return;
+      case 'int32':
+        this.pushU8(ATTR_INT32);
+        this.pushI32(value.value);
+        return;
+      case 'float':
+        this.pushU8(ATTR_FLOAT);
+        this.pushF32(value.value);
+        return;
+      case 'double':
+        this.pushU8(ATTR_DOUBLE);
+        this.pushF64(value.value);
+        return;
+      case 'bool':
+        this.pushU8(ATTR_BOOL);
+        this.pushU8(value.value ? 1 : 0);
+        return;
+      case 'color':
+        this.pushU8(ATTR_COLOR);
+        this.pushBytes(value.value);
+        return;
+      case 'time':
+        this.pushU8(ATTR_TIME);
+        this.pushU32(value.value >>> 0);
+        return;
+      case 'string':
+        this.pushU8(ATTR_STRING);
+        this.writeStr(value.value);
+        return;
+      case 'array':
+        this.pushU8(ATTR_ARRAY);
+        this.pushU32(value.items.length);
+        for (const item of value.items) {
+          this.writeSingleAttributeValue(item);
+        }
+        return;
+      case 'length':
+        this.pushU8(ATTR_LENGTH);
+        this.pushF64(value.value);
+        return;
+      case 'point3d':
+        this.pushU8(ATTR_POINT3D);
+        this.pushF64(value.value[0]);
+        this.pushF64(value.value[1]);
+        this.pushF64(value.value[2]);
+        return;
+      case 'vector3d':
+        this.pushU8(ATTR_VECTOR3D);
+        this.pushF64(value.value[0]);
+        this.pushF64(value.value[1]);
+        this.pushF64(value.value[2]);
+        return;
     }
   }
 
@@ -729,16 +940,7 @@ class ArchiveWriter {
     this.writeStr(dictName);
     for (const [key, value] of Object.entries(entries)) {
       this.writeStr(key);
-      if (typeof value === 'string') {
-        this.pushU8(ATTR_TYPE_STRING);
-        this.writeStr(value);
-      } else if (Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31) {
-        this.pushU8(ATTR_TYPE_INT32);
-        this.pushI32(value);
-      } else {
-        this.pushU8(ATTR_TYPE_DOUBLE);
-        this.pushF64(value);
-      }
+      this.writeSingleAttributeValue(value);
     }
     this.writeStr(''); // empty-key terminator
     this.pushU32(0); // ground truth: read and discarded by legacy.ts's reader too
@@ -1058,10 +1260,18 @@ class ArchiveWriter {
 
   /** Write one solid-color CMaterial record and return its slot. */
   writeMaterial(
-    name: string, rgba: readonly [number, number, number, number], opacity?: number
+    name: string,
+    rgba: readonly [number, number, number, number],
+    opacity?: number,
+    attributeDicts: ReadonlyArray<[string, AttributeDict]> = []
   ): number {
+    for (const [, entries] of attributeDicts) this.validateAttributeEntries(entries);
     const slot = this.newOfKnownClass('CMaterial', MATERIAL_SCHEMA);
-    this.preamble();
+    if (attributeDicts.length > 0) {
+      this.preambleWithRealAttrs(undefined, undefined, attributeDicts);
+    } else {
+      this.preamble();
+    }
     this.writeStr(name);
     this.pushU16(0); // texflag: solid color, no texture
     this.pushBytes(rgba);
@@ -1091,12 +1301,53 @@ class ArchiveWriter {
    * (rather than sitting next to it, matching Python's ordering) so an
    * existing positional call passing `appliedHeight` as the 5th argument
    * keeps meaning what it always meant. */
+  private static averageTextureRgba(
+    imageBytes: Uint8Array,
+    subtype: number
+  ): [number, number, number, number] {
+    if (subtype !== 4) return [255, 255, 255, 255];
+    try {
+      const { width, height, rgba } = decodePngRgba(imageBytes);
+      const count = width * height;
+      if (count <= 0 || rgba.length !== count * 4) return [255, 255, 255, 255];
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let sa = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        sr += rgba[i];
+        sg += rgba[i + 1];
+        sb += rgba[i + 2];
+        sa += rgba[i + 3];
+      }
+      return [
+        Math.floor(sr / count),
+        Math.floor(sg / count),
+        Math.floor(sb / count),
+        Math.floor(sa / count),
+      ];
+    } catch {
+      return [255, 255, 255, 255];
+    }
+  }
+
   writeTexturedMaterial(
-    name: string, imageBytes: Uint8Array, texturePath: string, subtype: number,
-    appliedHeight?: number, appliedWidth?: number, opacity?: number
+    name: string,
+    imageBytes: Uint8Array,
+    texturePath: string,
+    subtype: number,
+    appliedHeight?: number,
+    appliedWidth?: number,
+    opacity?: number,
+    attributeDicts: ReadonlyArray<[string, AttributeDict]> = []
   ): number {
+    for (const [, entries] of attributeDicts) this.validateAttributeEntries(entries);
     const slot = this.newOfKnownClass('CMaterial', MATERIAL_SCHEMA);
-    this.preamble();
+    if (attributeDicts.length > 0) {
+      this.preambleWithRealAttrs(undefined, undefined, attributeDicts);
+    } else {
+      this.preamble();
+    }
     this.writeStr(name);
     this.pushU16(1); // texflag: textured
     this.pushZeros(2); // texture-flag pad (v17+)
@@ -1118,9 +1369,10 @@ class ArchiveWriter {
     this.pushF64(appliedWidth !== undefined ? appliedWidth : 1.0);
     this.pushF64(appliedHeight !== undefined ? appliedHeight : 1.0);
     this.writeStr(texturePath);
-    // avg color: neutral opaque white (alpha 255 in both color slots, matching
-    // SketchUp's C SDK; colorization is gated on the u32 material-type field below).
-    this.pushBytes([255, 255, 255, 255, 0, 255, 255, 255, 255]);
+    const [avgR, avgG, avgB, avgA] = ArchiveWriter.averageTextureRgba(imageBytes, subtype);
+    // Image average RGBA, 0x00 separator, then material paint RGBA (alpha 255;
+    // colorization is gated on the u32 material-type field below).
+    this.pushBytes([avgR, avgG, avgB, avgA, 0, avgR, avgG, avgB, 255]);
     this.writeStr(''); // second name field - empty in ground truth
     this.pushU32(1);
     this.pushU32(0); // blob (colorize-related, ground truth: 1, 0)
@@ -1139,9 +1391,20 @@ class ArchiveWriter {
    * each top-level layer record contains a second, embedded pid - so
    * each layer consumes 2 pids, not 1. `withPids=false` (used only for
    * the layer a component definition embeds internally) omits both. */
-  writeLayer(name: string, withPids = true, hidden = false, rgba?: readonly [number, number, number, number]): number {
+  writeLayer(
+    name: string,
+    withPids = true,
+    hidden = false,
+    rgba?: readonly [number, number, number, number],
+    attributeDicts: ReadonlyArray<[string, AttributeDict]> = []
+  ): number {
+    for (const [, entries] of attributeDicts) this.validateAttributeEntries(entries);
     const slot = this.newOfKnownClass('CLayer', LAYER_SCHEMA);
-    this.preamble(withPids ? undefined : 0);
+    if (attributeDicts.length > 0) {
+      this.preambleWithRealAttrs(undefined, undefined, attributeDicts, withPids ? undefined : 0);
+    } else {
+      this.preamble(withPids ? undefined : 0);
+    }
     this.writeStr(name);
     const pid2 = withPids ? this.allocPid() : 0;
     // byte 0 is the hidden flag, bytes 1-2 are always zero (ground truth)
@@ -1194,7 +1457,13 @@ class ArchiveWriter {
 
   /** Close out a CComponentDefinition record: relationship count, GUID,
    * name, timestamp, behavior flags, and a default thumbnail. */
-  writeDefinitionTail(name: string, isGroup = false, guid?: number[]): number {
+  writeDefinitionTail(
+    name: string,
+    isGroup = false,
+    guid?: number[],
+    alwaysFacesCamera = false,
+    shadowsFaceSun = false
+  ): number {
     this.pushU32(0); // nrel: CRelationship count - always 0, not supported
     this.pushU16(0);
     this.pushBytes(guid ?? archiveUuid());
@@ -1202,12 +1471,15 @@ class ArchiveWriter {
     this.writeStr(''); // description - empty in ground truth
     this.writeStr(''); // second name field - empty in ground truth
     this.pushU32(Math.floor(Date.now() / 1000));
-    // 43-byte gap; byte -9 carries the always-faces-camera/shadows-face-sun
-    // behavior flags - both left off, matching neither being exposed yet.
+    // 43-byte gap; byte -9 (offset 34 of the 39-byte prefix) carries the
+    // always-faces-camera (bit 0) and shadows-face-sun (bit 1) behavior flags.
     // The last u32 is 1 for the definition of a group and 0 for a component's
     // (what SketchUp's own API reports as SUComponentType_Group).
+    const behaviorByte = (alwaysFacesCamera ? 1 : 0) | (shadowsFaceSun ? 2 : 0);
     const groupFlagPos = this.bytes.length + 39;
-    this.pushZeros(39);
+    this.pushZeros(34);
+    this.pushU8(behaviorByte);
+    this.pushZeros(4);
     this.pushU32(isGroup ? 1 : 0);
     this.writeThumbnail();
     // where that u32 sits, so a definition first closed as a component can be flagged later, when
@@ -1886,12 +2158,36 @@ export interface AddGroupInstanceOptions {
   hidden?: boolean;
 }
 
+export interface AddMaterialOptions {
+  opacity?: number;
+  attributes?: AttributeDict;
+  attributeDictName?: string;
+  attributeDicts?: ReadonlyArray<readonly [string, AttributeDict]>;
+}
+
+export interface AddLayerOptions {
+  color?: readonly number[];
+  hidden?: boolean;
+  attributes?: AttributeDict;
+  attributeDictName?: string;
+  attributeDicts?: ReadonlyArray<readonly [string, AttributeDict]>;
+}
+
+export interface CreateOptions {
+  attributes?: AttributeDict;
+  attributeDictName?: string;
+  attributeDicts?: ReadonlyArray<readonly [string, AttributeDict]>;
+}
+
 export interface AddComponentDefinitionOptions {
   attributes?: AttributeDict;
   attributeDictName?: string;
   attributeDicts?: ReadonlyArray<readonly [string, AttributeDict]>;
   /** Canonical UUID: 32 hex digits or 8-4-4-4-12, case-insensitive. Empty/omitted creates a new identity. */
   guid?: string;
+  isGroup?: boolean;
+  alwaysFacesCamera?: boolean;
+  shadowsFaceSun?: boolean;
 }
 
 export interface AddGroupOptions {
@@ -2058,8 +2354,12 @@ export class ComponentDefinitionBuilder {
   private newEntityCount = 0;
   private closed = false;
   private groupPlacement?: GroupPlacement;
-  private groupFlagPos?: number;
+  /** @internal */
+  _groupFlagPos?: number;
   private guidBytes: number[];
+  private isGroupFlag: boolean;
+  private alwaysFacesCamera: boolean;
+  private shadowsFaceSun: boolean;
 
   /** @internal */
   constructor(
@@ -2068,7 +2368,10 @@ export class ComponentDefinitionBuilder {
     name: string,
     countPatchPos: number,
     groupPlacement?: GroupPlacement,
-    guidBytes?: number[]
+    guidBytes?: number[],
+    isGroupFlag = false,
+    alwaysFacesCamera = false,
+    shadowsFaceSun = false
   ) {
     this._skp = skp;
     this.slot = slot;
@@ -2076,6 +2379,9 @@ export class ComponentDefinitionBuilder {
     this.countPatchPos = countPatchPos;
     this.groupPlacement = groupPlacement;
     this.guidBytes = guidBytes ?? archiveUuid();
+    this.isGroupFlag = isGroupFlag || groupPlacement !== undefined;
+    this.alwaysFacesCamera = alwaysFacesCamera;
+    this.shadowsFaceSun = shadowsFaceSun;
   }
 
   private checkWritable(action: string): void {
@@ -2235,7 +2541,7 @@ export class ComponentDefinitionBuilder {
       options.material ?? 0, options.layer ?? 0, attributeDicts, options.hidden ?? false
     );
     // the definition behind a group is a group's definition to SketchUp: flag it (it closed earlier in the same definition buffer, which is only copied out on save). A definition placed both as a group and as a component instance reads as a group.
-    if (definition.groupFlagPos !== undefined) this._skp._patchDefinitionCount(definition.groupFlagPos, 1);
+    if (definition._groupFlagPos !== undefined) this._skp._patchDefinitionCount(definition._groupFlagPos, 1);
   }
 
   /** Add a FREE linear dimension between two explicit points (inches,
@@ -2281,7 +2587,13 @@ export class ComponentDefinitionBuilder {
     }
     const writer = this._skp._definitionWriter();
     this._skp._patchDefinitionCount(this.countPatchPos, this.newEntityCount);
-    this.groupFlagPos = writer.writeDefinitionTail(this.name, this.groupPlacement !== undefined, this.guidBytes);
+    this._groupFlagPos = writer.writeDefinitionTail(
+      this.name,
+      this.isGroupFlag,
+      this.guidBytes,
+      this.alwaysFacesCamera,
+      this.shadowsFaceSun
+    );
     this.closed = true;
     this._skp._clearOpenDefinition();
     if (this.groupPlacement !== undefined) {
@@ -2411,7 +2723,7 @@ export class SkpBuilder {
     this.documentOptions = { lengthUnit, lengthPrecision, styleItems };
   }
 
-  addMaterial(name: string, rgba: readonly number[], opacity?: number): number {
+  addMaterial(name: string, rgba: readonly number[], opacityOrOptions?: number | AddMaterialOptions): number {
     if (this.geometryWriter !== null) throw new SkpWriteError('addMaterial must be called before any addFace calls');
     if (this.layerWriter !== null) throw new SkpWriteError('addMaterial must be called before any addLayer calls');
     if (this.definitionWriterInstance !== null) {
@@ -2423,7 +2735,15 @@ export class SkpBuilder {
     if (full.length !== 4 || !full.every((c) => Number.isInteger(c) && c >= 0 && c <= 255)) {
       throw new SkpWriteError('rgba must be 3 or 4 integers in 0-255');
     }
-    const slot = this.materialWriter.writeMaterial(name, full as [number, number, number, number], opacity);
+    const opts: AddMaterialOptions =
+      typeof opacityOrOptions === 'number' ? { opacity: opacityOrOptions } : (opacityOrOptions ?? {});
+    const attributeDicts = attributeDictsFrom(opts.attributes, opts.attributeDictName ?? 'attributes', opts.attributeDicts);
+    const slot = this.materialWriter.writeMaterial(
+      name,
+      full as [number, number, number, number],
+      opts.opacity,
+      attributeDicts
+    );
     this.materialsByName.set(name, slot);
     this.materialCount += 1;
     return slot;
@@ -2449,8 +2769,13 @@ export class SkpBuilder {
    * `appliedHeight` as the 4th argument keeps meaning what it always
    * meant. */
   addTextureMaterial(
-    name: string, imageBytes: Uint8Array, texturePath = '',
-    appliedHeight?: number, appliedWidth?: number, opacity?: number
+    name: string,
+    imageBytes: Uint8Array,
+    texturePath = '',
+    appliedHeight?: number,
+    appliedWidth?: number,
+    opacity?: number,
+    options: Omit<AddMaterialOptions, 'opacity'> = {}
   ): number {
     if (this.geometryWriter !== null) {
       throw new SkpWriteError('addTextureMaterial must be called before any addFace calls');
@@ -2463,8 +2788,20 @@ export class SkpBuilder {
     }
     if (this.materialsByName.has(name)) return this.materialsByName.get(name)!;
     const subtype = detectImageSubtype(imageBytes);
+    const attributeDicts = attributeDictsFrom(
+      options.attributes,
+      options.attributeDictName ?? 'attributes',
+      options.attributeDicts
+    );
     const slot = this.materialWriter.writeTexturedMaterial(
-      name, imageBytes, texturePath, subtype, appliedHeight, appliedWidth, opacity
+      name,
+      imageBytes,
+      texturePath,
+      subtype,
+      appliedHeight,
+      appliedWidth,
+      opacity,
+      attributeDicts
     );
     this.materialsByName.set(name, slot);
     this._appliedSizes.set(slot, [appliedWidth ?? 1.0, appliedHeight ?? 1.0]);
@@ -2472,7 +2809,16 @@ export class SkpBuilder {
     return slot;
   }
 
-  addLayer(name: string, options: { color?: readonly number[]; hidden?: boolean } = {}): number {
+  /** @internal Bind `"Layer0"` in `layersByName` to the scaffold's built-in `Layer0` slot (shifted by materials). */
+  _registerBuiltInLayer0(): number {
+    const materialShift = this.materialWriter.nextSlot - this.base;
+    const rawSlot = (this.data[this.doc.activeLayerRefPos] | (this.data[this.doc.activeLayerRefPos + 1] << 8)) & 0x7fff;
+    const slot = rawSlot + materialShift;
+    this.layersByName.set('Layer0', slot);
+    return slot;
+  }
+
+  addLayer(name: string, options: AddLayerOptions = {}): number {
     if (this.geometryWriter !== null) throw new SkpWriteError('addLayer must be called before any addFace calls');
     if (this.definitionWriterInstance !== null) {
       throw new SkpWriteError('addLayer must be called before any addComponentDefinition calls');
@@ -2487,6 +2833,11 @@ export class SkpBuilder {
       }
       rgba = c as [number, number, number, number];
     }
+    const attributeDicts = attributeDictsFrom(
+      options.attributes,
+      options.attributeDictName ?? 'attributes',
+      options.attributeDicts
+    );
     if (this.layerWriter === null) {
       const materialShift = this.materialWriter.nextSlot - this.base;
       this.layerWriterStart = this.layerWriterBase + materialShift;
@@ -2497,7 +2848,7 @@ export class SkpBuilder {
         this.dimFontPayload
       );
     }
-    const slot = this.layerWriter.writeLayer(name, true, options.hidden ?? false, rgba);
+    const slot = this.layerWriter.writeLayer(name, true, options.hidden ?? false, rgba, attributeDicts);
     this.layersByName.set(name, slot);
     this.layerCount += 1;
     return slot;
@@ -2558,9 +2909,14 @@ export class SkpBuilder {
   }
 
   private startDefinition(
-    name: string, caller: string, groupPlacement?: GroupPlacement,
+    name: string,
+    caller: string,
+    groupPlacement?: GroupPlacement,
     attributeDicts: ReadonlyArray<[string, AttributeDict]> = [],
-    guidBytes?: number[]
+    guidBytes?: number[],
+    isGroup = false,
+    alwaysFacesCamera = false,
+    shadowsFaceSun = false
   ): ComponentDefinitionBuilder {
     if (this.geometryWriter !== null) {
       throw new SkpWriteError(`${caller} must be called before any addFace/addInstance calls`);
@@ -2582,7 +2938,17 @@ export class SkpBuilder {
     }
     const [slot, countPatchPos] = this.definitionWriterInstance.writeDefinitionHeader(attributeDicts);
     this.definitionCount += 1;
-    const comp = new ComponentDefinitionBuilder(this, slot, name, countPatchPos, groupPlacement, guidBytes);
+    const comp = new ComponentDefinitionBuilder(
+      this,
+      slot,
+      name,
+      countPatchPos,
+      groupPlacement,
+      guidBytes,
+      isGroup,
+      alwaysFacesCamera,
+      shadowsFaceSun
+    );
     this.openDefinition = comp;
     return comp;
   }
@@ -2607,7 +2973,16 @@ export class SkpBuilder {
   ): ComponentDefinitionBuilder {
     const guidBytes = archiveUuid(options.guid);
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
-    const def = this.startDefinition(name, 'addComponentDefinition', undefined, attributeDicts, guidBytes);
+    const def = this.startDefinition(
+      name,
+      'addComponentDefinition',
+      undefined,
+      attributeDicts,
+      guidBytes,
+      options.isGroup ?? false,
+      options.alwaysFacesCamera ?? false,
+      options.shadowsFaceSun ?? false
+    );
     build(def);
     def._close();
     return def;
@@ -2666,6 +3041,38 @@ export class SkpBuilder {
       options.material ?? 0, options.layer ?? 0, attributeDicts, options.hidden ?? false
     );
     this.faceCount += 1; // reuses the "at least one root entity" check in toBytes
+  }
+
+  /** Place one root-level `CGroup` referencing an already-closed `definition` and flag `definition` as a group. */
+  addGroupInstance(definition: ComponentDefinitionBuilder, options: AddGroupInstanceOptions = {}): void {
+    this._checkMaterialHandle(options.material, 'material');
+    this._checkLayerHandle(options.layer);
+    if (definition._skp !== this) {
+      throw new SkpWriteError(
+        `component definition ${JSON.stringify(definition.name)} belongs to a different builder (a different create() call) - its slot number is meaningless here`
+      );
+    }
+    const matrix3x3 = resolveMatrix3x3(options.matrix3x3, options.rotation);
+    const attributeDicts = attributeDictsFrom(
+      options.attributes,
+      options.attributeDictName ?? 'attributes',
+      options.attributeDicts
+    );
+    this.ensureGeometryWriter();
+    if (definition._groupFlagPos !== undefined) {
+      this._patchDefinitionCount(definition._groupFlagPos, 1);
+    }
+    this.newEntityCount += (this.geometryWriter as ArchiveWriter).writeGroup(
+      definition.slot,
+      options.name ?? definition.name,
+      options.translation ?? [0, 0, 0],
+      matrix3x3,
+      options.material ?? 0,
+      options.layer ?? 0,
+      attributeDicts,
+      options.hidden ?? false
+    );
+    this.faceCount += 1;
   }
 
   /** Place a SketchUp Image entity (File > Import > Image) - a picture
@@ -3114,7 +3521,19 @@ export class SkpBuilder {
  * See this module's own docstring for the current scope and limitations
  * (no inline-declared nested groups; inches only).
  */
-export function create(): SkpBuilder {
+export function create(options?: CreateOptions): SkpBuilder {
+  if (options !== undefined) {
+    const resolved = attributeDictsFrom(
+      options.attributes,
+      options.attributeDictName ?? 'attributes',
+      options.attributeDicts
+    );
+    if (resolved.length > 0) {
+      const validator = new ArchiveWriter(1, {});
+      for (const [, entries] of resolved) validator.validateAttributeEntries(entries);
+      return new SkpBuilder(buildBlankV17({ modelAttributeDicts: encodeClassicAttrDicts(resolved) }));
+    }
+  }
   return new SkpBuilder();
 }
 

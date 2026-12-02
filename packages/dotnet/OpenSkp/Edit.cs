@@ -111,11 +111,18 @@ namespace OpenSkp
             var builder = new SkpBuilder(BlankDocumentBuilder.BuildBlankV17(defaults));
 
             var materialSlots = ReplayMaterials(builder, model, warnings);
-            var layerSlots = new Dictionary<string, int>();
+            var layerSlots = new Dictionary<string, int>
+            {
+                ["Layer0"] = builder.RegisterBuiltInLayer0(),
+            };
             foreach (var layer in model.Layers)
             {
+                if (layer.Name == "Layer0") continue;
                 layerSlots[layer.Name] = builder.AddLayer(
-                    layer.Name, (layer.ColorR, layer.ColorG, layer.ColorB), hidden: layer.Hidden);
+                    layer.Name,
+                    (layer.ColorR, layer.ColorG, layer.ColorB),
+                    hidden: layer.Hidden,
+                    attributeDicts: layer.TypedAttributeDictionaries.Count > 0 ? layer.TypedAttributeDictionaries : null);
             }
 
             var defBuilders = new Dictionary<long, ComponentDefinitionBuilder>();
@@ -135,7 +142,13 @@ namespace OpenSkp
                 // SketchUp auto-names), so an empty name is common in real
                 // files - same reasoning as ReplayInstance's own name
                 // handling below.
-                var db = builder.AddComponentDefinition(defn.Name);
+                var db = builder.AddComponentDefinition(
+                    defn.Name,
+                    attributeDicts: defn.TypedAttributeDictionaries.Count > 0 ? defn.TypedAttributeDictionaries : null,
+                    guid: !string.IsNullOrEmpty(defn.Guid) ? defn.Guid : null,
+                    isGroup: defn.IsGroup,
+                    alwaysFacesCamera: defn.AlwaysFacesCamera,
+                    shadowsFaceSun: defn.ShadowsFaceSun);
                 ReplayBody(db, defn, model, materialSlots, layerSlots, warnings, context, defBuilders);
                 db.Dispose();
                 defBuilders[defId] = db;
@@ -178,7 +191,12 @@ namespace OpenSkp
                         double appH = mat.Texture.Height != 0.0 ? mat.Texture.Height : 1.0;
                         double appW = mat.Texture.Width != 0.0 ? mat.Texture.Width : 1.0;
                         slot = builder.AddTextureMaterial(
-                            mat.Name, tmpPath, appliedHeight: appH, appliedWidth: appW, filename: mat.Texture.Filename ?? "");
+                            mat.Name,
+                            tmpPath,
+                            appliedHeight: appH,
+                            appliedWidth: appW,
+                            filename: mat.Texture.Filename ?? "",
+                            attributeDicts: mat.TypedAttributeDictionaries.Count > 0 ? mat.TypedAttributeDictionaries : null);
                     }
                     finally
                     {
@@ -195,7 +213,10 @@ namespace OpenSkp
                     {
                         warnings.Add($"material '{mat.Name}': texture image data missing - replayed as solid color");
                     }
-                    slot = builder.AddMaterial(mat.Name, mat.Color);
+                    slot = builder.AddMaterial(
+                        mat.Name,
+                        mat.Color,
+                        attributeDicts: mat.TypedAttributeDictionaries.Count > 0 ? mat.TypedAttributeDictionaries : null);
                 }
                 byRef[mat] = slot;
             }
@@ -341,7 +362,7 @@ namespace OpenSkp
             }
             foreach (var inst in defn.Instances)
             {
-                ReplayInstance(target, inst, defBuilders, materialSlots, layerSlots, warnings, context);
+                ReplayInstance(target, inst, model, defBuilders, materialSlots, layerSlots, warnings, context);
             }
             foreach (var cp in defn.ConstructionPoints)
             {
@@ -433,7 +454,8 @@ namespace OpenSkp
                     material: material, backMaterial: backMaterial,
                     hidden: face.Hidden, softEdges: softEdges, smoothEdges: smoothEdges, hiddenEdges: hiddenEdges,
                     frontUv: frontUv, backUv: backUv,
-                    holes: holes);
+                    holes: holes,
+                    attributeDicts: face.TypedAttributeDictionaries.Count > 0 ? face.TypedAttributeDictionaries : null);
             }
             catch (SkpWriteException exc)
             {
@@ -511,7 +533,7 @@ namespace OpenSkp
         }
 
         private static void ReplayInstance(
-            IGeometryTarget target, Instance inst, Dictionary<long, ComponentDefinitionBuilder> defBuilders,
+            IGeometryTarget target, Instance inst, SkpModel model, Dictionary<long, ComponentDefinitionBuilder> defBuilders,
             Dictionary<long, int> materialSlots, Dictionary<string, int> layerSlots,
             List<string> warnings, string context)
         {
@@ -527,25 +549,33 @@ namespace OpenSkp
                 : (0.0, 0.0, 0.0);
             int? material = MaterialSlot(inst.MaterialId, materialSlots);
             int? layer = !string.IsNullOrEmpty(inst.Layer) && layerSlots.TryGetValue(inst.Layer, out var l) ? l : (int?)null;
-            IReadOnlyDictionary<string, object>? attributes = inst.Properties != null && inst.Properties.Count > 0
+            IReadOnlyList<AttributeDict>? attributeDicts = inst.TypedAttributeDictionaries.Count > 0
+                ? inst.TypedAttributeDictionaries
+                : null;
+            IReadOnlyDictionary<string, object>? attributes = attributeDicts == null && inst.Properties != null && inst.Properties.Count > 0
                 ? inst.Properties.ToDictionary(kv => kv.Key, kv => (object)kv.Value)
                 : null;
+            bool isGroup = inst.IsGroup || (inst.RefIdx.HasValue && model.Definitions.TryGetValue(inst.RefIdx.Value, out var refDef) && refDef.IsGroup);
             try
             {
-                // name: inst.Name, not `string.IsNullOrEmpty(...) ? null :
-                // ...` - an explicit empty string is a real, valid
-                // instance name (SketchUp itself stores it that way when a
-                // placement was never renamed, showing the definition's
-                // name in the Outliner only as a UI-level fallback);
-                // AddInstance's own `name ?? definition.Name` fallback
-                // only triggers on null, so passing "" through must not
-                // be converted to null here or that name gets silently
-                // replaced with the definition's own name instead.
-                target.AddInstance(
-                    defBuilder, name: inst.Name,
-                    translation: translation, matrix3x3: matrix3x3,
-                    material: material, layer: layer, hidden: inst.Hidden,
-                    attributes: attributes, attributeDictName: "dynamic_attributes");
+                if (isGroup)
+                {
+                    target.AddGroupInstance(
+                        defBuilder, name: inst.Name,
+                        translation: translation, matrix3x3: matrix3x3,
+                        material: material, layer: layer, hidden: inst.Hidden,
+                        attributes: attributes, attributeDictName: "dynamic_attributes",
+                        attributeDicts: attributeDicts);
+                }
+                else
+                {
+                    target.AddInstance(
+                        defBuilder, name: inst.Name,
+                        translation: translation, matrix3x3: matrix3x3,
+                        material: material, layer: layer, hidden: inst.Hidden,
+                        attributes: attributes, attributeDictName: "dynamic_attributes",
+                        attributeDicts: attributeDicts);
+                }
             }
             catch (SkpWriteException exc)
             {

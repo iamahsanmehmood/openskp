@@ -54,6 +54,12 @@ namespace OpenSkp
             {
                 bool hidden = parsed.LayerHidden.TryGetValue(kv.Key, out var h) && h;
                 string lineStyle = parsed.LayerLineStyles.TryGetValue(kv.Key, out var ls) ? ls : "";
+                var lAttr = parsed.LayerAttributeDictionaries.TryGetValue(kv.Key, out var la)
+                    ? la
+                    : new Dictionary<string, Dictionary<string, object?>>();
+                var lTypedAttr = parsed.LayerTypedAttributeDictionaries.TryGetValue(kv.Key, out var lta)
+                    ? lta
+                    : new List<AttributeDict>();
                 model.Layers.Add(new Layer
                 {
                     Name = kv.Key,
@@ -62,12 +68,15 @@ namespace OpenSkp
                     ColorB = kv.Value.B,
                     Hidden = hidden,
                     LineStyle = lineStyle,
+                    AttributeDictionaries = lAttr,
+                    TypedAttributeDictionaries = lTypedAttr,
                 });
             }
 
             // Convert pages (saved scenes) - hidden layer ids resolve to
             // names; unknown ids (stale refs) are dropped.
             model.Pages.AddRange(BuildPages(parsed));
+            model.Camera = parsed.Camera;
 
             // Convert model-level linear dimensions (VFF; world space).
             foreach (var dm in parsed.Dimensions)
@@ -108,6 +117,8 @@ namespace OpenSkp
                     Texture = texture,
                     Colorized = rawMat.Colorized,
                     ColorizeType = rawMat.ColorizeType,
+                    AttributeDictionaries = rawMat.AttributeDictionaries,
+                    TypedAttributeDictionaries = rawMat.TypedAttributeDictionaries,
                 };
                 model.Materials.Add(mat);
                 matForData[rawMat] = mat;
@@ -126,7 +137,23 @@ namespace OpenSkp
 
             foreach (var st in parsed.Styles)
             {
-                model.Styles.Add(new Style { Name = st.Name, FrontColor = st.FrontColor, BackColor = st.BackColor });
+                var items = new Dictionary<int, StyleItem>(st.Items.Count);
+                foreach (var kv in st.Items)
+                {
+                    items[kv.Key] = new StyleItem { Type = kv.Value.Type, Value = kv.Value.Value };
+                }
+                model.Styles.Add(new Style
+                {
+                    Name = st.Name,
+                    Description = st.Description,
+                    FrontColor = st.FrontColor,
+                    BackColor = st.BackColor,
+                    Items = items,
+                    Folder = st.Folder,
+                    Active = st.Active,
+                    WorkingCopy = st.WorkingCopy,
+                    Modified = st.Modified,
+                });
             }
 
             if (parsed.FaceColors.HasValue)
@@ -136,6 +163,7 @@ namespace OpenSkp
             }
             model.ColorByTag = parsed.ColorByTag;
             model.AttributeDictionaries = parsed.ModelAttributeDictionaries;
+            model.TypedAttributeDictionaries = parsed.ModelTypedAttributeDictionaries;
 
             return model;
         }
@@ -164,6 +192,7 @@ namespace OpenSkp
                     OrthoHeight = pg.OrthoHeight,
                     HiddenLayers = hiddenLayers,
                     HiddenEntityIds = new List<long>(pg.HiddenEntityIds),
+                    Selected = pg.Selected,
                     CaptureFlags = pg.CaptureFlags,
                 });
             }
@@ -182,6 +211,7 @@ namespace OpenSkp
                 IsImage = d.IsImage,
                 IsGroup = d.IsGroup,
                 AttributeDictionaries = d.AttributeDictionaries,
+                TypedAttributeDictionaries = d.TypedAttributeDictionaries,
             };
 
             foreach (var kv in d.Builder.Vertices)
@@ -253,6 +283,8 @@ namespace OpenSkp
                     Hidden = f.Hidden,
                     PersistentId = isLegacy ? f.PersistentId : kv.Key,
                     Layer = faceLayer,
+                    AttributeDictionaries = f.AttributeDicts,
+                    TypedAttributeDictionaries = f.TypedAttributeDicts,
                 };
             }
 
@@ -273,8 +305,11 @@ namespace OpenSkp
                     Matrix = inst.Matrix,
                     MaterialId = inst.MaterialId,
                     Hidden = inst.Hidden,
+                    IsGroup = inst.IsGroup,
                     Layer = layer,
                     Properties = inst.Properties ?? new Dictionary<string, string>(),
+                    AttributeDictionaries = inst.AttributeDicts ?? new Dictionary<string, Dictionary<string, object?>>(),
+                    TypedAttributeDictionaries = inst.TypedAttributeDicts,
                 });
             }
 

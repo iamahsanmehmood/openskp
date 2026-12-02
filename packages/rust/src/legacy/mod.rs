@@ -17,6 +17,7 @@
 mod archive;
 mod pages;
 mod reader;
+mod styles;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -24,13 +25,14 @@ use std::sync::Arc;
 
 use crate::errors::SkpParseError;
 use crate::internal::{
-    extract_version, read_u16, read_u32, transform_point, Error, GeometryBuilder, RawArcFrame,
-    RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed, RawTexture, Result,
+    extract_version, read_f64, read_u16, read_u32, transform_point, Error, GeometryBuilder,
+    RawArcFrame, RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed, RawTexture, Result,
 };
 use crate::model::{
-    stringify_attr_dict, stringify_attr_dictionaries, CoEdge, Color3, ConstructionLine,
-    ConstructionPoint, Dimension, EntityId, ParsedAttrDict, ParsedAttrDictionaries,
-    ParsedAttribute, SectionPlane, TextEntity, Vec3,
+    stringify_attr_dict, stringify_attr_dictionaries, AttributeValue, CoEdge, Color3,
+    ConstructionLine, ConstructionPoint, Dimension, EntityId, OrderedAttributeDict,
+    OrderedAttributeDictList, ParsedAttrDict, ParsedAttrDictionaries, ParsedAttribute,
+    SectionPlane, TextEntity, Vec3, ViewCamera,
 };
 use crate::observability::{emit_log, emit_progress, LogLevel, ParseOptions, ParseStage};
 
@@ -134,11 +136,25 @@ pub struct LegacyFaceAnchor {
     pub params: Vec3,
 }
 
+/// An instance on the path a classic annotation reaches its anchor through:
+/// `walker` when `slot` is already the walker's (an instance the annotation
+/// wrote in full), else a FILE store-map index, which can point forward and is
+/// translated through the burn bands once the whole archive is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LegacyPathEntry {
+    pub slot: u64,
+    pub walker: bool,
+}
+
 /// A legacy text annotation's decoded geometry and optional vertex/face ref.
+/// One attached to a vertex stores no point: `vertex` is the vertex and
+/// `vertex_path` the instances it is reached through, outermost first (empty
+/// when the vertex is in the label's own entity list).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LegacyText {
     pub geometry: TextEntity,
     pub vertex: Option<u64>,
+    pub vertex_path: Vec<LegacyPathEntry>,
     pub face_anchor: Option<LegacyFaceAnchor>,
 }
 
@@ -181,6 +197,7 @@ pub struct LegacyValue {
     pub attrs: Option<u64>,
     /// Dictionary (CAttributeNamed) only: its own typed key/value pairs.
     pub entries: ParsedAttrDict,
+    pub typed_entries: Vec<(String, AttributeValue)>,
     pub tex_dib: u64,
     /// SketchUp 3-5: the texture image sits inline (bytes in `blob`), no
     /// store slot.
@@ -242,6 +259,7 @@ impl Default for LegacyValue {
             def: 0,
             attrs: None,
             entries: ParsedAttrDict::new(),
+            typed_entries: Vec::new(),
             tex_dib: 0,
             inline_tex: false,
             sense: false,
@@ -696,6 +714,31 @@ fn extract_legacy_attribute_dictionaries(
     out
 }
 
+fn extract_legacy_typed_attribute_dictionaries(
+    attrs_slot: Option<u64>,
+    slots: &HashMap<u64, LegacySlotEntry>,
+) -> OrderedAttributeDictList {
+    let mut out = OrderedAttributeDictList::new();
+    let Some(slot) = attrs_slot else { return out };
+    let Some(LegacySlotEntry {
+        v: Some(container), ..
+    }) = slots.get(&slot)
+    else {
+        return out;
+    };
+    for ent in &container.ents {
+        let Some(ev) = &ent.v else { continue };
+        if ev.k != LegacyKind::Dict {
+            continue;
+        }
+        out.push(OrderedAttributeDict {
+            name: ev.name.clone(),
+            entries: ev.typed_entries.clone(),
+        });
+    }
+    out
+}
+
 /// A guide's layer slot as text, resolved to the name later like a face's;
 /// `""` for the default layer (slot 0).
 fn guide_layer(layer: i32) -> String {
@@ -815,12 +858,38 @@ fn resolve_legacy_face_anchor(
     Some(pt)
 }
 
-fn fill(
-    b: &mut GeometryBuilder,
-    ents: &[LegacyObject],
-    slots: &HashMap<u64, LegacySlotEntry>,
-    pids: &HashMap<u64, u64>,
-) -> Result<()> {
+/// The point of the vertex a classic text label is attached to, in the space of
+/// the entity list the label is in: the vertex's own point, taken out through
+/// the instances of the label's path. `None` when the label is attached to no
+/// vertex, or the path can't be followed.
+fn attached_text_point(text: &LegacyText, ar: &Archive) -> Option<Vec3> {
+    let find = |slot: Option<u64>, kind: LegacyKind| -> Option<&LegacyValue> {
+        let e = ar.slots.get(&slot?)?;
+        if e.cls {
+            return None;
+        }
+        let v = e.v.as_deref()?;
+        (v.k == kind).then_some(v)
+    };
+    let mut point = find(text.vertex, LegacyKind::Vertex)?.xyz;
+    for entry in text.vertex_path.iter().rev() {
+        let slot = if entry.walker {
+            Some(entry.slot)
+        } else {
+            ar.translate_ref(entry.slot)
+        };
+        let instance = find(slot, LegacyKind::Instance)?;
+        if instance.xf.len() < 12 {
+            return None;
+        }
+        point = transform_point(&instance.xf, point);
+    }
+    Some(point)
+}
+
+fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<()> {
+    let slots = &ar.slots;
+    let pids = &ar.pids;
     for x in ents {
         let s = x.slot;
         let Some(v) = &x.v else { continue };
@@ -877,10 +946,14 @@ fn fill(
                         f.uv_projected_back = ev.back_projected;
                     }
                 }
+                f.attribute_dicts = extract_legacy_attribute_dictionaries(v.attrs, slots);
+                f.typed_attribute_dicts =
+                    extract_legacy_typed_attribute_dictionaries(v.attrs, slots);
                 b.faces.insert(s as EntityId, f);
             }
             LegacyKind::Instance => {
                 let dicts = extract_legacy_attribute_dictionaries(v.attrs, slots);
+                let typed_dicts = extract_legacy_typed_attribute_dictionaries(v.attrs, slots);
                 let properties = dicts
                     .get("dynamic_attributes")
                     .map(stringify_attr_dict)
@@ -897,8 +970,10 @@ fn fill(
                         String::new()
                     },
                     hidden: v.hidden != 0,
+                    is_group: v.is_group,
                     properties,
                     attribute_dicts: dicts,
+                    typed_attribute_dicts: typed_dicts,
                     ..Default::default()
                 });
             }
@@ -937,12 +1012,8 @@ fn fill(
                     .map(|t| t.geometry.clone())
                     .unwrap_or_default();
                 if te.point.is_none() {
-                    if let Some(vid) = v.annotation_text.as_ref().and_then(|t| t.vertex) {
-                        if let Some(LegacySlotEntry { v: Some(pv), .. }) = slots.get(&vid) {
-                            if pv.k == LegacyKind::Vertex {
-                                te.point = Some(pv.xyz);
-                            }
-                        }
+                    if let Some(t) = v.annotation_text.as_deref() {
+                        te.point = attached_text_point(t, ar);
                     }
                 }
                 if te.point.is_none() {
@@ -1020,6 +1091,8 @@ fn material(v: &LegacyValue, slots: &HashMap<u64, LegacySlotEntry>) -> RawMateri
         colorized: v.colorized,
         colorize_type: v.colorize_type,
         texture: None,
+        attribute_dicts: extract_legacy_attribute_dictionaries(v.attrs, slots),
+        typed_attribute_dicts: extract_legacy_typed_attribute_dictionaries(v.attrs, slots),
     };
     if v.tex_dib != 0 || v.inline_tex {
         let mut t = RawTexture {
@@ -1144,7 +1217,6 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
 
     {
         let slots = &walked.ar.slots;
-        let pids = &walked.ar.pids;
         for (slot, v) in &walked.materials {
             // C++ dereferences the value unconditionally; a material slot read
             // as a back-ref (never seen in a real file) is skipped here.
@@ -1168,10 +1240,16 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
                     .insert(l.name.clone(), l.line_style.clone());
             }
             let dicts = extract_legacy_attribute_dictionaries(l.attrs, slots);
+            let typed_dicts = extract_legacy_typed_attribute_dictionaries(l.attrs, slots);
             // Layer::attribute_dictionaries stays string-typed by design.
             if !dicts.is_empty() {
                 out.layer_attribute_dictionaries
                     .insert(l.name.clone(), stringify_attr_dictionaries(&dicts));
+                out.layer_parsed_dictionaries.insert(l.name.clone(), dicts);
+            }
+            if !typed_dicts.is_empty() {
+                out.layer_typed_dictionaries
+                    .insert(l.name.clone(), typed_dicts);
             }
         }
         if !out.layer_colors.contains_key("Layer0") {
@@ -1203,10 +1281,11 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
                 // the definition's own dictionaries (where SketchUp keeps a
                 // dynamic component's formulas and options)
                 parsed_dictionaries: extract_legacy_attribute_dictionaries(v.attrs, slots),
+                typed_dictionaries: extract_legacy_typed_attribute_dictionaries(v.attrs, slots),
                 ..Default::default()
             };
             d.builder.edge_pids = Some(BTreeMap::new());
-            fill(&mut d.builder, &v.ents, slots, pids).map_err(|e| {
+            fill(&mut d.builder, &v.ents, &walked.ar).map_err(|e| {
                 SkpParseError::at_stage(
                     "Failed while building component definitions",
                     ParseStage::LegacyDefs,
@@ -1217,7 +1296,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             out.definitions.insert(slot as EntityId, d);
         }
         out.root.builder.edge_pids = Some(BTreeMap::new());
-        fill(&mut out.root.builder, &walked.root, slots, pids).map_err(|e| {
+        fill(&mut out.root.builder, &walked.root, &walked.ar).map_err(|e| {
             SkpParseError::at_stage(
                 "Failed while building root entities",
                 ParseStage::LegacyDefs,
@@ -1225,15 +1304,21 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             .with_cause(e)
         })?;
     }
+    out.camera = read_model_camera(data, walked.ar.walk_start);
     out.face_colors = model_face_colors(data, walked.ar.ver);
     out.color_by_tag = model_color_by_tag(data, walked.ar.ver);
     // The model's own dictionaries, which the root definition shares.
-    out.model_attribute_dicts = premodel_attribute_dictionaries(data, walked.ar.ver);
+    let (model_dicts, model_typed_dicts) =
+        premodel_attribute_dictionaries_pair(data, walked.ar.ver);
+    out.model_attribute_dicts = model_dicts;
+    out.model_typed_attribute_dicts = model_typed_dicts.clone();
     out.root.no_scale_mask = root_no_scale_mask(data, walked.ar.ver);
     out.root.parsed_dictionaries = out.model_attribute_dicts.clone();
+    out.root.typed_dictionaries = model_typed_dicts;
 
     // whole scene records first; the narrow scan only when the full reader
     // gives up on one
+    let tail = walked.ar.r.p;
     out.pages = match pages::read_page_list(data, &walked.ar) {
         Some(pages) => pages,
         None => {
@@ -1246,6 +1331,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             scan_pages_for_layers(data, ar.r.p, table).unwrap_or_default()
         }
     };
+    out.styles = styles::read_model_styles(data, tail);
 
     let n = out.definitions.len() as u64;
     emit_progress(o, ParseStage::LegacyDefs, n, n);
@@ -1299,6 +1385,72 @@ fn find_bytes(hay: &[u8], needle: &[u8], from: usize, to: usize) -> Option<usize
         .map(|i| from + i)
 }
 
+/// The view the model was saved on. The document prefix, ahead of the materials
+/// at `end`, holds the model's own camera, and it is the file's first
+/// `CCamera`, so it declares the class: the tag, the schema and the name, then
+/// the body scenes use (see `read_page_camera`). `None` when there is none or
+/// it is no usable view.
+fn read_model_camera(data: &[u8], end: usize) -> Option<ViewCamera> {
+    const CLASS: &[u8] = b"CCamera";
+    const BODY: usize = 105; // up to the orthographic height
+    let end = end.min(data.len());
+    let mut i = 0;
+    while i + 6 + CLASS.len() + BODY <= end {
+        if data[i] != 0xFF
+            || data[i + 1] != 0xFF
+            || data[i + 3] != 0
+            || data[i + 4] != 7
+            || data[i + 5] != 0
+            || &data[i + 6..i + 6 + CLASS.len()] != CLASS
+        {
+            i += 1;
+            continue;
+        }
+        let at = i + 6 + CLASS.len();
+        let vec = |offset: usize| -> Option<Vec3> {
+            Some([
+                read_f64(data, at + offset).ok()?,
+                read_f64(data, at + offset + 8).ok()?,
+                read_f64(data, at + offset + 16).ok()?,
+            ])
+        };
+        let eye = vec(0)?;
+        let target = vec(24)?;
+        let up = vec(48)?;
+        let parallel = data[at + 88] == 0;
+        let fov = read_f64(data, at + 89).ok()?;
+        let ortho_height = read_f64(data, at + 97).ok()?;
+        let mut sight = 0.0;
+        let mut up_sq = 0.0;
+        let mut finite = fov.is_finite() && ortho_height.is_finite();
+        for axis in 0..3 {
+            finite =
+                finite && eye[axis].is_finite() && target[axis].is_finite() && up[axis].is_finite();
+            let d = target[axis] - eye[axis];
+            sight += d * d;
+            up_sq += up[axis] * up[axis];
+        }
+        if !finite
+            || sight <= 0.0
+            || up_sq <= 0.0
+            || fov <= 0.0
+            || fov >= 180.0
+            || (parallel && ortho_height <= 0.0)
+        {
+            return None;
+        }
+        return Some(ViewCamera {
+            eye,
+            target,
+            up,
+            fov,
+            parallel,
+            ortho_height,
+        });
+    }
+    None
+}
+
 /// The MODEL's own attribute dictionaries of a classic file (Python's
 /// `_premodel_attribute_dictionaries`, #532).
 ///
@@ -1316,8 +1468,12 @@ fn find_bytes(hay: &[u8], needle: &[u8], from: usize, to: usize) -> Option<usize
 /// dictionary is a class-ref to b+2, which gives b. Later containers are the
 /// class-refs to b that read as one. Returns the dictionaries of every
 /// container found, empty when there is none or the bytes do not read.
-fn premodel_attribute_dictionaries(data: &[u8], ver: i32) -> ParsedAttrDictionaries {
+pub(crate) fn premodel_attribute_dictionaries_pair(
+    data: &[u8],
+    ver: i32,
+) -> (ParsedAttrDictionaries, OrderedAttributeDictList) {
     let mut out = ParsedAttrDictionaries::new();
+    let mut typed_out = OrderedAttributeDictList::new();
 
     // The region ends at the first record of the material manager, the
     // layers or the definitions, whichever comes first.
@@ -1343,7 +1499,9 @@ fn premodel_attribute_dictionaries(data: &[u8], ver: i32) -> ParsedAttrDictionar
         }
         cls = find_bytes(data, &[0xFF, 0xFF], c + 1, end);
     }
-    let Some(cls) = cls else { return out };
+    let Some(cls) = cls else {
+        return (out, typed_out);
+    };
 
     // A CAttributeNamed class-ref: <tag u16, high bit set> 00 00 [00 from
     // v17] <4 bytes> FF FE FF (the dictionary name's string marker). The most
@@ -1368,13 +1526,14 @@ fn premodel_attribute_dictionaries(data: &[u8], ver: i32) -> ParsedAttrDictionar
         i += 1;
     }
     // The first tag seen wins a tie, as Python's `max` over a dict does.
-    let named = counts
+    let named_opt = counts
         .iter()
         .fold(None::<(u16, usize)>, |best, &(t, n)| match best {
             Some((_, bn)) if bn >= n => best,
             _ => Some((t, n)),
         })
-        .map_or(3, |(t, _)| u64::from(t));
+        .map(|(t, _)| u64::from(t));
+    let named = named_opt.unwrap_or(3);
     let base = named.saturating_sub(2).max(1);
 
     let mut ar = Archive::new(data, ver);
@@ -1387,11 +1546,51 @@ fn premodel_attribute_dictionaries(data: &[u8], ver: i32) -> ParsedAttrDictionar
             containers.push(obj.slot)
         }
         Ok(_) => {}
-        Err(_) => return out,
+        Err(_) => return (out, typed_out),
     }
+
+    let first_has_children = containers
+        .first()
+        .and_then(|s| ar.slots.get(s))
+        .and_then(|e| e.v.as_ref())
+        .is_some_and(|v| !v.ents.is_empty());
+    if !first_has_children {
+        const NAMED_TAIL: &[u8] = b"\x0f\x00CAttributeNamed";
+        let mut from = ar.r.p;
+        while let Some(at) = find_bytes(data, NAMED_TAIL, from + 4, end) {
+            if data[at - 4] == 0xFF && data[at - 3] == 0xFF {
+                let nd_abs = at - 4;
+                let back = if ver >= 17 { 5 } else { 4 };
+                if nd_abs >= back {
+                    let cand_ref =
+                        u16::from_le_bytes([data[nd_abs - back], data[nd_abs - back + 1]]);
+                    if (cand_ref & 0x8000) != 0 && cand_ref != 0xFFFF {
+                        let recovered = u64::from(cand_ref & 0x7FFF);
+                        ar.class_slot
+                            .insert("CAttributeContainer".to_owned(), recovered);
+                        ar.slots.insert(
+                            recovered,
+                            LegacySlotEntry {
+                                cls: true,
+                                name: Rc::from("CAttributeContainer"),
+                                schema: 0,
+                                v: None,
+                            },
+                        );
+                        if named_opt.is_some() {
+                            ar.next = named.saturating_sub(1).max(recovered + 1);
+                        }
+                    }
+                }
+                break;
+            }
+            from = at - 3;
+        }
+    }
+
     if let Some(&cslot) = ar.class_slot.get("CAttributeContainer") {
         let Ok(tag) = u16::try_from(0x8000 | cslot) else {
-            return out;
+            return (out, typed_out);
         };
         let tag = tag.to_le_bytes();
         let mut pos = ar.r.p;
@@ -1412,9 +1611,29 @@ fn premodel_attribute_dictionaries(data: &[u8], ver: i32) -> ParsedAttrDictionar
             }
         }
     }
+    let mut pos_by_name: HashMap<String, usize> = HashMap::new();
     for slot in containers {
         for (name, entries) in extract_legacy_attribute_dictionaries(Some(slot), &ar.slots) {
             out.entry(name).or_default().extend(entries);
+        }
+        for dict in extract_legacy_typed_attribute_dictionaries(Some(slot), &ar.slots) {
+            if dict.name == "ModelProperties" {
+                continue;
+            }
+            if let Some(&idx) = pos_by_name.get(&dict.name) {
+                let dst: &mut OrderedAttributeDict = &mut typed_out[idx];
+                for (k, v) in dict.entries {
+                    if let Some(existing) = dst.entries.iter_mut().find(|(ek, _)| *ek == k) {
+                        existing.1 = v;
+                    } else {
+                        dst.entries.push((k, v));
+                    }
+                }
+            } else {
+                let idx = typed_out.len();
+                pos_by_name.insert(dict.name.clone(), idx);
+                typed_out.push(dict);
+            }
         }
     }
     // `ModelProperties` (Name, Description, IsDynamic, ...) is SketchUp's own
@@ -1422,7 +1641,7 @@ fn premodel_attribute_dictionaries(data: &[u8], ver: i32) -> ParsedAttrDictionar
     // not list it among the model's attribute dictionaries, so it is not one
     // here either.
     out.remove("ModelProperties");
-    out
+    (out, typed_out)
 }
 
 fn face_colors_distance_after_camera(ver: i32) -> Option<usize> {

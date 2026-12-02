@@ -7,8 +7,8 @@ plain translation, one translated and rotated 45 degrees about Z).  Every
 writer test re-parses the produced bytes with openskp's public reader; the
 fixtures it reuses are genuine SketchUp saves:
 
-* ``blank_vff.skp`` - the bundled empty SketchUp 2025 document (one default
-  tag, no geometry) used as the template.
+* ``build_blank_vff()`` - OpenSKP's code-built empty 2021+ VFF document (one
+  default tag, no geometry) used when no ``template=`` is supplied.
 * ``nesting_2021.skp`` - an unrelated SketchUp-saved 2021 model whose root
   already holds a group and whose file already has definitions, tags and
   materials; extending it proves there are no template-specific offsets.
@@ -1889,11 +1889,33 @@ def test_written_definitions_carry_valid_1585_thumbnail_records(tmp_path):
             out[name] = thumb.payload
         return out
 
-    # Reference ground truth from a genuine SketchUp 2025 save in tests/fixtures/vff_writer/.
+    # Reference ground truth from a genuine SketchUp 2025 save in tests/fixtures/vff_writer/:
+    # verify identical 275-byte 0x251C > 0x251D > 0x34BC 18-child record framing and
+    # format child payloads, while the 5 camera default rows carry OpenSKP's own values.
+    from openskp._blank_document_vff import (
+        T_CAMERA_EYE,
+        T_CAMERA_FOV,
+        T_CAMERA_HEIGHT,
+        T_CAMERA_TARGET,
+        T_CAMERA_UP,
+    )
+
     ref_thumbs = extract_def_thumbs(
         (WRITER_FIXTURES / "genuine_annotations_2025.skp").read_bytes()
     )
-    expected_payload = next(iter(ref_thumbs.values()))
+    ref_payload = next(iter(ref_thumbs.values()))
+    ref_cam = parse_records(
+        ref_payload, {T_THUMBNAIL, T_THUMBNAIL_CAMERA, T_CAMERA}
+    )[0].children[0].children[0]
+    ref_tags = [c.tag for c in ref_cam.children]
+
+    expected_defaults = {
+        T_CAMERA_EYE: struct.pack("<3d", 9.0, -12.0, 8.0),
+        T_CAMERA_TARGET: struct.pack("<3d", 0.0, 0.0, 0.0),
+        T_CAMERA_UP: struct.pack("<3d", -24.0 / 85.0, 32.0 / 85.0, 15.0 / 17.0),
+        T_CAMERA_FOV: struct.pack("<d", 35.0),
+        T_CAMERA_HEIGHT: struct.pack("<d", 15.0),
+    }
 
     # Build a model with 3 nested component definitions + nested group + root group.
     builder = create_vff()
@@ -1920,7 +1942,17 @@ def test_written_definitions_carry_valid_1585_thumbnail_records(tmp_path):
         "RootGroup",
     }
     for name, payload in got_thumbs.items():
-        assert payload == expected_payload, name
+        assert len(payload) == len(ref_payload) == 275, name
+        got_cam = parse_records(
+            payload, {T_THUMBNAIL, T_THUMBNAIL_CAMERA, T_CAMERA}
+        )[0].children[0].children[0]
+        assert [c.tag for c in got_cam.children] == ref_tags, name
+        for got_child, ref_child in zip(got_cam.children, ref_cam.children):
+            if got_child.tag in expected_defaults:
+                assert got_child.payload == expected_defaults[got_child.tag], (name, hex(got_child.tag))
+                assert got_child.payload != ref_child.payload, (name, hex(got_child.tag))
+            else:
+                assert got_child.payload == ref_child.payload, (name, hex(got_child.tag))
     model = parse_bytes(tmp_path, written)
     assert len(model.definitions) == 5
 
@@ -2020,3 +2052,31 @@ def test_binary_format_section7_tags_are_in_file_byte_order():
     )
     for tag in set(re.findall(r"`([0-9A-F]{4})`", section7)):
         assert tag in allowed, tag
+
+
+def test_16bit_greyscale_png_texture_average_color(tmp_path):
+    import importlib.util
+    import struct
+    import zlib
+
+    if importlib.util.find_spec("PIL") is None:
+        pytest.skip("Pillow not installed")
+
+    def _chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", 2, 2, 16, 0, 0, 0, 0)
+    scan = b"\x00" + struct.pack(">2H", 0x1020, 0x4080) + b"\x00" + struct.pack(">2H", 0x84FF, 0xF610)
+    png_g16 = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(scan))
+        + _chunk(b"IEND", b"")
+    )
+    builder = create_vff()
+    handle = builder.add_texture_material("Grey16", png_g16, image_name="grey16.png")
+    builder.add_face(SQUARE, material=handle)
+    model = parse_bytes(tmp_path, builder.to_bytes())
+    mat = next(m for m in model.materials if m.name == "Grey16")
+    assert mat.color == (114, 114, 114, 255)

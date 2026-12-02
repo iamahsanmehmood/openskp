@@ -21,6 +21,9 @@ namespace OpenSkp
         public bool Hidden;
         public long PersistentId;
         public long? LayerId;
+        public Dictionary<string, Dictionary<string, object?>> AttributeDicts =
+            new Dictionary<string, Dictionary<string, object?>>();
+        public List<AttributeDict> TypedAttributeDicts = new List<AttributeDict>();
     }
 
     internal sealed class GeometryBuilderInstance
@@ -34,6 +37,7 @@ namespace OpenSkp
         public List<double> Matrix = new List<double>();
         public long? MaterialId;
         public bool Hidden;
+        public bool IsGroup;
         public List<TlvNode> Children = new List<TlvNode>();
         /// <summary>This instance's own explicit layer override (unresolved
         /// numeric TLV ID), or null when it has none - an instance without
@@ -53,6 +57,7 @@ namespace OpenSkp
         /// above covers - see Geometry.ExtractAttributeDictionaries and
         /// LegacyReaders.ExtractLegacyAttributeDictionaries.</summary>
         public Dictionary<string, Dictionary<string, object?>>? AttributeDicts;
+        public List<AttributeDict> TypedAttributeDicts = new List<AttributeDict>();
     }
 
     /// <summary>Accumulates the raw geometry extracted for one component
@@ -604,6 +609,7 @@ namespace OpenSkp
                         double[]? uvFront = null;
                         double[]? uvBack = null;
                         bool faceHidden = false;
+                        Dictionary<string, Dictionary<string, object?>>? faceAttrDicts = null;
                         var d007 = el.Children.FirstOrDefault(c => c.Tag == "D007");
                         if (d007 != null)
                         {
@@ -622,6 +628,7 @@ namespace OpenSkp
                             {
                                 (uvFront, uvBack) = ExtractUvTransforms(dc05.Payload);
                             }
+                            faceAttrDicts = ExtractAttributeDictionaries(d007);
                             // D307 = display flags, same record edges already
                             // read (base 0x06, +0x01 hidden) - faces carry the
                             // identical tag under their own D007 container.
@@ -649,6 +656,7 @@ namespace OpenSkp
                             UvTransformBack = uvBack,
                             Hidden = faceHidden,
                             LayerId = faceLayerId,
+                            AttributeDicts = faceAttrDicts ?? new Dictionary<string, Dictionary<string, object?>>(),
                         };
                     }
                 }
@@ -981,6 +989,7 @@ namespace OpenSkp
             public bool IsGroup;
             public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries =
                 new Dictionary<string, Dictionary<string, object?>>();
+            public List<AttributeDict> TypedAttributeDictionaries = new List<AttributeDict>();
             public GeometryBuilder Builder = new GeometryBuilder();
         }
 
@@ -1083,13 +1092,22 @@ namespace OpenSkp
             public bool Colorized;
             public int ColorizeType;
             public RawTexture? Texture;
+            public Dictionary<string, Dictionary<string, object?>> AttributeDictionaries =
+                new Dictionary<string, Dictionary<string, object?>>();
+            public List<AttributeDict> TypedAttributeDictionaries = new List<AttributeDict>();
         }
 
         internal sealed class RawStyle
         {
             public string Name = "";
+            public string Description = "";
             public (int R, int G, int B)? FrontColor;
             public (int R, int G, int B)? BackColor;
+            public Dictionary<int, StyleItem> Items = new Dictionary<int, StyleItem>();
+            public string Folder = "";
+            public bool Active;
+            public bool WorkingCopy;
+            public bool Modified;
         }
 
         private static readonly XNamespace MatNs = "http://sketchup.google.com/schemas/sketchup/1.0/material";
@@ -1280,12 +1298,58 @@ namespace OpenSkp
             return ms.ToArray();
         }
 
+        private static readonly Regex StyleOpenTagRegex =
+            new Regex(@"<(?:[A-Za-z_][\w.-]*:)?style\b([^>]*)>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex StyleItemRegex =
+            new Regex(@"<(?:[A-Za-z_][\w.-]*:)?item\b([^>]*)>([\s\S]*?)</(?:[A-Za-z_][\w.-]*:)?item>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex StyleVariantRegex =
+            new Regex(@"<(?:[A-Za-z_][\w.-]*:)?variant\b([^>]*)>([\s\S]*?)</(?:[A-Za-z_][\w.-]*:)?variant>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static string DecodeXmlEntitiesRaw(string raw)
+        {
+            return XmlEntityRegex.Replace(raw, m =>
+            {
+                string ent = m.Groups[1].Value;
+                switch (ent)
+                {
+                    case "lt": return "<";
+                    case "gt": return ">";
+                    case "amp": return "&";
+                    case "apos": return "'";
+                    case "quot": return "\"";
+                    default:
+                        if (ent.Length > 1 && ent[0] == '#')
+                        {
+                            bool hex = ent.Length > 2 && (ent[1] == 'x' || ent[1] == 'X');
+                            var st = hex ? System.Globalization.NumberStyles.HexNumber : System.Globalization.NumberStyles.Integer;
+                            if (int.TryParse(ent.Substring(hex ? 2 : 1), st, System.Globalization.CultureInfo.InvariantCulture, out int cp)
+                                && cp >= 0 && cp <= 0x10FFFF)
+                            {
+                                return char.ConvertFromUtf32(cp);
+                            }
+                        }
+                        return m.Value;
+                }
+            });
+        }
+
+        private static string GetXmlAttr(string attrs, string attrName)
+        {
+            var m = Regex.Match(attrs, $@"(?:^|\s){Regex.Escape(attrName)}\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase);
+            if (!m.Success) return "";
+            string raw = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            return DecodeXmlEntitiesRaw(raw);
+        }
+
         public static RawStyle? ParseStyleXml(byte[] xmlData, string xmlName = "", SkpParseOptions? options = null)
         {
-            XElement root;
+            string xmlText;
             try
             {
-                root = XDocument.Parse(Encoding.UTF8.GetString(xmlData)).Root!;
+                xmlText = Encoding.UTF8.GetString(xmlData);
+                _ = XDocument.Parse(xmlText);
             }
             catch (Exception e)
             {
@@ -1293,29 +1357,47 @@ namespace OpenSkp
                 return null;
             }
 
-            var styleEl = root.Element(StyleNs + "style");
-            if (styleEl == null) return null;
+            var sm = StyleOpenTagRegex.Match(xmlText);
+            if (!sm.Success) return null;
 
-            var colors = new Dictionary<string, (int, int, int)>();
-            foreach (var item in styleEl.Elements(StyleNs + "item"))
+            string sAttrs = sm.Groups[1].Value;
+            string name = GetXmlAttr(sAttrs, "name");
+            string description = GetXmlAttr(sAttrs, "desc");
+            string folder = xmlName.Length > 17 ? xmlName.Substring(7, xmlName.Length - 17) : "";
+
+            var colors = new Dictionary<int, (int, int, int)>();
+            var items = new Dictionary<int, StyleItem>();
+            foreach (Match im in StyleItemRegex.Matches(xmlText))
             {
-                string? iid = (string?)item.Attribute("id");
-                var variant = item.Element(TypesNs + "variant");
-                if ((iid == "2002" || iid == "2003") && variant != null && !string.IsNullOrEmpty(variant.Value))
+                string idStr = GetXmlAttr(im.Groups[1].Value, "id");
+                if (!int.TryParse(idStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int iid) || iid < 0)
                 {
-                    if (long.TryParse(variant.Value, out long signed))
+                    continue;
+                }
+                var vm = StyleVariantRegex.Match(im.Groups[2].Value);
+                if (!vm.Success) continue;
+                string typeStr = GetXmlAttr(vm.Groups[1].Value, "type");
+                int vtype = int.TryParse(typeStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int tp) ? tp : 0;
+                string vval = vm.Groups[2].Value.Trim(' ', '\t', '\r', '\n');
+                if (iid == 2002 || iid == 2003)
+                {
+                    if (long.TryParse(vval, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long signed))
                     {
                         uint v = unchecked((uint)signed);
                         colors[iid] = ((int)(v & 255), (int)((v >> 8) & 255), (int)((v >> 16) & 255));
                     }
                 }
+                items[iid] = new StyleItem { Type = vtype, Value = vval };
             }
 
             return new RawStyle
             {
-                Name = (string?)styleEl.Attribute("name") ?? "",
-                FrontColor = colors.TryGetValue("2002", out var fc) ? fc : ((int, int, int)?)null,
-                BackColor = colors.TryGetValue("2003", out var bc) ? bc : ((int, int, int)?)null,
+                Name = name,
+                Description = description,
+                FrontColor = colors.TryGetValue(2002, out var fc) ? fc : ((int, int, int)?)null,
+                BackColor = colors.TryGetValue(2003, out var bc) ? bc : ((int, int, int)?)null,
+                Items = items,
+                Folder = folder,
             };
         }
 

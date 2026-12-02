@@ -282,9 +282,9 @@ def test_different_materials_with_same_colour_do_not_merge(tmp_path):
 
     builder = create()
     tex_front = builder.add_texture_material("TexFront", str(png_path), applied_width=10.0, applied_height=10.0)
-    plain_back = builder.add_material("PlainBack", (255, 255, 255, 255))
+    plain_back = builder.add_material("PlainBack", (140, 140, 95, 255))
     plain_blue = builder.add_material("PlainBlue", (40, 90, 200, 255))
-    tag_white = builder.add_layer("TagWhite", color=(255, 255, 255))
+    tag_white = builder.add_layer("TagWhite", color=(140, 140, 95))
     tag_green = builder.add_layer("TagGreen", color=(50, 170, 80))
 
     def quad(z: float):
@@ -302,7 +302,7 @@ def test_different_materials_with_same_colour_do_not_merge(tmp_path):
 
     skp = _save(builder, tmp_path, "same_color_different_materials.skp")
     model = skp.parse()
-    white = (255, 255, 255)
+    white = (140, 140, 95)
     blue = (40, 90, 200)
     green = (50, 170, 80)
 

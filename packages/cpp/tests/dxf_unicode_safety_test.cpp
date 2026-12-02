@@ -102,19 +102,25 @@ struct ScopedLocale {
   ~ScopedLocale() { std::locale::global(previous); }
 };
 
+template <typename CharT, std::size_t N>
+std::string utf8_str(const CharT (&s)[N]) {
+  return std::string(reinterpret_cast<const char*>(s), N - 1);
+}
+
 void verify_dxf_contract() {
   const std::string chinese =
-      u8"mesh_27_ROOT__\u4e0a\u67dc(\u4fa7\u5305\u9876\u5e95)__\u9876\u677f_\u540a\u67dc";
+      utf8_str(u8"mesh_27_ROOT__\u4e0a\u67dc(\u4fa7\u5305\u9876\u5e95)__\u9876\u677f_\u540a\u67dc");
   const std::string escaped =
       "mesh_27_ROOT__\\U+4E0A\\U+67DC(\\U+4FA7\\U+5305\\U+9876\\U+5E95)__\\U+9876\\U+677F_\\U+"
       "540A\\U+67DC";
   std::string longName;
-  for (int i = 0; i < 260; ++i) longName += u8"\u67dc";
+  for (int i = 0; i < 260; ++i) longName += utf8_str(u8"\u67dc");
   openskp::Scene scene;
   for (const auto& name : std::vector<std::string>{
-           chinese, u8"Caf\u00e9", u8"\u67dc\U0001f600", longName + "A", longName + "B",
-           std::string(245, 'x') + u8"\U0001f600" + std::string(20, 'x'), "A/B", "A:B", "walls",
-           "WALLS", "0", "Defpoints", "", "\t ", "line\nbreak\tname", chinese})
+           chinese, utf8_str(u8"Caf\u00e9"), utf8_str(u8"\u67dc\U0001f600"), longName + "A",
+           longName + "B", std::string(245, 'x') + utf8_str(u8"\U0001f600") + std::string(20, 'x'),
+           "A/B", "A:B", "walls", "WALLS", "0", "Defpoints", "", "\t ", "line\nbreak\tname",
+           chinese})
     scene.glb_primitives.push_back(triangle(name));
   for (const auto* mode : {"polyface", "3dface"}) {
     const auto dxf = openskp::to_dxf(scene, 1.0, mode);
