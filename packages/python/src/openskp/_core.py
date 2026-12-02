@@ -1354,6 +1354,15 @@ def _flat_tlv_has_fields(buf, begin, end, first=0x5BCD, second=0x5BCE):
     return has_first and has_second
 
 
+def _drawing_material(props):
+    """Material painted on a drawing element (07D1 of its 07D0 properties), or None."""
+    mat_b = _tlv_find(props, 0x07D1)
+    if not mat_b or len(mat_b) > 8:
+        return None
+    mid = parse_var_int(bytes(mat_b), 0, len(mat_b))
+    return mid or None
+
+
 def _parse_one_5bcc(model_dat, view, j, id2pos, inst_world):
     n = len(model_dat)
     if j + 6 > n:
@@ -1375,11 +1384,13 @@ def _parse_one_5bcc(model_dat, view, j, id2pos, inst_world):
         return None
     layer = ""
     hidden = False
+    material_id = None
     base = _tlv_find(body, 0x59D8)
     if base is not None:
         draw = _tlv_find(_tlv_items(base) or [], 0x07D0)
         if draw is not None:
             props = _tlv_items(draw) or []
+            material_id = _drawing_material(props)
             layer_b = _tlv_find(props, 0x07D2)
             if layer_b:
                 layer = str(parse_var_int(bytes(layer_b), 0, len(layer_b)))
@@ -1421,6 +1432,7 @@ def _parse_one_5bcc(model_dat, view, j, id2pos, inst_world):
         'offset': offset_val,
         'offset_vector': offset_vector,
         'layer': layer,
+        'material_id': material_id,
         'hidden': hidden,
         'text': '',
     }
@@ -1453,9 +1465,11 @@ def _parse_vff_text(model_dat, view, j, id2pos, inst_world):
     display_leader = (dl_b[0] != 0) if dl_b and len(dl_b) == 1 else True
     layer = ""
     hidden = False
+    material_id = None
     draw_b = _tlv_find(fields, 0x07D0)
     if draw_b is not None:
         props = _tlv_items(draw_b) or []
+        material_id = _drawing_material(props)
         layer_b = _tlv_find(props, 0x07D2)
         if layer_b:
             layer = str(parse_var_int(bytes(layer_b), 0, len(layer_b)))
@@ -1466,6 +1480,7 @@ def _parse_vff_text(model_dat, view, j, id2pos, inst_world):
         'text': text_str,
         'hidden': hidden,
         'layer': layer,
+        'material_id': material_id,
         'p': pt,
         'lp': lp,
         'screen_position': screen_pos,
@@ -1970,11 +1985,13 @@ def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallba
         return None
     layer = ""
     hidden = False
+    material_id = None
     base = _tlv_find(body, 0x59D8)
     if base is not None:
         draw = _tlv_find(_tlv_items(base) or [], 0x07D0)
         if draw is not None:
             props = _tlv_items(draw) or []
+            material_id = _drawing_material(props)
             layer_b = _tlv_find(props, 0x07D2)
             if layer_b:
                 layer = str(parse_var_int(bytes(layer_b), 0, len(layer_b)))
@@ -2016,6 +2033,7 @@ def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallba
         'offset': offset_val,
         'offset_vector': offset_vector,
         'layer': layer,
+        'material_id': material_id,
         'hidden': hidden,
         'text': '',
     }
@@ -2048,9 +2066,11 @@ def _parse_vff_text_resolved(model_dat, view, j, id2pos, resolver, owner):
     display_leader = (dl_b[0] != 0) if dl_b and len(dl_b) == 1 else True
     layer = ""
     hidden = False
+    material_id = None
     draw_b = _tlv_find(fields, 0x07D0)
     if draw_b is not None:
         props = _tlv_items(draw_b) or []
+        material_id = _drawing_material(props)
         layer_b = _tlv_find(props, 0x07D2)
         if layer_b:
             layer = str(parse_var_int(bytes(layer_b), 0, len(layer_b)))
@@ -2061,6 +2081,7 @@ def _parse_vff_text_resolved(model_dat, view, j, id2pos, resolver, owner):
         'text': text_str,
         'hidden': hidden,
         'layer': layer,
+        'material_id': material_id,
         'p': pt,
         'lp': lp,
         'screen_position': screen_pos,

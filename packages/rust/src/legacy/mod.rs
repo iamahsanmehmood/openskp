@@ -1028,6 +1028,9 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                 if v.layer != 0 {
                     te.layer = v.layer.to_string();
                 }
+                if v.mat != 0 {
+                    te.material_id = Some(EntityId::from(v.mat));
+                }
                 te.text = v.text.clone();
                 te.hidden = v.hidden != 0;
                 b.texts.push(te);
@@ -1052,6 +1055,9 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                 resolve(&mut dim.b, decoded.connect2);
                 if v.layer != 0 {
                     dim.layer = v.layer.to_string();
+                }
+                if v.mat != 0 {
+                    dim.material_id = Some(EntityId::from(v.mat));
                 }
                 dim.text = v.text.clone();
                 dim.hidden = v.hidden != 0;

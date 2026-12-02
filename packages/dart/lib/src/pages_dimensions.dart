@@ -34,6 +34,7 @@ class RawDimension {
   (double, double, double)? normal;
   (double, double, double)? offsetVector;
   String layer = '';
+  int? materialId;
   bool hidden = false;
   String text = '';
 
@@ -358,6 +359,13 @@ bool _flatTlvHasFields(Uint8List buf, int begin, int end,
   return hasFirst && hasSecond;
 }
 
+int? _drawingMaterial(List<_FlatTlvItem>? props) {
+  final matB = _tlvFindInt(props, 0x07D1);
+  if (matB == null || matB.isEmpty || matB.length > 8) return null;
+  final id = Tlv.parseVarInt(matB, 0, matB.length);
+  return id != 0 ? id : null;
+}
+
 RawDimension? _parseOne5Bcc(
   Uint8List modelDat,
   int j,
@@ -388,12 +396,14 @@ RawDimension? _parseOne5Bcc(
   if (a == null || b == null) return null;
 
   var layer = '';
+  int? materialId;
   var hidden = false;
   final baseB = _tlvFindInt(body, 0x59D8);
   if (baseB != null) {
     final drawB = _tlvFindInt(_tlvItemsInt(baseB), 0x07D0);
     if (drawB != null) {
       final props = _tlvItemsInt(drawB);
+      materialId = _drawingMaterial(props);
       final layerB = _tlvFindInt(props, 0x07D2);
       if (layerB != null && layerB.isNotEmpty) {
         layer = Tlv.parseVarInt(layerB, 0, layerB.length).toString();
@@ -451,6 +461,7 @@ RawDimension? _parseOne5Bcc(
     ..offset = offset
     ..offsetVector = offsetVector
     ..layer = layer
+    ..materialId = materialId
     ..hidden = hidden;
 }
 
@@ -491,10 +502,12 @@ TextEntity? _parseVffText(
   final displayLeader =
       (dlB != null && dlB.length == 1) ? dlB[0] != 0 : true;
   var layer = '';
+  int? materialId;
   var hidden = false;
   final drawB = _tlvFindInt(fields, 0x07D0);
   if (drawB != null) {
     final props = _tlvItemsInt(drawB);
+    materialId = _drawingMaterial(props);
     final layerB = _tlvFindInt(props, 0x07D2);
     if (layerB != null && layerB.isNotEmpty) {
       layer = Tlv.parseVarInt(layerB, 0, layerB.length).toString();
@@ -508,6 +521,7 @@ TextEntity? _parseVffText(
     text: textStr,
     hidden: hidden,
     layer: layer,
+    materialId: materialId,
     point: point,
     labelPoint: labelPoint,
     leader: labelPoint,
@@ -969,6 +983,7 @@ int assignVffAnnotations(
         text: dim.text,
         hidden: dim.hidden,
         layer: dim.layer,
+        materialId: dim.materialId,
         a: dim.a,
         b: dim.b,
         offset: dim.offset,

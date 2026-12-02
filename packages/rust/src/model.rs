@@ -707,6 +707,9 @@ pub struct TextEntity {
     pub leader_type: i32,
     pub arrow_type: i32,
     pub display_leader: bool,
+    /// ID of the material painted on the label ([`Material::id`]), which colors
+    /// its text and leader; `None` when it has SketchUp's default color.
+    pub material_id: Option<EntityId>,
 }
 
 impl Default for TextEntity {
@@ -722,6 +725,7 @@ impl Default for TextEntity {
             leader_type: 2,
             arrow_type: 3,
             display_leader: true,
+            material_id: None,
         }
     }
 }
@@ -755,6 +759,9 @@ pub struct Dimension {
     pub offset_vector: Option<Vec3>,
     /// Explicit tag name, or empty for the default tag.
     pub layer: String,
+    /// ID of the material painted on the dimension ([`Material::id`]), which
+    /// colors its text and lines; `None` when it has SketchUp's default color.
+    pub material_id: Option<EntityId>,
 }
 
 /// The offset vector of a dimension constrained to a plane axis (`axis` 1 or

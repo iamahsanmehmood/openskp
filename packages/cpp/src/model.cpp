@@ -302,6 +302,7 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
     dim.text = dm.text;
     dim.layer = dm.layer;
     resolve_layer(dim.layer);
+    dim.material_id = dm.material_id;
     dim.hidden = dm.hidden;
     m.dimensions.push_back(std::move(dim));
   }

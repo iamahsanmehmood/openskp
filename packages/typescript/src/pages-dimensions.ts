@@ -31,6 +31,7 @@ export interface RawDimension {
   normal: [number, number, number] | null;
   offsetVector?: [number, number, number] | null;
   layer?: string;
+  materialId?: number | null;
   hidden?: boolean;
   text: string;
 }
@@ -370,6 +371,13 @@ function flatTlvHasFields(
   return hasFirst && hasSecond;
 }
 
+function drawingMaterial(props: FlatTlvItem[] | null): number | null {
+  const matB = tlvFindInt(props, 0x07d1);
+  if (matB === null || matB.length === 0 || matB.length > 8) return null;
+  const id = parseVarInt(matB, 0, matB.length);
+  return id !== 0 ? id : null;
+}
+
 function parseOne5Bcc(
   modelData: Uint8Array,
   j: number,
@@ -396,12 +404,14 @@ function parseOne5Bcc(
   if (a === null || b === null) return null;
 
   let layer = '';
+  let materialId: number | null = null;
   let hidden = false;
   const baseB = tlvFindInt(body, 0x59d8);
   if (baseB !== null) {
     const drawB = tlvFindInt(tlvItemsInt(baseB), 0x07d0);
     if (drawB !== null) {
       const props = tlvItemsInt(drawB);
+      materialId = drawingMaterial(props);
       const layerB = tlvFindInt(props, 0x07d2);
       if (layerB !== null && layerB.length > 0) {
         layer = String(parseVarInt(layerB, 0, layerB.length));
@@ -455,6 +465,7 @@ function parseOne5Bcc(
     offset,
     offsetVector,
     layer,
+    materialId,
     hidden,
     text: '',
   };
@@ -494,10 +505,12 @@ function parseVffText(
   const dlB = tlvFindInt(fields, 0x55fc);
   const displayLeader = dlB !== null && dlB.length === 1 ? dlB[0] !== 0 : true;
   let layer = '';
+  let materialId: number | null = null;
   let hidden = false;
   const drawB = tlvFindInt(fields, 0x07d0);
   if (drawB !== null) {
     const props = tlvItemsInt(drawB);
+    materialId = drawingMaterial(props);
     const layerB = tlvFindInt(props, 0x07d2);
     if (layerB !== null && layerB.length > 0) {
       layer = String(parseVarInt(layerB, 0, layerB.length));
@@ -511,6 +524,7 @@ function parseVffText(
     text: textStr,
     hidden,
     layer,
+    materialId,
     point,
     labelPoint,
     leader: labelPoint ? [labelPoint[0], labelPoint[1], labelPoint[2]] : null,
@@ -970,6 +984,7 @@ export function assignVffAnnotations(
         text: dim.text,
         hidden: dim.hidden ?? false,
         layer: dim.layer ?? '',
+        materialId: dim.materialId ?? null,
         a: dim.a,
         b: dim.b,
         offset: dim.offset,
