@@ -331,16 +331,20 @@ namespace OpenSkp.Tests
             var bothPath = CppFixturePath("colorized_and_plain_texture.skp");
             var bothBaked = SkpFile.BuildScene(bothPath);
             var bothInstanced = SkpFile.BuildInstancedScene(bothPath);
-            foreach (var rawMats in new[] { bothBaked.GltfMaterials, bothInstanced.GltfMaterials })
+            foreach (var (rawMats, sceneTextures) in new[]
+            {
+                (bothBaked.GltfMaterials, bothBaked.Textures),
+                (bothInstanced.GltfMaterials, bothInstanced.Textures),
+            })
             {
                 var mats = rawMats.Cast<System.Collections.Generic.IDictionary<string, object>>().ToList();
                 Assert.Equal(2, mats.Count);
-                var plainMat = Assert.Single(mats, m => !m.ContainsKey("extras"));
-                var colMat = Assert.Single(mats, m => m.ContainsKey("extras"));
-                var skpExtras = (System.Collections.Generic.IDictionary<string, object>)
-                    ((System.Collections.Generic.IDictionary<string, object>)colMat["extras"])["sketchup"];
-                Assert.Equal(true, skpExtras["colorized"]);
-                Assert.Equal(1, skpExtras["colorize_type"]);
+                Assert.Equal(2, sceneTextures.Count);
+                Assert.NotEqual(sceneTextures[0].Data, sceneTextures[1].Data);
+                var plainMat = Assert.Single(mats, m => (string)m["name"] == "PlainTile");
+                var colMat = Assert.Single(mats, m => (string)m["name"] == "TintedTile");
+                Assert.False(plainMat.ContainsKey("extras"));
+                Assert.False(colMat.ContainsKey("extras"));
                 foreach (var m in mats)
                 {
                     var bcf = (double[])((System.Collections.Generic.IDictionary<string, object>)m["pbrMetallicRoughness"])["baseColorFactor"];
@@ -362,19 +366,17 @@ namespace OpenSkp.Tests
                 Assert.Equal(2, withTexJson.GetProperty("textures").GetArrayLength());
                 var mats = withTexJson.GetProperty("materials").EnumerateArray().ToList();
                 Assert.Equal(2, mats.Count);
-                var plainGlb = Assert.Single(mats, m => !m.TryGetProperty("extras", out _));
-                var colGlb = Assert.Single(mats, m => m.TryGetProperty("extras", out _));
+                var plainGlb = Assert.Single(mats, m => m.GetProperty("name").GetString() == "PlainTile");
+                var colGlb = Assert.Single(mats, m => m.GetProperty("name").GetString() == "TintedTile");
                 int plainTexIdx = plainGlb.GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture").GetProperty("index").GetInt32();
                 int colTexIdx = colGlb.GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture").GetProperty("index").GetInt32();
                 Assert.InRange(plainTexIdx, 0, 1);
                 Assert.InRange(colTexIdx, 0, 1);
                 Assert.NotEqual(plainTexIdx, colTexIdx);
+                Assert.False(plainGlb.TryGetProperty("extras", out _));
+                Assert.False(colGlb.TryGetProperty("extras", out _));
                 var plainBcf = plainGlb.GetProperty("pbrMetallicRoughness").GetProperty("baseColorFactor").EnumerateArray().Select(e => e.GetDouble()).ToArray();
                 Assert.Equal(new[] { 1.0, 1.0, 1.0, 1.0 }, plainBcf);
-
-                var colExtras = colGlb.GetProperty("extras").GetProperty("sketchup");
-                Assert.True(colExtras.GetProperty("colorized").GetBoolean());
-                Assert.Equal(1, colExtras.GetProperty("colorize_type").GetInt32());
                 var colBcf = colGlb.GetProperty("pbrMetallicRoughness").GetProperty("baseColorFactor").EnumerateArray().Select(e => e.GetDouble()).ToArray();
                 Assert.Equal(new[] { 1.0, 1.0, 1.0, 1.0 }, colBcf);
             }

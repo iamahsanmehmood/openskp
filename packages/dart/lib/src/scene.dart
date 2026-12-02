@@ -5,6 +5,7 @@ import 'curves.dart';
 import 'errors.dart';
 import 'face_groups.dart';
 import 'geometry.dart';
+import 'glb_textures.dart' show bakeSceneTextures;
 import 'model.dart' show Page;
 import 'observability.dart';
 import 'parser.dart' show buildPagesFromRaw;
@@ -1100,6 +1101,13 @@ class SceneBuilder {
       children: rootChildren,
     );
 
+    final (bakedTextures, bakedMaterials) = bakeSceneTextures(
+      textures,
+      gltfMaterials,
+      options?.onLog,
+      options?.imageCodec,
+    );
+
     emitLog(
       options, SkpLogLevel.info,
       'Scene build complete: $instanceCounter instances, ${meshIndex.length} meshes, '
@@ -1111,8 +1119,8 @@ class SceneBuilder {
       meshIndex: meshIndex,
       glbPrimitives: glbPrimitives,
       curveSets: curveSets,
-      gltfMaterials: gltfMaterials,
-      textures: textures,
+      gltfMaterials: bakedMaterials,
+      textures: bakedTextures,
       unreadRootEntities: parsed.unreadRootEntities,
       pages: buildPagesFromRaw(parsed),
       layerHidden: Map<String, bool>.from(parsed.layerHidden),

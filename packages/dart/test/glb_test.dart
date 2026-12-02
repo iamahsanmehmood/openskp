@@ -331,22 +331,17 @@ void main() {
       );
       final bothBaked = bothSkp.buildScene();
       final bothInstanced = bothSkp.buildInstancedScene();
-      for (final mats in [
-        bothBaked.gltfMaterials,
-        bothInstanced.gltfMaterials
+      for (final (mats, sceneTexs) in [
+        (bothBaked.gltfMaterials, bothBaked.textures),
+        (bothInstanced.gltfMaterials, bothInstanced.textures),
       ]) {
         expect(mats, hasLength(2));
-        final plainMat = mats.firstWhere((m) => !m.containsKey('extras'));
-        final colMat = mats.firstWhere((m) => m.containsKey('extras'));
-        expect(
-          colMat['extras'],
-          equals(<String, dynamic>{
-            'sketchup': <String, dynamic>{
-              'colorized': true,
-              'colorize_type': 1
-            },
-          }),
-        );
+        expect(sceneTexs, hasLength(2));
+        expect(sceneTexs[0].data, isNot(equals(sceneTexs[1].data)));
+        final plainMat = mats.firstWhere((m) => m['name'] == 'PlainTile');
+        final colMat = mats.firstWhere((m) => m['name'] == 'TintedTile');
+        expect(plainMat.containsKey('extras'), isFalse);
+        expect(colMat.containsKey('extras'), isFalse);
         expect(
           (plainMat['pbrMetallicRoughness'] as Map)['baseColorFactor'],
           equals([200 / 255, 80 / 255, 60 / 255, 1.0]),
@@ -367,8 +362,8 @@ void main() {
         final mats =
             (withTexJson['materials'] as List).cast<Map<String, dynamic>>();
         expect(mats, hasLength(2));
-        final plainGlbMat = mats.firstWhere((m) => !m.containsKey('extras'));
-        final colGlbMat = mats.firstWhere((m) => m.containsKey('extras'));
+        final plainGlbMat = mats.firstWhere((m) => m['name'] == 'PlainTile');
+        final colGlbMat = mats.firstWhere((m) => m['name'] == 'TintedTile');
         final plainTexIdx = ((plainGlbMat['pbrMetallicRoughness'] as Map)['baseColorTexture']
             as Map)['index'] as int;
         final colTexIdx = ((colGlbMat['pbrMetallicRoughness'] as Map)['baseColorTexture']
@@ -376,17 +371,10 @@ void main() {
         expect(plainTexIdx, inInclusiveRange(0, 1));
         expect(colTexIdx, inInclusiveRange(0, 1));
         expect(plainTexIdx, isNot(equals(colTexIdx)));
+        expect(plainGlbMat.containsKey('extras'), isFalse);
+        expect(colGlbMat.containsKey('extras'), isFalse);
         expect((plainGlbMat['pbrMetallicRoughness'] as Map)['baseColorFactor'],
             equals([1.0, 1.0, 1.0, 1.0]));
-        expect(
-          colGlbMat['extras'],
-          equals(<String, dynamic>{
-            'sketchup': <String, dynamic>{
-              'colorized': true,
-              'colorize_type': 1
-            },
-          }),
-        );
         expect(
           (colGlbMat['pbrMetallicRoughness'] as Map)['baseColorFactor'],
           equals([1.0, 1.0, 1.0, 1.0]),

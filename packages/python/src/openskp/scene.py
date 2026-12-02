@@ -376,6 +376,8 @@ def build_scene(
     original_textures: bool = False,
     unpainted_faces: str = "style",
     include_hidden: bool = False,
+    *,
+    _bake_colorized_textures: bool = True,
 ) -> Scene:
     """Bake every instance actually placed in ``parsed`` (the output of
     :func:`openskp._core.full_parse` / ``full_parse_legacy``) into
@@ -1010,6 +1012,13 @@ def build_scene(
         children=root_children,
         path="ROOT",
     )
+
+    if _bake_colorized_textures and textures:
+        from .export import glb as _glb_mod
+
+        textures, gltf_materials = _glb_mod._bake_scene_textures(
+            textures, gltf_materials, log=logger
+        )
 
     logger.info(
         "Scene build complete: %d instances, %d meshes, %d primitives, "

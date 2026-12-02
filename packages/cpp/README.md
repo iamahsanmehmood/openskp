@@ -147,11 +147,12 @@ colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
 painted sides.
 
 `to_glb()` returns the complete binary asset as a `ByteBuffer`.
-`export_glb()` writes those bytes to disk. With `textures = true`, `to_glb` /
-`export_glb` and `to_instanced_glb` / `export_instanced_glb` bake colorized PNG
-and JPEG textures out of the box (hue shift and tint within 1/255 of SketchUp's
-own result, with no extra dependency) and strip JPEG EXIF `APP1` orientation
-blocks without re-encoding. Metadata JSON export is provided
+`export_glb()` writes those bytes to disk. `build_scene()` and
+`build_instanced_scene()` — as well as `to_glb` / `export_glb` and
+`to_instanced_glb` / `export_instanced_glb` with `textures = true` — bake
+colorized PNG and JPEG textures out of the box (hue shift and tint within 1/255
+of SketchUp's own result, with no extra dependency), and GLB export strips JPEG
+EXIF `APP1` orientation blocks without re-encoding. Metadata JSON export is provided
 via `to_json(model, &scene)`, which returns a `JsonValue` tree — pass it to
 `to_json_string(value, indent)` for actual JSON text, or use
 `export_json(model, path, &scene)` to write a file directly (note: `path`

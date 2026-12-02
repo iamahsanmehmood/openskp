@@ -958,6 +958,12 @@ namespace OpenSkp
                 };
             }
 
+            (textures, gltfMaterials) = GlbTextures.BakeSceneTextures(
+                textures,
+                gltfMaterials,
+                options?.OnLog,
+                options?.ImageCodec);
+
             Observability.Log(
                 options, SkpLogLevel.Information,
                 $"Instanced scene build complete: {instanceCounter} instances, {meshResources.Count} mesh resources ({sw.Elapsed.TotalSeconds:F2}s)");

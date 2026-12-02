@@ -884,6 +884,12 @@ namespace OpenSkp
                 Children = rootChildren,
             };
 
+            (textures, gltfMaterials) = GlbTextures.BakeSceneTextures(
+                textures,
+                gltfMaterials,
+                options?.OnLog,
+                options?.ImageCodec);
+
             Observability.Log(
                 options, SkpLogLevel.Information,
                 $"Scene build complete: {instanceCounter} instances, {meshIndex.Count} meshes, " +

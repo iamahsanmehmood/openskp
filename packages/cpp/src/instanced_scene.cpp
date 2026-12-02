@@ -12,6 +12,7 @@
 
 #include "curves.hpp"
 #include "face_groups.hpp"
+#include "glb_textures.hpp"
 #include "internal.hpp"
 
 namespace openskp {
@@ -608,6 +609,8 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
                      (b_min[2] + b_max[2]) / 2};
     scene.bounds = bounds;
   }
+
+  bake_scene_textures(scene.textures, scene.gltf_materials, o.log);
 
   emit_log(o, LogLevel::information,
            "Instanced scene build complete: " + std::to_string(instance_counter) + " instances, " +

@@ -375,25 +375,26 @@ TEST(Glb, ConvertsSrgbBaseColorFactorToLinearInBakedAndInstancedExports) {
   const auto both_skp = SkpFile::open(test::fixture("colorized_and_plain_texture.skp"));
   const auto both_baked = both_skp.build_scene();
   const auto both_inst = both_skp.build_instanced_scene();
+  ASSERT_EQ(both_baked.textures.size(), 2U);
+  ASSERT_EQ(both_inst.textures.size(), 2U);
+  EXPECT_NE(both_baked.textures[0].data, both_baked.textures[1].data);
   for (const auto* mats_ptr : {&both_baked.gltf_materials, &both_inst.gltf_materials}) {
     ASSERT_EQ(mats_ptr->size(), 2U);
-    std::size_t plain_count = 0;
-    std::size_t col_count = 0;
+    std::set<std::string> seen_names;
+    std::set<std::size_t> seen_tex;
     for (const auto& gm : *mats_ptr) {
+      EXPECT_FALSE(gm.colorized);
+      EXPECT_EQ(gm.colorize_type, 0);
       EXPECT_DOUBLE_EQ(gm.pbr_metallic_roughness.base_color_factor[0], 200.0 / 255.0);
       EXPECT_DOUBLE_EQ(gm.pbr_metallic_roughness.base_color_factor[1], 80.0 / 255.0);
       EXPECT_DOUBLE_EQ(gm.pbr_metallic_roughness.base_color_factor[2], 60.0 / 255.0);
       EXPECT_DOUBLE_EQ(gm.pbr_metallic_roughness.base_color_factor[3], 1.0);
-      if (gm.colorized) {
-        EXPECT_EQ(gm.colorize_type, 1);
-        ++col_count;
-      } else {
-        EXPECT_EQ(gm.colorize_type, 0);
-        ++plain_count;
-      }
+      ASSERT_TRUE(gm.pbr_metallic_roughness.base_color_texture.has_value());
+      seen_names.insert(gm.name);
+      seen_tex.insert(*gm.pbr_metallic_roughness.base_color_texture);
     }
-    EXPECT_EQ(plain_count, 1U);
-    EXPECT_EQ(col_count, 1U);
+    EXPECT_EQ(seen_names, (std::set<std::string>{"PlainTile", "TintedTile"}));
+    EXPECT_EQ(seen_tex, (std::set<std::size_t>{0U, 1U}));
   }
 
   for (const auto& with_tex_bytes : {to_glb(both_baked, GlbOptions{true}),
@@ -414,14 +415,11 @@ TEST(Glb, ConvertsSrgbBaseColorFactorToLinearInBakedAndInstancedExports) {
       EXPECT_GE(gm.pbrMetallicRoughness.baseColorTexture.index, 0);
       EXPECT_LT(gm.pbrMetallicRoughness.baseColorTexture.index, 2);
       EXPECT_EQ(gm.pbrMetallicRoughness.baseColorFactor, (std::vector<double>{1.0, 1.0, 1.0, 1.0}));
-      if (gm.extras.IsObject() && gm.extras.Has("sketchup")) {
-        const auto& skp_ext = gm.extras.Get("sketchup");
-        ASSERT_TRUE(skp_ext.IsObject());
-        EXPECT_TRUE(skp_ext.Get("colorized").Get<bool>());
-        EXPECT_EQ(skp_ext.Get("colorize_type").GetNumberAsInt(), 1);
+      EXPECT_FALSE(gm.extras.IsObject() && gm.extras.Has("sketchup"));
+      if (gm.name == "TintedTile") {
         col_tex = gm.pbrMetallicRoughness.baseColorTexture.index;
         ++saw_col;
-      } else {
+      } else if (gm.name == "PlainTile") {
         plain_tex = gm.pbrMetallicRoughness.baseColorTexture.index;
         ++saw_plain;
       }

@@ -65,13 +65,6 @@ across languages after **1.7.0** (see
 - **Smaller cross-port items** — `Definition.no_scale_mask` in Python, TypeScript,
   .NET, and Dart (present in C++ and Rust); randomizing the writer
   scaffold file GUID at `0x34..0x43` in Python, TypeScript, .NET, and Dart.
-- **Colorized textures on in-memory scenes (all six languages)** — GLB and
-  instanced GLB exports on `main` bake a colorized material's hue-shift or tint
-  into the embedded texture across all six languages (and strip JPEG EXIF `APP1`
-  blocks), whereas `Scene` / `InstancedScene` `textures` entries still carry the
-  untinted source image bytes marked with `extras.sketchup.colorized` /
-  `colorize_type` (tracked on
-  [issue #285](https://github.com/iamahsanmehmood/openskp/issues/285)).
 
 **Good first contribution?** Most of these have a real, SDK-verified Python or
 C++ implementation to port from — the hard research is already done. See

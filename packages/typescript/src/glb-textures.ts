@@ -20,7 +20,8 @@ export interface RawRgbaImage {
 
 /**
  * Synchronous codec hook for decoding and encoding colorized JPEG textures
- * during GLB export (PNG textures are decoded and encoded natively via `fflate`).
+ * during scene building and GLB export (PNG textures are decoded and encoded
+ * natively via `fflate`).
  */
 export interface ImageCodec {
   decode(data: Uint8Array, mimeType: string): RawRgbaImage | null;
@@ -1179,6 +1180,341 @@ export function resolveGltfTextures(
         baseColorTexture: resolved.index === texIdx ? texRef : { ...texRef, index: resolved.index },
       },
     };
+  });
+
+  return { textures: outTextures, materials };
+}
+
+function stripColorizeExtras(mat: Record<string, any>): Record<string, any> {
+  const nextMat: Record<string, any> = { ...mat };
+  const extras = nextMat.extras;
+  if (extras && typeof extras === 'object') {
+    const nextExtras: Record<string, any> = { ...extras };
+    const skp = nextExtras.sketchup;
+    if (skp && typeof skp === 'object') {
+      const nextSkp: Record<string, any> = { ...skp };
+      delete nextSkp.colorized;
+      delete nextSkp.colorize_type;
+      if (Object.keys(nextSkp).length > 0) {
+        nextExtras.sketchup = nextSkp;
+      } else {
+        delete nextExtras.sketchup;
+      }
+    }
+    if (Object.keys(nextExtras).length > 0) {
+      nextMat.extras = nextExtras;
+    } else {
+      delete nextMat.extras;
+    }
+  }
+  return nextMat;
+}
+
+/**
+ * Bake SketchUp colorized textures directly into `SkpScene.textures` /
+ * `InstancedScene.textures` once per unique `(texture, colorizeType, rgb)`,
+ * preserving sRGB `baseColorFactor` on scene materials and clearing
+ * `extras.sketchup.colorized` on baked entries.
+ */
+export function bakeSceneTextures(
+  rawTextures: SceneTexture[],
+  rawMaterials: unknown[],
+  onLog?: (level: LogLevel, message: string) => void,
+  imageCodec?: ImageCodec,
+  stats?: GltfTextureBakeStats
+): { textures: SceneTexture[]; materials: unknown[] } {
+  if (rawTextures.length === 0) {
+    return { textures: rawTextures, materials: rawMaterials };
+  }
+
+  let hasColorized = false;
+  for (const rawMat of rawMaterials) {
+    const m = rawMat as any;
+    const texRef = m?.pbrMetallicRoughness?.baseColorTexture;
+    if (
+      texRef &&
+      typeof texRef.index === 'number' &&
+      texRef.index >= 0 &&
+      texRef.index < rawTextures.length &&
+      isColorizedMaterial(m)
+    ) {
+      hasColorized = true;
+      break;
+    }
+  }
+  if (!hasColorized) {
+    return { textures: rawTextures, materials: rawMaterials };
+  }
+
+  const uniqueColorizeKeys = new Set<string>();
+  const remainingVariants = new Map<number, number>();
+  let sawUnbakedJpegWithoutCodec = false;
+  for (const rawMat of rawMaterials) {
+    const m = rawMat as any;
+    const pbr = m?.pbrMetallicRoughness;
+    const texRef = pbr?.baseColorTexture;
+    if (!texRef || typeof texRef.index !== 'number') continue;
+    const texIdx = texRef.index;
+    if (texIdx < 0 || texIdx >= rawTextures.length) continue;
+    if (!isColorizedMaterial(m)) continue;
+    const tex = rawTextures[texIdx];
+    if (tex.mimeType !== 'image/png' && tex.mimeType !== 'image/jpeg') continue;
+    if (tex.mimeType === 'image/jpeg' && !imageCodec) {
+      sawUnbakedJpegWithoutCodec = true;
+      continue;
+    }
+    const bcf = Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor : [1, 1, 1, 1];
+    const r = Math.max(0, Math.min(255, Math.round((bcf[0] ?? 1) * 255)));
+    const g = Math.max(0, Math.min(255, Math.round((bcf[1] ?? 1) * 255)));
+    const b = Math.max(0, Math.min(255, Math.round((bcf[2] ?? 1) * 255)));
+    const ctype = Number(m?.extras?.sketchup?.colorize_type ?? 0) | 0;
+    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}`;
+    if (!uniqueColorizeKeys.has(ckey)) {
+      uniqueColorizeKeys.add(ckey);
+      remainingVariants.set(texIdx, (remainingVariants.get(texIdx) ?? 0) + 1);
+    }
+  }
+
+  if (uniqueColorizeKeys.size === 0) {
+    if (sawUnbakedJpegWithoutCodec) {
+      onLog?.(
+        'warn',
+        'No imageCodec provided; colorized JPEG textures in scene stay untinted with their material factor (pass imageCodec in SceneOptions to bake colorized JPEGs).'
+      );
+    }
+    return { textures: rawTextures, materials: rawMaterials };
+  }
+
+  const outTextures: SceneTexture[] = [];
+  const resolvedByKey = new Map<string, { index: number; baked: boolean }>();
+  const decodedByTex = new Map<number, DecodedEntry | null>();
+  let warnedNoJpegCodec = false;
+
+  const getPlainTextureIndex = (texIdx: number): number => {
+    const key = `${texIdx}:0`;
+    const cached = resolvedByKey.get(key);
+    if (cached !== undefined) return cached.index;
+    const gltfIdx = outTextures.length;
+    outTextures.push(rawTextures[texIdx]);
+    resolvedByKey.set(key, { index: gltfIdx, baked: false });
+    return gltfIdx;
+  };
+
+  const getDecoded = (texIdx: number): DecodedEntry | null => {
+    if (decodedByTex.has(texIdx)) {
+      return decodedByTex.get(texIdx)!;
+    }
+    if (stats) stats.decodeCalls++;
+    const tex = rawTextures[texIdx];
+    let entry: DecodedEntry | null;
+    try {
+      if (tex.mimeType === 'image/png') {
+        const dec = decodePngRgba(tex.data);
+        entry = { width: dec.width, height: dec.height, rgba: dec.rgba, ownedBuffer: true };
+      } else {
+        const dims = readJpegDimensions(tex.data);
+        if (!dims) {
+          throw new Error('missing or corrupt JPEG SOF header');
+        }
+        checkPixelLimit(dims.width, dims.height);
+        const dec = imageCodec!.decode(toUint8ArrayView(tex.data), tex.mimeType);
+        if (!dec) {
+          throw new Error('imageCodec.decode returned null');
+        }
+        checkPixelLimit(dec.width, dec.height);
+        const expectedLen = dec.width * dec.height * 4;
+        const rgbaView =
+          dec.data instanceof Uint8ClampedArray
+            ? dec.data
+            : toUint8ArrayView(dec.data);
+        if (rgbaView.length < expectedLen) {
+          throw new Error(
+            `imageCodec.decode returned ${rgbaView.length} bytes for ${dec.width}x${dec.height} RGBA (expected ${expectedLen})`
+          );
+        }
+        entry = {
+          width: dec.width,
+          height: dec.height,
+          rgba: rgbaView.length === expectedLen ? rgbaView : rgbaView.subarray(0, expectedLen),
+          ownedBuffer: false,
+        };
+      }
+    } catch (err) {
+      const namePart = tex.filename ? ` ('${tex.filename}')` : '';
+      const reason = err instanceof Error ? err.message : String(err);
+      onLog?.('warn', `Failed to decode texture ${texIdx}${namePart} for scene baking: ${reason}`);
+      entry = null;
+    }
+    decodedByTex.set(texIdx, entry);
+    return entry;
+  };
+
+  const materials = rawMaterials.map((mat) => {
+    const m = mat as any;
+    const pbr = m?.pbrMetallicRoughness;
+    if (!pbr) return mat;
+    const texRef = pbr.baseColorTexture;
+    if (!texRef || typeof texRef.index !== 'number') return mat;
+    const texIdx = texRef.index;
+    if (texIdx < 0 || texIdx >= rawTextures.length) return mat;
+    const tex = rawTextures[texIdx];
+
+    if (!isColorizedMaterial(m)) {
+      const mapped = getPlainTextureIndex(texIdx);
+      if (mapped === texIdx) return mat;
+      return {
+        ...m,
+        pbrMetallicRoughness: {
+          ...pbr,
+          baseColorTexture: { ...texRef, index: mapped },
+        },
+      };
+    }
+
+    if (tex.mimeType !== 'image/png' && tex.mimeType !== 'image/jpeg') {
+      const mapped = getPlainTextureIndex(texIdx);
+      if (mapped === texIdx) return mat;
+      return {
+        ...m,
+        pbrMetallicRoughness: {
+          ...pbr,
+          baseColorTexture: { ...texRef, index: mapped },
+        },
+      };
+    }
+
+    if (tex.mimeType === 'image/jpeg' && !imageCodec) {
+      if (!warnedNoJpegCodec) {
+        warnedNoJpegCodec = true;
+        onLog?.(
+          'warn',
+          'No imageCodec provided; colorized JPEG textures in scene stay untinted with their material factor (pass imageCodec in SceneOptions to bake colorized JPEGs).'
+        );
+      }
+      const mapped = getPlainTextureIndex(texIdx);
+      if (mapped === texIdx) return mat;
+      return {
+        ...m,
+        pbrMetallicRoughness: {
+          ...pbr,
+          baseColorTexture: { ...texRef, index: mapped },
+        },
+      };
+    }
+
+    const bcf = Array.isArray(pbr.baseColorFactor) ? pbr.baseColorFactor : [1, 1, 1, 1];
+    const r = Math.max(0, Math.min(255, Math.round((bcf[0] ?? 1) * 255)));
+    const g = Math.max(0, Math.min(255, Math.round((bcf[1] ?? 1) * 255)));
+    const b = Math.max(0, Math.min(255, Math.round((bcf[2] ?? 1) * 255)));
+    const ctype = Number(m?.extras?.sketchup?.colorize_type ?? 0) | 0;
+    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}`;
+
+    let resolved = resolvedByKey.get(ckey);
+    if (resolved === undefined) {
+      const rem = (remainingVariants.get(texIdx) ?? 1) - 1;
+      remainingVariants.set(texIdx, Math.max(0, rem));
+
+      const decoded = getDecoded(texIdx);
+      if (!decoded) {
+        const plainIdx = getPlainTextureIndex(texIdx);
+        resolved = { index: plainIdx, baked: false };
+        resolvedByKey.set(ckey, resolved);
+      } else {
+        try {
+          if (stats) stats.colorizeCalls++;
+          const nPx = decoded.width * decoded.height;
+          let encoded: Uint8Array;
+          if (tex.mimeType === 'image/jpeg') {
+            const bakedRgba = colorizeImageU8(
+              decoded.rgba,
+              decoded.width,
+              decoded.height,
+              [r, g, b],
+              ctype,
+              true
+            );
+            if (rem <= 0) decodedByTex.delete(texIdx);
+            encoded = toUint8ArrayView(
+              imageCodec!.encode(
+                { width: decoded.width, height: decoded.height, data: bakedRgba },
+                'image/jpeg',
+                95
+              )
+            );
+            if (encoded.length === 0) {
+              throw new Error('imageCodec.encode returned empty output');
+            }
+          } else {
+            let keepAlpha = false;
+            const rawRgba = decoded.rgba;
+            for (let p = 0; p < nPx; p++) {
+              if (rawRgba[p * 4 + 3] < 255) {
+                keepAlpha = true;
+                break;
+              }
+            }
+            const outCh: 3 | 4 = keepAlpha ? 4 : 3;
+            if (rem <= 0 && decoded.ownedBuffer && rawRgba instanceof Uint8Array) {
+              colorizePixelsImpl(
+                rawRgba,
+                rawRgba,
+                decoded.width,
+                decoded.height,
+                [r, g, b],
+                ctype,
+                keepAlpha
+              );
+              encoded = encodePngU8(
+                rawRgba.subarray(0, nPx * outCh),
+                decoded.width,
+                decoded.height,
+                outCh
+              );
+              decodedByTex.delete(texIdx);
+            } else {
+              const baked = colorizeImageU8(
+                rawRgba,
+                decoded.width,
+                decoded.height,
+                [r, g, b],
+                ctype,
+                keepAlpha
+              );
+              encoded = encodePngU8(baked, decoded.width, decoded.height, outCh);
+            }
+          }
+          const gltfIdx = outTextures.length;
+          outTextures.push({ data: encoded, mimeType: tex.mimeType, filename: tex.filename });
+          resolved = { index: gltfIdx, baked: true };
+          resolvedByKey.set(ckey, resolved);
+        } catch (err) {
+          const namePart = tex.filename ? ` ('${tex.filename}')` : '';
+          const reason = err instanceof Error ? err.message : String(err);
+          onLog?.('warn', `Failed to encode baked texture ${texIdx}${namePart} for scene baking: ${reason}`);
+          const plainIdx = getPlainTextureIndex(texIdx);
+          resolved = { index: plainIdx, baked: false };
+          resolvedByKey.set(ckey, resolved);
+        }
+      }
+    }
+
+    if (!resolved.baked) {
+      if (resolved.index === texIdx) return mat;
+      return {
+        ...m,
+        pbrMetallicRoughness: {
+          ...pbr,
+          baseColorTexture: { ...texRef, index: resolved.index },
+        },
+      };
+    }
+
+    const stripped = stripColorizeExtras(m);
+    stripped.pbrMetallicRoughness = {
+      ...pbr,
+      baseColorTexture: resolved.index === texIdx ? texRef : { ...texRef, index: resolved.index },
+    };
+    return stripped;
   });
 
   return { textures: outTextures, materials };

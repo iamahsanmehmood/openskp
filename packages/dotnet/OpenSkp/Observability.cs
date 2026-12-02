@@ -92,6 +92,11 @@ namespace OpenSkp
         /// <see cref="IncludeHidden"/> is <c>true</c>. Tag (layer) visibility is
         /// separate and unchanged (<see cref="Scene.LayerHidden"/>).</summary>
         public bool IncludeHidden { get; set; }
+
+        /// <summary>Optional synchronous codec used to decode and re-encode colorized
+        /// JPEG textures during scene building (colorized PNG textures are baked
+        /// natively without external codecs).</summary>
+        public ISkpImageCodec? ImageCodec { get; set; }
     }
 
     /// <summary>Shared tuning constants for progress reporting.</summary>

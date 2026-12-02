@@ -9,7 +9,7 @@ using System.Reflection;
 namespace OpenSkp
 {
     /// <summary>Synchronous image codec used to decode and re-encode colorized JPEG textures
-    /// during GLB export (PNG textures are decoded and encoded natively).</summary>
+    /// during scene building and GLB export (PNG textures are decoded and encoded natively).</summary>
     public interface ISkpImageCodec
     {
         /// <summary>Decodes compressed image bytes into row-major 8-bit RGBA pixels
@@ -1524,6 +1524,403 @@ namespace OpenSkp
                     bakedPbr["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = resolved.Index };
                 }
                 materials.Add(new Dictionary<string, object>(dict) { ["pbrMetallicRoughness"] = bakedPbr });
+            }
+
+            return (outTextures, materials);
+        }
+
+        private static Dictionary<string, object> StripColorizeExtras(IDictionary<string, object> dict)
+        {
+            var nextMat = new Dictionary<string, object>(dict);
+            if (nextMat.TryGetValue("extras", out var extrasObj))
+            {
+                var extras = ToObjectDictionary(extrasObj);
+                if (extras != null)
+                {
+                    if (extras.TryGetValue("sketchup", out var skpObj))
+                    {
+                        var skp = ToObjectDictionary(skpObj);
+                        if (skp != null)
+                        {
+                            skp.Remove("colorized");
+                            skp.Remove("colorize_type");
+                            if (skp.Count > 0)
+                            {
+                                extras["sketchup"] = skp;
+                            }
+                            else
+                            {
+                                extras.Remove("sketchup");
+                            }
+                        }
+                    }
+
+                    if (extras.Count > 0)
+                    {
+                        nextMat["extras"] = extras;
+                    }
+                    else
+                    {
+                        nextMat.Remove("extras");
+                    }
+                }
+            }
+            return nextMat;
+        }
+
+        internal static (List<SceneTexture> Textures, List<object> Materials) BakeSceneTextures(
+            List<SceneTexture> rawTextures,
+            List<object> rawMaterials,
+            Action<SkpLogLevel, string>? onLog,
+            ISkpImageCodec? imageCodec = null,
+            GltfTextureBakeStats? stats = null)
+        {
+            if (rawTextures.Count == 0)
+            {
+                return (rawTextures, rawMaterials);
+            }
+
+            bool hasColorized = false;
+            foreach (var rawMat in rawMaterials)
+            {
+                var dict = rawMat as IDictionary<string, object> ?? ToObjectDictionary(rawMat);
+                if (dict == null || !dict.TryGetValue("pbrMetallicRoughness", out var pbrObj)) continue;
+                var pbr = pbrObj as IDictionary<string, object> ?? ToObjectDictionary(pbrObj);
+                if (pbr == null || !pbr.TryGetValue("baseColorTexture", out var texRefObj)) continue;
+                var texRef = texRefObj as IDictionary<string, object> ?? ToObjectDictionary(texRefObj);
+                if (texRef == null || !texRef.TryGetValue("index", out var idxObj) || idxObj is not int texIdx) continue;
+                if (texIdx < 0 || texIdx >= rawTextures.Count) continue;
+                if (TryGetColorizeInfo(dict, out _))
+                {
+                    hasColorized = true;
+                    break;
+                }
+            }
+            if (!hasColorized)
+            {
+                return (rawTextures, rawMaterials);
+            }
+
+            var uniqueColorizeKeys = new HashSet<(int TexIdx, int ColorizeType, int R, int G, int B)>();
+            var remainingVariants = new Dictionary<int, int>();
+            bool sawUnbakedJpegWithoutCodec = false;
+            foreach (var rawMat in rawMaterials)
+            {
+                var dict = rawMat as IDictionary<string, object> ?? ToObjectDictionary(rawMat);
+                if (dict == null || !dict.TryGetValue("pbrMetallicRoughness", out var pbrObj)) continue;
+                var pbr = pbrObj as IDictionary<string, object> ?? ToObjectDictionary(pbrObj);
+                if (pbr == null || !pbr.TryGetValue("baseColorTexture", out var texRefObj)) continue;
+                var texRef = texRefObj as IDictionary<string, object> ?? ToObjectDictionary(texRefObj);
+                if (texRef == null || !texRef.TryGetValue("index", out var idxObj) || idxObj is not int texIdx) continue;
+                if (texIdx < 0 || texIdx >= rawTextures.Count) continue;
+                if (!TryGetColorizeInfo(dict, out int ctype)) continue;
+                var tex = rawTextures[texIdx];
+                if (tex.MimeType != "image/png" && tex.MimeType != "image/jpeg") continue;
+                if (tex.MimeType == "image/jpeg" && imageCodec == null)
+                {
+                    sawUnbakedJpegWithoutCodec = true;
+                    continue;
+                }
+                var (r, g, b) = QuantizeTargetRgb(pbr);
+                if (uniqueColorizeKeys.Add((texIdx, ctype, r, g, b)))
+                {
+                    remainingVariants[texIdx] = remainingVariants.TryGetValue(texIdx, out int cur) ? cur + 1 : 1;
+                }
+            }
+
+            if (uniqueColorizeKeys.Count == 0)
+            {
+                if (sawUnbakedJpegWithoutCodec)
+                {
+                    onLog?.Invoke(
+                        SkpLogLevel.Warning,
+                        "No ImageCodec provided; colorized JPEG textures in scene stay untinted with their material factor (pass ImageCodec in SkpParseOptions to bake colorized JPEGs).");
+                }
+                return (rawTextures, rawMaterials);
+            }
+
+            var outTextures = new List<SceneTexture>(rawTextures.Count);
+            var plainByTex = new Dictionary<int, int>();
+            var bakedByKey = new Dictionary<(int TexIdx, int ColorizeType, int R, int G, int B), (int Index, bool Baked)>();
+            var decodedByTex = new Dictionary<int, DecodedEntry?>();
+            bool warnedNoJpegCodec = false;
+
+            int GetPlainTextureIndex(int texIdx)
+            {
+                if (plainByTex.TryGetValue(texIdx, out int cachedIdx)) return cachedIdx;
+                int gltfIdx = outTextures.Count;
+                outTextures.Add(rawTextures[texIdx]);
+                plainByTex[texIdx] = gltfIdx;
+                return gltfIdx;
+            }
+
+            DecodedEntry? GetDecoded(int texIdx)
+            {
+                if (decodedByTex.TryGetValue(texIdx, out var existing)) return existing;
+                if (stats != null) stats.DecodeCalls++;
+                var tex = rawTextures[texIdx];
+                DecodedEntry? entry;
+                try
+                {
+                    if (tex.MimeType == "image/png")
+                    {
+                        var (w, h, rgba) = DecodePngRgba(tex.Data);
+                        entry = new DecodedEntry { Width = w, Height = h, Rgba = rgba, OwnedBuffer = true };
+                    }
+                    else
+                    {
+                        if (!TryReadJpegDimensions(tex.Data, out int hdrW, out int hdrH))
+                        {
+                            throw new InvalidDataException("missing or corrupt JPEG SOF header");
+                        }
+                        CheckPixelLimit((ulong)hdrW, (ulong)hdrH);
+                        var dec = imageCodec!.Decode(tex.Data, tex.MimeType);
+                        if (!dec.HasValue)
+                        {
+                            throw new InvalidDataException("ImageCodec.Decode returned null");
+                        }
+                        var (dw, dh, drgba) = dec.Value;
+                        if (dw <= 0 || dh <= 0)
+                        {
+                            throw new InvalidDataException(
+                                string.Format(CultureInfo.InvariantCulture, "invalid image dimensions {0}x{1}", dw, dh));
+                        }
+                        CheckPixelLimit((ulong)dw, (ulong)dh);
+                        int expectedLen = dw * dh * 4;
+                        if (drgba == null || drgba.Length < expectedLen)
+                        {
+                            int actualLen = drgba?.Length ?? 0;
+                            throw new InvalidDataException(
+                                string.Format(
+                                    CultureInfo.InvariantCulture,
+                                    "ImageCodec.Decode returned {0} bytes for {1}x{2} RGBA (expected {3})",
+                                    actualLen,
+                                    dw,
+                                    dh,
+                                    expectedLen));
+                        }
+                        entry = new DecodedEntry { Width = dw, Height = dh, Rgba = drgba, OwnedBuffer = false };
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string namePart = !string.IsNullOrEmpty(tex.Filename) ? $" ('{tex.Filename}')" : "";
+                    onLog?.Invoke(
+                        SkpLogLevel.Warning,
+                        $"Failed to decode texture {texIdx}{namePart} for scene baking: {ex.Message}");
+                    entry = null;
+                }
+                decodedByTex[texIdx] = entry;
+                return entry;
+            }
+
+            var materials = new List<object>(rawMaterials.Count);
+            foreach (var rawMat in rawMaterials)
+            {
+                var dict = rawMat as IDictionary<string, object> ?? ToObjectDictionary(rawMat);
+                if (dict == null || !dict.TryGetValue("pbrMetallicRoughness", out var pbrObj))
+                {
+                    materials.Add(rawMat);
+                    continue;
+                }
+                var pbr = pbrObj as IDictionary<string, object> ?? ToObjectDictionary(pbrObj);
+                if (pbr == null || !pbr.TryGetValue("baseColorTexture", out var texRefObj))
+                {
+                    materials.Add(rawMat);
+                    continue;
+                }
+                var texRef = texRefObj as IDictionary<string, object> ?? ToObjectDictionary(texRefObj);
+                if (texRef == null || !texRef.TryGetValue("index", out var idxObj) || idxObj is not int texIdx ||
+                    texIdx < 0 || texIdx >= rawTextures.Count)
+                {
+                    materials.Add(rawMat);
+                    continue;
+                }
+
+                var tex = rawTextures[texIdx];
+                if (!TryGetColorizeInfo(dict, out int ctype))
+                {
+                    int mapped = GetPlainTextureIndex(texIdx);
+                    if (mapped == texIdx)
+                    {
+                        materials.Add(rawMat);
+                    }
+                    else
+                    {
+                        var newPbr = new Dictionary<string, object>(pbr)
+                        {
+                            ["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = mapped },
+                        };
+                        materials.Add(new Dictionary<string, object>(dict) { ["pbrMetallicRoughness"] = newPbr });
+                    }
+                    continue;
+                }
+
+                if (tex.MimeType != "image/png" && tex.MimeType != "image/jpeg")
+                {
+                    int mapped = GetPlainTextureIndex(texIdx);
+                    if (mapped == texIdx)
+                    {
+                        materials.Add(rawMat);
+                    }
+                    else
+                    {
+                        var newPbr = new Dictionary<string, object>(pbr)
+                        {
+                            ["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = mapped },
+                        };
+                        materials.Add(new Dictionary<string, object>(dict) { ["pbrMetallicRoughness"] = newPbr });
+                    }
+                    continue;
+                }
+
+                if (tex.MimeType == "image/jpeg" && imageCodec == null)
+                {
+                    if (!warnedNoJpegCodec)
+                    {
+                        warnedNoJpegCodec = true;
+                        onLog?.Invoke(
+                            SkpLogLevel.Warning,
+                            "No ImageCodec provided; colorized JPEG textures in scene stay untinted with their material factor (pass ImageCodec in SkpParseOptions to bake colorized JPEGs).");
+                    }
+                    int mapped = GetPlainTextureIndex(texIdx);
+                    if (mapped == texIdx)
+                    {
+                        materials.Add(rawMat);
+                    }
+                    else
+                    {
+                        var newPbr = new Dictionary<string, object>(pbr)
+                        {
+                            ["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = mapped },
+                        };
+                        materials.Add(new Dictionary<string, object>(dict) { ["pbrMetallicRoughness"] = newPbr });
+                    }
+                    continue;
+                }
+
+                var (r, g, b) = QuantizeTargetRgb(pbr);
+                var ckey = (texIdx, ctype, r, g, b);
+                if (!bakedByKey.TryGetValue(ckey, out var resolved))
+                {
+                    int rem = (remainingVariants.TryGetValue(texIdx, out int curRem) ? curRem : 1) - 1;
+                    remainingVariants[texIdx] = Math.Max(0, rem);
+
+                    var decoded = GetDecoded(texIdx);
+                    if (decoded == null)
+                    {
+                        resolved = (GetPlainTextureIndex(texIdx), false);
+                        bakedByKey[ckey] = resolved;
+                    }
+                    else
+                    {
+                        try
+                        {
+                            if (stats != null) stats.ColorizeCalls++;
+                            int nPx = decoded.Width * decoded.Height;
+                            byte[] encoded;
+                            if (tex.MimeType == "image/jpeg")
+                            {
+                                byte[] bakedRgba = ColorizeImageU8(
+                                    decoded.Rgba,
+                                    decoded.Width,
+                                    decoded.Height,
+                                    (r, g, b),
+                                    ctype,
+                                    keepAlpha: true);
+                                if (rem <= 0) decodedByTex.Remove(texIdx);
+                                encoded = imageCodec!.Encode(bakedRgba, decoded.Width, decoded.Height, "image/jpeg", 95);
+                                if (encoded == null || encoded.Length == 0)
+                                {
+                                    throw new InvalidDataException("ImageCodec.Encode returned empty output");
+                                }
+                            }
+                            else
+                            {
+                                bool keepAlpha = false;
+                                byte[] rawRgba = decoded.Rgba;
+                                for (int p = 0; p < nPx; p++)
+                                {
+                                    if (rawRgba[p * 4 + 3] < 255)
+                                    {
+                                        keepAlpha = true;
+                                        break;
+                                    }
+                                }
+                                int outCh = keepAlpha ? 4 : 3;
+                                if (rem <= 0 && decoded.OwnedBuffer)
+                                {
+                                    ColorizePixelsImpl(
+                                        rawRgba,
+                                        rawRgba,
+                                        decoded.Width,
+                                        decoded.Height,
+                                        (r, g, b),
+                                        ctype,
+                                        keepAlpha);
+                                    encoded = EncodePngU8(rawRgba, decoded.Width, decoded.Height, outCh);
+                                    decodedByTex.Remove(texIdx);
+                                }
+                                else
+                                {
+                                    byte[] baked = ColorizeImageU8(
+                                        rawRgba,
+                                        decoded.Width,
+                                        decoded.Height,
+                                        (r, g, b),
+                                        ctype,
+                                        keepAlpha);
+                                    encoded = EncodePngU8(baked, decoded.Width, decoded.Height, outCh);
+                                }
+                            }
+
+                            int gltfIdx = outTextures.Count;
+                            outTextures.Add(new SceneTexture
+                            {
+                                Data = encoded,
+                                MimeType = tex.MimeType,
+                                Filename = tex.Filename,
+                            });
+                            resolved = (gltfIdx, true);
+                            bakedByKey[ckey] = resolved;
+                        }
+                        catch (Exception ex)
+                        {
+                            string namePart = !string.IsNullOrEmpty(tex.Filename) ? $" ('{tex.Filename}')" : "";
+                            onLog?.Invoke(
+                                SkpLogLevel.Warning,
+                                $"Failed to encode baked texture {texIdx}{namePart} for scene baking: {ex.Message}");
+                            resolved = (GetPlainTextureIndex(texIdx), false);
+                            bakedByKey[ckey] = resolved;
+                        }
+                    }
+                }
+
+                if (!resolved.Baked)
+                {
+                    if (resolved.Index == texIdx)
+                    {
+                        materials.Add(rawMat);
+                    }
+                    else
+                    {
+                        var fallbackPbr = new Dictionary<string, object>(pbr)
+                        {
+                            ["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = resolved.Index },
+                        };
+                        materials.Add(new Dictionary<string, object>(dict) { ["pbrMetallicRoughness"] = fallbackPbr });
+                    }
+                    continue;
+                }
+
+                var strippedMat = StripColorizeExtras(dict);
+                var bakedPbr = new Dictionary<string, object>(pbr);
+                if (resolved.Index != texIdx)
+                {
+                    bakedPbr["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = resolved.Index };
+                }
+                strippedMat["pbrMetallicRoughness"] = bakedPbr;
+                materials.Add(strippedMat);
             }
 
             return (outTextures, materials);

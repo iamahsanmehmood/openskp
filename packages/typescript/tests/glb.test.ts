@@ -230,11 +230,17 @@ describe('toGLB', () => {
     const bothInstanced = buildInstancedScene(bothAb);
     for (const built of [bothBaked, bothInstanced]) {
       expect(built.gltfMaterials).toHaveLength(2);
-      const plainSceneMat = (built.gltfMaterials as any[]).find((m) => !m.extras);
-      const colSceneMat = (built.gltfMaterials as any[]).find((m) => m.extras?.sketchup?.colorized);
+      expect(built.textures).toHaveLength(2);
+      expect(built.textures[0].data).not.toEqual(built.textures[1].data);
+      const plainSceneMat = (built.gltfMaterials as any[]).find((m) => m.name === 'PlainTile');
+      const colSceneMat = (built.gltfMaterials as any[]).find((m) => m.name === 'TintedTile');
       expect(plainSceneMat).toBeDefined();
       expect(colSceneMat).toBeDefined();
-      expect(colSceneMat.extras).toEqual({ sketchup: { colorized: true, colorize_type: 1 } });
+      expect(plainSceneMat.extras).toBeUndefined();
+      expect(colSceneMat.extras).toBeUndefined();
+      expect(plainSceneMat.pbrMetallicRoughness.baseColorTexture.index).not.toBe(
+        colSceneMat.pbrMetallicRoughness.baseColorTexture.index
+      );
       expect(plainSceneMat.pbrMetallicRoughness.baseColorFactor).toEqual([200 / 255, 80 / 255, 60 / 255, 1]);
       expect(colSceneMat.pbrMetallicRoughness.baseColorFactor).toEqual([200 / 255, 80 / 255, 60 / 255, 1]);
     }
@@ -247,8 +253,8 @@ describe('toGLB', () => {
       expect(withTexJson.materials).toHaveLength(2);
       expect(withTexJson.images).toHaveLength(2);
       expect(withTexJson.textures).toHaveLength(2);
-      const plainGlbMat = withTexJson.materials.find((m: any) => !m.extras);
-      const colGlbMat = withTexJson.materials.find((m: any) => m.extras?.sketchup?.colorized);
+      const plainGlbMat = withTexJson.materials.find((m: any) => m.name === 'PlainTile');
+      const colGlbMat = withTexJson.materials.find((m: any) => m.name === 'TintedTile');
       const plainTexIdx = plainGlbMat.pbrMetallicRoughness.baseColorTexture.index;
       const colTexIdx = colGlbMat.pbrMetallicRoughness.baseColorTexture.index;
       expect(plainTexIdx).toBeGreaterThanOrEqual(0);
@@ -256,8 +262,9 @@ describe('toGLB', () => {
       expect(colTexIdx).toBeGreaterThanOrEqual(0);
       expect(colTexIdx).toBeLessThan(2);
       expect(plainTexIdx).not.toBe(colTexIdx);
+      expect(plainGlbMat.extras).toBeUndefined();
+      expect(colGlbMat.extras).toBeUndefined();
       expect(plainGlbMat.pbrMetallicRoughness.baseColorFactor).toEqual([1, 1, 1, 1]);
-      expect(colGlbMat.extras).toEqual({ sketchup: { colorized: true, colorize_type: 1 } });
       expect(colGlbMat.pbrMetallicRoughness.baseColorFactor).toEqual([1, 1, 1, 1]);
     }
 

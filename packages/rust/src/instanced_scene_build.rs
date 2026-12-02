@@ -629,6 +629,16 @@ pub fn build_instanced_scene_raw(
         ..
     } = inst;
 
+    let mut scene_textures = textures.textures;
+    let mut gltf_materials = gltf_materials;
+    crate::glb_textures::bake_scene_textures(
+        &mut scene_textures,
+        &mut gltf_materials,
+        o.log.as_ref(),
+        o.image_codec.as_ref(),
+        None,
+    );
+
     let bounds = scene_bounds(&scene_hierarchy, &mesh_resources);
 
     emit_log(
@@ -645,7 +655,7 @@ pub fn build_instanced_scene_raw(
         scene_hierarchy,
         mesh_resources,
         gltf_materials,
-        textures: textures.textures,
+        textures: scene_textures,
         layer_hidden,
         curve_resources,
         unread_root_entities: p.unread_root_entities,

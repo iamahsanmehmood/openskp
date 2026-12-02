@@ -247,7 +247,7 @@ polygon — the *rendered result* is equivalent, not the internal triangle split
 | Triangulation | `mapbox_earcut` (`>=1.0`; `shapely >=1.8` for overlapping holes & `triangulator.py`) | `earcut` (`^3.1.0`) | ported earcut | ported earcut | ported earcut | ported earcut |
 | Matrix math, hashing & annotations | `numpy` (`>=2.2.6`) + `hashlib` | native | native + `System.Security.Cryptography` | native + `crypto` (`^3.0.3`), `meta` (`^1.9.0`) | native | native (`std` only) |
 | GLB/OBJ/STL/PLY/DXF/IFC/JSON export | native + `trimesh` (`>=3.0`) | all native | all native | all native | native + private `TinyGLTF` 2.9.7 | all native |
-| GLB colorized texture baking | optional `pillow` (`>=12.3.0`, `openskp[textures]`) | built-in PNG (`fflate`); optional `imageCodec` for JPEG | built-in PNG (BCL); optional `ISkpImageCodec` for JPEG | built-in PNG (`archive`); optional `SkpImageCodec` for JPEG | private `stb_image` / `stb_image_write` (from `TinyGLTF` 2.9.7) | built-in PNG (`inflate`/`deflate`); optional `ImageCodec` for JPEG |
+| Scene & GLB colorized texture baking | optional `pillow` (`>=12.3.0`, `openskp[textures]`) | built-in PNG (`fflate`); optional `imageCodec` for JPEG | built-in PNG (BCL); optional `ISkpImageCodec` for JPEG | built-in PNG (`archive`); optional `SkpImageCodec` for JPEG | private `stb_image` / `miniz` / `encode_jpeg_444` | built-in PNG (`inflate`/`deflate`); optional `ImageCodec` for JPEG |
 | Fragments (`.frag`) serialization | optional `flatbuffers` (`>=24.0`, `openskp[fragments]`) | `flatbuffers` (`^25.9.23`) | `Google.FlatBuffers` (`25.2.10`, in `OpenSkp.Fragments`) | `flat_buffers` (`^25.9.23`, in `openskp_fragments`) | private `FlatBuffers` 25.12.19 headers | in-tree `flatbuffers.rs` (`std` only) |
 
 ## Testing philosophy

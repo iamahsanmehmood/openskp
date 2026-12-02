@@ -20,6 +20,7 @@ import { buildInstancedSceneFromParsed } from '../src/instanced';
 import { GeometryBuilder, type ParsedDefinition } from '../src/geometry';
 import { makeParsed, panelDefinition, translation } from './helpers/instanced-fixtures';
 import {
+  bakeSceneTextures,
   colorizeImageU8,
   decodePngRgba,
   encodePngU8,
@@ -348,6 +349,7 @@ function hasExifSignature(bytes: Uint8Array): boolean {
 describe('Colorized textures in GLB and instanced GLB (#285)', () => {
   it('does not leak internal GLB texture-baking helpers onto the root namespace', () => {
     expect('resolveGltfTextures' in openskp).toBe(false);
+    expect('bakeSceneTextures' in openskp).toBe(false);
     expect('decodePngRgba' in openskp).toBe(false);
     expect('encodePngU8' in openskp).toBe(false);
     expect('colorizeImageU8' in openskp).toBe(false);
@@ -359,7 +361,8 @@ describe('Colorized textures in GLB and instanced GLB (#285)', () => {
 
     const origSceneMats = structuredClone(scene.gltfMaterials);
     const origInstMats = structuredClone(instanced.gltfMaterials);
-    const origTexBytes = new Uint8Array(scene.textures[0].data);
+    const origSceneTex = scene.textures.map((t) => new Uint8Array(t.data));
+    const origInstTex = instanced.textures.map((t) => new Uint8Array(t.data));
 
     // Ground truth from SUTextureGetColorizedImageRep on legacy_textured_colorize_2017.skp
     const expected = new Set([
@@ -375,8 +378,8 @@ describe('Colorized textures in GLB and instanced GLB (#285)', () => {
     ]) {
       expect(scene.gltfMaterials).toEqual(origSceneMats);
       expect(instanced.gltfMaterials).toEqual(origInstMats);
-      expect(scene.textures[0].data).toEqual(origTexBytes);
-      expect(instanced.textures[0].data).toEqual(origTexBytes);
+      expect(scene.textures.map((t) => t.data)).toEqual(origSceneTex);
+      expect(instanced.textures.map((t) => t.data)).toEqual(origInstTex);
 
       const { json, binary } = parseGlb(glbBytes);
       expect(json.images).toHaveLength(4);
@@ -412,19 +415,76 @@ describe('Colorized textures in GLB and instanced GLB (#285)', () => {
     const { scene, instanced } = buildColorizeQuadsScenes(8);
 
     for (const s of [scene, instanced]) {
-      const stats: GltfTextureBakeStats = { decodeCalls: 0, colorizeCalls: 0 };
+      expect(s.textures).toHaveLength(4);
+      const glbStats: GltfTextureBakeStats = { decodeCalls: 0, colorizeCalls: 0 };
       const resolved = resolveGltfTextures(
         s.textures,
         s.gltfMaterials,
         true,
         undefined,
         undefined,
-        stats
+        glbStats
       );
       expect(resolved.textures).toHaveLength(4);
-      expect(stats.decodeCalls).toBe(1);
-      expect(stats.colorizeCalls).toBe(3);
+      // Scene already baked the 3 PNG variants; GLB export embeds them without re-decoding.
+      expect(glbStats.decodeCalls).toBe(0);
+      expect(glbStats.colorizeCalls).toBe(0);
     }
+
+    // Direct bakeSceneTextures over 1 shared PNG + 3 colorized variants decodes once and colorizes 3 times.
+    const rawPng2x1 = encodePngU8(new Uint8Array([200, 40, 40, 40, 40, 200]), 2, 1, 3);
+    const unbakedMats = [
+      {
+        name: 'plain',
+        pbrMetallicRoughness: {
+          baseColorFactor: [120 / 255, 40 / 255, 120 / 255, 1],
+          baseColorTexture: { index: 0 },
+          metallicFactor: 0,
+          roughnessFactor: 0.8,
+        },
+      },
+      {
+        name: 'tint',
+        pbrMetallicRoughness: {
+          baseColorFactor: [30 / 255, 160 / 255, 60 / 255, 1],
+          baseColorTexture: { index: 0 },
+          metallicFactor: 0,
+          roughnessFactor: 0.8,
+        },
+        extras: { sketchup: { colorized: true, colorize_type: 1 } },
+      },
+      {
+        name: 'shift',
+        pbrMetallicRoughness: {
+          baseColorFactor: [200 / 255, 90 / 255, 20 / 255, 1],
+          baseColorTexture: { index: 0 },
+          metallicFactor: 0,
+          roughnessFactor: 0.8,
+        },
+        extras: { sketchup: { colorized: true, colorize_type: 0 } },
+      },
+      {
+        name: 'tint_half',
+        pbrMetallicRoughness: {
+          baseColorFactor: [10 / 255, 20 / 255, 230 / 255, 0.5],
+          baseColorTexture: { index: 0 },
+          metallicFactor: 0,
+          roughnessFactor: 0.8,
+        },
+        extras: { sketchup: { colorized: true, colorize_type: 1 } },
+      },
+    ];
+    const sceneBakeStats: GltfTextureBakeStats = { decodeCalls: 0, colorizeCalls: 0 };
+    const bakedRes = bakeSceneTextures(
+      [{ data: rawPng2x1, mimeType: 'image/png', filename: 'base.png' }],
+      unbakedMats,
+      undefined,
+      undefined,
+      sceneBakeStats
+    );
+    expect(bakedRes.textures).toHaveLength(4);
+    expect(sceneBakeStats.decodeCalls).toBe(1);
+    expect(sceneBakeStats.colorizeCalls).toBe(3);
 
     // Two colorized materials sharing the same colour at opacities 1.0 and 0.5 bake only once.
     const png1x1 = encodePngU8(new Uint8Array([180, 50, 90]), 1, 1, 3);
@@ -883,6 +943,129 @@ describe('Colorized textures in GLB and instanced GLB (#285)', () => {
     } finally {
       warnSpy.mockRestore();
       errSpy.mockRestore();
+    }
+  });
+
+  it('matches SketchUpAPI.dll SUTextureGetColorizedImageRep on classic 2018 and 2021+ SDK fixtures in scenes and GLB', () => {
+    const sdkGroundTruth: Record<
+      string,
+      { srgb: [number, number, number]; opacity: number; rgb: number[] }
+    > = {
+      'Tile Plain': {
+        srgb: [132, 115, 115],
+        opacity: 1.0,
+        rgb: [
+          220, 50, 40, 40, 190, 70, 50, 70, 220, 210, 190, 40,
+          0, 0, 0, 120, 120, 120, 240, 240, 240, 180, 60, 190,
+        ],
+      },
+      'Tile Shift': {
+        srgb: [210, 95, 30],
+        opacity: 1.0,
+        rgb: [
+          252, 105, 0, 0, 223, 125, 68, 7, 255, 183, 242, 0,
+          4, 2, 0, 195, 91, 37, 249, 232, 223, 242, 0, 173,
+        ],
+      },
+      'Tile Tint': {
+        srgb: [35, 165, 90],
+        opacity: 1.0,
+        rgb: [
+          0, 213, 90, 0, 183, 77, 0, 223, 94, 0, 203, 85,
+          1, 4, 2, 40, 152, 87, 194, 238, 213, 0, 203, 85,
+        ],
+      },
+      'Tile Shift Glass': {
+        srgb: [50, 110, 220],
+        opacity: 0.6,
+        rgb: [
+          27, 95, 255, 253, 0, 38, 140, 255, 37, 143, 17, 255,
+          4, 9, 18, 52, 110, 210, 249, 250, 253, 17, 255, 153,
+        ],
+      },
+    };
+
+    for (const fixtureName of [
+      'sdk_colorized_textures_2018.skp',
+      'sdk_colorized_textures_2021.skp',
+    ]) {
+      const skp = SkpFile.open(path.join(__dirname, 'fixtures', fixtureName));
+      const scene = skp.buildScene();
+      const instanced = skp.buildInstancedScene();
+
+      for (const built of [scene, instanced]) {
+        expect(built.textures).toHaveLength(4);
+        const byName = new Map<string, any>();
+        for (const m of built.gltfMaterials as any[]) {
+          if (m.pbrMetallicRoughness?.baseColorTexture) {
+            byName.set(m.name, m);
+          }
+        }
+        expect([...byName.keys()].sort()).toEqual(Object.keys(sdkGroundTruth).sort());
+        const seenTexIndices = new Set<number>();
+
+        for (const [mname, gt] of Object.entries(sdkGroundTruth)) {
+          const mat = byName.get(mname)!;
+          expect(mat.extras).toBeUndefined();
+          const bcf = mat.pbrMetallicRoughness.baseColorFactor;
+          expect(bcf[0]).toBeCloseTo(gt.srgb[0] / 255, 4);
+          expect(bcf[1]).toBeCloseTo(gt.srgb[1] / 255, 4);
+          expect(bcf[2]).toBeCloseTo(gt.srgb[2] / 255, 4);
+          expect(bcf[3]).toBeCloseTo(gt.opacity, 4);
+
+          const texIdx = mat.pbrMetallicRoughness.baseColorTexture.index;
+          seenTexIndices.add(texIdx);
+          const tex = built.textures[texIdx];
+          expect(tex.mimeType).toBe('image/png');
+          const dec = decodePngRgba(tex.data);
+          expect(dec.width).toBe(4);
+          expect(dec.height).toBe(2);
+          for (let p = 0; p < 8; p++) {
+            expect(dec.rgba[p * 4 + 3]).toBe(255);
+            for (let c = 0; c < 3; c++) {
+              expect(Math.abs(dec.rgba[p * 4 + c] - gt.rgb[p * 3 + c])).toBeLessThanOrEqual(1);
+            }
+          }
+        }
+        expect([...seenTexIndices].sort()).toEqual([0, 1, 2, 3]);
+      }
+
+      expect(scene.glbPrimitives).toHaveLength(7);
+      expect(instanced.meshResources).toHaveLength(3);
+
+      for (const glbBytes of [
+        toGLB(scene, { textures: true }),
+        toInstancedGLB(instanced, { textures: true }),
+      ]) {
+        const { json, binary } = parseGlb(glbBytes);
+        expect(json.images).toHaveLength(4);
+        const glbByName = new Map<string, any>();
+        for (const m of json.materials) {
+          if (m.pbrMetallicRoughness?.baseColorTexture) {
+            glbByName.set(m.name, m);
+          }
+        }
+        expect([...glbByName.keys()].sort()).toEqual(Object.keys(sdkGroundTruth).sort());
+        for (const [mname, gt] of Object.entries(sdkGroundTruth)) {
+          const mat = glbByName.get(mname)!;
+          expect(mat.extras).toBeUndefined();
+          const bcf = mat.pbrMetallicRoughness.baseColorFactor;
+          expect(bcf[0]).toBeCloseTo(1.0, 6);
+          expect(bcf[1]).toBeCloseTo(1.0, 6);
+          expect(bcf[2]).toBeCloseTo(1.0, 6);
+          expect(bcf[3]).toBeCloseTo(gt.opacity, 4);
+          const imgIdx = json.textures[mat.pbrMetallicRoughness.baseColorTexture.index].source;
+          expect(json.images[imgIdx].mimeType).toBe('image/png');
+          const dec = decodePngRgba(extractGlbImageBytes(json, binary, imgIdx));
+          expect(dec.width).toBe(4);
+          expect(dec.height).toBe(2);
+          for (let p = 0; p < 8; p++) {
+            for (let c = 0; c < 3; c++) {
+              expect(Math.abs(dec.rgba[p * 4 + c] - gt.rgb[p * 3 + c])).toBeLessThanOrEqual(1);
+            }
+          }
+        }
+      }
     }
   });
 });

@@ -76,7 +76,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-170).
 | **Scene building & observability** | | | | | | |
 | Scene baking / triangulation (`build_scene()`, hidden faces/placements skipped by default + `include_hidden`, `Scene.pages`, `Scene.unread_root_entities`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Instancing-preserving scene output (`build_instanced_scene()`, `InstancedNode.hidden`, hidden faces skipped in mesh resources by default + `include_hidden`, `InstancedScene.pages`, `unread_root_entities`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Scenes: painted-instance material inheritance, colorized texture flag, skipped-texture warning & `original_textures` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Scenes: painted-instance material inheritance, colorized texture baking (`Scene` & `InstancedScene`), skipped-texture warning & `original_textures` ([#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(Pillow)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG, JPEG & BMP/GIF/TGA built-in)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* |
 | Scenes: per-side UVs when front and back share a texture with different placement (explicit or inherited from painted instance, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes: SketchUp material `name` preserved on `gltf_materials` and GLB `materials` ([#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes: `InstanceNode.definition_attribute_dictionaries` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -103,7 +103,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-170).
 | **Export** | | | | | | |
 | GLB (flat & instanced, linear `baseColorFactor`) / OBJ+MTL / STL / PLY / DXF 3D / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | COLLADA 1.4.1 (`.dae`) and Google Earth KMZ (geo-located placement) | 🔶 on `main` | ❌ | ❌ | ❌ | ❌ | ❌ |
-| GLB colorized texture baking (hue shift & tint, JPEG EXIF `APP1` strip; [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(Pillow)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG & JPEG built-in)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* |
+| GLB & scene colorized texture baking (hue shift & tint within `1/255` of `SUTextureGetColorizedImageRep`, GLB JPEG EXIF `APP1` strip; [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(Pillow)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG & JPEG built-in)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* |
 | Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570)) | ✅ *(on `main`)* | ❌ | ❌ | ❌ | ❌ | ❌ |
 | IFC export: mm unit/axis fix, real names + layer visibility, plugin-attribute Psets, full-path classification | ✅ *(+ `IFCELEMENTASSEMBLY`, 3-arg classifier)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* |
 | IFC export: loose-edge curve sets + analytic arcs as `IfcAnnotation` / `IfcIndexedPolyCurve`, IFC4 STEP conformance | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

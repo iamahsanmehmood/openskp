@@ -8,6 +8,7 @@
 
 #include "curves.hpp"
 #include "face_groups.hpp"
+#include "glb_textures.hpp"
 #include "internal.hpp"
 
 namespace openskp {
@@ -369,6 +370,8 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
       std::tie(meta.properties, meta.name, meta.attribute_dictionaries) = found->second;
     }
   }
+
+  bake_scene_textures(scene.textures, scene.gltf_materials, o.log);
 
   emit_log(o, LogLevel::information,
            "Scene build complete: " + std::to_string(instance_counter) + " instances, " +

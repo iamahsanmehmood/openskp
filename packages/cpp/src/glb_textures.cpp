@@ -994,4 +994,164 @@ ResolvedGltfTextures resolve_gltf_textures(
   return out;
 }
 
+void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMaterial>& materials,
+                         const std::function<void(LogLevel, std::string_view)>& log,
+                         GltfTextureBakeStats* stats) {
+  if (textures.empty()) return;
+
+  bool has_colorized = false;
+  for (const auto& mat : materials) {
+    const auto& pbr = mat.pbr_metallic_roughness;
+    if (mat.colorized && pbr.base_color_texture && *pbr.base_color_texture < textures.size()) {
+      has_colorized = true;
+      break;
+    }
+  }
+  if (!has_colorized) return;
+
+  using BakeKey = std::tuple<std::size_t, int, Color3>;
+  std::set<BakeKey> unique_colorize_keys;
+  std::map<std::size_t, std::size_t> remaining_variants;
+  for (const auto& mat : materials) {
+    const auto& pbr = mat.pbr_metallic_roughness;
+    if (!mat.colorized || !pbr.base_color_texture || *pbr.base_color_texture >= textures.size()) {
+      continue;
+    }
+    const std::size_t tex_idx = *pbr.base_color_texture;
+    const Color3 target_rgb{
+        static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[0] * 255.0)), 0, 255)),
+        static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[1] * 255.0)), 0, 255)),
+        static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[2] * 255.0)), 0, 255)),
+    };
+    const BakeKey ckey{tex_idx, mat.colorize_type, target_rgb};
+    if (unique_colorize_keys.insert(ckey).second) {
+      ++remaining_variants[tex_idx];
+    }
+  }
+
+  std::vector<SceneTexture> out_textures;
+  out_textures.reserve(textures.size() + unique_colorize_keys.size());
+  std::map<std::size_t, std::size_t> plain_by_tex;
+  std::map<BakeKey, std::pair<std::size_t, bool>> baked_by_key;
+  std::map<std::size_t, std::optional<DecodedRgbaImage>> decoded_by_tex;
+
+  auto get_plain_tex = [&](std::size_t tex_idx) -> std::size_t {
+    auto hit = plain_by_tex.find(tex_idx);
+    if (hit != plain_by_tex.end()) return hit->second;
+    const std::size_t out_idx = out_textures.size();
+    out_textures.push_back(textures[tex_idx]);
+    plain_by_tex.emplace(tex_idx, out_idx);
+    return out_idx;
+  };
+
+  auto get_decoded = [&](std::size_t tex_idx) -> DecodedRgbaImage* {
+    auto it = decoded_by_tex.find(tex_idx);
+    if (it != decoded_by_tex.end()) {
+      return it->second ? &*it->second : nullptr;
+    }
+    if (stats) ++stats->decode_calls;
+    std::string err;
+    auto decoded = decode_texture_rgba(textures[tex_idx].data, &err);
+    if (!decoded && log) {
+      std::string msg = "Failed to decode texture " + std::to_string(tex_idx);
+      if (!textures[tex_idx].filename.empty()) {
+        msg += " ('" + textures[tex_idx].filename + "')";
+      }
+      msg += " for scene baking: " + err;
+      log(LogLevel::warning, msg);
+    }
+    auto inserted = decoded_by_tex.emplace(tex_idx, std::move(decoded)).first;
+    return inserted->second ? &*inserted->second : nullptr;
+  };
+
+  for (auto& mat : materials) {
+    auto& pbr = mat.pbr_metallic_roughness;
+    if (!pbr.base_color_texture || *pbr.base_color_texture >= textures.size()) continue;
+    const std::size_t tex_idx = *pbr.base_color_texture;
+
+    if (!mat.colorized) {
+      pbr.base_color_texture = get_plain_tex(tex_idx);
+      continue;
+    }
+
+    const Color3 target_rgb{
+        static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[0] * 255.0)), 0, 255)),
+        static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[1] * 255.0)), 0, 255)),
+        static_cast<std::uint8_t>(
+            std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[2] * 255.0)), 0, 255)),
+    };
+    const BakeKey ckey{tex_idx, mat.colorize_type, target_rgb};
+    auto hit = baked_by_key.find(ckey);
+    if (hit == baked_by_key.end()) {
+      auto& rem = remaining_variants[tex_idx];
+      if (rem > 0) --rem;
+
+      DecodedRgbaImage* decoded = get_decoded(tex_idx);
+      if (!decoded) {
+        hit = baked_by_key.emplace(ckey, std::make_pair(get_plain_tex(tex_idx), false)).first;
+      } else {
+        const auto& tex = textures[tex_idx];
+        const std::string output_mime =
+            (tex.mime_type == "image/jpeg") ? "image/jpeg" : "image/png";
+        const std::size_t n_px =
+            static_cast<std::size_t>(decoded->width) * static_cast<std::size_t>(decoded->height);
+        bool keep_alpha = false;
+        if (output_mime == "image/png") {
+          const unsigned char* raw_rgba = decoded->pixels.get();
+          for (std::size_t p = 0; p < n_px; ++p) {
+            if (raw_rgba[p * 4 + 3] < 255) {
+              keep_alpha = true;
+              break;
+            }
+          }
+        }
+
+        if (stats) ++stats->colorize_calls;
+        const int out_channels = keep_alpha ? 4 : 3;
+        ByteBuffer encoded;
+        if (rem == 0) {
+          colorize_pixels_impl(decoded->pixels.get(), decoded->pixels.get(), decoded->width,
+                               decoded->height, target_rgb, mat.colorize_type, keep_alpha,
+                               kMaxColorizeBlockPixels);
+          if (output_mime == "image/jpeg") {
+            encoded = encode_jpeg_444(decoded->pixels.get(), decoded->width, decoded->height,
+                                      out_channels, 95);
+          } else {
+            encoded =
+                encode_png_u8(decoded->pixels.get(), decoded->width, decoded->height, out_channels);
+          }
+          decoded_by_tex.erase(tex_idx);
+        } else {
+          ByteBuffer baked =
+              colorize_image_u8(decoded->pixels.get(), decoded->width, decoded->height, target_rgb,
+                                mat.colorize_type, keep_alpha, kMaxColorizeBlockPixels);
+          if (output_mime == "image/jpeg") {
+            encoded =
+                encode_jpeg_444(baked.data(), decoded->width, decoded->height, out_channels, 95);
+          } else {
+            encoded = encode_png_u8(baked.data(), decoded->width, decoded->height, out_channels);
+          }
+        }
+
+        const std::size_t out_idx = out_textures.size();
+        out_textures.push_back(SceneTexture{std::move(encoded), output_mime, tex.filename});
+        hit = baked_by_key.emplace(ckey, std::make_pair(out_idx, true)).first;
+      }
+    }
+
+    pbr.base_color_texture = hit->second.first;
+    if (hit->second.second) {
+      mat.colorized = false;
+      mat.colorize_type = 0;
+    }
+  }
+
+  textures = std::move(out_textures);
+}
+
 }  // namespace openskp

@@ -8,6 +8,7 @@ import {
   createTextureIndexFor,
   unpaintedStyleColors,
 } from './face-groups';
+import { bakeSceneTextures } from './glb-textures';
 import {
   CurveArc,
   PreparedDefCurves,
@@ -881,6 +882,13 @@ export function buildInstancedSceneFromParsed(
       }
     : null;
 
+  const bakedSceneTextures = bakeSceneTextures(
+    textures,
+    gltfMaterials,
+    options?.onLog,
+    options?.imageCodec
+  );
+
   emitLog(
     options,
     'info',
@@ -892,8 +900,8 @@ export function buildInstancedSceneFromParsed(
     sceneHierarchy,
     meshResources,
     curveResources,
-    gltfMaterials,
-    textures,
+    gltfMaterials: bakedSceneTextures.materials,
+    textures: bakedSceneTextures.textures,
     bounds,
     layerHidden: Object.fromEntries(layerHidden),
     layerColors: Object.fromEntries(layerColors),

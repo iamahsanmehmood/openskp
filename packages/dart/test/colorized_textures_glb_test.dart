@@ -17,6 +17,7 @@ import 'package:openskp/src/geometry.dart'
 import 'package:openskp/src/glb_textures.dart'
     show
         GltfTextureBakeStats,
+        bakeSceneTextures,
         colorizeImageU8,
         decodePngRgba,
         encodePngU8,
@@ -423,7 +424,10 @@ void main() {
 
       final origSceneMatsJson = jsonEncode(baked.gltfMaterials);
       final origInstMatsJson = jsonEncode(instanced.gltfMaterials);
-      final origTexBytes = Uint8List.fromList(baked.textures[0].data);
+      final origSceneTex =
+          baked.textures.map((t) => Uint8List.fromList(t.data)).toList();
+      final origInstTex =
+          instanced.textures.map((t) => Uint8List.fromList(t.data)).toList();
 
       const expected = <String>{
         '200,40,40|40,40,200|100',
@@ -449,8 +453,14 @@ void main() {
         ]) {
           expect(jsonEncode(baked.gltfMaterials), equals(origSceneMatsJson));
           expect(jsonEncode(instanced.gltfMaterials), equals(origInstMatsJson));
-          expect(baked.textures[0].data, equals(origTexBytes));
-          expect(instanced.textures[0].data, equals(origTexBytes));
+          expect(
+            baked.textures.map((t) => t.data).toList(),
+            equals(origSceneTex),
+          );
+          expect(
+            instanced.textures.map((t) => t.data).toList(),
+            equals(origInstTex),
+          );
 
           final parsed = _parseGlb(glbBytes);
           expect(parsed.json['images'], hasLength(4));
@@ -511,19 +521,87 @@ void main() {
         (baked.textures, baked.gltfMaterials),
         (instanced.textures, instanced.gltfMaterials),
       ]) {
-        final stats = GltfTextureBakeStats();
+        expect(textures, hasLength(4));
+        final glbStats = GltfTextureBakeStats();
         final (outTex, _) = resolveGltfTextures(
           textures,
           materials,
           true,
           null,
           null,
-          stats,
+          glbStats,
         );
         expect(outTex, hasLength(4));
-        expect(stats.decodeCalls, equals(1));
-        expect(stats.colorizeCalls, equals(3));
+        expect(glbStats.decodeCalls, equals(0));
+        expect(glbStats.colorizeCalls, equals(0));
       }
+
+      final rawPng2x1 =
+          encodePngU8(Uint8List.fromList([200, 40, 40, 40, 40, 200]), 2, 1, 3);
+      final unbakedMats = <Map<String, dynamic>>[
+        <String, dynamic>{
+          'name': 'plain',
+          'pbrMetallicRoughness': <String, dynamic>{
+            'baseColorFactor': <double>[120 / 255, 40 / 255, 120 / 255, 1.0],
+            'baseColorTexture': <String, dynamic>{'index': 0},
+            'metallicFactor': 0.0,
+            'roughnessFactor': 0.8,
+          },
+        },
+        <String, dynamic>{
+          'name': 'tint',
+          'pbrMetallicRoughness': <String, dynamic>{
+            'baseColorFactor': <double>[30 / 255, 160 / 255, 60 / 255, 1.0],
+            'baseColorTexture': <String, dynamic>{'index': 0},
+            'metallicFactor': 0.0,
+            'roughnessFactor': 0.8,
+          },
+          'extras': <String, dynamic>{
+            'sketchup': <String, dynamic>{'colorized': true, 'colorize_type': 1},
+          },
+        },
+        <String, dynamic>{
+          'name': 'shift',
+          'pbrMetallicRoughness': <String, dynamic>{
+            'baseColorFactor': <double>[200 / 255, 90 / 255, 20 / 255, 1.0],
+            'baseColorTexture': <String, dynamic>{'index': 0},
+            'metallicFactor': 0.0,
+            'roughnessFactor': 0.8,
+          },
+          'extras': <String, dynamic>{
+            'sketchup': <String, dynamic>{'colorized': true, 'colorize_type': 0},
+          },
+        },
+        <String, dynamic>{
+          'name': 'tint_half',
+          'pbrMetallicRoughness': <String, dynamic>{
+            'baseColorFactor': <double>[10 / 255, 20 / 255, 230 / 255, 0.5],
+            'baseColorTexture': <String, dynamic>{'index': 0},
+            'metallicFactor': 0.0,
+            'roughnessFactor': 0.8,
+          },
+          'extras': <String, dynamic>{
+            'sketchup': <String, dynamic>{'colorized': true, 'colorize_type': 1},
+          },
+        },
+      ];
+      final sceneBakeStats = GltfTextureBakeStats();
+      final (sceneOutTex, _) = bakeSceneTextures(
+        [
+          SceneTexture(
+            data: rawPng2x1,
+            mimeType: 'image/png',
+            filename: 'base.png',
+          ),
+        ],
+        unbakedMats,
+        null,
+        null,
+        sceneBakeStats,
+      );
+      expect(sceneOutTex, hasLength(4));
+      expect(sceneBakeStats.decodeCalls, equals(1));
+      expect(sceneBakeStats.colorizeCalls, equals(3));
 
       final png1x1 = encodePngU8(Uint8List.fromList([180, 50, 90]), 1, 1, 3);
       final sharedMats = <Map<String, dynamic>>[
@@ -1158,6 +1236,160 @@ void main() {
             as Map)['baseColorFactor'],
         equals([200 / 255, 90 / 255, 20 / 255, 1.0]),
       );
+    });
+
+    test(
+        'matches SketchUpAPI.dll SUTextureGetColorizedImageRep on classic 2018 and 2021+ SDK fixtures in scenes and GLB',
+        () {
+      const sdkGroundTruth = <String, ({(int, int, int) srgb, double opacity, List<int> rgb})>{
+        'Tile Plain': (
+          srgb: (132, 115, 115),
+          opacity: 1.0,
+          rgb: <int>[
+            220, 50, 40, 40, 190, 70, 50, 70, 220, 210, 190, 40,
+            0, 0, 0, 120, 120, 120, 240, 240, 240, 180, 60, 190,
+          ],
+        ),
+        'Tile Shift': (
+          srgb: (210, 95, 30),
+          opacity: 1.0,
+          rgb: <int>[
+            252, 105, 0, 0, 223, 125, 68, 7, 255, 183, 242, 0,
+            4, 2, 0, 195, 91, 37, 249, 232, 223, 242, 0, 173,
+          ],
+        ),
+        'Tile Tint': (
+          srgb: (35, 165, 90),
+          opacity: 1.0,
+          rgb: <int>[
+            0, 213, 90, 0, 183, 77, 0, 223, 94, 0, 203, 85,
+            1, 4, 2, 40, 152, 87, 194, 238, 213, 0, 203, 85,
+          ],
+        ),
+        'Tile Shift Glass': (
+          srgb: (50, 110, 220),
+          opacity: 0.6,
+          rgb: <int>[
+            27, 95, 255, 253, 0, 38, 140, 255, 37, 143, 17, 255,
+            4, 9, 18, 52, 110, 210, 249, 250, 253, 17, 255, 153,
+          ],
+        ),
+      };
+
+      for (final fixtureName in [
+        'sdk_colorized_textures_2018.skp',
+        'sdk_colorized_textures_2021.skp',
+      ]) {
+        final skp = SkpFile.open(
+          '${Directory.current.path}/test/fixtures/$fixtureName',
+        );
+        final scene = skp.buildScene();
+        final instanced = skp.buildInstancedScene();
+
+        for (final (materials, textures) in [
+          (scene.gltfMaterials, scene.textures),
+          (instanced.gltfMaterials, instanced.textures),
+        ]) {
+          expect(textures, hasLength(4));
+          final byName = <String, Map<String, dynamic>>{};
+          for (final m in materials) {
+            final pbr = m['pbrMetallicRoughness'] as Map<String, dynamic>;
+            if (pbr.containsKey('baseColorTexture')) {
+              byName[m['name'] as String] = m;
+            }
+          }
+          expect(byName.keys.toSet(), equals(sdkGroundTruth.keys.toSet()));
+          final seenTexIndices = <int>{};
+          for (final entry in sdkGroundTruth.entries) {
+            final mat = byName[entry.key]!;
+            expect(mat.containsKey('extras'), isFalse);
+            final pbr = mat['pbrMetallicRoughness'] as Map<String, dynamic>;
+            final bcf = (pbr['baseColorFactor'] as List)
+                .cast<num>()
+                .map((e) => e.toDouble())
+                .toList();
+            expect(bcf[0], closeTo(entry.value.srgb.$1 / 255.0, 1e-4));
+            expect(bcf[1], closeTo(entry.value.srgb.$2 / 255.0, 1e-4));
+            expect(bcf[2], closeTo(entry.value.srgb.$3 / 255.0, 1e-4));
+            expect(bcf[3], closeTo(entry.value.opacity, 1e-4));
+
+            final texIdx =
+                (pbr['baseColorTexture'] as Map<String, dynamic>)['index'] as int;
+            seenTexIndices.add(texIdx);
+            final tex = textures[texIdx];
+            expect(tex.mimeType, equals('image/png'));
+            final dec = decodePngRgba(tex.data);
+            expect(dec.width, equals(4));
+            expect(dec.height, equals(2));
+            for (var p = 0; p < 8; p++) {
+              expect(dec.rgba[p * 4 + 3], equals(255));
+              for (var c = 0; c < 3; c++) {
+                expect(
+                  (dec.rgba[p * 4 + c] - entry.value.rgb[p * 3 + c]).abs(),
+                  lessThanOrEqualTo(1),
+                );
+              }
+            }
+          }
+          expect(seenTexIndices, equals(<int>{0, 1, 2, 3}));
+        }
+
+        expect(scene.glbPrimitives, hasLength(7));
+        expect(instanced.meshResources, hasLength(3));
+
+        for (final glbBytes in [
+          toGlb(scene, textures: true),
+          toInstancedGlb(instanced, textures: true),
+        ]) {
+          final parsed = _parseGlb(glbBytes);
+          expect(parsed.json['images'], hasLength(4));
+          final glbByName = <String, Map<String, dynamic>>{};
+          for (final rawM in (parsed.json['materials'] as List)) {
+            final m = rawM as Map<String, dynamic>;
+            final pbr = m['pbrMetallicRoughness'] as Map<String, dynamic>;
+            if (pbr.containsKey('baseColorTexture')) {
+              glbByName[m['name'] as String] = m;
+            }
+          }
+          expect(glbByName.keys.toSet(), equals(sdkGroundTruth.keys.toSet()));
+          for (final entry in sdkGroundTruth.entries) {
+            final mat = glbByName[entry.key]!;
+            expect(mat.containsKey('extras'), isFalse);
+            final pbr = mat['pbrMetallicRoughness'] as Map<String, dynamic>;
+            final bcf = (pbr['baseColorFactor'] as List)
+                .cast<num>()
+                .map((e) => e.toDouble())
+                .toList();
+            expect(bcf[0], closeTo(1.0, 1e-6));
+            expect(bcf[1], closeTo(1.0, 1e-6));
+            expect(bcf[2], closeTo(1.0, 1e-6));
+            expect(bcf[3], closeTo(entry.value.opacity, 1e-4));
+            final texIdx =
+                (pbr['baseColorTexture'] as Map<String, dynamic>)['index'] as int;
+            final imgIdx =
+                ((parsed.json['textures'] as List)[texIdx]
+                    as Map<String, dynamic>)['source'] as int;
+            expect(
+              ((parsed.json['images'] as List)[imgIdx]
+                  as Map<String, dynamic>)['mimeType'],
+              equals('image/png'),
+            );
+            final dec = decodePngRgba(
+              _extractGlbImageBytes(parsed.json, parsed.binary, imgIdx),
+            );
+            expect(dec.width, equals(4));
+            expect(dec.height, equals(2));
+            for (var p = 0; p < 8; p++) {
+              for (var c = 0; c < 3; c++) {
+                expect(
+                  (dec.rgba[p * 4 + c] - entry.value.rgb[p * 3 + c]).abs(),
+                  lessThanOrEqualTo(1),
+                );
+              }
+            }
+          }
+        }
+      }
     });
   });
 }

@@ -134,10 +134,15 @@ def test_embedded_plain_textures_use_white_factor_and_colorized_stay_tinted(tmp_
     both_skp.parse()
     for built_scene in (both_skp.build_scene(), both_skp.build_instanced_scene()):
         assert len(built_scene.gltf_materials) == 2
-        extras_list = [m.get("extras") for m in built_scene.gltf_materials]
-        assert extras_list.count(None) == 1
-        assert extras_list.count({"sketchup": {"colorized": True, "colorize_type": 1}}) == 1
+        assert len(built_scene.textures) == 2
+        assert built_scene.textures[0].data != built_scene.textures[1].data
+        assert {m.get("name") for m in built_scene.gltf_materials} == {"PlainTile", "TintedTile"}
+        assert {
+            m["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+            for m in built_scene.gltf_materials
+        } == {0, 1}
         for m in built_scene.gltf_materials:
+            assert "extras" not in m
             assert m["pbrMetallicRoughness"]["baseColorFactor"] == pytest.approx(
                 [200 / 255, 80 / 255, 60 / 255, 1.0]
             )

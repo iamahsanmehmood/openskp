@@ -3,6 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::glb_textures::ImageCodec;
+
 /// Severity of a log message emitted through [`ParseOptions::log`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LogLevel {
@@ -86,6 +88,10 @@ pub struct ParseOptions {
     /// unless `include_hidden` is `true`. Tag (layer) visibility is separate
     /// and unchanged (`Scene::layer_hidden`).
     pub include_hidden: bool,
+    /// Optional synchronous codec used to decode and re-encode colorized JPEG
+    /// textures during scene building (colorized PNG textures are baked
+    /// natively in-tree without external crates).
+    pub image_codec: Option<Arc<dyn ImageCodec>>,
 }
 
 impl Default for ParseOptions {
@@ -97,6 +103,7 @@ impl Default for ParseOptions {
             original_textures: false,
             include_curve_sets: true,
             include_hidden: false,
+            image_codec: None,
         }
     }
 }
@@ -144,6 +151,13 @@ impl ParseOptions {
         self.include_hidden = include;
         self
     }
+
+    /// Sets the synchronous codec used to decode and re-encode colorized JPEG
+    /// textures during scene building.
+    pub fn with_image_codec<C: ImageCodec + 'static>(mut self, codec: C) -> Self {
+        self.image_codec = Some(Arc::new(codec));
+        self
+    }
 }
 
 impl fmt::Debug for ParseOptions {
@@ -155,6 +169,7 @@ impl fmt::Debug for ParseOptions {
             .field("original_textures", &self.original_textures)
             .field("include_curve_sets", &self.include_curve_sets)
             .field("include_hidden", &self.include_hidden)
+            .field("image_codec", &self.image_codec.is_some())
             .finish()
     }
 }

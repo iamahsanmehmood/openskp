@@ -81,4 +81,12 @@ ResolvedGltfTextures resolve_gltf_textures(
     bool embed, const std::function<void(LogLevel, std::string_view)>& log,
     GltfTextureBakeStats* stats = nullptr);
 
+/// Bake SketchUp colorized textures directly into Scene::textures /
+/// InstancedScene::textures once per unique (texture_index, colorize_type,
+/// target_rgb), keeping sRGB base_color_factor on scene materials and clearing
+/// GltfMaterial::colorized on baked entries.
+void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMaterial>& materials,
+                         const std::function<void(LogLevel, std::string_view)>& log,
+                         GltfTextureBakeStats* stats = nullptr);
+
 }  // namespace openskp

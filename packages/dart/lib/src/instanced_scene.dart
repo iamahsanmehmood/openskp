@@ -5,6 +5,7 @@ import 'curves.dart';
 import 'errors.dart';
 import 'face_groups.dart';
 import 'geometry.dart';
+import 'glb_textures.dart' show bakeSceneTextures;
 import 'model.dart' show Page;
 import 'observability.dart';
 import 'parser.dart' show buildPagesFromRaw;
@@ -918,6 +919,13 @@ class InstancedSceneBuilder {
       );
     }
 
+    final (bakedTextures, bakedMaterials) = bakeSceneTextures(
+      textures,
+      gltfMaterials,
+      options?.onLog,
+      options?.imageCodec,
+    );
+
     emitLog(
       options, SkpLogLevel.info,
       'Instanced scene build complete: $instanceCounter instances, ${meshResources.length} mesh resources '
@@ -929,8 +937,8 @@ class InstancedSceneBuilder {
       sceneHierarchy: sceneHierarchy,
       meshResources: meshResources,
       curveResources: curveResources,
-      gltfMaterials: gltfMaterials,
-      textures: textures,
+      gltfMaterials: bakedMaterials,
+      textures: bakedTextures,
       layerHidden: Map<String, bool>.from(parsed.layerHidden),
       unreadRootEntities: parsed.unreadRootEntities,
       pages: buildPagesFromRaw(parsed),

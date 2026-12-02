@@ -293,6 +293,8 @@ def build_instanced_scene(
     unpainted_faces: str = "style",
     include_curve_sets: bool = True,
     include_hidden: bool = False,
+    *,
+    _bake_colorized_textures: bool = True,
 ) -> InstancedScene:
     """Build an instanced scene from already-parsed raw data.
 
@@ -941,6 +943,13 @@ def build_instanced_scene(
             max=(b_max[0], b_max[1], b_max[2]),
             size=(b_max[0] - b_min[0], b_max[1] - b_min[1], b_max[2] - b_min[2]),
             center=((b_min[0] + b_max[0]) / 2, (b_min[1] + b_max[1]) / 2, (b_min[2] + b_max[2]) / 2),
+        )
+
+    if _bake_colorized_textures and textures:
+        from .export import glb as _glb_mod
+
+        textures, gltf_materials = _glb_mod._bake_scene_textures(
+            textures, gltf_materials, log=logger
         )
 
     logger.info(

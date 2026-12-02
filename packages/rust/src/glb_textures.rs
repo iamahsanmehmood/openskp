@@ -29,7 +29,8 @@ pub struct DecodedRgbaImage {
 }
 
 /// Synchronous codec hook used to decode and re-encode colorized JPEG textures
-/// during GLB export (PNG textures are decoded and encoded natively in-tree).
+/// during scene building and GLB export (PNG textures are decoded and encoded
+/// natively in-tree).
 pub trait ImageCodec: Send + Sync {
     /// Decodes compressed image bytes (such as `"image/jpeg"`) into row-major
     /// 8-bit RGBA pixels (`width * height * 4` bytes).
@@ -1425,6 +1426,358 @@ pub(crate) fn resolve_gltf_textures<'a>(
     }
 
     out
+}
+
+pub(crate) fn bake_scene_textures(
+    raw_textures: &mut Vec<SceneTexture>,
+    materials: &mut [GltfMaterial],
+    log: Option<&Arc<LogFn>>,
+    image_codec: Option<&Arc<dyn ImageCodec>>,
+    mut stats: Option<&mut GltfTextureBakeStats>,
+) {
+    if raw_textures.is_empty() {
+        return;
+    }
+
+    let has_colorized = materials.iter().any(|m| {
+        m.colorized
+            && m.pbr_metallic_roughness
+                .base_color_texture
+                .is_some_and(|idx| idx < raw_textures.len())
+    });
+    if !has_colorized {
+        return;
+    }
+
+    let mut unique_keys: HashSet<BakeKey> = HashSet::new();
+    let mut remaining_variants: HashMap<usize, usize> = HashMap::new();
+    let mut saw_unbaked_jpeg_without_codec = false;
+    for mat in materials.iter() {
+        let Some(tex_idx) = mat.pbr_metallic_roughness.base_color_texture else {
+            continue;
+        };
+        let Some(tex) = raw_textures.get(tex_idx) else {
+            continue;
+        };
+        if !mat.colorized {
+            continue;
+        }
+        if tex.mime_type != "image/png" && tex.mime_type != "image/jpeg" {
+            continue;
+        }
+        if tex.mime_type == "image/jpeg" && image_codec.is_none() {
+            saw_unbaked_jpeg_without_codec = true;
+            continue;
+        }
+        let key = BakeKey {
+            tex_idx,
+            colorize_type: mat.colorize_type,
+            target_rgb: quantize_target_rgb(&mat.pbr_metallic_roughness.base_color_factor),
+        };
+        if unique_keys.insert(key) {
+            *remaining_variants.entry(tex_idx).or_insert(0) += 1;
+        }
+    }
+
+    if unique_keys.is_empty() {
+        if saw_unbaked_jpeg_without_codec {
+            if let Some(cb) = log {
+                cb(
+                    LogLevel::Warning,
+                    "No image_codec provided; colorized JPEG textures in scene stay untinted with their material factor (pass ParseOptions::with_image_codec to bake colorized JPEGs).",
+                );
+            }
+        }
+        return;
+    }
+
+    let mut out_textures: Vec<SceneTexture> =
+        Vec::with_capacity(raw_textures.len() + unique_keys.len());
+    let mut plain_by_tex: HashMap<usize, usize> = HashMap::new();
+    let mut baked_by_key: HashMap<BakeKey, ResolvedMaterialTexture> = HashMap::new();
+    let mut decoded_by_tex: HashMap<usize, Option<DecodedEntry>> = HashMap::new();
+    let mut warned_no_jpeg_codec = false;
+
+    let get_plain_tex = |tex_idx: usize,
+                         src: &[SceneTexture],
+                         dst: &mut Vec<SceneTexture>,
+                         plain_map: &mut HashMap<usize, usize>|
+     -> usize {
+        if let Some(&idx) = plain_map.get(&tex_idx) {
+            return idx;
+        }
+        let idx = dst.len();
+        dst.push(src[tex_idx].clone());
+        plain_map.insert(tex_idx, idx);
+        idx
+    };
+
+    for mat in materials.iter_mut() {
+        let Some(tex_idx) = mat.pbr_metallic_roughness.base_color_texture else {
+            continue;
+        };
+        let Some(tex) = raw_textures.get(tex_idx) else {
+            continue;
+        };
+
+        if !mat.colorized {
+            let mapped = get_plain_tex(tex_idx, raw_textures, &mut out_textures, &mut plain_by_tex);
+            mat.pbr_metallic_roughness.base_color_texture = Some(mapped);
+            continue;
+        }
+
+        if tex.mime_type != "image/png" && tex.mime_type != "image/jpeg" {
+            let mapped = get_plain_tex(tex_idx, raw_textures, &mut out_textures, &mut plain_by_tex);
+            mat.pbr_metallic_roughness.base_color_texture = Some(mapped);
+            continue;
+        }
+
+        if tex.mime_type == "image/jpeg" && image_codec.is_none() {
+            if !warned_no_jpeg_codec {
+                warned_no_jpeg_codec = true;
+                if let Some(cb) = log {
+                    cb(
+                        LogLevel::Warning,
+                        "No image_codec provided; colorized JPEG textures in scene stay untinted with their material factor (pass ParseOptions::with_image_codec to bake colorized JPEGs).",
+                    );
+                }
+            }
+            let mapped = get_plain_tex(tex_idx, raw_textures, &mut out_textures, &mut plain_by_tex);
+            mat.pbr_metallic_roughness.base_color_texture = Some(mapped);
+            continue;
+        }
+
+        let target_rgb = quantize_target_rgb(&mat.pbr_metallic_roughness.base_color_factor);
+        let ckey = BakeKey {
+            tex_idx,
+            colorize_type: mat.colorize_type,
+            target_rgb,
+        };
+        if let Some(&hit) = baked_by_key.get(&ckey) {
+            mat.pbr_metallic_roughness.base_color_texture = Some(hit.image_index);
+            if hit.baked {
+                mat.colorized = false;
+                mat.colorize_type = 0;
+            }
+            continue;
+        }
+
+        let rem = remaining_variants.get_mut(&tex_idx).map_or(0, |r| {
+            *r = r.saturating_sub(1);
+            *r
+        });
+
+        if let std::collections::hash_map::Entry::Vacant(vacant) = decoded_by_tex.entry(tex_idx) {
+            if let Some(s) = stats.as_deref_mut() {
+                s.decode_calls += 1;
+            }
+            let decoded_res: Result<DecodedEntry, String> = if tex.mime_type == "image/png" {
+                decode_png_rgba(&tex.data).map(|d| DecodedEntry {
+                    width: d.width,
+                    height: d.height,
+                    rgba: d.rgba,
+                })
+            } else {
+                (|| {
+                    let (hdr_w, hdr_h) = read_jpeg_dimensions(&tex.data)
+                        .ok_or_else(|| "missing or corrupt JPEG SOF header".to_owned())?;
+                    check_pixel_limit(hdr_w, hdr_h)?;
+                    let dec = image_codec.unwrap().decode(&tex.data, &tex.mime_type)?;
+                    let (dw, dh) = check_pixel_limit(dec.width, dec.height)?;
+                    let expected_len = dw
+                        .checked_mul(dh)
+                        .and_then(|px| px.checked_mul(4))
+                        .ok_or_else(|| "RGBA buffer size overflow".to_owned())?;
+                    if dec.rgba.len() < expected_len {
+                        return Err(format!(
+                            "ImageCodec::decode returned {} bytes for {}x{} RGBA (expected {expected_len})",
+                            dec.rgba.len(),
+                            dec.width,
+                            dec.height
+                        ));
+                    }
+                    let mut rgba = dec.rgba;
+                    rgba.truncate(expected_len);
+                    Ok(DecodedEntry {
+                        width: dec.width,
+                        height: dec.height,
+                        rgba,
+                    })
+                })()
+            };
+
+            match decoded_res {
+                Ok(entry) => {
+                    vacant.insert(Some(entry));
+                }
+                Err(reason) => {
+                    if let Some(cb) = log {
+                        let name_part = if tex.filename.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ('{}')", tex.filename)
+                        };
+                        let msg = format!(
+                            "Failed to decode texture {tex_idx}{name_part} for scene baking: {reason}"
+                        );
+                        cb(LogLevel::Warning, &msg);
+                    }
+                    vacant.insert(None);
+                }
+            }
+        }
+
+        let has_decoded = decoded_by_tex
+            .get(&tex_idx)
+            .and_then(Option::as_ref)
+            .is_some();
+        if !has_decoded {
+            let fallback = ResolvedMaterialTexture {
+                image_index: get_plain_tex(
+                    tex_idx,
+                    raw_textures,
+                    &mut out_textures,
+                    &mut plain_by_tex,
+                ),
+                baked: false,
+            };
+            baked_by_key.insert(ckey, fallback);
+            mat.pbr_metallic_roughness.base_color_texture = Some(fallback.image_index);
+            continue;
+        }
+
+        if let Some(s) = stats.as_deref_mut() {
+            s.colorize_calls += 1;
+        }
+
+        let encode_res: Result<Vec<u8>, String> = if tex.mime_type == "image/jpeg" {
+            let (width, height, baked_rgba) = {
+                let dec = decoded_by_tex[&tex_idx].as_ref().unwrap();
+                let baked = colorize_image_u8(
+                    &dec.rgba,
+                    dec.width,
+                    dec.height,
+                    target_rgb,
+                    mat.colorize_type,
+                    true,
+                    MAX_COLORIZE_BLOCK_PIXELS,
+                );
+                (dec.width, dec.height, baked)
+            };
+            if rem == 0 {
+                decoded_by_tex.remove(&tex_idx);
+            }
+            image_codec
+                .unwrap()
+                .encode(&baked_rgba, width, height, "image/jpeg", 95)
+                .and_then(|enc| {
+                    if enc.is_empty() {
+                        Err("ImageCodec::encode returned empty output".into())
+                    } else {
+                        Ok(enc)
+                    }
+                })
+        } else if rem == 0 {
+            let mut owned = decoded_by_tex.remove(&tex_idx).flatten().unwrap();
+            let n_px = (owned.width as usize) * (owned.height as usize);
+            let keep_alpha = owned.rgba[..n_px * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[3] < 255);
+            let out_ch = if keep_alpha { 4 } else { 3 };
+            colorize_pixels_in_place(
+                &mut owned.rgba,
+                owned.width,
+                owned.height,
+                target_rgb,
+                mat.colorize_type,
+                keep_alpha,
+                MAX_COLORIZE_BLOCK_PIXELS,
+            );
+            encode_png_u8(
+                &owned.rgba[..n_px * out_ch],
+                owned.width,
+                owned.height,
+                out_ch,
+            )
+        } else {
+            let dec = decoded_by_tex[&tex_idx].as_ref().unwrap();
+            let n_px = (dec.width as usize) * (dec.height as usize);
+            let keep_alpha = dec.rgba[..n_px * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[3] < 255);
+            let out_ch = if keep_alpha { 4 } else { 3 };
+            let baked = colorize_image_u8(
+                &dec.rgba,
+                dec.width,
+                dec.height,
+                target_rgb,
+                mat.colorize_type,
+                keep_alpha,
+                MAX_COLORIZE_BLOCK_PIXELS,
+            );
+            encode_png_u8(&baked, dec.width, dec.height, out_ch)
+        };
+
+        match encode_res {
+            Ok(encoded) => {
+                let image_index = out_textures.len();
+                out_textures.push(SceneTexture {
+                    data: encoded,
+                    mime_type: tex.mime_type.clone(),
+                    filename: tex.filename.clone(),
+                });
+                let res = ResolvedMaterialTexture {
+                    image_index,
+                    baked: true,
+                };
+                baked_by_key.insert(ckey, res);
+                mat.pbr_metallic_roughness.base_color_texture = Some(image_index);
+                mat.colorized = false;
+                mat.colorize_type = 0;
+            }
+            Err(reason) => {
+                if let Some(cb) = log {
+                    let name_part = if tex.filename.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ('{}')", tex.filename)
+                    };
+                    let msg = format!(
+                        "Failed to encode baked texture {tex_idx}{name_part} for scene baking: {reason}"
+                    );
+                    cb(LogLevel::Warning, &msg);
+                }
+                let fallback = ResolvedMaterialTexture {
+                    image_index: get_plain_tex(
+                        tex_idx,
+                        raw_textures,
+                        &mut out_textures,
+                        &mut plain_by_tex,
+                    ),
+                    baked: false,
+                };
+                baked_by_key.insert(ckey, fallback);
+                mat.pbr_metallic_roughness.base_color_texture = Some(fallback.image_index);
+            }
+        }
+    }
+
+    *raw_textures = out_textures;
+}
+
+#[doc(hidden)]
+pub fn count_scene_bake_stats(
+    textures: &mut Vec<SceneTexture>,
+    materials: &mut [GltfMaterial],
+    image_codec: Option<&Arc<dyn ImageCodec>>,
+) -> GltfTextureBakeStats {
+    let mut stats = GltfTextureBakeStats::default();
+    bake_scene_textures(textures, materials, None, image_codec, Some(&mut stats));
+    stats
 }
 
 #[doc(hidden)]

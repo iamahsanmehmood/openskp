@@ -8,6 +8,7 @@ import {
   type UnpaintedFacesMode,
 } from './face-groups';
 import { SkpParseError } from './errors';
+import { bakeSceneTextures, type ImageCodec } from './glb-textures';
 import { ParseOptions, PROGRESS_INTERVAL, emitLog, emitProgress } from './observability';
 import { RawPage, RawDimension } from './pages-dimensions';
 import {
@@ -827,6 +828,12 @@ export interface SceneOptions {
    * PNG and JPEG.
    */
   originalTextures?: boolean;
+  /**
+   * Optional synchronous codec for decoding and re-encoding colorized JPEG
+   * textures during scene building (colorized PNG textures are baked out of
+   * the box via `fflate`).
+   */
+  imageCodec?: ImageCodec;
 }
 
 export type { UnpaintedFacesMode };
@@ -1828,6 +1835,13 @@ export function buildSceneFromParsed(
     children: rootChildren,
   };
 
+  const bakedSceneTextures = bakeSceneTextures(
+    textures,
+    gltfMaterials,
+    options?.onLog,
+    options?.imageCodec
+  );
+
   emitLog(
     options,
     'info',
@@ -1858,8 +1872,8 @@ export function buildSceneFromParsed(
     glbPrimitives,
     curveSets,
     surfacePrimitives: glbPrimitives.filter((p) => !p.unpaintedBack),
-    gltfMaterials,
-    textures,
+    gltfMaterials: bakedSceneTextures.materials,
+    textures: bakedSceneTextures.textures,
     bounds,
     unreadRootEntities: parsed.unreadRootEntities ?? 0,
     pages: buildPagesFromRaw(parsed),

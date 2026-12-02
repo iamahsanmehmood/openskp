@@ -143,12 +143,19 @@ def export(
     # texture as well as a PNG or JPEG one, so keep those in the scene (it would
     # otherwise drop them) and let the GLB carry them re-encoded.
     scene_obj = _instanced_scene_mod.build_instanced_scene(
-        parsed, original_textures=textures, unpainted_faces=unpainted_faces
+        parsed,
+        original_textures=textures,
+        unpainted_faces=unpainted_faces,
+        _bake_colorized_textures=textures,
     )
 
     trimesh_scene = trimesh.Scene()
     material_cache = _GltfMaterialCache(
-        scene_obj.gltf_materials, scene_obj.textures, textures, log=logger
+        scene_obj.gltf_materials,
+        scene_obj.textures,
+        textures,
+        log=logger,
+        bake_colorized=False,
     )
 
     # Each mesh resource's primitives become named trimesh geometries,

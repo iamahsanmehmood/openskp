@@ -398,7 +398,8 @@ namespace OpenSkp.Tests
 
             string origSceneMatsJson = MiniJson.Serialize(scene.GltfMaterials);
             string origInstMatsJson = MiniJson.Serialize(instanced.GltfMaterials);
-            byte[] origTexBytes = scene.Textures[0].Data.ToArray();
+            var origSceneTex = scene.Textures.Select(t => t.Data.ToArray()).ToList();
+            var origInstTex = instanced.Textures.Select(t => t.Data.ToArray()).ToList();
 
             var expected = new HashSet<string>
             {
@@ -425,8 +426,8 @@ namespace OpenSkp.Tests
                 {
                     Assert.Equal(origSceneMatsJson, MiniJson.Serialize(scene.GltfMaterials));
                     Assert.Equal(origInstMatsJson, MiniJson.Serialize(instanced.GltfMaterials));
-                    Assert.Equal(origTexBytes, scene.Textures[0].Data);
-                    Assert.Equal(origTexBytes, instanced.Textures[0].Data);
+                    Assert.Equal(origSceneTex, scene.Textures.Select(t => t.Data).ToList());
+                    Assert.Equal(origInstTex, instanced.Textures.Select(t => t.Data).ToList());
 
                     var (json, binary) = ParseGlb(glbBytes);
                     Assert.Equal(4, json.GetProperty("images").GetArrayLength());
@@ -478,12 +479,84 @@ namespace OpenSkp.Tests
                 (instanced.Textures, instanced.GltfMaterials),
             })
             {
-                var stats = new GltfTextureBakeStats();
-                var resolved = GlbTextures.ResolveGltfTextures(textures, materials, embed: true, onLog: null, imageCodec: null, stats: stats);
+                Assert.Equal(4, textures.Count);
+                var glbStats = new GltfTextureBakeStats();
+                var resolved = GlbTextures.ResolveGltfTextures(textures, materials, embed: true, onLog: null, imageCodec: null, stats: glbStats);
                 Assert.Equal(4, resolved.Textures.Count);
-                Assert.Equal(1, stats.DecodeCalls);
-                Assert.Equal(3, stats.ColorizeCalls);
+                Assert.Equal(0, glbStats.DecodeCalls);
+                Assert.Equal(0, glbStats.ColorizeCalls);
             }
+
+            byte[] rawPng2x1 = GlbTextures.EncodePngU8(new byte[] { 200, 40, 40, 40, 40, 200 }, 2, 1, 3);
+            var unbakedMats = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    ["name"] = "plain",
+                    ["pbrMetallicRoughness"] = new Dictionary<string, object>
+                    {
+                        ["baseColorFactor"] = new[] { 120.0 / 255.0, 40.0 / 255.0, 120.0 / 255.0, 1.0 },
+                        ["baseColorTexture"] = new Dictionary<string, object> { ["index"] = 0 },
+                        ["metallicFactor"] = 0.0,
+                        ["roughnessFactor"] = 0.8,
+                    },
+                },
+                new Dictionary<string, object>
+                {
+                    ["name"] = "tint",
+                    ["pbrMetallicRoughness"] = new Dictionary<string, object>
+                    {
+                        ["baseColorFactor"] = new[] { 30.0 / 255.0, 160.0 / 255.0, 60.0 / 255.0, 1.0 },
+                        ["baseColorTexture"] = new Dictionary<string, object> { ["index"] = 0 },
+                        ["metallicFactor"] = 0.0,
+                        ["roughnessFactor"] = 0.8,
+                    },
+                    ["extras"] = new Dictionary<string, object>
+                    {
+                        ["sketchup"] = new Dictionary<string, object> { ["colorized"] = true, ["colorize_type"] = 1 },
+                    },
+                },
+                new Dictionary<string, object>
+                {
+                    ["name"] = "shift",
+                    ["pbrMetallicRoughness"] = new Dictionary<string, object>
+                    {
+                        ["baseColorFactor"] = new[] { 200.0 / 255.0, 90.0 / 255.0, 20.0 / 255.0, 1.0 },
+                        ["baseColorTexture"] = new Dictionary<string, object> { ["index"] = 0 },
+                        ["metallicFactor"] = 0.0,
+                        ["roughnessFactor"] = 0.8,
+                    },
+                    ["extras"] = new Dictionary<string, object>
+                    {
+                        ["sketchup"] = new Dictionary<string, object> { ["colorized"] = true, ["colorize_type"] = 0 },
+                    },
+                },
+                new Dictionary<string, object>
+                {
+                    ["name"] = "tint_half",
+                    ["pbrMetallicRoughness"] = new Dictionary<string, object>
+                    {
+                        ["baseColorFactor"] = new[] { 10.0 / 255.0, 20.0 / 255.0, 230.0 / 255.0, 0.5 },
+                        ["baseColorTexture"] = new Dictionary<string, object> { ["index"] = 0 },
+                        ["metallicFactor"] = 0.0,
+                        ["roughnessFactor"] = 0.8,
+                    },
+                    ["extras"] = new Dictionary<string, object>
+                    {
+                        ["sketchup"] = new Dictionary<string, object> { ["colorized"] = true, ["colorize_type"] = 1 },
+                    },
+                },
+            };
+            var sceneBakeStats = new GltfTextureBakeStats();
+            var bakedSceneRes = GlbTextures.BakeSceneTextures(
+                new List<SceneTexture> { new SceneTexture { Data = rawPng2x1, MimeType = "image/png", Filename = "base.png" } },
+                unbakedMats,
+                onLog: null,
+                imageCodec: null,
+                stats: sceneBakeStats);
+            Assert.Equal(4, bakedSceneRes.Textures.Count);
+            Assert.Equal(1, sceneBakeStats.DecodeCalls);
+            Assert.Equal(3, sceneBakeStats.ColorizeCalls);
 
             byte[] png1x1 = GlbTextures.EncodePngU8(new byte[] { 180, 50, 90 }, 1, 1, 3);
             var sharedMats = new List<object>();
@@ -1033,6 +1106,134 @@ namespace OpenSkp.Tests
             Assert.Equal(90.0 / 255.0, cBcf[1], 9);
             Assert.Equal(20.0 / 255.0, cBcf[2], 9);
             Assert.Equal(1.0, cBcf[3], 9);
+        }
+
+        [Fact]
+        public void SdkFixturesMatchSketchUpColorizedImageRepInScenesAndGlb()
+        {
+            var sdkGroundTruth = new Dictionary<string, ((int R, int G, int B) Srgb, double Opacity, int[] Rgb)>
+            {
+                ["Tile Plain"] = (
+                    (132, 115, 115),
+                    1.0,
+                    new[] { 220, 50, 40, 40, 190, 70, 50, 70, 220, 210, 190, 40, 0, 0, 0, 120, 120, 120, 240, 240, 240, 180, 60, 190 }),
+                ["Tile Shift"] = (
+                    (210, 95, 30),
+                    1.0,
+                    new[] { 252, 105, 0, 0, 223, 125, 68, 7, 255, 183, 242, 0, 4, 2, 0, 195, 91, 37, 249, 232, 223, 242, 0, 173 }),
+                ["Tile Tint"] = (
+                    (35, 165, 90),
+                    1.0,
+                    new[] { 0, 213, 90, 0, 183, 77, 0, 223, 94, 0, 203, 85, 1, 4, 2, 40, 152, 87, 194, 238, 213, 0, 203, 85 }),
+                ["Tile Shift Glass"] = (
+                    (50, 110, 220),
+                    0.6,
+                    new[] { 27, 95, 255, 253, 0, 38, 140, 255, 37, 143, 17, 255, 4, 9, 18, 52, 110, 210, 249, 250, 253, 17, 255, 153 }),
+            };
+
+            foreach (string fixtureName in new[] { "sdk_colorized_textures_2018.skp", "sdk_colorized_textures_2021.skp" })
+            {
+                string path = FixturePath(fixtureName);
+                var scene = SkpFile.BuildScene(path);
+                var instanced = SkpFile.BuildInstancedScene(path);
+
+                foreach (var (materials, textures) in new[]
+                {
+                    (scene.GltfMaterials, scene.Textures),
+                    (instanced.GltfMaterials, instanced.Textures),
+                })
+                {
+                    Assert.Equal(4, textures.Count);
+                    var byName = new Dictionary<string, IDictionary<string, object>>();
+                    foreach (var rawMat in materials)
+                    {
+                        var dict = (IDictionary<string, object>)rawMat;
+                        var pbr = (IDictionary<string, object>)dict["pbrMetallicRoughness"];
+                        if (pbr.ContainsKey("baseColorTexture"))
+                        {
+                            byName[(string)dict["name"]] = dict;
+                        }
+                    }
+
+                    Assert.Equal(sdkGroundTruth.Keys.OrderBy(k => k), byName.Keys.OrderBy(k => k));
+                    var seenTexIndices = new HashSet<int>();
+                    foreach (var kv in sdkGroundTruth)
+                    {
+                        var mat = byName[kv.Key];
+                        Assert.False(mat.ContainsKey("extras"));
+                        var pbr = (IDictionary<string, object>)mat["pbrMetallicRoughness"];
+                        var bcf = (double[])pbr["baseColorFactor"];
+                        Assert.Equal(kv.Value.Srgb.R / 255.0, bcf[0], 4);
+                        Assert.Equal(kv.Value.Srgb.G / 255.0, bcf[1], 4);
+                        Assert.Equal(kv.Value.Srgb.B / 255.0, bcf[2], 4);
+                        Assert.Equal(kv.Value.Opacity, bcf[3], 4);
+
+                        var texRef = (IDictionary<string, object>)pbr["baseColorTexture"];
+                        int texIdx = (int)texRef["index"];
+                        seenTexIndices.Add(texIdx);
+                        var tex = textures[texIdx];
+                        Assert.Equal("image/png", tex.MimeType);
+                        var dec = GlbTextures.DecodePngRgba(tex.Data);
+                        Assert.Equal(4, dec.Width);
+                        Assert.Equal(2, dec.Height);
+                        for (int p = 0; p < 8; p++)
+                        {
+                            Assert.Equal(255, dec.Rgba[p * 4 + 3]);
+                            for (int c = 0; c < 3; c++)
+                            {
+                                Assert.InRange(Math.Abs(dec.Rgba[p * 4 + c] - kv.Value.Rgb[p * 3 + c]), 0, 1);
+                            }
+                        }
+                    }
+                    Assert.Equal(new HashSet<int> { 0, 1, 2, 3 }, seenTexIndices);
+                }
+
+                Assert.Equal(7, scene.GlbPrimitives.Count);
+                Assert.Equal(3, instanced.MeshResources.Count);
+
+                foreach (byte[] glbBytes in new[]
+                {
+                    GlbExport.ToGlb(scene, new GlbOptions { Textures = true }),
+                    InstancedGlbExport.ToInstancedGlb(instanced, new InstancedGlbOptions { Textures = true }),
+                })
+                {
+                    var (json, binary) = ParseGlb(glbBytes);
+                    Assert.Equal(4, json.GetProperty("images").GetArrayLength());
+                    var glbByName = new Dictionary<string, JsonElement>();
+                    foreach (var m in json.GetProperty("materials").EnumerateArray())
+                    {
+                        if (m.GetProperty("pbrMetallicRoughness").TryGetProperty("baseColorTexture", out _))
+                        {
+                            glbByName[m.GetProperty("name").GetString()!] = m;
+                        }
+                    }
+                    Assert.Equal(sdkGroundTruth.Keys.OrderBy(k => k), glbByName.Keys.OrderBy(k => k));
+                    foreach (var kv in sdkGroundTruth)
+                    {
+                        var mat = glbByName[kv.Key];
+                        Assert.False(mat.TryGetProperty("extras", out _));
+                        var pbr = mat.GetProperty("pbrMetallicRoughness");
+                        var bcf = pbr.GetProperty("baseColorFactor").EnumerateArray().Select(e => e.GetDouble()).ToArray();
+                        Assert.Equal(1.0, bcf[0], 6);
+                        Assert.Equal(1.0, bcf[1], 6);
+                        Assert.Equal(1.0, bcf[2], 6);
+                        Assert.Equal(kv.Value.Opacity, bcf[3], 4);
+                        int texIdx = pbr.GetProperty("baseColorTexture").GetProperty("index").GetInt32();
+                        int imgIdx = json.GetProperty("textures")[texIdx].GetProperty("source").GetInt32();
+                        Assert.Equal("image/png", json.GetProperty("images")[imgIdx].GetProperty("mimeType").GetString());
+                        var dec = GlbTextures.DecodePngRgba(ExtractGlbImageBytes(json, binary, imgIdx));
+                        Assert.Equal(4, dec.Width);
+                        Assert.Equal(2, dec.Height);
+                        for (int p = 0; p < 8; p++)
+                        {
+                            for (int c = 0; c < 3; c++)
+                            {
+                                Assert.InRange(Math.Abs(dec.Rgba[p * 4 + c] - kv.Value.Rgb[p * 3 + c]), 0, 1);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
