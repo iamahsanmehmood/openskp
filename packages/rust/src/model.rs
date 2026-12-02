@@ -665,6 +665,7 @@ pub struct SectionPlane {
     pub plane: [f64; 4],
     pub name: String,
     pub label: String,
+    pub layer: String,
     pub hidden: bool,
 }
 
@@ -674,6 +675,7 @@ impl Default for SectionPlane {
             plane: [0.0, 0.0, 1.0, 0.0],
             name: String::new(),
             label: String::new(),
+            layer: String::new(),
             hidden: false,
         }
     }

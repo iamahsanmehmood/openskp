@@ -250,11 +250,23 @@ pub struct GuideOptions {
 }
 
 /// Drawing properties for linear dimensions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DimensionOptions {
     /// Layer handle (from `add_layer`); `None` = Layer0.
     pub layer: Option<i32>,
     pub hidden: bool,
+    /// Text shown instead of the measured length (`Dimension#text`); empty = the auto-computed
+    /// measurement.
+    pub text: String,
+}
+
+/// Drawing properties for section planes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SectionPlaneOptions {
+    /// Layer handle (from `add_layer`); `None` = Layer0.
+    pub layer: Option<i32>,
+    pub hidden: bool,
+    pub locked: bool,
 }
 
 /// Text placement and drawing properties; point/leader are in owner-local inches.
@@ -404,6 +416,8 @@ impl Default for ArcOptions {
 pub struct PolylineOptions {
     /// Also connects the last point back to the first.
     pub closed: bool,
+    /// Layer handle (from `add_layer`) for every edge of the polyline; `None` = Layer0.
+    pub layer: Option<i32>,
     pub hidden_edges: bool,
     pub soft_edges: bool,
     pub smooth_edges: bool,
@@ -589,13 +603,15 @@ impl Default for MaterialOptions {
     }
 }
 
-/// Options for [`SkpBuilder::add_texture_material_with_options`].
+/// Options for [`SkpBuilder::add_texture_material_with_options`] and
+/// [`SkpBuilder::add_texture_material_bytes`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextureMaterialOptions {
     pub applied_height: Option<f64>,
     pub applied_width: Option<f64>,
     pub opacity: Option<f64>,
-    /// Stored `CTexture` path; `None` keeps `image_path`.
+    /// Stored `CTexture` path; `None` keeps `image_path` (or `name` + `.png`/`.jpg`/`.tif` for
+    /// `add_texture_material_bytes`).
     pub filename: Option<String>,
 }
 
@@ -1080,7 +1096,13 @@ fn add_polyline_to(
         soft: options.soft_edges,
         smooth: options.smooth_edges,
     };
-    Ok(writer.write_polyline(points, topo, options.closed, flags))
+    Ok(writer.write_polyline(
+        points,
+        topo,
+        options.closed,
+        flags,
+        options.layer.unwrap_or(0),
+    ))
 }
 
 impl SkpBuilder {
@@ -1461,18 +1483,60 @@ impl SkpBuilder {
         if resolved.filename.is_none() {
             resolved.filename = Some(path_str.into_owned());
         }
-        self.add_texture_material_bytes(name, &bytes, &resolved, attributes)
+        self.add_texture_material_bytes_opt(
+            name,
+            &bytes,
+            &resolved,
+            attributes,
+            "add_texture_material",
+        )
     }
 
     /// Register an image-textured material directly from raw PNG, JPEG, or TIFF `image_bytes`.
+    /// When `options.filename` is `None`, stores `name` plus `.png`, `.jpg`, or `.tif` from the
+    /// image's own magic bytes.
     pub fn add_texture_material_bytes(
         &mut self,
         name: &str,
         image_bytes: &[u8],
         options: &TextureMaterialOptions,
-        attributes: Option<&MaterialOptions>,
     ) -> Result<i32, SkpWriteError> {
-        self.check_material_order("add_texture_material")?;
+        self.add_texture_material_bytes_opt(
+            name,
+            image_bytes,
+            options,
+            None,
+            "add_texture_material_bytes",
+        )
+    }
+
+    /// Register an image-textured material from raw PNG, JPEG, or TIFF `image_bytes` with
+    /// [`MaterialOptions`] attribute dictionaries.
+    pub fn add_texture_material_bytes_with_attributes(
+        &mut self,
+        name: &str,
+        image_bytes: &[u8],
+        options: &TextureMaterialOptions,
+        attributes: &MaterialOptions,
+    ) -> Result<i32, SkpWriteError> {
+        self.add_texture_material_bytes_opt(
+            name,
+            image_bytes,
+            options,
+            Some(attributes),
+            "add_texture_material_bytes",
+        )
+    }
+
+    fn add_texture_material_bytes_opt(
+        &mut self,
+        name: &str,
+        image_bytes: &[u8],
+        options: &TextureMaterialOptions,
+        attributes: Option<&MaterialOptions>,
+        caller: &str,
+    ) -> Result<i32, SkpWriteError> {
+        self.check_material_order(caller)?;
         let dicts = match attributes {
             Some(a) => resolve_attribute_dicts(
                 &a.attributes,
@@ -1485,11 +1549,29 @@ impl SkpBuilder {
         if let Some(&slot) = self.materials_by_name.get(name) {
             return Ok(slot);
         }
-        let stored_path = options.filename.as_deref().unwrap_or("");
+        if image_bytes.is_empty() {
+            return Err(SkpWriteError::new(format!(
+                "empty texture image bytes for material: {name}"
+            )));
+        }
+        let subtype = detect_image_subtype(image_bytes)?;
+        let default_path;
+        let stored_path = match &options.filename {
+            Some(f) => f.as_str(),
+            None => {
+                let ext = match subtype {
+                    1 => ".jpg",
+                    3 => ".tif",
+                    _ => ".png",
+                };
+                default_path = format!("{name}{ext}");
+                &default_path
+            }
+        };
         let image = TextureSource {
             bytes: image_bytes,
             path: stored_path,
-            subtype: detect_image_subtype(image_bytes)?,
+            subtype,
         };
         let slot = self.material_writer.write_textured_material(
             name,
@@ -1986,6 +2068,7 @@ impl SkpBuilder {
         points: &[Point3],
         options: &PolylineOptions,
     ) -> Result<(), SkpWriteError> {
+        self.check_layer_handle(options.layer)?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         self.new_entity_count += add_polyline_to(writer, &mut self.root_topology, points, options)?;
@@ -2002,7 +2085,7 @@ impl SkpBuilder {
         p2: Point3,
         offset: f64,
     ) -> Result<(), SkpWriteError> {
-        ArchiveWriter::prepare_dimension(p1, p2, offset, None)?;
+        ArchiveWriter::prepare_dimension(p1, p2, offset, None, "")?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         writer.write_dimension(p1, p2, offset, None, &DimensionOptions::default())?;
@@ -2024,7 +2107,8 @@ impl SkpBuilder {
         self.add_dimension_with_options(p1, p2, offset_vector, &DimensionOptions::default())
     }
 
-    /// Add a linear dimension placed by an offset vector, with optional tag and hidden state.
+    /// Add a linear dimension placed by an offset vector, with optional tag, hidden state, and
+    /// custom label text.
     pub fn add_dimension_with_options(
         &mut self,
         p1: Point3,
@@ -2033,7 +2117,7 @@ impl SkpBuilder {
         options: &DimensionOptions,
     ) -> Result<(), SkpWriteError> {
         self.check_layer_handle(options.layer)?;
-        ArchiveWriter::prepare_dimension(p1, p2, 0.0, Some(offset_vector))?;
+        ArchiveWriter::prepare_dimension(p1, p2, 0.0, Some(offset_vector), &options.text)?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         writer.write_dimension(p1, p2, 0.0, Some(offset_vector), options)?;
@@ -2122,11 +2206,24 @@ impl SkpBuilder {
         point: Point3,
         normal: Point3,
     ) -> Result<(), SkpWriteError> {
+        self.add_section_plane_with_options(point, normal, &SectionPlaneOptions::default())
+    }
+
+    /// Add a section plane through `point` with `normal` (any length) and optional tag, hidden,
+    /// and locked flags.
+    pub fn add_section_plane_with_options(
+        &mut self,
+        point: Point3,
+        normal: Point3,
+        options: &SectionPlaneOptions,
+    ) -> Result<(), SkpWriteError> {
         check_finite_point(point, "section plane point")?;
         check_finite_point(normal, "section plane normal")?;
+        self.check_layer_handle(options.layer)?;
+        ArchiveWriter::prepare_section_plane(point, normal)?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
-        writer.write_section_plane(point, normal)?;
+        writer.write_section_plane(point, normal, options)?;
         self.new_entity_count += 1;
         self.face_count += 1;
         Ok(())
@@ -2409,6 +2506,7 @@ impl ComponentDefinitionBuilder<'_> {
         options: &PolylineOptions,
     ) -> Result<(), SkpWriteError> {
         self.check_writable("polylines")?;
+        self.skp.check_layer_handle(options.layer)?;
         let (writer, def) = self.parts();
         def.new_entity_count += add_polyline_to(writer, &mut def.topology, points, options)?;
         Ok(())
@@ -2513,6 +2611,34 @@ impl ComponentDefinitionBuilder<'_> {
         self.skp.check_layer_handle(options.layer)?;
         let (writer, def) = self.parts();
         writer.write_construction_point(position, options);
+        def.new_entity_count += 1;
+        Ok(())
+    }
+
+    /// Add a section plane inside this component definition.
+    pub fn add_section_plane(
+        &mut self,
+        point: Point3,
+        normal: Point3,
+    ) -> Result<(), SkpWriteError> {
+        self.add_section_plane_with_options(point, normal, &SectionPlaneOptions::default())
+    }
+
+    /// Add a section plane inside this component definition with optional tag, hidden, and locked
+    /// flags.
+    pub fn add_section_plane_with_options(
+        &mut self,
+        point: Point3,
+        normal: Point3,
+        options: &SectionPlaneOptions,
+    ) -> Result<(), SkpWriteError> {
+        check_finite_point(point, "section plane point")?;
+        check_finite_point(normal, "section plane normal")?;
+        self.check_writable("section planes")?;
+        self.skp.check_layer_handle(options.layer)?;
+        ArchiveWriter::prepare_section_plane(point, normal)?;
+        let (writer, def) = self.parts();
+        writer.write_section_plane(point, normal, options)?;
         def.new_entity_count += 1;
         Ok(())
     }

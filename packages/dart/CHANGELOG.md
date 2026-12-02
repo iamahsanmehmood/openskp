@@ -12,6 +12,13 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   `Material.id` and remaining `null` when unpainted, matching C++ (#746) and
   `SUDrawingElementGetMaterial` (**Changed results** for painted and default
   `"*"`-material labels and dimensions) (#285).
+- **Writer options for in-memory textures, dimension text, polyline tags, and section planes:**
+  added `SkpBuilder.addTextureMaterialBytes` (PNG, JPEG, and TIFF bytes in
+  memory with automatic `.png` / `.jpg` / `.tif` stored filename fallback),
+  custom `text` on `addDimension`, `layer` on `addPolyline`, `layer` / `hidden` /
+  `locked` on `SkpBuilder.addSectionPlane`, `ComponentDefinitionBuilder.addSectionPlane`
+  for section planes inside component definitions, and `SectionPlane.layer` in
+  the classic reader, matching C++ (#762, #766, #285).
 - **Classic model styles and full `Style` metadata:** `SkpModel.styles` is now
   populated for classic SketchUp 6–2020 files (`lib/src/legacy_styles.dart`)
   with `name`, `description`, `frontColor`, `backColor`, `items` (`Map<int,

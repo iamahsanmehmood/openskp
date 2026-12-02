@@ -1009,6 +1009,7 @@ class _ArchiveWriter:
     def _drawbase(
         self, mat: int = 0, layer: int = 0,
         hidden: bool = False, soft: bool = False, smooth: bool = False,
+        locked: bool = False,
     ) -> None:
         b = bytearray(10)
         struct.pack_into("<H", b, 0, mat)
@@ -1021,6 +1022,7 @@ class _ArchiveWriter:
         b[4] = 1
         b[5] = 1 if soft else 0
         b[6] = 1 if smooth else 0
+        b[7] = 1 if locked else 0
         struct.pack_into("<H", b, 8, layer)
         self.buf += bytes(b)
 
@@ -1515,6 +1517,7 @@ class _ArchiveWriter:
             Tuple[Point3, Tuple[float, float, float], Tuple[float, float, float], float, float, float, int]
         ] = None,
         polyline_num_edges: Optional[int] = None,
+        edge_layer: int = 0,
     ) -> Tuple[List[int], List[int], int]:
         """Write a chain of straight ``CEdge`` records connecting ``points``
         in order, sharing vertices/edges via ``vertex_slots``/
@@ -1626,7 +1629,7 @@ class _ArchiveWriter:
 
             edge_slot = self._new_of_known_class("CEdge", schema=2)
             self._preamble()
-            self._drawbase(hidden=hidden_edges, soft=soft_edges, smooth=smooth_edges)
+            self._drawbase(layer=edge_layer, hidden=hidden_edges, soft=soft_edges, smooth=smooth_edges)
             for p in (p1, p2):
                 s = vertex_slots.get(p)
                 if s is None:
@@ -1688,6 +1691,7 @@ class _ArchiveWriter:
         hidden_edges: bool = False,
         soft_edges: bool = False,
         smooth_edges: bool = False,
+        layer: int = 0,
     ) -> int:
         """Write a freeform polyline curve - a chain of straight ``CEdge``
         records connecting ``points`` in order, all sharing one ``CCurve``
@@ -1708,6 +1712,7 @@ class _ArchiveWriter:
             points, vertex_slots, edge_registry, closed,
             hidden_edges, soft_edges, smooth_edges,
             polyline_num_edges=pair_count,
+            edge_layer=layer,
         )
         return new_entities
 
@@ -2119,6 +2124,31 @@ def _resolve_construction_line_params(
     return p, (d[0] / dlen, d[1] / dlen, d[2] / dlen), -_CLINE_INFINITE, _CLINE_INFINITE
 
 
+def _validate_dimension_text(text: str) -> str:
+    if not isinstance(text, str):
+        raise SkpWriteError("add_dimension: text must be a str")
+    try:
+        encoded = text.encode("utf-16-le")
+    except UnicodeEncodeError as exc:
+        raise SkpWriteError("add_dimension: text contains an unpaired UTF-16 surrogate") from exc
+    if len(encoded) // 2 >= 0xFFFFFFFF:
+        raise SkpWriteError("string too long to encode")
+    return text
+
+
+def _prepare_section_plane(point: Point3, normal: Point3) -> Tuple[float, float, float, float]:
+    p = _finite_point3(point, "add_section_plane")
+    n = _finite_point3(normal, "add_section_plane")
+    nlen = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+    if not math.isfinite(nlen) or nlen == 0.0:
+        raise SkpWriteError("add_section_plane: normal must be nonzero")
+    a, b, c = n[0] / nlen, n[1] / nlen, n[2] / nlen
+    d = -(a * p[0] + b * p[1] + c * p[2])
+    if not math.isfinite(d):
+        raise SkpWriteError("add_section_plane: section plane offset must be finite")
+    return a, b, c, d
+
+
 class ComponentDefinitionBuilder:
     """Accumulates one component/group definition's geometry. Construct via
     :meth:`SkpBuilder.add_component_definition` or :meth:`SkpBuilder.
@@ -2289,17 +2319,19 @@ class ComponentDefinitionBuilder:
         hidden_edges: bool = False,
         soft_edges: bool = False,
         smooth_edges: bool = False,
+        layer: Optional[int] = None,
     ) -> None:
         """Add one freeform polyline curve to this definition - same
         signature and behavior as :meth:`SkpBuilder.add_polyline`, except
         vertices/edges are shared only within this definition."""
         self._check_writable("polylines")
+        self._skp._check_layer_handle(layer)
         points = [(float(p[0]), float(p[1]), float(p[2])) for p in points]
         if len(points) < 2:
             raise SkpWriteError("a polyline needs at least 2 points")
         self._new_entity_count += self._skp._definition_writer.write_polyline(
             points, self._vertex_slots, self._edge_registry,
-            closed, hidden_edges, soft_edges, smooth_edges,
+            closed, hidden_edges, soft_edges, smooth_edges, layer or 0,
         )
 
     def add_instance(
@@ -2440,14 +2472,18 @@ class ComponentDefinitionBuilder:
         offset_vector: Optional[Point3] = None,
         layer: Optional[int] = None,
         hidden: bool = False,
+        text: str = "",
     ) -> None:
         """Add a FREE linear dimension between two explicit points (inches,
         local to this definition) - same signature and behavior as
         :meth:`SkpBuilder.add_dimension`."""
         self._check_writable("dimensions")
         self._skp._check_layer_handle(layer)
+        text = _validate_dimension_text(text)
         prepared = self._skp._prepare_dimension(p1, p2, offset=offset, offset_vector=offset_vector)
-        self._skp._emit_dimension(self._skp._definition_writer, *prepared, layer=layer, hidden=hidden)
+        self._skp._emit_dimension(
+            self._skp._definition_writer, *prepared, layer=layer, hidden=hidden, text=text,
+        )
         self._new_entity_count += 1
 
     def add_text(
@@ -2525,6 +2561,27 @@ class ComponentDefinitionBuilder:
         for v in (p[0], p[1], p[2], 0.0, 0.0, 0.0):
             writer.buf += _f64(v)
         writer.buf += bytes(1)
+        self._new_entity_count += 1
+
+    def add_section_plane(
+        self,
+        point: Point3,
+        normal: Point3,
+        *,
+        layer: Optional[int] = None,
+        hidden: bool = False,
+        locked: bool = False,
+    ) -> None:
+        """Add a section plane inside this component definition."""
+        self._check_writable("section planes")
+        self._skp._check_layer_handle(layer)
+        a, b, c, d = _prepare_section_plane(point, normal)
+        w = self._skp._definition_writer
+        w._new_of_known_class("CSectionPlane", schema=3)
+        w._preamble()
+        w._drawbase(mat=0, layer=layer or 0, hidden=hidden, locked=locked)
+        for v in (a, b, c, d):
+            w.buf += _f64(v)
         self._new_entity_count += 1
 
     def __enter__(self) -> "ComponentDefinitionBuilder":
@@ -2805,6 +2862,54 @@ class SkpBuilder:
         stored_path = image_path if filename is None else filename
         slot = self._material_writer.write_textured_material(
             name, image_bytes, stored_path, subtype=subtype,
+            applied_width=applied_width, applied_height=applied_height,
+            opacity=opacity, attribute_dicts=resolved_attribute_dicts,
+        )
+        self.materials_by_name[name] = slot
+        self._applied_sizes[slot] = (
+            1.0 if applied_width is None else float(applied_width),
+            1.0 if applied_height is None else float(applied_height),
+        )
+        self._material_count += 1
+        return slot
+
+    def add_texture_material_bytes(
+        self, name: str, image_bytes: Union[bytes, bytearray, memoryview],
+        applied_width: Optional[float] = None,
+        applied_height: Optional[float] = None,
+        opacity: Optional[float] = None,
+        filename: Optional[str] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
+    ) -> int:
+        """Register an image-textured material from PNG, JPEG, or TIFF bytes
+        already in memory and return a handle to pass as `add_face`'s
+        ``material`` argument.
+
+        When ``filename`` is ``None``, the stored ``CTexture`` path defaults
+        to ``name`` plus ``.png``, ``.jpg``, or ``.tif`` according to the
+        detected image subtype.
+        """
+        if self._geometry_writer is not None:
+            raise SkpWriteError("add_texture_material_bytes must be called before any add_face calls")
+        if self._layer_writer is not None:
+            raise SkpWriteError("add_texture_material_bytes must be called before any add_layer calls")
+        if self._definition_writer is not None:
+            raise SkpWriteError("add_texture_material_bytes must be called before any add_component_definition calls")
+        if name in self.materials_by_name:
+            return self.materials_by_name[name]
+        resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
+        if not isinstance(image_bytes, (bytes, bytearray, memoryview)):
+            raise SkpWriteError("image_bytes must be bytes-like")
+        raw_bytes = bytes(image_bytes)
+        if not raw_bytes:
+            raise SkpWriteError(f"empty texture image bytes for material: {name}")
+        subtype = _detect_image_subtype(raw_bytes)
+        ext = ".jpg" if subtype == 1 else (".tif" if subtype == 3 else ".png")
+        stored_path = f"{name}{ext}" if filename is None else filename
+        slot = self._material_writer.write_textured_material(
+            name, raw_bytes, stored_path, subtype=subtype,
             applied_width=applied_width, applied_height=applied_height,
             opacity=opacity, attribute_dicts=resolved_attribute_dicts,
         )
@@ -3526,6 +3631,7 @@ class SkpBuilder:
         hidden_edges: bool = False,
         soft_edges: bool = False,
         smooth_edges: bool = False,
+        layer: Optional[int] = None,
     ) -> None:
         """Add one freeform polyline curve - a chain of straight edges
         (``points`` in order, at least 2) grouped into one genuine
@@ -3540,17 +3646,19 @@ class SkpBuilder:
         ``closed``, if true, also connects the last point back to the
         first. ``hidden_edges``/``soft_edges``/``smooth_edges`` apply to
         every edge (all newly declared, since a polyline's own points are
-        essentially never shared with prior geometry).
+        essentially never shared with prior geometry). ``layer``, if given,
+        assigns every newly declared edge of the polyline to that tag.
 
         >>> builder.add_polyline([(0, 0, 0), (10, 10, 0), (20, 0, 0), (30, 10, 0)])
         """
+        self._check_layer_handle(layer)
         points = [(float(p[0]), float(p[1]), float(p[2])) for p in points]
         if len(points) < 2:
             raise SkpWriteError("a polyline needs at least 2 points")
         self._ensure_geometry_writer()
         self._new_entity_count += self._geometry_writer.write_polyline(
             points, self._vertex_slots, self._edge_registry,
-            closed, hidden_edges, soft_edges, smooth_edges,
+            closed, hidden_edges, soft_edges, smooth_edges, layer or 0,
         )
         self._face_count += 1  # reuses the "at least one root entity" check in to_bytes
 
@@ -3753,11 +3861,12 @@ class SkpBuilder:
         *,
         layer: Optional[int] = None,
         hidden: bool = False,
+        text: str = "",
     ) -> None:
         w._new_of_known_class("CDimensionLinear", schema=6)
         w._preamble()
         w._drawbase(mat=0, layer=layer or 0, hidden=hidden)
-        w._write_str("")                     # auto-computed measurement text
+        w._write_str(text)                   # empty = auto-computed measurement text
         if self._dim_font_slot is None:
             # one CSkFont per file, serialized INLINE at the first
             # annotation's font field and reused by back-ref afterwards
@@ -3915,17 +4024,20 @@ class SkpBuilder:
         offset_vector: Optional[Point3] = None,
         layer: Optional[int] = None,
         hidden: bool = False,
+        text: str = "",
     ) -> None:
         """Add a FREE linear dimension between two explicit points (inches,
         world space). ``offset`` is either a signed scalar distance in inches
         or a 3D offset vector (whose component perpendicular to ``p1 -> p2``
         determines the plane and side of the dimension line); ``offset_vector``
-        can also be passed by keyword.
+        can also be passed by keyword. ``text`` overrides the displayed label
+        (empty string keeps SketchUp's auto-computed measurement).
         """
         self._check_layer_handle(layer)
+        text = _validate_dimension_text(text)
         prepared = self._prepare_dimension(p1, p2, offset=offset, offset_vector=offset_vector)
         self._ensure_geometry_writer()
-        self._emit_dimension(self._geometry_writer, *prepared, layer=layer, hidden=hidden)
+        self._emit_dimension(self._geometry_writer, *prepared, layer=layer, hidden=hidden, text=text)
         self._new_entity_count += 1
         self._face_count += 1  # reuses the "at least one root entity" check in to_bytes
 
@@ -4033,7 +4145,15 @@ class SkpBuilder:
         self._new_entity_count += 1
         self._face_count += 1  # reuses the "at least one root entity" check in to_bytes
 
-    def add_section_plane(self, point: Point3, normal: Point3) -> None:
+    def add_section_plane(
+        self,
+        point: Point3,
+        normal: Point3,
+        *,
+        layer: Optional[int] = None,
+        hidden: bool = False,
+        locked: bool = False,
+    ) -> None:
         """Add a section plane (SketchUp's Section Plane tool) through
         ``point`` with the given ``normal`` (need not be unit length),
         matching ``Entities#add_section_plane([point, normal])``.
@@ -4049,18 +4169,13 @@ class SkpBuilder:
         here since this writer only ever produces v17-tagged files, same
         scope as ``add_dimension``/``add_text``/``add_construction_line``.
         """
+        self._check_layer_handle(layer)
+        a, b, c, d = _prepare_section_plane(point, normal)
         self._ensure_geometry_writer()
         w = self._geometry_writer
-        p = (float(point[0]), float(point[1]), float(point[2]))
-        n = (float(normal[0]), float(normal[1]), float(normal[2]))
-        nlen = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
-        if nlen == 0.0:
-            raise SkpWriteError("add_section_plane: normal must be nonzero")
-        a, b, c = n[0] / nlen, n[1] / nlen, n[2] / nlen
-        d = -(a * p[0] + b * p[1] + c * p[2])
         w._new_of_known_class("CSectionPlane", schema=3)
         w._preamble()
-        w._drawbase()
+        w._drawbase(mat=0, layer=layer or 0, hidden=hidden, locked=locked)
         for v in (a, b, c, d):
             w.buf += _f64(v)
         self._new_entity_count += 1

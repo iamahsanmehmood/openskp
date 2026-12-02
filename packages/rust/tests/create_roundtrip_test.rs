@@ -11,8 +11,9 @@ use std::f64::consts::PI;
 use openskp::create::{
     create, ArcOptions, AttributeDict, AttributeValue, CircleOptions, DefinitionOptions,
     DimensionOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
-    InstanceOptions, LayerOptions, Point3, PolylineOptions, SkpBuilder, TextOptions,
-    UvCorrespondence, DEFAULT_DIMENSION_OFFSET, DEFAULT_TEXT_LEADER,
+    InstanceOptions, LayerOptions, Point3, PolylineOptions, SectionPlaneOptions, SkpBuilder,
+    TextOptions, TextureMaterialOptions, UvCorrespondence, DEFAULT_DIMENSION_OFFSET,
+    DEFAULT_TEXT_LEADER,
 };
 use openskp::{AttributeKind, Definition, ParseOptions, SkpFile, SkpModel};
 
@@ -1769,6 +1770,7 @@ fn annotation_drawing_properties_round_trip() {
     let dim_options = DimensionOptions {
         layer: Some(layer),
         hidden: true,
+        ..Default::default()
     };
     let mut text_options = TextOptions {
         layer: Some(layer),
@@ -1885,6 +1887,7 @@ fn invalid_annotation_options_leave_archive_usable() {
     let bad_dim = DimensionOptions {
         layer: Some(999),
         hidden: false,
+        ..Default::default()
     };
     assert!(b
         .add_dimension_with_options([0.0; 3], [10.0, 0.0, 0.0], [0.0, 3.0, 0.0], &bad_dim)
@@ -2241,4 +2244,336 @@ fn textured_material_stores_sketchup_floor_average_color_for_png_and_white_for_j
 
     let needle = [100u8, 175, 120, 127, 0, 100, 175, 120, 255];
     assert!(raw.windows(needle.len()).any(|w| w == needle));
+}
+
+#[test]
+fn textured_material_from_bytes_round_trips() {
+    let mut b = create();
+    let topts = TextureMaterialOptions {
+        applied_width: Some(24.0),
+        applied_height: Some(12.0),
+        ..Default::default()
+    };
+    let brick = b
+        .add_texture_material_bytes("Brick", &fake_png_bytes(), &topts)
+        .unwrap();
+    assert_eq!(
+        b.add_texture_material_bytes(
+            "Brick",
+            &fake_png_bytes(),
+            &TextureMaterialOptions::default(),
+        )
+        .unwrap(),
+        brick
+    );
+    let jpg_bytes = [
+        0xFFu8, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F', 0xFF, 0xD9,
+    ];
+    let tile = b
+        .add_texture_material_bytes("Tile", &jpg_bytes, &TextureMaterialOptions::default())
+        .unwrap();
+    let tif_bytes = [b'I', b'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00];
+    let scan = b
+        .add_texture_material_bytes("Scan", &tif_bytes, &TextureMaterialOptions::default())
+        .unwrap();
+    let named = b
+        .add_texture_material_bytes(
+            "Custom",
+            &fake_png_bytes(),
+            &TextureMaterialOptions {
+                filename: Some("assets/brick_albedo.png".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    b.add_face(
+        &square(),
+        &FaceOptions {
+            material: Some(brick),
+            back_material: Some(tile),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_face(
+        &[
+            [200.0, 0.0, 0.0],
+            [300.0, 0.0, 0.0],
+            [300.0, 100.0, 0.0],
+            [200.0, 100.0, 0.0],
+        ],
+        &FaceOptions {
+            material: Some(scan),
+            back_material: Some(named),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let model = round_trip(&mut b);
+    assert_eq!(model.materials.len(), 4);
+    let by_name: BTreeMap<_, _> = model
+        .materials
+        .iter()
+        .map(|m| (m.name.as_str(), m))
+        .collect();
+    let mat = by_name["Brick"];
+    let tex = mat.texture.as_ref().expect("texture");
+    assert_eq!(tex.data.as_deref(), Some(fake_png_bytes().as_slice()));
+    assert_eq!(tex.filename, "Brick.png");
+    assert_eq!(tex.width, 24.0);
+    assert_eq!(tex.height, 12.0);
+    assert_eq!(
+        by_name["Tile"].texture.as_ref().unwrap().filename,
+        "Tile.jpg"
+    );
+    assert_eq!(
+        by_name["Scan"].texture.as_ref().unwrap().filename,
+        "Scan.tif"
+    );
+    assert_eq!(
+        by_name["Custom"].texture.as_ref().unwrap().filename,
+        "assets/brick_albedo.png"
+    );
+}
+
+#[test]
+fn textured_material_from_bytes_rejects_empty_and_unknown_bytes() {
+    let mut b = create();
+    assert!(b
+        .add_texture_material_bytes("Empty", &[], &TextureMaterialOptions::default())
+        .is_err());
+    assert!(b
+        .add_texture_material_bytes("Gif", b"GIF89a", &TextureMaterialOptions::default())
+        .is_err());
+    b.add_face(&square(), &FaceOptions::default()).unwrap();
+    assert!(b
+        .add_texture_material_bytes(
+            "TooLate",
+            &fake_png_bytes(),
+            &TextureMaterialOptions::default(),
+        )
+        .is_err());
+}
+
+#[test]
+fn polyline_layer_round_trips_on_every_edge() {
+    let mut b = create();
+    let walls = b.add_layer("Walls", &LayerOptions::default()).unwrap();
+    let room = {
+        let mut d = b
+            .add_component_definition("Room", &DefinitionOptions::default())
+            .unwrap();
+        d.add_polyline(
+            &[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [5.0, 5.0, 0.0]],
+            &PolylineOptions {
+                layer: Some(walls),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    b.add_instance(room, &InstanceOptions::default()).unwrap();
+    b.add_polyline(
+        &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]],
+        &PolylineOptions {
+            layer: Some(walls),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_polyline(
+        &[[0.0, 20.0, 0.0], [10.0, 20.0, 0.0]],
+        &PolylineOptions::default(),
+    )
+    .unwrap();
+
+    let model = round_trip(&mut b);
+    assert_eq!(model.root().edges.len(), 3);
+    let on_walls = model
+        .root()
+        .edges
+        .values()
+        .filter(|e| e.layer == "Walls")
+        .count();
+    let untagged = model
+        .root()
+        .edges
+        .values()
+        .filter(|e| e.layer.is_empty() || e.layer == "Layer0")
+        .count();
+    assert_eq!(on_walls, 2);
+    assert_eq!(untagged, 1);
+    let def = model
+        .definitions
+        .values()
+        .find(|d| d.name == "Room")
+        .expect("Room");
+    assert_eq!(def.edges.len(), 2);
+    assert!(def.edges.values().all(|e| e.layer == "Walls"));
+}
+
+#[test]
+fn polyline_rejects_a_foreign_layer_handle() {
+    let mut b = create();
+    let bad = PolylineOptions {
+        layer: Some(42),
+        ..Default::default()
+    };
+    assert!(b
+        .add_polyline(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]], &bad)
+        .is_err());
+    let mut def = b
+        .add_component_definition("Room", &DefinitionOptions::default())
+        .unwrap();
+    assert!(def
+        .add_polyline(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]], &bad)
+        .is_err());
+}
+
+#[test]
+fn dimension_text_override_round_trips() {
+    let mut b = create();
+    let room = {
+        let mut d = b
+            .add_component_definition("Room", &DefinitionOptions::default())
+            .unwrap();
+        d.add_face(&square(), &FaceOptions::default()).unwrap();
+        d.add_dimension_with_options(
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, -5.0, 0.0],
+            &DimensionOptions {
+                text: "Stud A".to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    b.add_instance(room, &InstanceOptions::default()).unwrap();
+    b.add_face(&square(), &FaceOptions::default()).unwrap();
+    b.add_dimension_with_options(
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [0.0, -5.0, 0.0],
+        &DimensionOptions {
+            text: "Wall A".to_owned(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_dimension_with_options(
+        [0.0, 0.0, 0.0],
+        [0.0, 10.0, 0.0],
+        [-5.0, 0.0, 0.0],
+        &DimensionOptions::default(),
+    )
+    .unwrap();
+
+    let model = round_trip(&mut b);
+    assert_eq!(model.root().dimensions.len(), 2);
+    assert_eq!(model.root().dimensions[0].text, "Wall A");
+    assert!(model.root().dimensions[1].text.is_empty());
+    let def = model
+        .definitions
+        .values()
+        .find(|d| d.name == "Room")
+        .expect("Room");
+    assert_eq!(def.dimensions.len(), 1);
+    assert_eq!(def.dimensions[0].text, "Stud A");
+}
+
+#[test]
+fn section_plane_options_round_trip_layer_and_hidden_flag() {
+    let mut b = create();
+    let cuts = b.add_layer("Cuts", &LayerOptions::default()).unwrap();
+    b.add_face(&square(), &FaceOptions::default()).unwrap();
+    b.add_section_plane_with_options(
+        [0.0, 0.0, 5.0],
+        [0.0, 0.0, 1.0],
+        &SectionPlaneOptions {
+            layer: Some(cuts),
+            hidden: true,
+            locked: true,
+        },
+    )
+    .unwrap();
+    b.add_section_plane([0.0, 5.0, 0.0], [0.0, 1.0, 0.0])
+        .unwrap();
+
+    let raw = b.to_bytes().unwrap();
+    let sp_pos = raw
+        .windows(b"CSectionPlane".len())
+        .position(|w| w == b"CSectionPlane")
+        .expect("CSectionPlane class declared");
+    // Class header: 2 (0xFFFF) + 2 (schema) + 2 (len) + 13 ("CSectionPlane") + 4 (preamble) = 23;
+    // drawbase[7] is the locked flag byte.
+    let db_pos = sp_pos - 6 + 23;
+    assert_eq!(raw[db_pos + 2], 1); // hidden
+    assert_eq!(raw[db_pos + 7], 1); // locked
+
+    let model = SkpFile::from_buffer(raw)
+        .parse(&ParseOptions::default())
+        .unwrap();
+    assert_eq!(model.root().section_planes.len(), 2);
+    assert_eq!(model.root().section_planes[0].layer, "Cuts");
+    assert!(model.root().section_planes[0].hidden);
+    assert!(!model.root().section_planes[1].hidden);
+    assert_ne!(model.root().section_planes[1].layer, "Cuts");
+}
+
+#[test]
+fn section_plane_inside_a_component_definition() {
+    let mut b = create();
+    let cuts = b.add_layer("Cuts", &LayerOptions::default()).unwrap();
+    let room = {
+        let mut d = b
+            .add_component_definition("Room", &DefinitionOptions::default())
+            .unwrap();
+        d.add_face(&square(), &FaceOptions::default()).unwrap();
+        d.add_section_plane_with_options(
+            [0.0, 0.0, 3.0],
+            [0.0, 0.0, -1.0],
+            &SectionPlaneOptions {
+                layer: Some(cuts),
+                hidden: true,
+                locked: false,
+            },
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    b.add_instance(room, &InstanceOptions::default()).unwrap();
+
+    let model = round_trip(&mut b);
+    let def = model
+        .definitions
+        .values()
+        .find(|d| d.name == "Room")
+        .expect("Room");
+    assert_eq!(def.section_planes.len(), 1);
+    assert_eq!(def.section_planes[0].layer, "Cuts");
+    assert!(def.section_planes[0].hidden);
+    assert!(model.root().section_planes.is_empty());
+}
+
+#[test]
+fn section_plane_rejects_a_foreign_layer_handle() {
+    let mut b = create();
+    let bad = SectionPlaneOptions {
+        layer: Some(42),
+        hidden: false,
+        locked: false,
+    };
+    assert!(b
+        .add_section_plane_with_options([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], &bad)
+        .is_err());
+    let mut def = b
+        .add_component_definition("Room", &DefinitionOptions::default())
+        .unwrap();
+    assert!(def
+        .add_section_plane_with_options([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], &bad)
+        .is_err());
 }

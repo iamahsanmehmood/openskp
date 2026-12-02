@@ -5400,3 +5400,130 @@ def test_textured_material_average_color_16bit_greyscale_modes(tmp_path):
     im_i = Image.frombytes("I", (2, 2), struct.pack("=4i", -50, 0x4080, 0x84FF, 0x20000))
     im_i.info["transparency"] = 0x4080
     assert create_module._average_pil_grey16_rgba(im_i, 4) == (112, 112, 112, 191)
+
+
+def test_textured_material_from_bytes_round_trips(tmp_path):
+    png = _make_test_png(size=4, rgb=(180, 70, 50))
+    jpg = _JPEG_FIXTURE
+    tif = bytes.fromhex(
+        "49492a00080000000a00000104000100000002000000010104000100000002000000020103000300000086000000"
+        "03010300010000000100000006010300010000000200000011010400010000008c00000015010300010000000300"
+        "000016010400010000000200000017010400010000000c0000001c01030001000000010000000000000008000800"
+        "08003c8cd23c8cd23c8cd23c8cd2"
+    )
+
+    builder = create()
+    brick = builder.add_texture_material_bytes("Brick", png, applied_width=24.0, applied_height=12.0)
+    tile = builder.add_texture_material_bytes("Tile", jpg)
+    scan = builder.add_texture_material_bytes("Scan", tif)
+    named = builder.add_texture_material_bytes("Custom", png, filename="custom/albedo.png")
+    assert builder.add_texture_material_bytes("Brick", png) == brick
+    for idx, handle in enumerate((brick, tile, scan, named)):
+        x0 = idx * 30.0
+        builder.add_face([(x0, 0.0, 0.0), (x0 + 10.0, 0.0, 0.0), (x0 + 10.0, 10.0, 0.0)], material=handle)
+
+    out = tmp_path / "tex_bytes.skp"
+    builder.save(str(out))
+    model = SkpFile.open(str(out)).parse()
+    by_name = {m.name: m for m in model.materials}
+    assert by_name["Brick"].texture is not None
+    assert by_name["Brick"].texture.data == png
+    assert by_name["Brick"].texture.filename == "Brick.png"
+    assert by_name["Brick"].texture.width == 24.0
+    assert by_name["Brick"].texture.height == 12.0
+    assert by_name["Tile"].texture.filename == "Tile.jpg"
+    assert by_name["Tile"].texture.data == jpg
+    assert by_name["Scan"].texture.filename == "Scan.tif"
+    assert by_name["Scan"].texture.data == tif
+    assert by_name["Custom"].texture.filename == "custom/albedo.png"
+
+
+def test_textured_material_from_bytes_rejects_empty_and_unknown_bytes():
+    builder = create()
+    with pytest.raises(SkpWriteError, match="empty texture image bytes"):
+        builder.add_texture_material_bytes("Empty", b"")
+    with pytest.raises(SkpWriteError):
+        builder.add_texture_material_bytes("Gif", b"GIF89a")
+
+    builder_after_face = create()
+    builder_after_face.add_face(SQUARE)
+    with pytest.raises(SkpWriteError, match="add_texture_material_bytes must be called before any add_face"):
+        builder_after_face.add_texture_material_bytes("Late", _make_test_png())
+
+
+def test_dimension_text_override_round_trips(tmp_path):
+    builder = create()
+    with builder.add_component_definition("Framed") as defn:
+        defn.add_face(SQUARE)
+        defn.add_dimension((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, -5.0, 0.0), text="Stud A")
+    builder.add_instance(defn)
+    builder.add_face(SQUARE)
+    builder.add_dimension((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, -5.0, 0.0), text="Wall A")
+    builder.add_dimension((0.0, 0.0, 0.0), (0.0, 10.0, 0.0), (-5.0, 0.0, 0.0))
+
+    out = tmp_path / "dim_text.skp"
+    builder.save(str(out))
+    model = SkpFile.open(str(out)).parse()
+    assert [d.text for d in model.root.dimensions] == ["Wall A", ""]
+    framed = next(d for d in model.definitions.values() if d.name == "Framed")
+    assert [d.text for d in framed.dimensions] == ["Stud A"]
+
+
+def test_polyline_layer_round_trips_and_rejects_foreign_handle(tmp_path):
+    builder = create()
+    walls = builder.add_layer("Walls")
+    with builder.add_component_definition("SubPoly") as sub:
+        sub.add_polyline([(0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (5.0, 5.0, 0.0)], layer=walls)
+    builder.add_instance(sub)
+    builder.add_polyline([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0)], layer=walls)
+    builder.add_polyline([(0.0, 20.0, 0.0), (10.0, 20.0, 0.0)])
+
+    with pytest.raises(SkpWriteError):
+        builder.add_polyline([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)], layer=42)
+
+    out = tmp_path / "poly_layer.skp"
+    builder.save(str(out))
+    model = SkpFile.open(str(out)).parse()
+    assert len(model.root.edges) == 3
+    tagged = sum(1 for e in model.root.edges.values() if e.layer == walls)
+    untagged = sum(1 for e in model.root.edges.values() if e.layer is None)
+    assert tagged == 2
+    assert untagged == 1
+    sub_def = next(d for d in model.definitions.values() if d.name == "SubPoly")
+    assert len(sub_def.edges) == 2
+    assert all(e.layer == walls for e in sub_def.edges.values())
+
+
+def test_section_plane_options_and_component_definition_round_trip(tmp_path):
+    builder = create()
+    cuts = builder.add_layer("Cuts")
+    with builder.add_component_definition("Room") as room:
+        room.add_face(SQUARE)
+        room.add_section_plane((0.0, 0.0, 3.0), (0.0, 0.0, -1.0), layer=cuts, hidden=True, locked=True)
+    builder.add_instance(room)
+    builder.add_face(SQUARE)
+    builder.add_section_plane((0.0, 0.0, 5.0), (0.0, 0.0, 1.0), layer=cuts, hidden=True, locked=True)
+    builder.add_section_plane((0.0, 5.0, 0.0), (0.0, 1.0, 0.0))
+
+    with pytest.raises(SkpWriteError):
+        builder.add_section_plane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), layer=42)
+
+    raw = builder.to_bytes()
+    _, root, _layers, _materials = legacy._walk(raw)
+    root_sps = [v for (_s, n, v) in root if n == "CSectionPlane"]
+    assert root_sps[0]["db"]["hidden"] == 1
+    assert root_sps[1]["db"]["hidden"] == 0
+
+    out = tmp_path / "section_opts.skp"
+    out.write_bytes(raw)
+    model = SkpFile.open(str(out)).parse()
+    assert len(model.root.section_planes) == 2
+    assert model.root.section_planes[0].layer == "Cuts"
+    assert model.root.section_planes[0].hidden is True
+    assert model.root.section_planes[1].hidden is False
+    assert model.root.section_planes[1].layer == ""
+    room_def = next(d for d in model.definitions.values() if d.name == "Room")
+    assert len(room_def.section_planes) == 1
+    assert room_def.section_planes[0].layer == "Cuts"
+    assert room_def.section_planes[0].hidden is True
+

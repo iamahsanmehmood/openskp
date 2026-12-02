@@ -50,6 +50,9 @@ fn resolve_layers(d: &mut RawDefinition, names: &BTreeMap<EntityId, String>, o: 
     for text in &mut d.builder.texts {
         resolve_layer(&mut text.layer, names, o);
     }
+    for sp in &mut d.builder.section_planes {
+        resolve_layer(&mut sp.layer, names, o);
+    }
 }
 
 fn definition(

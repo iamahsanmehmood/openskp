@@ -1590,5 +1590,132 @@ namespace OpenSkp.Tests
         // 1x1 opaque black PNG (greyscale + alpha, LA = (0, 255)).
         private static byte[] TinyPng() => Convert.FromBase64String(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+
+        [Fact]
+        public void TexturedMaterialFromBytesRoundTrips()
+        {
+            var b = SkpCreate.NewFile();
+            byte[] png = TinyPng();
+            int brick = b.AddTextureMaterialBytes("Brick", png, new TextureMaterialOptions
+            {
+                AppliedWidth = 24.0,
+                AppliedHeight = 12.0,
+            });
+            Assert.Equal(brick, b.AddTextureMaterialBytes("Brick", png));
+            byte[] jpgBytes = { 0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0xFF, 0xD9 };
+            int tile = b.AddTextureMaterialBytes("Tile", jpgBytes);
+            byte[] tifBytes = { (byte)'I', (byte)'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00 };
+            int scan = b.AddTextureMaterialBytes("Scan", tifBytes);
+            int custom = b.AddTextureMaterialBytes("Custom", png, filename: "assets/brick_albedo.png");
+
+            b.AddFace(Square(), material: brick, backMaterial: tile);
+            b.AddFace(Square(x0: 200), material: scan, backMaterial: custom);
+
+            var model = SkpFile.Parse(b.ToBytes());
+            Assert.Equal(4, model.Materials.Count);
+            var mat = model.Materials[0];
+            Assert.Equal("Brick", mat.Name);
+            Assert.NotNull(mat.Texture);
+            Assert.Equal(png, mat.Texture!.Data);
+            Assert.Equal("Brick.png", mat.Texture.Filename);
+            Assert.Equal(24.0, mat.Texture.Width);
+            Assert.Equal(12.0, mat.Texture.Height);
+            Assert.Equal("Tile.jpg", model.Materials[1].Texture!.Filename);
+            Assert.Equal("Scan.tif", model.Materials[2].Texture!.Filename);
+            Assert.Equal("assets/brick_albedo.png", model.Materials[3].Texture!.Filename);
+        }
+
+        [Fact]
+        public void TexturedMaterialFromBytesRejectsEmptyUnknownAndOutOfOrder()
+        {
+            var b = SkpCreate.NewFile();
+            Assert.Throws<SkpWriteException>(() => b.AddTextureMaterialBytes("Empty", Array.Empty<byte>()));
+            Assert.Throws<SkpWriteException>(() => b.AddTextureMaterialBytes("Gif", System.Text.Encoding.ASCII.GetBytes("GIF89a")));
+            b.AddFace(Square());
+            Assert.Throws<SkpWriteException>(() => b.AddTextureMaterialBytes("TooLate", TinyPng()));
+        }
+
+        [Fact]
+        public void PolylineLayerRoundTripsOnEveryEdgeAndRejectsForeignHandle()
+        {
+            var b = SkpCreate.NewFile();
+            int walls = b.AddLayer("Walls");
+            ComponentDefinitionBuilder room;
+            using (room = b.AddComponentDefinition("Room"))
+            {
+                room.AddPolyline(new (double, double, double)[] { (0, 0, 0), (5, 0, 0), (5, 5, 0) }, new PolylineOptions { Layer = walls });
+            }
+            b.AddInstance(room);
+            b.AddPolyline(new (double, double, double)[] { (0, 0, 0), (10, 0, 0), (10, 10, 0) }, new PolylineOptions { Layer = walls });
+            b.AddPolyline(new (double, double, double)[] { (0, 20, 0), (10, 20, 0) });
+
+            var model = SkpFile.Parse(b.ToBytes());
+            Assert.Equal(3, model.Root.Edges.Count);
+            Assert.Equal(2, model.Root.Edges.Values.Count(e => e.Layer == "Walls"));
+            Assert.Equal(1, model.Root.Edges.Values.Count(e => string.IsNullOrEmpty(e.Layer) || e.Layer == "Layer0"));
+            var roomDef = model.Definitions.Values.First(d => d.Name == "Room");
+            Assert.Equal(2, roomDef.Edges.Count);
+            Assert.All(roomDef.Edges.Values, e => Assert.Equal("Walls", e.Layer));
+
+            var bad = SkpCreate.NewFile();
+            Assert.Throws<SkpWriteException>(() => bad.AddPolyline(new (double, double, double)[] { (0, 0, 0), (10, 0, 0) }, new PolylineOptions { Layer = 42 }));
+        }
+
+        [Fact]
+        public void DimensionTextOverrideRoundTrips()
+        {
+            var b = SkpCreate.NewFile();
+            ComponentDefinitionBuilder room;
+            using (room = b.AddComponentDefinition("Room"))
+            {
+                room.AddFace(Square());
+                room.AddDimension((0, 0, 0), (10, 0, 0), (0, -5, 0), new DimensionOptions { Text = "Stud A" });
+            }
+            b.AddInstance(room);
+            b.AddFace(Square());
+            b.AddDimension((0, 0, 0), (10, 0, 0), (0, -5, 0), new DimensionOptions { Text = "Wall A" });
+            b.AddDimension((0, 0, 0), (0, 10, 0), (-5, 0, 0), new DimensionOptions());
+
+            var model = SkpFile.Parse(b.ToBytes());
+            Assert.Equal(2, model.Root.Dimensions.Count);
+            Assert.Equal("Wall A", model.Root.Dimensions[0].Text);
+            Assert.Equal("", model.Root.Dimensions[1].Text);
+            var roomDef = model.Definitions.Values.First(d => d.Name == "Room");
+            Assert.Single(roomDef.Dimensions);
+            Assert.Equal("Stud A", roomDef.Dimensions[0].Text);
+        }
+
+        [Fact]
+        public void SectionPlaneOptionsRoundTripAndInsideComponentDefinition()
+        {
+            var b = SkpCreate.NewFile();
+            int cuts = b.AddLayer("Cuts");
+            ComponentDefinitionBuilder room;
+            using (room = b.AddComponentDefinition("Room"))
+            {
+                room.AddFace(Square());
+                room.AddSectionPlane((0, 0, 3), (0, 0, -1), new SectionPlaneOptions { Layer = cuts, Hidden = true });
+            }
+            b.AddInstance(room);
+            b.AddFace(Square());
+            b.AddSectionPlane((0, 0, 5), (0, 0, 1), new SectionPlaneOptions { Layer = cuts, Hidden = true, Locked = true });
+            b.AddSectionPlane((0, 5, 0), (0, 1, 0));
+
+            var model = SkpFile.Parse(b.ToBytes());
+            Assert.Equal(2, model.Root.SectionPlanes.Count);
+            Assert.Equal("Cuts", model.Root.SectionPlanes[0].Layer);
+            Assert.True(model.Root.SectionPlanes[0].Hidden);
+            Assert.False(model.Root.SectionPlanes[1].Hidden);
+            Assert.NotEqual("Cuts", model.Root.SectionPlanes[1].Layer);
+
+            var roomDef = model.Definitions.Values.First(d => d.Name == "Room");
+            Assert.Single(roomDef.SectionPlanes);
+            Assert.Equal("Cuts", roomDef.SectionPlanes[0].Layer);
+            Assert.True(roomDef.SectionPlanes[0].Hidden);
+
+            var bad = SkpCreate.NewFile();
+            bad.AddFace(Square());
+            Assert.Throws<SkpWriteException>(() => bad.AddSectionPlane((0, 0, 0), (0, 0, 1), new SectionPlaneOptions { Layer = 42 }));
+        }
     }
 }

@@ -17,7 +17,7 @@ use super::geometry::{
 };
 use super::{
     AttributeValue, Color4, DimensionOptions, GuideOptions, Matrix3x3, OrderedAttributeDict,
-    OrderedAttributeDictList, Point3, SkpWriteError, TextOptions, UvPoint,
+    OrderedAttributeDictList, Point3, SectionPlaneOptions, SkpWriteError, TextOptions, UvPoint,
 };
 use crate::glb_textures::decode_png_rgba;
 
@@ -630,6 +630,17 @@ impl ArchiveWriter {
     }
 
     fn drawbase(&mut self, mat: i32, layer: i32, hidden: bool, edges: EdgeFlags) {
+        self.drawbase_locked(mat, layer, hidden, edges, false);
+    }
+
+    fn drawbase_locked(
+        &mut self,
+        mat: i32,
+        layer: i32,
+        hidden: bool,
+        edges: EdgeFlags,
+        locked: bool,
+    ) {
         let mut b = [0u8; 10];
         write_u16_at(&mut b, 0, mat as u16);
         b[2] = u8::from(hidden);
@@ -639,13 +650,9 @@ impl ArchiveWriter {
         b[4] = 1;
         b[5] = u8::from(edges.soft);
         b[6] = u8::from(edges.smooth);
+        b[7] = u8::from(locked);
         write_u16_at(&mut b, 8, layer as u16);
         self.buf.extend_from_slice(&b);
-    }
-
-    /// A drawbase with default material/layer and no flags.
-    fn plain_drawbase(&mut self) {
-        self.drawbase(0, 0, false, EdgeFlags::default());
     }
 
     /// A guide's drawbase: default material, the guide's layer and hidden flag.
@@ -750,6 +757,7 @@ impl ArchiveWriter {
         p2: Point3,
         offset: f64,
         offset_vector: Option<Point3>,
+        text: &str,
     ) -> Result<(Point3, Point3, f64), SkpWriteError> {
         if p1.iter().chain(&p2).any(|c| !c.is_finite()) {
             return Err(SkpWriteError::new(
@@ -758,6 +766,9 @@ impl ArchiveWriter {
         }
         if p1 == p2 {
             return Err(SkpWriteError::new("add_dimension endpoints coincide"));
+        }
+        if text.encode_utf16().count() >= 0xFFFF_FFFF {
+            return Err(SkpWriteError::new("string too long to encode"));
         }
         let mut offset = offset;
         let mut normal = [0.0, 0.0, 1.0];
@@ -810,7 +821,8 @@ impl ArchiveWriter {
         offset_vector: Option<Point3>,
         options: &DimensionOptions,
     ) -> Result<(), SkpWriteError> {
-        let (normal, xaxis, offset) = Self::prepare_dimension(p1, p2, offset, offset_vector)?;
+        let (normal, xaxis, offset) =
+            Self::prepare_dimension(p1, p2, offset, offset_vector, &options.text)?;
         self.new_of_known_class("CDimensionLinear", DIMENSION_LINEAR_SCHEMA);
         self.preamble(None, false);
         self.drawbase(
@@ -819,7 +831,7 @@ impl ArchiveWriter {
             options.hidden,
             EdgeFlags::default(),
         );
-        self.write_str("")?; // auto-computed measurement text
+        self.write_str(&options.text)?; // empty = auto-computed measurement text
         self.write_dim_font_ref();
         // connection 1: [u8 0][u32 0][u32 type=1][u32 4][point A], null ref
         self.buf.put_zeros(5);
@@ -1013,6 +1025,26 @@ impl ArchiveWriter {
         self.buf.put_zeros(1);
     }
 
+    pub(super) fn prepare_section_plane(
+        point: Point3,
+        normal: Point3,
+    ) -> Result<[f64; 4], SkpWriteError> {
+        let nlen = normal[0].hypot(normal[1]).hypot(normal[2]);
+        if !nlen.is_finite() || nlen == 0.0 {
+            return Err(SkpWriteError::new(
+                "add_section_plane: normal must be nonzero",
+            ));
+        }
+        let (a, b, c) = (normal[0] / nlen, normal[1] / nlen, normal[2] / nlen);
+        let d = -(a * point[0] + b * point[1] + c * point[2]);
+        if !d.is_finite() {
+            return Err(SkpWriteError::new(
+                "add_section_plane: section plane offset must be finite",
+            ));
+        }
+        Ok([a, b, c, d])
+    }
+
     /// A section plane: preamble + drawbase + (a, b, c, d) with a*x + b*y + c*z + d = 0 (unit
     /// normal, d = -(normal . point)), the form `SectionPlane#get_plane` returns. The v18+
     /// name/label pair is omitted: this writer only produces v17 files.
@@ -1020,19 +1052,19 @@ impl ArchiveWriter {
         &mut self,
         point: Point3,
         normal: Point3,
+        options: &SectionPlaneOptions,
     ) -> Result<(), SkpWriteError> {
-        let nlen = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-        if nlen == 0.0 {
-            return Err(SkpWriteError::new(
-                "add_section_plane: normal must be nonzero",
-            ));
-        }
-        let (a, b, c) = (normal[0] / nlen, normal[1] / nlen, normal[2] / nlen);
-        let d = -(a * point[0] + b * point[1] + c * point[2]);
+        let plane = Self::prepare_section_plane(point, normal)?;
         self.new_of_known_class("CSectionPlane", SECTION_PLANE_SCHEMA);
         self.preamble(None, false);
-        self.plain_drawbase();
-        for v in [a, b, c, d] {
+        self.drawbase_locked(
+            0,
+            options.layer.unwrap_or(0),
+            options.hidden,
+            EdgeFlags::default(),
+            options.locked,
+        );
+        for v in plane {
             self.buf.put_f64(v);
         }
         Ok(())
@@ -1340,6 +1372,7 @@ impl ArchiveWriter {
         closed: bool,
         flags: EdgeFlags,
         curve: ChainCurve<'_>,
+        edge_layer: i32,
     ) -> EdgeChain {
         let n = points.len();
         let pair_count = if closed { n } else { n.saturating_sub(1) };
@@ -1460,7 +1493,7 @@ impl ArchiveWriter {
 
             let edge_slot = self.new_of_known_class("CEdge", 2);
             self.preamble(None, false);
-            self.drawbase(0, 0, flags.hidden, flags);
+            self.drawbase(0, edge_layer, flags.hidden, flags);
             for (pt, key) in [(p1, k1), (p2, k2)] {
                 match topo.vertex_slots.get(&key).copied() {
                     Some(slot) => self.backref(slot),
@@ -1508,7 +1541,7 @@ impl ArchiveWriter {
         params: &ArcCurveParams,
         flags: EdgeFlags,
     ) -> i32 {
-        self.write_edge_chain(points, topo, false, flags, ChainCurve::Arc(params))
+        self.write_edge_chain(points, topo, false, flags, ChainCurve::Arc(params), 0)
             .new_entities
     }
 
@@ -1520,8 +1553,9 @@ impl ArchiveWriter {
         topo: &mut Topology,
         closed: bool,
         flags: EdgeFlags,
+        layer: i32,
     ) -> i32 {
-        self.write_edge_chain(points, topo, closed, flags, ChainCurve::Polyline)
+        self.write_edge_chain(points, topo, closed, flags, ChainCurve::Polyline, layer)
             .new_entities
     }
 
@@ -1558,11 +1592,11 @@ impl ArchiveWriter {
         }
 
         let curve = spec.curve.map_or(ChainCurve::None, ChainCurve::Arc);
-        let outer = self.write_edge_chain(points, topo, true, spec.edges, curve);
+        let outer = self.write_edge_chain(points, topo, true, spec.edges, curve, 0);
         let mut new_entities = outer.new_entities;
         let mut hole_loops = Vec::with_capacity(spec.holes.len());
         for hole in spec.holes {
-            let chain = self.write_edge_chain(hole, topo, true, spec.edges, ChainCurve::None);
+            let chain = self.write_edge_chain(hole, topo, true, spec.edges, ChainCurve::None, 0);
             new_entities += chain.new_entities;
             hole_loops.push(chain);
         }
