@@ -113,6 +113,9 @@ export interface TextEntity {
   leaderType?: number;
   arrowType?: number;
   displayLeader?: boolean;
+  /** ID of the material painted on the label (`Material.id`), which colors its
+   * text and leader; null when it has SketchUp's default color. */
+  materialId?: number | null;
 }
 
 /**
@@ -142,6 +145,9 @@ export interface Dimension {
   offsetVector?: [number, number, number] | null;
   /** Explicit tag name, or empty string for the default tag (Layer0). */
   layer?: string;
+  /** ID of the material painted on the dimension (`Material.id`), which colors
+   * its text and lines; null when it has SketchUp's default color. */
+  materialId?: number | null;
 }
 
 /**
@@ -950,6 +956,7 @@ export function buildModelFromParsed(parsed: ParsedRawData): SkpModel {
     text: dm.text,
     hidden: dm.hidden ?? false,
     layer: resolveAnnotationLayer(dm.layer, undefined, layerIdToName),
+    materialId: dm.materialId ?? null,
   }));
 
   const finalDefinitions = new Map<number, Definition>();
@@ -1095,6 +1102,7 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     leaderType: txt.leaderType ?? 2,
     arrowType: txt.arrowType ?? 3,
     displayLeader: txt.displayLeader ?? true,
+    materialId: txt.materialId ?? null,
   }));
   const dimensions: Dimension[] = (d.builder.dimensions || []).map((dim) => ({
     text: dim.text || '',
@@ -1106,6 +1114,7 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     normal: dim.normal ?? null,
     offsetVector: dim.offsetVector ?? null,
     layer: resolveAnnotationLayer(dim.layer, dim.layerId, layerIdToName),
+    materialId: dim.materialId ?? null,
   }));
   const constructionLines: ConstructionLine[] = (d.builder.constructionLines || []).map((cl) => ({
     point: cl.point,

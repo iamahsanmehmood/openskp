@@ -92,6 +92,7 @@ namespace OpenSkp
                     Text = dm.Text,
                     Hidden = dm.Hidden,
                     Layer = ResolveAnnotationLayer(dm.Layer, parsed.LayerIdToName),
+                    MaterialId = dm.MaterialId,
                 });
             }
 
@@ -328,6 +329,7 @@ namespace OpenSkp
                     LeaderType = txt.LeaderType,
                     ArrowType = txt.ArrowType,
                     DisplayLeader = txt.DisplayLeader,
+                    MaterialId = txt.MaterialId,
                 });
             }
             foreach (var dim in d.Builder.Dimensions)
@@ -343,6 +345,7 @@ namespace OpenSkp
                     Normal = dim.Normal,
                     OffsetVector = dim.OffsetVector,
                     Layer = ResolveAnnotationLayer(dim.Layer, layerIdToName),
+                    MaterialId = dim.MaterialId,
                 });
             }
             foreach (var cl in d.Builder.ConstructionLines)

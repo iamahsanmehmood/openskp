@@ -94,12 +94,14 @@ export class GeometryBuilder {
     leaderType?: number;
     arrowType?: number;
     displayLeader?: boolean;
+    materialId?: number | null;
   }[] = [];
   dimensions: {
     text: string;
     hidden: boolean;
     layer?: string;
     layerId?: number | null;
+    materialId?: number | null;
     a?: [number, number, number] | null;
     b?: [number, number, number] | null;
     offset?: number;
@@ -153,12 +155,14 @@ export interface ParsedDefinition {
     leaderType?: number;
     arrowType?: number;
     displayLeader?: boolean;
+    materialId?: number | null;
   }[];
   dimensions?: {
     text: string;
     hidden: boolean;
     layer?: string;
     layerId?: number | null;
+    materialId?: number | null;
     a?: [number, number, number] | null;
     b?: [number, number, number] | null;
     offset?: number;

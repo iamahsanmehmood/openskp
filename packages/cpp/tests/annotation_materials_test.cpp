@@ -47,6 +47,12 @@ TEST(AnnotationMaterials, ReadsTheMaterialOfLabelsAndDimensionsInBothFormats) {
     const auto* unpainted = material(model, root.dimensions[1].material_id);
     ASSERT_NE(unpainted, nullptr);
     EXPECT_EQ(unpainted->color, (Color4{63, 63, 63, 255}));
+
+    if (!model.dimensions.empty()) {
+      ASSERT_EQ(model.dimensions.size(), 2U);
+      EXPECT_EQ(model.dimensions[0].material_id, root.dimensions[0].material_id);
+      EXPECT_EQ(model.dimensions[1].material_id, root.dimensions[1].material_id);
+    }
   }
 }
 

@@ -284,6 +284,17 @@ fn flat_tlv_has_fields(buf: &[u8], begin: usize, end: usize, first: u16, second:
     has_first && has_second
 }
 
+// The material painted on a drawing element (07D1 of its 07D0 properties), or
+// None when it has none.
+fn drawing_material(props: &[FlatTlvItem]) -> Option<EntityId> {
+    let mat = tlv_find_int(props, 0x07d1)?;
+    if mat.is_empty() || mat.len() > 8 {
+        return None;
+    }
+    let id = parse_varint(mat, 0, mat.len()).ok()?;
+    (id != 0).then_some(id as EntityId)
+}
+
 fn parse_one_5bcc<F>(
     model_dat: &[u8],
     j: usize,
@@ -311,12 +322,14 @@ where
     let a = dimension_connection_point(tlv_find_int(&body, 0x5bcd), id2pos, &mut resolve_path)?;
     let b = dimension_connection_point(tlv_find_int(&body, 0x5bce), id2pos, &mut resolve_path)?;
     let mut layer = String::new();
+    let mut material_id = None;
     let mut hidden = false;
     // Dimension base (59D8) owns the drawing properties. Connection targets may
     // contain other entities: never search those for the dimension's tag/flags.
     if let Some(base) = tlv_find_int(&body, 0x59d8) {
         if let Some(draw) = tlv_find_int(&tlv_items_int(base), 0x07d0) {
             let props = tlv_items_int(draw);
+            material_id = drawing_material(&props);
             if let Some(l) = tlv_find_int(&props, 0x07d2).filter(|l| !l.is_empty()) {
                 if let Ok(lid) = parse_varint(l, 0, l.len()) {
                     layer = lid.to_string();
@@ -350,6 +363,7 @@ where
         normal,
         offset_vector,
         layer,
+        material_id,
         hidden,
         text: String::new(),
     })
@@ -394,6 +408,7 @@ fn parse_text(
     }
     if let Some(draw) = tlv_find_int(&fields, 0x07d0) {
         let props = tlv_items_int(draw);
+        out.material_id = drawing_material(&props);
         if let Some(l) = tlv_find_int(&props, 0x07d2).filter(|l| !l.is_empty()) {
             if let Ok(lid) = parse_varint(l, 0, l.len()) {
                 out.layer = lid.to_string();
@@ -417,6 +432,7 @@ fn public_dimension(d: &RawDimension) -> Dimension {
         normal: d.normal,
         offset_vector: d.offset_vector,
         layer: d.layer.clone(),
+        material_id: d.material_id,
     }
 }
 

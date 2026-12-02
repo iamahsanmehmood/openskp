@@ -249,6 +249,7 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             normal: dm.normal,
             offset_vector: dm.offset_vector,
             layer,
+            material_id: dm.material_id,
         });
     }
     m.layer_names = layer_names;

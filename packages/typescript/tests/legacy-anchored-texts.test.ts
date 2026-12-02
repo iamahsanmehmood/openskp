@@ -277,6 +277,7 @@ describe('classic leader and screen text fixtures (#559)', () => {
         leaderType: 0,
         arrowType: 3,
         displayLeader: false,
+        materialId: null,
       },
       {
         text: 'Callout',
@@ -289,6 +290,7 @@ describe('classic leader and screen text fixtures (#559)', () => {
         leaderType: 2,
         arrowType: 3,
         displayLeader: true,
+        materialId: null,
       },
     ]);
   });
