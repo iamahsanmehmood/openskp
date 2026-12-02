@@ -1,4 +1,4 @@
-"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, and ``openskp scrub``)."""
+"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp scrub``, and ``openskp dataset``)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
-from . import SkpFile, SkpParseError, __version__, provenance_report, scrub
+from . import SkpFile, SkpParseError, __version__, dataset, provenance_report, scrub
 from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
 SUPPORTED_FORMATS: tuple[str, ...] = (
@@ -201,6 +201,29 @@ def _cmd_scrub(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_dataset_build(args: argparse.Namespace) -> int:
+    """Build a deterministic JSONL + ``.npz`` (and optional Parquet) dataset from a ``.skp`` folder."""
+    try:
+        summary = dataset.build(
+            args.folder,
+            args.output,
+            workers=getattr(args, "workers", None),
+            timeout=getattr(args, "timeout", 120.0),
+            parquet=getattr(args, "parquet", None),
+            include_hidden=bool(getattr(args, "include_hidden", False)),
+            recursive=not bool(getattr(args, "no_recursive", False)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, ImportError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(summary.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(summary.format_text())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Create and configure the top-level ``openskp`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -302,6 +325,73 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scrub_parser.set_defaults(func=_cmd_scrub)
 
+    dataset_parser = subparsers.add_parser(
+        "dataset",
+        help="Build machine-learning datasets from SketchUp (.skp) folders",
+    )
+    dataset_subparsers = dataset_parser.add_subparsers(
+        dest="dataset_command",
+        metavar="SUBCOMMAND",
+    )
+    dataset_parser.set_defaults(
+        func=lambda _args: (dataset_parser.print_help(), 0)[1]
+    )
+
+    ds_build_parser = dataset_subparsers.add_parser(
+        "build",
+        help="Build deterministic JSONL + NumPy .npz arrays (and optional Parquet) from .skp files",
+    )
+    ds_build_parser.add_argument(
+        "folder",
+        help="Input folder of .skp files (or path to a single .skp file)",
+    )
+    ds_build_parser.add_argument(
+        "output",
+        help="Output directory for models.jsonl, arrays/*.npz, summary.json, and optional models.parquet",
+    )
+    ds_build_parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Maximum parallel worker processes (default: min(cpu_count, 4))",
+    )
+    ds_build_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=120.0,
+        help="Per-file timeout in seconds; <= 0 disables timeout (default: 120)",
+    )
+    pq_group = ds_build_parser.add_mutually_exclusive_group()
+    pq_group.add_argument(
+        "--parquet",
+        dest="parquet",
+        action="store_true",
+        default=None,
+        help="Require writing models.parquet (fails if pyarrow is not installed)",
+    )
+    pq_group.add_argument(
+        "--no-parquet",
+        dest="parquet",
+        action="store_false",
+        help="Skip writing models.parquet even if pyarrow is installed",
+    )
+    ds_build_parser.add_argument(
+        "--include-hidden",
+        action="store_true",
+        help="Include faces and component/group placements marked hidden",
+    )
+    ds_build_parser.add_argument(
+        "--no-recursive",
+        action="store_true",
+        help="Only read .skp files directly inside the input folder (do not recurse)",
+    )
+    ds_build_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print deterministic summary JSON instead of human-readable summary",
+    )
+    ds_build_parser.set_defaults(func=_cmd_dataset_build)
+
     return parser
 
 
@@ -314,7 +404,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         len(args_list) == 1
         and not args_list[0].startswith("-")
-        and args_list[0] not in ("info", "convert", "scrub")
+        and args_list[0] not in ("info", "convert", "scrub", "dataset")
     ):
         args_list = ["info", args_list[0]]
 

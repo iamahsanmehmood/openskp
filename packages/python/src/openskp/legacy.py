@@ -3000,7 +3000,38 @@ def _model_color_by_tag(data: bytes, ver: int) -> bool:
     return data[at] == 1
 
 
-def _premodel_attribute_dictionaries(data: bytes) -> Dict[str, Dict[str, Any]]:
+def _read_classic_header_model_description(data: bytes) -> str:
+    """Read the CSketchUpModel header description string right before SUOptionsManager."""
+    eovm_marker = 'End-Of-Version-Map'.encode('utf-16-le')
+    idx = data.find(eovm_marker, 0, 8192)
+    if idx < 0:
+        return ''
+    start = idx + len(eovm_marker)
+    for opt_name in ('NamedOptions', 'UnitsOptions'):
+        opt_bytes = opt_name.encode('utf-16-le')
+        opt_idx = data.find(opt_bytes, start, start + 16384)
+        if opt_idx < 0:
+            continue
+        hdr_pos = opt_idx - 12
+        if hdr_pos <= start or data[opt_idx - 4:opt_idx - 1] != _STR_MARKER:
+            continue
+        for back in range(4, min(hdr_pos - start, 4100) + 1, 2):
+            cand = hdr_pos - back
+            if data[cand:cand + 3] == _STR_MARKER:
+                try:
+                    rr = _R(data, cand)
+                    val = rr.utf16()
+                    if rr.pos == hdr_pos:
+                        return val
+                except (LegacyParseError, UnicodeDecodeError, IndexError, struct.error):
+                    continue
+        break
+    return ''
+
+
+def _premodel_attribute_dictionaries(
+    data: bytes, _out_model_props: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Dict[str, Any]]:
     """The MODEL's own attribute dictionaries of a classic file.
 
     They sit in the region before the material manager that ``_walk`` never
@@ -3095,7 +3126,9 @@ def _premodel_attribute_dictionaries(data: bytes) -> Dict[str, Dict[str, Any]]:
     # not list it among the model's attribute dictionaries (checked with the
     # SDK on 440 corpus files: absent every time it is stored), so it is not
     # one here either.
-    out.pop('ModelProperties', None)
+    model_props = out.pop('ModelProperties', None)
+    if _out_model_props is not None and isinstance(model_props, dict):
+        _out_model_props.update(model_props)
     return out
 
 
@@ -3209,6 +3242,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
                 b = _Builder()
                 _fill_builder(b, d['ents'], slots, ar.pids, ar)
                 defs_dict[s] = {'guid': d['guid'], 'name': d['name'],
+                                'description': d.get('description', ''),
                                 'is_image': s in image_def_ids,
                                 'is_group': d.get('is_group', False),
                                 'always_faces_camera': d.get('faces_camera', False),
@@ -3237,13 +3271,18 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
             f"Failed while building root entities: {e}",
             stage="legacy_defs", definition_id="ROOT",
         ) from e
+    model_props_raw: Dict[str, Any] = {}
     try:
-        model_attribute_dicts = _premodel_attribute_dictionaries(data)
+        model_attribute_dicts = _premodel_attribute_dictionaries(data, model_props_raw)
     except (RecursionError, MemoryError):
         raise
     except Exception:  # noqa: BLE001 - the model's dictionaries are optional
         logger.debug("model attribute dictionaries unreadable", exc_info=True)
         model_attribute_dicts = {}
+    model_name = model_props_raw.get('Name') if isinstance(model_props_raw.get('Name'), str) else ''
+    model_desc = model_props_raw.get('Description') if isinstance(model_props_raw.get('Description'), str) else ''
+    if not model_desc:
+        model_desc = _read_classic_header_model_description(data)
     defs_dict['ROOT'] = {'guid': 'ROOT', 'name': 'ROOT_MODEL',
                          'builder': root_builder,
                          'attribute_dictionaries': model_attribute_dicts}
@@ -3282,6 +3321,8 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
     )
 
     return {
+        'model_name': model_name,
+        'model_description': model_desc,
         'model_attribute_dictionaries': model_attribute_dicts,
         'version': version,
         'dimensions': [d for d in root_builder.dimensions
