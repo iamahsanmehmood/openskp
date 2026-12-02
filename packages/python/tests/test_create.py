@@ -5296,3 +5296,107 @@ def test_textured_material_average_color_png_jpeg_tiff_and_fallback(tmp_path, mo
     out_np.write_bytes(b_nopil.to_bytes())
     parsed_np = SkpFile.open(str(out_np)).parse()
     assert parsed_np.materials[0].color == (255, 255, 255, 255)
+
+
+def test_textured_material_average_color_16bit_greyscale_modes(tmp_path):
+    import importlib.util
+    import random
+    import zlib
+
+    if importlib.util.find_spec("PIL") is None:
+        pytest.skip("Pillow not installed")
+    from PIL import Image
+
+    def _png_chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+    def _make_png_g16(rows_u16, trns=None) -> bytes:
+        h = len(rows_u16)
+        w = len(rows_u16[0])
+        ihdr = struct.pack(">IIBBBBB", w, h, 16, 0, 0, 0, 0)
+        scan = bytearray()
+        for row in rows_u16:
+            scan.append(0)
+            for v in row:
+                scan += struct.pack(">H", v)
+        out = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr)
+        if trns is not None:
+            out += _png_chunk(b"tRNS", struct.pack(">H", trns))
+        out += _png_chunk(b"IDAT", zlib.compress(bytes(scan)))
+        out += _png_chunk(b"IEND", b"")
+        return out
+
+    def _make_tiff_g16_be(rows_u16) -> bytes:
+        h = len(rows_u16)
+        w = len(rows_u16[0])
+        pix = b"".join(struct.pack(f">{w}H", *r) for r in rows_u16)
+        ifd_count = 9
+        pix_off = 8 + 2 + ifd_count * 12 + 4
+
+        def _entry(tag: int, typ: int, cnt: int, val: int) -> bytes:
+            vb = struct.pack(">HH", val, 0) if (typ == 3 and cnt == 1) else struct.pack(">I", val)
+            return struct.pack(">HHI", tag, typ, cnt) + vb
+
+        entries = b"".join([
+            _entry(256, 4, 1, w),
+            _entry(257, 4, 1, h),
+            _entry(258, 3, 1, 16),
+            _entry(259, 3, 1, 1),
+            _entry(262, 3, 1, 1),
+            _entry(273, 4, 1, pix_off),
+            _entry(277, 3, 1, 1),
+            _entry(278, 4, 1, h),
+            _entry(279, 4, 1, len(pix)),
+        ])
+        return b"MM\x00*" + struct.pack(">I", 8) + struct.pack(">H", ifd_count) + entries + struct.pack(">I", 0) + pix
+
+    known_rows = [[0x1020, 0x4080], [0x84FF, 0xF610]]  # (0x10 + 0x40 + 0x84 + 0xF6) // 4 == 114
+    half_rows = [[0x7FFF, 0x7FFF], [0x7FFF, 0x7FFF]]   # 0x7FFF >> 8 == 127 (not 128 or 255)
+    rng = random.Random(34)
+    noise_rows = [[rng.randrange(0, 65536) for _ in range(16)] for _ in range(16)]  # >>8 mean 131 vs clipped 254
+
+    p_known = tmp_path / "g16_known.png"
+    p_half = tmp_path / "g16_half.png"
+    p_trns = tmp_path / "g16_trns.png"
+    p_noise = tmp_path / "g16_noise.png"
+    p_tif_be = tmp_path / "g16_be.tif"
+    p_known.write_bytes(_make_png_g16(known_rows))
+    p_half.write_bytes(_make_png_g16(half_rows))
+    p_trns.write_bytes(_make_png_g16(known_rows, trns=0x4080))
+    p_noise.write_bytes(_make_png_g16(noise_rows))
+    p_tif_be.write_bytes(_make_tiff_g16_be(known_rows))
+
+    b = create()
+    handles = [
+        b.add_texture_material("Known", str(p_known), filename="g16_known.png"),
+        b.add_texture_material("Half", str(p_half), filename="g16_half.png"),
+        b.add_texture_material("Trns", str(p_trns), filename="g16_trns.png"),
+        b.add_texture_material("Noise", str(p_noise), filename="g16_noise.png"),
+        b.add_texture_material("TifBE", str(p_tif_be), filename="g16_be.tif"),
+    ]
+    for idx, mh in enumerate(handles):
+        x0 = idx * 20.0
+        b.add_face([(x0, 0.0, 0.0), (x0 + 10.0, 0.0, 0.0), (x0 + 10.0, 10.0, 0.0)], material=mh)
+
+    raw = b.to_bytes()
+    out_skp = tmp_path / "tex_g16.skp"
+    out_skp.write_bytes(raw)
+    parsed = SkpFile.open(str(out_skp)).parse()
+    by_name = {m.name: m.color for m in parsed.materials}
+    assert by_name == {
+        "Known": (114, 114, 114, 255),
+        "Half": (127, 127, 127, 255),
+        "Trns": (114, 114, 114, 255),
+        "Noise": (131, 131, 131, 255),
+        "TifBE": (114, 114, 114, 255),
+    }
+    # 16-bit PNG tRNS key 0x4080 makes 1 of 4 pixels transparent: (255 * 3) // 4 == 191.
+    assert bytes([114, 114, 114, 191, 0, 114, 114, 114, 255]) in raw
+
+    # Direct check on Pillow I;16L and signed 32-bit I (including clamping and transparency).
+    im_i16l = Image.frombytes("I;16L", (2, 2), struct.pack("<4H", 0x1020, 0x4080, 0x84FF, 0xF610))
+    assert create_module._average_pil_grey16_rgba(im_i16l, 4) == (114, 114, 114, 255)
+    im_i = Image.frombytes("I", (2, 2), struct.pack("=4i", -50, 0x4080, 0x84FF, 0x20000))
+    im_i.info["transparency"] = 0x4080
+    assert create_module._average_pil_grey16_rgba(im_i, 4) == (112, 112, 112, 191)
