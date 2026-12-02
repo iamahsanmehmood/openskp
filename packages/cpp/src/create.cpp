@@ -2378,7 +2378,8 @@ struct SkpBuilder::Impl {
       const std::uint8_t* style_ptr = patched_tail.data() + doc.style_object_tail_rel;
       const std::size_t style_len = doc.style_tail_refs[0] - doc.style_object_tail_rel;
 
-      // Minimal valid 1x1 light-gray RGB PNG (211, 211, 211); SketchUp re-renders scene thumbnails itself.
+      // Minimal valid 1x1 light-gray RGB PNG (211, 211, 211); SketchUp re-renders
+      // scene thumbnails itself.
       static constexpr std::uint8_t kSceneThumbPng[69] = {
           0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
           0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
