@@ -22,7 +22,19 @@ from typing import Dict, Iterable, KeysView, List, Optional, Sequence, Tuple, Un
 from xml.sax.saxutils import escape as _xml_escape
 
 from .._blank_document_vff import (
+    _DEFAULT_CAMERA_EYE,
+    _DEFAULT_CAMERA_FOV,
+    _DEFAULT_CAMERA_ORTHO_HEIGHT,
+    _DEFAULT_CAMERA_PERSPECTIVE,
+    _DEFAULT_CAMERA_TARGET,
+    _DEFAULT_CAMERA_UP,
     _DEFAULT_NEW_LAYER_COLOR_RGB,
+    _DEFAULT_THUMBNAIL_CAMERA_EYE,
+    _DEFAULT_THUMBNAIL_CAMERA_FOV,
+    _DEFAULT_THUMBNAIL_CAMERA_ORTHO_HEIGHT,
+    _DEFAULT_THUMBNAIL_CAMERA_SCALE_2D,
+    _DEFAULT_THUMBNAIL_CAMERA_TARGET,
+    _DEFAULT_THUMBNAIL_CAMERA_UP,
     BlankDocumentVff,
     build_plain_png,
 )
@@ -414,12 +426,12 @@ def _material_record(
     return Record(T_MATERIAL, children=children)
 
 
-_THUMBNAIL_CAMERA_EYE: Tuple[float, float, float] = (0.0, 0.0, 1.0)
-_THUMBNAIL_CAMERA_TARGET: Tuple[float, float, float] = (0.0, 0.0, 2.0)
-_THUMBNAIL_CAMERA_UP: Tuple[float, float, float] = (0.0, 1.0, 0.0)
-_THUMBNAIL_CAMERA_FOV = 30.0
-_THUMBNAIL_CAMERA_ORTHO_HEIGHT = 1.0
-_THUMBNAIL_CAMERA_SCALE_2D = 1.0
+_THUMBNAIL_CAMERA_EYE = _DEFAULT_THUMBNAIL_CAMERA_EYE
+_THUMBNAIL_CAMERA_TARGET = _DEFAULT_THUMBNAIL_CAMERA_TARGET
+_THUMBNAIL_CAMERA_UP = _DEFAULT_THUMBNAIL_CAMERA_UP
+_THUMBNAIL_CAMERA_FOV = _DEFAULT_THUMBNAIL_CAMERA_FOV
+_THUMBNAIL_CAMERA_ORTHO_HEIGHT = _DEFAULT_THUMBNAIL_CAMERA_ORTHO_HEIGHT
+_THUMBNAIL_CAMERA_SCALE_2D = _DEFAULT_THUMBNAIL_CAMERA_SCALE_2D
 
 
 def _definition_thumbnail() -> Record:
@@ -1548,12 +1560,12 @@ class Template:
         camera = self.camera
         if camera is None:
             camera = {
-                "eye": (100.0, -100.0, 100.0),
-                "target": (0.0, 0.0, 0.0),
-                "up": self._default_up((100.0, -100.0, 100.0), (0.0, 0.0, 0.0)),
-                "perspective": False,
-                "fov": 35.0,
-                "ortho_height": 200.0,
+                "eye": _DEFAULT_CAMERA_EYE,
+                "target": _DEFAULT_CAMERA_TARGET,
+                "up": _DEFAULT_CAMERA_UP,
+                "perspective": _DEFAULT_CAMERA_PERSPECTIVE,
+                "fov": _DEFAULT_CAMERA_FOV,
+                "ortho_height": _DEFAULT_CAMERA_ORTHO_HEIGHT,
             }
         section = self.sections.get(T_CAMERA_MODEL)
         if section is None:
