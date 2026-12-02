@@ -109,11 +109,14 @@ export type {
   DocumentOptions,
   CreateOptions,
   AddMaterialOptions,
+  AddTextureMaterialOptions,
+  TextureMaterialOptions,
   AddLayerOptions,
   AddFaceOptions,
   AddCircleOptions,
   AddArcOptions,
   AddPolylineOptions,
+  PolylineOptions,
   GuideOptions,
   AddConstructionLineOptions,
   AddInstanceOptions,
@@ -122,6 +125,7 @@ export type {
   AddGroupOptions,
   AddImageOptions,
   DimensionOptions,
+  SectionPlaneOptions,
   TextOptions,
 } from './create';
 export { openExisting } from './edit';

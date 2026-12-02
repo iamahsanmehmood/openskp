@@ -54,7 +54,8 @@ def test_shared_method_signatures_match_create():
                 assert repr(param.default) == repr(defaults[param.name]), (label, param.name)
 
     for name in (
-        "to_bytes", "save", "add_material", "add_texture_material", "add_layer",
+        "to_bytes", "save", "add_material", "add_texture_material",
+        "add_texture_material_bytes", "add_layer",
         "add_face", "add_component_definition", "add_group", "add_instance",
         "add_circle", "add_arc", "add_polyline", "add_text", "add_dimension",
         "add_construction_line", "add_construction_point", "add_section_plane",
@@ -66,7 +67,7 @@ def test_shared_method_signatures_match_create():
     for name in (
         "add_face", "add_instance", "add_group_instance",
         "add_circle", "add_arc", "add_polyline", "add_text", "add_dimension",
-        "add_construction_line", "add_construction_point",
+        "add_construction_line", "add_construction_point", "add_section_plane",
     ):
         compare(
             getattr(classic_definition, name),

@@ -314,7 +314,17 @@ namespace OpenSkp
                 });
             }
 
-            defn.SectionPlanes.AddRange(d.Builder.SectionPlanes);
+            foreach (var sp in d.Builder.SectionPlanes)
+            {
+                defn.SectionPlanes.Add(new SectionPlane
+                {
+                    Plane = sp.Plane,
+                    Name = sp.Name,
+                    Label = sp.Label,
+                    Hidden = sp.Hidden,
+                    Layer = ResolveAnnotationLayer(sp.Layer, layerIdToName),
+                });
+            }
             foreach (var txt in d.Builder.Texts)
             {
                 defn.Texts.Add(new TextEntity

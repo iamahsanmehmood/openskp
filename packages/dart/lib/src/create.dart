@@ -1096,7 +1096,14 @@ class _ArchiveWriter {
     buf.addAll(_u32(backMatrix != null ? 1 : 0)); // bflags bit 0: back painted
   }
 
-  void _drawbase({int mat = 0, int layer = 0, bool hidden = false, bool soft = false, bool smooth = false}) {
+  void _drawbase({
+    int mat = 0,
+    int layer = 0,
+    bool hidden = false,
+    bool soft = false,
+    bool smooth = false,
+    bool locked = false,
+  }) {
     final b = List<int>.filled(10, 0);
     final matBytes = _u16(mat);
     b[0] = matBytes[0];
@@ -1110,6 +1117,7 @@ class _ArchiveWriter {
     b[4] = 1;
     b[5] = soft ? 1 : 0;
     b[6] = smooth ? 1 : 0;
+    b[7] = locked ? 1 : 0;
     final layerBytes = _u16(layer);
     b[8] = layerBytes[0];
     b[9] = layerBytes[1];
@@ -1228,6 +1236,7 @@ class _ArchiveWriter {
     Point3? offsetVector,
     int? layer,
     bool hidden = false,
+    String text = '',
   }) {
     var normal = (0.0, 0.0, 1.0);
     var xaxis = (1.0, 0.0, 0.0);
@@ -1286,10 +1295,11 @@ class _ArchiveWriter {
         throw SkpWriteError('addDimension endpoints coincide');
       }
     }
+    _validateDimensionText(text);
     _newOfKnownClass('CDimensionLinear', schema: _dimensionLinearSchema);
     _preamble();
     _drawbase(mat: 0, layer: layer ?? 0, hidden: hidden);
-    _writeStr(''); // auto-computed measurement text
+    _writeStr(text); // empty = auto-computed measurement text
     _writeDimFontRef();
     // connection 1: [u8 0][u32 0][u32 type=1][u32 4][point A], null ref
     buf.addAll(List<int>.filled(5, 0));
@@ -1430,18 +1440,17 @@ class _ArchiveWriter {
   /// saves per the reader (legacy.dart's `_readSectionPlane`) - omitted
   /// here since this writer only ever produces v17-tagged files, same
   /// scope as [writeDimension]/[writeText]/[writeConstructionLine].
-  void writeSectionPlane(Point3 point, Point3 normal) {
-    final nlen = sqrt(normal.$1 * normal.$1 + normal.$2 * normal.$2 + normal.$3 * normal.$3);
-    if (nlen == 0.0) {
-      throw SkpWriteError('addSectionPlane: normal must be nonzero');
-    }
-    final a = normal.$1 / nlen;
-    final b = normal.$2 / nlen;
-    final c = normal.$3 / nlen;
-    final d = -(a * point.$1 + b * point.$2 + c * point.$3);
+  void writeSectionPlane(
+    Point3 point,
+    Point3 normal, {
+    int layer = 0,
+    bool hidden = false,
+    bool locked = false,
+  }) {
+    final (a, b, c, d) = _prepareSectionPlane(point, normal);
     _newOfKnownClass('CSectionPlane', schema: _sectionPlaneSchema);
     _preamble();
-    _drawbase();
+    _drawbase(mat: 0, layer: layer, hidden: hidden, locked: locked);
     buf.addAll(_f64(a));
     buf.addAll(_f64(b));
     buf.addAll(_f64(c));
@@ -1855,6 +1864,7 @@ class _ArchiveWriter {
     bool smoothEdges = false,
     CurveParams? curveParams,
     int? polylineNumEdges,
+    int edgeLayer = 0,
   }) {
     final n = points.length;
     final pairCount = closed ? n : n - 1;
@@ -1941,7 +1951,7 @@ class _ArchiveWriter {
 
       final edgeSlot = _newOfKnownClass('CEdge', schema: 2);
       _preamble();
-      _drawbase(hidden: hiddenEdges, soft: softEdges, smooth: smoothEdges);
+      _drawbase(layer: edgeLayer, hidden: hiddenEdges, soft: softEdges, smooth: smoothEdges);
       for (final pt in [p1, p2]) {
         final known = vertexSlots[pt];
         if (known == null) {
@@ -2015,6 +2025,7 @@ class _ArchiveWriter {
     bool hiddenEdges = false,
     bool softEdges = false,
     bool smoothEdges = false,
+    int layer = 0,
   }) {
     final n = points.length;
     final pairCount = closed ? n : n - 1;
@@ -2027,6 +2038,7 @@ class _ArchiveWriter {
       softEdges: softEdges,
       smoothEdges: smoothEdges,
       polylineNumEdges: pairCount,
+      edgeLayer: layer,
     );
     return newEntities;
   }
@@ -2427,6 +2439,41 @@ void _validateFinitePoint3(Point3 p, String caller) {
   return (d.$1 / dlen, d.$2 / dlen, d.$3 / dlen, -_clineInfinite, _clineInfinite);
 }
 
+void _validateDimensionText(String text) {
+  final units = text.codeUnits;
+  if (units.length >= 0xFFFFFFFF) {
+    throw SkpWriteError('string too long to encode');
+  }
+  for (var i = 0; i < units.length; i++) {
+    final code = units[i];
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      if (i + 1 >= units.length || units[i + 1] < 0xDC00 || units[i + 1] > 0xDFFF) {
+        throw SkpWriteError('addDimension: text contains an unpaired UTF-16 surrogate');
+      }
+      i++;
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      throw SkpWriteError('addDimension: text contains an unpaired UTF-16 surrogate');
+    }
+  }
+}
+
+(double, double, double, double) _prepareSectionPlane(Point3 point, Point3 normal) {
+  _validateFinitePoint3(point, 'addSectionPlane');
+  _validateFinitePoint3(normal, 'addSectionPlane');
+  final nlen = sqrt(normal.$1 * normal.$1 + normal.$2 * normal.$2 + normal.$3 * normal.$3);
+  if (!nlen.isFinite || nlen == 0.0) {
+    throw SkpWriteError('addSectionPlane: normal must be nonzero');
+  }
+  final a = normal.$1 / nlen;
+  final b = normal.$2 / nlen;
+  final c = normal.$3 / nlen;
+  final d = -(a * point.$1 + b * point.$2 + c * point.$3);
+  if (!d.isFinite) {
+    throw SkpWriteError('addSectionPlane: section plane offset must be finite');
+  }
+  return (a, b, c, d);
+}
+
 /// Accumulates one component/group definition's geometry. Construct via
 /// [SkpBuilder.addComponentDefinition] or [SkpBuilder.addGroup], not
 /// directly.
@@ -2643,8 +2690,10 @@ class ComponentDefinitionBuilder implements GeometryHost {
     bool hiddenEdges = false,
     bool softEdges = false,
     bool smoothEdges = false,
+    int? layer,
   }) {
     _checkWritable('polylines');
+    _skp._checkLayerHandle(layer);
     if (points.length < 2) {
       throw SkpWriteError('a polyline needs at least 2 points');
     }
@@ -2656,6 +2705,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
       hiddenEdges: hiddenEdges,
       softEdges: softEdges,
       smoothEdges: smoothEdges,
+      layer: layer ?? 0,
     );
   }
 
@@ -2683,6 +2733,26 @@ class ComponentDefinitionBuilder implements GeometryHost {
       position,
       layer: layer ?? 0,
       hidden: hidden,
+    );
+    _newEntityCount++;
+  }
+
+  /// Add a section plane inside this component definition.
+  void addSectionPlane(
+    Point3 point,
+    Point3 normal, {
+    int? layer,
+    bool hidden = false,
+    bool locked = false,
+  }) {
+    _checkWritable('section planes');
+    _skp._checkLayerHandle(layer);
+    _skp._definitionWriter!.writeSectionPlane(
+      point,
+      normal,
+      layer: layer ?? 0,
+      hidden: hidden,
+      locked: locked,
     );
     _newEntityCount++;
   }
@@ -2804,9 +2874,11 @@ class ComponentDefinitionBuilder implements GeometryHost {
     Point3? offsetVector,
     int? layer,
     bool hidden = false,
+    String text = '',
   }) {
     _checkWritable('dimensions');
     _skp._checkLayerHandle(layer);
+    _validateDimensionText(text);
     if (offset != null && offsetVector != null) {
       throw SkpWriteError('pass either offset or offsetVector, not both');
     }
@@ -2817,6 +2889,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
       offsetVector: offsetVector,
       layer: layer,
       hidden: hidden,
+      text: text,
     );
     _newEntityCount++;
   }
@@ -3115,6 +3188,60 @@ class SkpBuilder implements GeometryHost {
       name,
       imageBytes,
       filename ?? imagePath,
+      subtype,
+      appliedHeight: appliedHeight,
+      appliedWidth: appliedWidth,
+      opacity: opacity,
+      attributeDicts: resolvedAttributeDicts,
+    );
+    materialsByName[name] = slot;
+    _appliedSizes[slot] = (appliedWidth ?? 1.0, appliedHeight ?? 1.0);
+    _materialCount++;
+    return slot;
+  }
+
+  /// Register an image-textured material from PNG, JPEG, or TIFF bytes in
+  /// memory. When [filename] is omitted, the stored path defaults to [name]
+  /// plus `.png`, `.jpg`, or `.tif` according to the detected image subtype.
+  int addTextureMaterialBytes(
+    String name,
+    List<int> imageBytes, {
+    double? appliedHeight,
+    double? appliedWidth,
+    double? opacity,
+    String? filename,
+    Map<String, Object>? attributes,
+    String attributeDictName = 'attributes',
+    List<(String, Map<String, Object>)> attributeDicts = const [],
+    List<TypedAttributeDict> typedAttributeDicts = const [],
+  }) {
+    if (_geometryWriter != null) {
+      throw SkpWriteError('addTextureMaterialBytes must be called before any addFace calls');
+    }
+    if (_layerWriter != null) {
+      throw SkpWriteError('addTextureMaterialBytes must be called before any addLayer calls');
+    }
+    if (_definitionWriter != null) {
+      throw SkpWriteError('addTextureMaterialBytes must be called before any addComponentDefinition calls');
+    }
+    if (materialsByName.containsKey(name)) return materialsByName[name]!;
+    final resolvedAttributeDicts = _attrDicts(
+      attributes,
+      attributeDictName,
+      attributeDicts,
+      typedAttributeDicts,
+    );
+    if (imageBytes.isEmpty) {
+      throw SkpWriteError('empty texture image bytes for material: $name');
+    }
+    final raw = imageBytes is Uint8List ? imageBytes : Uint8List.fromList(imageBytes);
+    final subtype = _detectImageSubtype(raw);
+    final ext = subtype == 1 ? '.jpg' : (subtype == 3 ? '.tif' : '.png');
+    final storedPath = filename ?? '$name$ext';
+    final slot = _materialWriter.writeTexturedMaterial(
+      name,
+      raw,
+      storedPath,
       subtype,
       appliedHeight: appliedHeight,
       appliedWidth: appliedWidth,
@@ -3838,7 +3965,9 @@ class SkpBuilder implements GeometryHost {
     bool hiddenEdges = false,
     bool softEdges = false,
     bool smoothEdges = false,
+    int? layer,
   }) {
+    _checkLayerHandle(layer);
     if (points.length < 2) {
       throw SkpWriteError('a polyline needs at least 2 points');
     }
@@ -3851,6 +3980,7 @@ class SkpBuilder implements GeometryHost {
       hiddenEdges: hiddenEdges,
       softEdges: softEdges,
       smoothEdges: smoothEdges,
+      layer: layer ?? 0,
     );
     _faceCount++; // reuses the "at least one root entity" check in toBytes
   }
@@ -3868,8 +3998,10 @@ class SkpBuilder implements GeometryHost {
     Point3? offsetVector,
     int? layer,
     bool hidden = false,
+    String text = '',
   }) {
     _checkLayerHandle(layer);
+    _validateDimensionText(text);
     if (offset != null && offsetVector != null) {
       throw SkpWriteError('pass either offset or offsetVector, not both');
     }
@@ -3915,6 +4047,7 @@ class SkpBuilder implements GeometryHost {
       offsetVector: offsetVector,
       layer: layer,
       hidden: hidden,
+      text: text,
     );
     _newEntityCount++;
     _faceCount++; // reuses the "at least one root entity" check in toBytes
@@ -4000,9 +4133,23 @@ class SkpBuilder implements GeometryHost {
   /// with the given [normal] (need not be unit length), matching
   /// `Entities#add_section_plane([point, normal])`. See
   /// [_ArchiveWriter.writeSectionPlane] for the record's ground truth.
-  void addSectionPlane(Point3 point, Point3 normal) {
+  void addSectionPlane(
+    Point3 point,
+    Point3 normal, {
+    int? layer,
+    bool hidden = false,
+    bool locked = false,
+  }) {
+    _checkLayerHandle(layer);
+    _prepareSectionPlane(point, normal);
     _ensureGeometryWriter();
-    _geometryWriter!.writeSectionPlane(point, normal);
+    _geometryWriter!.writeSectionPlane(
+      point,
+      normal,
+      layer: layer ?? 0,
+      hidden: hidden,
+      locked: locked,
+    );
     _newEntityCount++;
     _faceCount++; // reuses the "at least one root entity" check in toBytes
   }

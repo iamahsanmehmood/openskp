@@ -2085,6 +2085,7 @@ class EntityEditor:
         *,
         layer: Optional[int] = None,
         hidden: bool = False,
+        text: str = "",
     ) -> int:
         identifier = self.template.alloc_id()
         item = Record(
@@ -2098,7 +2099,7 @@ class EntityEditor:
                             layer=layer,
                             flags=0x06 | (0x01 if hidden else 0),
                         ),
-                        record(T_DIMENSION_HEAD_EMPTY, b""),
+                        record(T_DIMENSION_HEAD_EMPTY, text.encode("utf-8")),
                         record(T_DIMENSION_FONT, varint(self._font_id())),
                         record(T_DIMENSION_HEAD_FLAG, u8(0)),
                         record(T_DIMENSION_HEAD_ARROW, u32(3)),
@@ -2195,7 +2196,9 @@ class EntityEditor:
         name: str = "",
         symbol: str = "",
         active: bool = False,
+        layer: Optional[int] = None,
         hidden: bool = False,
+        locked: bool = False,
     ) -> int:
         p = tuple(float(c) for c in point)
         n = tuple(float(c) for c in normal)
@@ -2214,7 +2217,8 @@ class EntityEditor:
             children=[
                 _drawing(
                     identifier,
-                    flags=0x06 | (0x01 if hidden else 0),
+                    layer=layer,
+                    flags=0x06 | (0x01 if hidden else 0) | (0x20 if locked else 0),
                 ),
                 record(T_SECTION_PLANE, f64s([a, b, c, d])),
                 record(T_SECTION_NAME, name.encode("utf-8")),

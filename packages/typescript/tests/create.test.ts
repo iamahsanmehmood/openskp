@@ -1629,4 +1629,100 @@ describe('Face UV + attributes and curves over existing edges', () => {
     });
     expect(Buffer.from(raw).includes(Buffer.from([100, 175, 120, 127, 0, 100, 175, 120, 255]))).toBe(true);
   });
+
+  it('round-trips textured materials from in-memory bytes and rejects empty or unknown bytes', () => {
+    const fromHex = (hex: string) => Uint8Array.from(Buffer.from(hex, 'hex'));
+    const pngBytes = fromHex(
+      '89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a73' +
+        '0000001649444154789c63b863a3a1517187c1664bf0e7531a00273705e5b95b39c2' +
+        '0000000049454e44ae426082'
+    );
+    const jpgBytes = fromHex(
+      'ffd8ffe000104a46494600010100000100010000ffdb004300020101010101020101010202020202040302020202' +
+        '0504040304060506060605060606070908060709070606080b08090a0a0a0a0a06080b0c0b0a0c090a0a0affdb00' +
+        '4301020202020202050303050a0706070a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a' +
+        '0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0affc00011080008001003011100021101031101ffc4001f00000105' +
+        '01010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d' +
+        '01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a2526' +
+        '2728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485' +
+        '868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6' +
+        'd7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f010003010101010101010101000000000000' +
+        '0102030405060708090a0bffc400b511000201020404030407050404000102770001020311040521310612415107' +
+        '61711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a4344' +
+        '45464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798' +
+        '999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9' +
+        'eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00f27afe6b3fd483b0aff590ff009d73ffd9'
+    );
+    const tifBytes = fromHex(
+      '49492a00080000000a00000104000100000002000000010104000100000002000000020103000300000086000000' +
+        '03010300010000000100000006010300010000000200000011010400010000008c00000015010300010000000300' +
+        '000016010400010000000200000017010400010000000c0000001c01030001000000010000000000000008000800' +
+        '08003c8cd23c8cd23c8cd23c8cd2'
+    );
+
+    const b = create();
+    expect(() => b.addTextureMaterialBytes('Empty', new Uint8Array(0))).toThrow(SkpWriteError);
+    expect(() => b.addTextureMaterialBytes('Gif', Uint8Array.from([71, 73, 70, 56, 57, 97]))).toThrow(SkpWriteError);
+
+    const brick = b.addTextureMaterialBytes('Brick', pngBytes, { appliedWidth: 24, appliedHeight: 12 });
+    const tile = b.addTextureMaterialBytes('Tile', jpgBytes);
+    const scan = b.addTextureMaterialBytes('Scan', tifBytes);
+    expect(b.addTextureMaterialBytes('Brick', pngBytes)).toBe(brick);
+    [brick, tile, scan].forEach((m, idx) => {
+      const x0 = idx * 20;
+      b.addFace([[x0, 0, 0], [x0 + 10, 0, 0], [x0 + 10, 10, 0]], { material: m });
+    });
+
+    const model = parseSkp(toBuffer(b.toBytes()));
+    const byName = Object.fromEntries(model.materials.map((m) => [m.name, m]));
+    expect(byName.Brick.texture?.filename).toBe('Brick.png');
+    expect(byName.Brick.texture?.width).toBe(24);
+    expect(byName.Brick.texture?.height).toBe(12);
+    expect(Array.from(byName.Brick.texture?.data ?? [])).toEqual(Array.from(pngBytes));
+    expect(byName.Tile.texture?.filename).toBe('Tile.jpg');
+    expect(Array.from(byName.Tile.texture?.data ?? [])).toEqual(Array.from(jpgBytes));
+    expect(byName.Scan.texture?.filename).toBe('Scan.tif');
+    expect(Array.from(byName.Scan.texture?.data ?? [])).toEqual(Array.from(tifBytes));
+  });
+
+  it('round-trips dimension text overrides, polyline tags, and section plane options', () => {
+    const b = create();
+    const walls = b.addLayer('Walls');
+    const cuts = b.addLayer('Cuts');
+    const room = b.addComponentDefinition('Room', (def) => {
+      def.addFace(SQUARE);
+      def.addDimension([0, 0, 0], [10, 0, 0], [0, -5, 0], { text: 'Stud A' });
+      def.addPolyline([[0, 0, 0], [5, 0, 0], [5, 5, 0]], { layer: walls });
+      def.addSectionPlane([0, 0, 3], [0, 0, -1], { layer: cuts, hidden: true, locked: true });
+    });
+    b.addInstance(room);
+    b.addFace([[0, 40, 0], [10, 40, 0], [10, 50, 0], [0, 50, 0]]);
+    b.addDimension([0, 0, 0], [10, 0, 0], [0, -5, 0], { text: 'Wall A' });
+    b.addDimension([0, 0, 0], [0, 10, 0], [-5, 0, 0], {});
+    b.addPolyline([[0, 0, 0], [10, 0, 0], [10, 10, 0]], { layer: walls });
+    b.addPolyline([[0, 20, 0], [10, 20, 0]]);
+    b.addSectionPlane([0, 0, 5], [0, 0, 1], { layer: cuts, hidden: true, locked: true });
+    b.addSectionPlane([0, 5, 0], [0, 1, 0]);
+
+    expect(() => b.addPolyline([[0, 0, 0], [10, 0, 0]], { layer: 42 })).toThrow(SkpWriteError);
+    expect(() => b.addSectionPlane([0, 0, 0], [0, 0, 1], { layer: 42 })).toThrow(SkpWriteError);
+
+    const model = parseSkp(toBuffer(b.toBytes()));
+    expect(model.root.dimensions.map((d) => d.text)).toEqual(['Wall A', '']);
+    const onWalls = model.root.edges.filter((e) => e.layer === 'Walls').length;
+    expect(onWalls).toBe(2);
+    expect(model.root.sectionPlanes).toHaveLength(2);
+    expect(model.root.sectionPlanes[0].layer).toBe('Cuts');
+    expect(model.root.sectionPlanes[0].hidden).toBe(true);
+    expect(model.root.sectionPlanes[1].hidden).toBe(false);
+    expect(model.root.sectionPlanes[1].layer).toBe('');
+
+    const roomDef = [...model.definitions.values()].find((d) => d.name === 'Room');
+    expect(roomDef).toBeDefined();
+    expect(roomDef!.dimensions.map((d) => d.text)).toEqual(['Stud A']);
+    expect(roomDef!.edges.filter((e) => e.layer === 'Walls')).toHaveLength(2);
+    expect(roomDef!.sectionPlanes).toHaveLength(1);
+    expect(roomDef!.sectionPlanes[0].layer).toBe('Cuts');
+    expect(roomDef!.sectionPlanes[0].hidden).toBe(true);
+  });
 });

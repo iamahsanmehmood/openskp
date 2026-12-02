@@ -134,6 +134,16 @@ export interface DimensionOptions {
   /** Layer slot (from `addLayer`); unset = Layer0. */
   layer?: number;
   hidden?: boolean;
+  /** Text shown instead of the measured length (SketchUp's Dimension#text); empty = auto-computed measurement. */
+  text?: string;
+}
+
+/** Drawing properties for section planes. */
+export interface SectionPlaneOptions {
+  /** Layer slot (from `addLayer`); unset = Layer0. */
+  layer?: number;
+  hidden?: boolean;
+  locked?: boolean;
 }
 
 /** Text placement and drawing properties; point/leader are in owner-local inches. */
@@ -966,7 +976,7 @@ class ArchiveWriter {
     this.pushU32(backMatrix !== undefined ? 1 : 0); // bflags bit 0: back painted/positioned
   }
 
-  private drawbase(mat = 0, layer = 0, hidden = false, soft = false, smooth = false): void {
+  private drawbase(mat = 0, layer = 0, hidden = false, soft = false, smooth = false, locked = false): void {
     const b = new Array(10).fill(0);
     b[0] = mat & 0xff;
     b[1] = (mat >> 8) & 0xff;
@@ -978,6 +988,7 @@ class ArchiveWriter {
     b[4] = 1;
     b[5] = soft ? 1 : 0;
     b[6] = smooth ? 1 : 0;
+    b[7] = locked ? 1 : 0;
     b[8] = layer & 0xff;
     b[9] = (layer >> 8) & 0xff;
     this.pushBytes(b);
@@ -1116,10 +1127,11 @@ class ArchiveWriter {
         throw new SkpWriteError('addDimension endpoints coincide');
       }
     }
+    const dimText = validateDimensionText(options.text ?? '');
     this.newOfKnownClass('CDimensionLinear', DIMENSIONLINEAR_SCHEMA);
     this.preamble();
     this.drawbase(0, options.layer ?? 0, options.hidden ?? false);
-    this.writeStr(''); // auto-computed measurement text
+    this.writeStr(dimText); // empty = auto-computed measurement text
     this.writeDimFontRef();
     // connection 1: [u8 0][u32 0][u32 type=1][u32 4][point A], null ref
     this.pushZeros(5);
@@ -1242,16 +1254,11 @@ class ArchiveWriter {
    * saves per the reader (legacy.ts's readSectionPlane) - omitted here
    * since this writer only ever produces v17-tagged files, same scope as
    * writeDimension/writeText/writeConstructionLine. */
-  writeSectionPlane(point: Point3, normal: Point3): void {
-    const nlen = Math.sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
-    if (nlen === 0.0) throw new SkpWriteError('addSectionPlane: normal must be nonzero');
-    const a = normal[0] / nlen;
-    const b = normal[1] / nlen;
-    const c = normal[2] / nlen;
-    const d = -(a * point[0] + b * point[1] + c * point[2]);
+  writeSectionPlane(point: Point3, normal: Point3, options: SectionPlaneOptions = {}): void {
+    const [a, b, c, d] = prepareSectionPlane(point, normal);
     this.newOfKnownClass('CSectionPlane', SECTIONPLANE_SCHEMA);
     this.preamble();
-    this.drawbase();
+    this.drawbase(0, options.layer ?? 0, options.hidden ?? false, false, false, options.locked ?? false);
     this.pushF64(a);
     this.pushF64(b);
     this.pushF64(c);
@@ -1582,7 +1589,8 @@ class ArchiveWriter {
     closed: boolean,
     hiddenEdges = false, softEdges = false, smoothEdges = false,
     curveParams?: CurveParams,
-    polylineNumEdges?: number
+    polylineNumEdges?: number,
+    edgeLayer = 0
   ): [number[], number[], number] {
     const n = points.length;
     const pairCount = closed ? n : n - 1;
@@ -1680,7 +1688,7 @@ class ArchiveWriter {
 
       const edgeSlot = this.newOfKnownClass('CEdge', 2);
       this.preamble();
-      this.drawbase(0, 0, hiddenEdges, softEdges, smoothEdges);
+      this.drawbase(0, edgeLayer, hiddenEdges, softEdges, smoothEdges);
       for (const [pt, vk] of [[p1, k1], [p2, k2]] as const) {
         const known = vertexSlots.get(vk);
         if (known === undefined) {
@@ -1731,12 +1739,12 @@ class ArchiveWriter {
    * face. Returns how many new root-entity-list slots were consumed. */
   writePolyline(
     points: readonly Point3[], vertexSlots: Map<string, number>, edgeRegistry: Map<string, [number, number]>,
-    closed = false, hiddenEdges = false, softEdges = false, smoothEdges = false
+    closed = false, hiddenEdges = false, softEdges = false, smoothEdges = false, layer = 0
   ): number {
     const n = points.length;
     const pairCount = closed ? n : n - 1;
     const [, , newEntities] = this.writeEdgeChain(
-      points, vertexSlots, edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges, undefined, pairCount
+      points, vertexSlots, edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges, undefined, pairCount, layer
     );
     return newEntities;
   }
@@ -2105,10 +2113,14 @@ export interface AddArcOptions {
 
 export interface AddPolylineOptions {
   closed?: boolean;
+  /** Layer slot (from `addLayer`) for every edge of the polyline; unset = Layer0. */
+  layer?: number;
   hiddenEdges?: boolean;
   softEdges?: boolean;
   smoothEdges?: boolean;
 }
+
+export type PolylineOptions = AddPolylineOptions;
 
 export interface GuideOptions {
   layer?: number;
@@ -2164,6 +2176,20 @@ export interface AddMaterialOptions {
   attributeDictName?: string;
   attributeDicts?: ReadonlyArray<readonly [string, AttributeDict]>;
 }
+
+export interface AddTextureMaterialOptions {
+  appliedWidth?: number;
+  appliedHeight?: number;
+  width?: number;
+  height?: number;
+  opacity?: number;
+  filename?: string;
+  attributes?: AttributeDict;
+  attributeDictName?: string;
+  attributeDicts?: ReadonlyArray<readonly [string, AttributeDict]>;
+}
+
+export type TextureMaterialOptions = AddTextureMaterialOptions;
 
 export interface AddLayerOptions {
   color?: readonly number[];
@@ -2309,6 +2335,44 @@ function resolveConstructionLineParams(
     throw new SkpWriteError('addConstructionLine: direction must be finite and nonzero');
   }
   return [p, [d[0] / dlen, d[1] / dlen, d[2] / dlen], -CLINE_INFINITE, CLINE_INFINITE];
+}
+
+function validateDimensionText(text: string): string {
+  if (typeof text !== 'string') {
+    throw new SkpWriteError('addDimension: text must be a string');
+  }
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= text.length || text.charCodeAt(i + 1) < 0xdc00 || text.charCodeAt(i + 1) > 0xdfff) {
+        throw new SkpWriteError('addDimension: text contains an unpaired UTF-16 surrogate');
+      }
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new SkpWriteError('addDimension: text contains an unpaired UTF-16 surrogate');
+    }
+  }
+  if (text.length >= 0xffffffff) {
+    throw new SkpWriteError('string too long to encode');
+  }
+  return text;
+}
+
+function prepareSectionPlane(point: Point3, normal: Point3): [number, number, number, number] {
+  const p = finitePoint3(point, 'addSectionPlane');
+  const n = finitePoint3(normal, 'addSectionPlane');
+  const nlen = Math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  if (!Number.isFinite(nlen) || nlen === 0.0) {
+    throw new SkpWriteError('addSectionPlane: normal must be nonzero');
+  }
+  const a = n[0] / nlen;
+  const b = n[1] / nlen;
+  const c = n[2] / nlen;
+  const d = -(a * p[0] + b * p[1] + c * p[2]);
+  if (!Number.isFinite(d)) {
+    throw new SkpWriteError('addSectionPlane: section plane offset must be finite');
+  }
+  return [a, b, c, d];
 }
 
 function attributeDictsFrom(
@@ -2462,11 +2526,13 @@ export class ComponentDefinitionBuilder {
 
   addPolyline(points: readonly Point3[], options: AddPolylineOptions = {}): void {
     this.checkWritable('polylines');
+    this._skp._checkLayerHandle(options.layer);
     const pts = points.map(toPoint3);
     if (pts.length < 2) throw new SkpWriteError('a polyline needs at least 2 points');
     this.newEntityCount += this._skp._definitionWriter().writePolyline(
       pts, this.vertexSlots, this.edgeRegistry,
-      options.closed ?? false, options.hiddenEdges ?? false, options.softEdges ?? false, options.smoothEdges ?? false
+      options.closed ?? false, options.hiddenEdges ?? false, options.softEdges ?? false, options.smoothEdges ?? false,
+      options.layer ?? 0
     );
   }
 
@@ -2491,6 +2557,14 @@ export class ComponentDefinitionBuilder {
       options.layer ?? 0,
       options.hidden ?? false
     );
+    this.newEntityCount += 1;
+  }
+
+  /** Add a section plane inside this component definition. */
+  addSectionPlane(point: Point3, normal: Point3, options: SectionPlaneOptions = {}): void {
+    this.checkWritable('section planes');
+    this._skp._checkLayerHandle(options.layer);
+    this._skp._definitionWriter().writeSectionPlane(toPoint3(point), toPoint3(normal), options);
     this.newEntityCount += 1;
   }
 
@@ -2801,6 +2875,58 @@ export class SkpBuilder {
       appliedHeight,
       appliedWidth,
       opacity,
+      attributeDicts
+    );
+    this.materialsByName.set(name, slot);
+    this._appliedSizes.set(slot, [appliedWidth ?? 1.0, appliedHeight ?? 1.0]);
+    this.materialCount += 1;
+    return slot;
+  }
+
+  /** Register an image-textured material from PNG, JPEG, or TIFF bytes in
+   * memory using an options object. An omitted `options.filename` stores
+   * `name` plus `.png`, `.jpg`, or `.tif` according to the detected format. */
+  addTextureMaterialBytes(
+    name: string,
+    imageBytes: Uint8Array,
+    options: AddTextureMaterialOptions = {}
+  ): number {
+    if (this.geometryWriter !== null) {
+      throw new SkpWriteError('addTextureMaterialBytes must be called before any addFace calls');
+    }
+    if (this.layerWriter !== null) {
+      throw new SkpWriteError('addTextureMaterialBytes must be called before any addLayer calls');
+    }
+    if (this.definitionWriterInstance !== null) {
+      throw new SkpWriteError('addTextureMaterialBytes must be called before any addComponentDefinition calls');
+    }
+    if (this.materialsByName.has(name)) return this.materialsByName.get(name)!;
+    if (imageBytes.length === 0) {
+      throw new SkpWriteError(`empty texture image bytes for material: ${name}`);
+    }
+    const subtype = detectImageSubtype(imageBytes);
+    const ext = subtype === 1 ? '.jpg' : subtype === 3 ? '.tif' : '.png';
+    const storedPath = options.filename !== undefined ? options.filename : `${name}${ext}`;
+    const appliedWidth =
+      options.appliedWidth !== undefined
+        ? options.appliedWidth
+        : options.width !== undefined && options.width > 0
+          ? options.width
+          : undefined;
+    const appliedHeight = options.appliedHeight ?? options.height;
+    const attributeDicts = attributeDictsFrom(
+      options.attributes,
+      options.attributeDictName ?? 'attributes',
+      options.attributeDicts
+    );
+    const slot = this.materialWriter.writeTexturedMaterial(
+      name,
+      imageBytes,
+      storedPath,
+      subtype,
+      appliedHeight,
+      appliedWidth,
+      options.opacity,
       attributeDicts
     );
     this.materialsByName.set(name, slot);
@@ -3254,12 +3380,14 @@ export class SkpBuilder {
   /** Add one freeform polyline curve - a chain of straight edges grouped
    * into one genuine SketchUp "Curve" entity, no face. */
   addPolyline(points: readonly Point3[], options: AddPolylineOptions = {}): void {
+    this._checkLayerHandle(options.layer);
     const pts = points.map(toPoint3);
     if (pts.length < 2) throw new SkpWriteError('a polyline needs at least 2 points');
     this.ensureGeometryWriter();
     this.newEntityCount += (this.geometryWriter as ArchiveWriter).writePolyline(
       pts, this.vertexSlots, this.edgeRegistry,
-      options.closed ?? false, options.hiddenEdges ?? false, options.softEdges ?? false, options.smoothEdges ?? false
+      options.closed ?? false, options.hiddenEdges ?? false, options.softEdges ?? false, options.smoothEdges ?? false,
+      options.layer ?? 0
     );
     this.faceCount += 1; // reuses the "at least one root entity" check in toBytes
   }
@@ -3278,6 +3406,7 @@ export class SkpBuilder {
     options: DimensionOptions = {}
   ): void {
     this._checkLayerHandle(options.layer);
+    validateDimensionText(options.text ?? '');
     const a = toPoint3(p1);
     const b = toPoint3(p2);
     if (typeof offsetOrVector === 'number') {
@@ -3372,9 +3501,11 @@ export class SkpBuilder {
    * with the given `normal` (need not be unit length), matching
    * `Entities#add_section_plane([point, normal])`. See
    * ArchiveWriter.writeSectionPlane for the record's ground truth. */
-  addSectionPlane(point: Point3, normal: Point3): void {
+  addSectionPlane(point: Point3, normal: Point3, options: SectionPlaneOptions = {}): void {
+    this._checkLayerHandle(options.layer);
+    prepareSectionPlane(toPoint3(point), toPoint3(normal));
     this.ensureGeometryWriter();
-    (this.geometryWriter as ArchiveWriter).writeSectionPlane(toPoint3(point), toPoint3(normal));
+    (this.geometryWriter as ArchiveWriter).writeSectionPlane(toPoint3(point), toPoint3(normal), options);
     this.newEntityCount += 1;
     this.faceCount += 1; // reuses the "at least one root entity" check in toBytes
   }

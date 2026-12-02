@@ -77,6 +77,53 @@ namespace OpenSkp
         public int? Layer { get; set; }
         /// <summary>Whether the dimension entity is hidden.</summary>
         public bool Hidden { get; set; }
+        /// <summary>Text shown instead of the measured length; empty keeps SketchUp's auto-computed measurement.</summary>
+        public string Text { get; set; } = "";
+    }
+
+    /// <summary>Drawing properties for section planes.</summary>
+    public sealed class SectionPlaneOptions
+    {
+        /// <summary>Optional layer handle returned by <c>SkpBuilder.AddLayer</c>.</summary>
+        public int? Layer { get; set; }
+        /// <summary>Whether the section plane entity is hidden.</summary>
+        public bool Hidden { get; set; }
+        /// <summary>Whether the section plane entity is locked.</summary>
+        public bool Locked { get; set; }
+    }
+
+    /// <summary>Options for freeform polyline curves (<c>AddPolyline</c>).</summary>
+    public sealed class PolylineOptions
+    {
+        /// <summary>Whether to connect the last point back to the first.</summary>
+        public bool Closed { get; set; }
+        /// <summary>Optional layer handle returned by <c>SkpBuilder.AddLayer</c> for every edge of the polyline.</summary>
+        public int? Layer { get; set; }
+        /// <summary>Whether newly declared edges are hidden.</summary>
+        public bool HiddenEdges { get; set; }
+        /// <summary>Whether newly declared edges are soft.</summary>
+        public bool SoftEdges { get; set; }
+        /// <summary>Whether newly declared edges are smooth.</summary>
+        public bool SmoothEdges { get; set; }
+    }
+
+    /// <summary>Options for textured materials (<c>AddTextureMaterialBytes</c>).</summary>
+    public sealed class TextureMaterialOptions
+    {
+        /// <summary>Applied tile height in inches (defaults to <c>1.0</c>).</summary>
+        public double? AppliedHeight { get; set; }
+        /// <summary>Applied tile width in inches (defaults to <c>1.0</c>).</summary>
+        public double? AppliedWidth { get; set; }
+        /// <summary>Material opacity in <c>[0.0, 1.0]</c>; <c>null</c> keeps fully opaque.</summary>
+        public double? Opacity { get; set; }
+        /// <summary>Optional stored texture file name; <c>null</c> defaults to <c>name + ext</c>.</summary>
+        public string? Filename { get; set; }
+        /// <summary>Optional single attribute dictionary entries.</summary>
+        public IReadOnlyDictionary<string, object>? Attributes { get; set; }
+        /// <summary>Dictionary name when <see cref="Attributes"/> is supplied.</summary>
+        public string AttributeDictName { get; set; } = "attributes";
+        /// <summary>Optional ordered list of typed attribute dictionaries.</summary>
+        public IReadOnlyList<AttributeDict>? AttributeDicts { get; set; }
     }
 
     /// <summary>Text placement and drawing properties; point/leader are in owner-local inches.</summary>
@@ -1481,7 +1528,7 @@ namespace OpenSkp
             AddU32(backMatrix != null ? 1u : 0u); // bflags bit 0: back painted/positioned
         }
 
-        internal void Drawbase(int mat = 0, int layer = 0, bool hidden = false, bool soft = false, bool smooth = false)
+        internal void Drawbase(int mat = 0, int layer = 0, bool hidden = false, bool soft = false, bool smooth = false, bool locked = false)
         {
             var b = new byte[10];
             b[0] = (byte)(mat & 0xFF);
@@ -1495,6 +1542,7 @@ namespace OpenSkp
             b[4] = 1;
             b[5] = (byte)(soft ? 1 : 0);
             b[6] = (byte)(smooth ? 1 : 0);
+            b[7] = (byte)(locked ? 1 : 0);
             b[8] = (byte)(layer & 0xFF);
             b[9] = (byte)((layer >> 8) & 0xFF);
             AddRaw(b);
@@ -1986,7 +2034,8 @@ namespace OpenSkp
             bool closed,
             bool hiddenEdges = false, bool softEdges = false, bool smoothEdges = false,
             ArcCurveParams? curveParams = null,
-            int? polylineNumEdges = null)
+            int? polylineNumEdges = null,
+            int edgeLayer = 0)
         {
             int n = points.Count;
             int pairCount = closed ? n : n - 1;
@@ -2095,7 +2144,7 @@ namespace OpenSkp
 
                 int edgeSlot = NewOfKnownClass("CEdge", 2);
                 Preamble();
-                Drawbase(hidden: hiddenEdges, soft: softEdges, smooth: smoothEdges);
+                Drawbase(layer: edgeLayer, hidden: hiddenEdges, soft: softEdges, smooth: smoothEdges);
                 foreach (var pt in new[] { p1, p2 })
                 {
                     if (!vertexSlots.TryGetValue(pt, out int vs))
@@ -2163,11 +2212,11 @@ namespace OpenSkp
             IReadOnlyList<(double X, double Y, double Z)> points,
             Dictionary<(double, double, double), int> vertexSlots,
             Dictionary<(int, int), (int, int)> edgeRegistry,
-            bool closed = false, bool hiddenEdges = false, bool softEdges = false, bool smoothEdges = false)
+            bool closed = false, bool hiddenEdges = false, bool softEdges = false, bool smoothEdges = false, int layer = 0)
         {
             int n = points.Count;
             int pairCount = closed ? n : n - 1;
-            var (_, _, newEntities) = WriteEdgeChain(points, vertexSlots, edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges, null, pairCount);
+            var (_, _, newEntities) = WriteEdgeChain(points, vertexSlots, edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges, null, pairCount, layer);
             return newEntities;
         }
 
@@ -2374,6 +2423,43 @@ namespace OpenSkp
                 AddF64(v);
             }
             AddZeros(1);
+        }
+
+        internal static (double A, double B, double C, double D) PrepareSectionPlane(
+            (double X, double Y, double Z) point,
+            (double X, double Y, double Z) normal)
+        {
+            ValidateFinitePoint(point, "AddSectionPlane");
+            ValidateFinitePoint(normal, "AddSectionPlane");
+            double nlen = Math.Sqrt(normal.X * normal.X + normal.Y * normal.Y + normal.Z * normal.Z);
+            if (double.IsNaN(nlen) || double.IsInfinity(nlen) || nlen == 0.0)
+            {
+                throw new SkpWriteException("AddSectionPlane: normal must be nonzero");
+            }
+            double a = normal.X / nlen, b = normal.Y / nlen, c = normal.Z / nlen;
+            double d = -(a * point.X + b * point.Y + c * point.Z);
+            if (double.IsNaN(d) || double.IsInfinity(d))
+            {
+                throw new SkpWriteException("AddSectionPlane: section plane offset must be finite");
+            }
+            return (a, b, c, d);
+        }
+
+        internal void WriteSectionPlane(
+            (double X, double Y, double Z) point,
+            (double X, double Y, double Z) normal,
+            int layer = 0,
+            bool hidden = false,
+            bool locked = false)
+        {
+            var (a, b, c, d) = PrepareSectionPlane(point, normal);
+            NewOfKnownClass("CSectionPlane", CreateConstants.SectionPlaneSchema);
+            Preamble();
+            Drawbase(0, layer, hidden, false, false, locked);
+            AddF64(a);
+            AddF64(b);
+            AddF64(c);
+            AddF64(d);
         }
 
         private static IReadOnlyList<((double, double, double), (double, double))> ToPairs(IReadOnlyList<UvCorrespondence> uv)
@@ -2789,18 +2875,29 @@ namespace OpenSkp
         }
 
         /// <summary>Add one freeform polyline curve to this definition -
-        /// same behavior as <see cref="SkpBuilder.AddPolyline"/>, except
+        /// same behavior as <c>SkpBuilder.AddPolyline</c>, except
         /// vertices/edges are shared only within this definition.</summary>
         public void AddPolyline(
             IReadOnlyList<(double X, double Y, double Z)> points,
-            bool closed = false, bool hiddenEdges = false, bool softEdges = false, bool smoothEdges = false)
+            bool closed = false, bool hiddenEdges = false, bool softEdges = false, bool smoothEdges = false,
+            int? layer = null)
         {
             CheckWritable("polylines");
+            Skp.CheckLayerHandle(layer);
             if (points.Count < 2)
             {
                 throw new SkpWriteException("a polyline needs at least 2 points");
             }
-            _newEntityCount += Skp.DefinitionWriter!.WritePolyline(points, _vertexSlots, _edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges);
+            _newEntityCount += Skp.DefinitionWriter!.WritePolyline(points, _vertexSlots, _edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges, layer ?? 0);
+        }
+
+        /// <summary>Add one freeform polyline curve to this definition configured with <see cref="PolylineOptions"/>.</summary>
+        public void AddPolyline(
+            IReadOnlyList<(double X, double Y, double Z)> points,
+            PolylineOptions options)
+        {
+            var opts = options ?? new PolylineOptions();
+            AddPolyline(points, opts.Closed, opts.HiddenEdges, opts.SoftEdges, opts.SmoothEdges, opts.Layer);
         }
 
         /// <summary>Add a construction/guide line to this definition (local
@@ -2832,6 +2929,30 @@ namespace OpenSkp
             Skp.CheckLayerHandle(layer);
             Skp.DefinitionWriter!.WriteConstructionPoint(position, layer ?? 0, hidden);
             _newEntityCount += 1;
+        }
+
+        /// <summary>Add a section plane inside this component definition.</summary>
+        public void AddSectionPlane(
+            (double X, double Y, double Z) point,
+            (double X, double Y, double Z) normal,
+            int? layer = null,
+            bool hidden = false,
+            bool locked = false)
+        {
+            CheckWritable("section planes");
+            Skp.CheckLayerHandle(layer);
+            Skp.DefinitionWriter!.WriteSectionPlane(point, normal, layer ?? 0, hidden, locked);
+            _newEntityCount += 1;
+        }
+
+        /// <summary>Add a section plane inside this component definition configured with <see cref="SectionPlaneOptions"/>.</summary>
+        public void AddSectionPlane(
+            (double X, double Y, double Z) point,
+            (double X, double Y, double Z) normal,
+            SectionPlaneOptions options)
+        {
+            var opts = options ?? new SectionPlaneOptions();
+            AddSectionPlane(point, normal, opts.Layer, opts.Hidden, opts.Locked);
         }
 
         /// <summary>Place one instance of another, already-closed
@@ -2913,18 +3034,30 @@ namespace OpenSkp
 
         /// <summary>Add a FREE linear dimension between two explicit points
         /// (inches, definition-local space) - same behavior as
-        /// <see cref="SkpBuilder.AddDimension(ValueTuple{double, double, double}, ValueTuple{double, double, double}, double, int?, bool)"/>.</summary>
+        /// <c>SkpBuilder.AddDimension</c>.</summary>
         public void AddDimension(
             (double X, double Y, double Z) p1,
             (double X, double Y, double Z) p2,
             double offset = 10.0,
             int? layer = null,
-            bool hidden = false)
+            bool hidden = false,
+            string text = "")
         {
             CheckWritable("dimensions");
             Skp.CheckLayerHandle(layer);
-            Skp.WriteDimensionTo(Skp.DefinitionWriter!, p1, p2, offset, null, layer, hidden);
+            Skp.WriteDimensionTo(Skp.DefinitionWriter!, p1, p2, offset, null, layer, hidden, text);
             _newEntityCount += 1;
+        }
+
+        /// <summary>Place a linear dimension at signed scalar <paramref name="offset"/> in definition-local space with <see cref="DimensionOptions"/>.</summary>
+        public void AddDimension(
+            (double X, double Y, double Z) p1,
+            (double X, double Y, double Z) p2,
+            double offset,
+            DimensionOptions options)
+        {
+            var opts = options ?? new DimensionOptions();
+            AddDimension(p1, p2, offset, opts.Layer, opts.Hidden, opts.Text ?? "");
         }
 
         /// <summary>Place a linear dimension using an explicit 3D offset vector
@@ -2935,11 +3068,12 @@ namespace OpenSkp
             (double X, double Y, double Z) p2,
             (double X, double Y, double Z) offsetVector,
             int? layer = null,
-            bool hidden = false)
+            bool hidden = false,
+            string text = "")
         {
             CheckWritable("dimensions");
             Skp.CheckLayerHandle(layer);
-            Skp.WriteDimensionTo(Skp.DefinitionWriter!, p1, p2, 0.0, offsetVector, layer, hidden);
+            Skp.WriteDimensionTo(Skp.DefinitionWriter!, p1, p2, 0.0, offsetVector, layer, hidden, text);
             _newEntityCount += 1;
         }
 
@@ -2951,7 +3085,7 @@ namespace OpenSkp
             DimensionOptions options)
         {
             var opts = options ?? new DimensionOptions();
-            AddDimension(p1, p2, offsetVector, opts.Layer, opts.Hidden);
+            AddDimension(p1, p2, offsetVector, opts.Layer, opts.Hidden, opts.Text ?? "");
         }
 
         /// <summary>Add owner-local leader or screen text, with optional tag and hidden state.</summary>
@@ -3350,6 +3484,65 @@ namespace OpenSkp
             AppliedSizes[slot] = (appliedWidth ?? 1.0, appliedHeight ?? 1.0);
             _materialCount += 1;
             return slot;
+        }
+
+        /// <summary>Register an image-textured material from PNG, JPEG, or TIFF bytes in memory.
+        /// When <paramref name="filename"/> is <c>null</c>, the stored texture path defaults to
+        /// <paramref name="name"/> plus <c>.png</c>, <c>.jpg</c>, or <c>.tif</c> according to the
+        /// detected image subtype.</summary>
+        public int AddTextureMaterialBytes(
+            string name,
+            byte[] imageBytes,
+            double? appliedHeight = null,
+            double? appliedWidth = null,
+            double? opacity = null,
+            string? filename = null,
+            IReadOnlyDictionary<string, object>? attributes = null,
+            string attributeDictName = "attributes",
+            IReadOnlyList<AttributeDict>? attributeDicts = null)
+        {
+            if (_geometryWriter != null)
+            {
+                throw new SkpWriteException("AddTextureMaterialBytes must be called before any AddFace calls");
+            }
+            if (_layerWriter != null)
+            {
+                throw new SkpWriteException("AddTextureMaterialBytes must be called before any AddLayer calls");
+            }
+            if (DefinitionWriter != null)
+            {
+                throw new SkpWriteException("AddTextureMaterialBytes must be called before any AddComponentDefinition calls");
+            }
+            if (MaterialsByName.TryGetValue(name, out int existing)) return existing;
+            var resolvedDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
+            if (imageBytes == null || imageBytes.Length == 0)
+            {
+                throw new SkpWriteException($"empty texture image bytes for material: {name}");
+            }
+            int subtype = CreateMath.DetectImageSubtype(imageBytes);
+            string ext = subtype == 1 ? ".jpg" : (subtype == 3 ? ".tif" : ".png");
+            string storedPath = filename ?? (name + ext);
+            int slot = _materialWriter.WriteTexturedMaterial(name, imageBytes, storedPath, subtype, appliedHeight, appliedWidth, opacity, resolvedDicts);
+            MaterialsByName[name] = slot;
+            AppliedSizes[slot] = (appliedWidth ?? 1.0, appliedHeight ?? 1.0);
+            _materialCount += 1;
+            return slot;
+        }
+
+        /// <summary>Register an image-textured material from PNG, JPEG, or TIFF bytes in memory configured with <see cref="TextureMaterialOptions"/>.</summary>
+        public int AddTextureMaterialBytes(string name, byte[] imageBytes, TextureMaterialOptions options)
+        {
+            var opts = options ?? new TextureMaterialOptions();
+            return AddTextureMaterialBytes(
+                name,
+                imageBytes,
+                opts.AppliedHeight,
+                opts.AppliedWidth,
+                opts.Opacity,
+                opts.Filename,
+                opts.Attributes,
+                opts.AttributeDictName ?? "attributes",
+                opts.AttributeDicts);
         }
 
         internal int RegisterBuiltInLayer0()
@@ -3974,15 +4167,26 @@ namespace OpenSkp
         /// first.</summary>
         public void AddPolyline(
             IReadOnlyList<(double X, double Y, double Z)> points,
-            bool closed = false, bool hiddenEdges = false, bool softEdges = false, bool smoothEdges = false)
+            bool closed = false, bool hiddenEdges = false, bool softEdges = false, bool smoothEdges = false,
+            int? layer = null)
         {
+            CheckLayerHandle(layer);
             if (points.Count < 2)
             {
                 throw new SkpWriteException("a polyline needs at least 2 points");
             }
             EnsureGeometryWriter();
-            _newEntityCount += _geometryWriter!.WritePolyline(points, _vertexSlots, _edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges);
+            _newEntityCount += _geometryWriter!.WritePolyline(points, _vertexSlots, _edgeRegistry, closed, hiddenEdges, softEdges, smoothEdges, layer ?? 0);
             _faceCount += 1; // reuses the "at least one root entity" check in ToBytes
+        }
+
+        /// <summary>Add one freeform polyline curve configured with <see cref="PolylineOptions"/>.</summary>
+        public void AddPolyline(
+            IReadOnlyList<(double X, double Y, double Z)> points,
+            PolylineOptions options)
+        {
+            var opts = options ?? new PolylineOptions();
+            AddPolyline(points, opts.Closed, opts.HiddenEdges, opts.SoftEdges, opts.SmoothEdges, opts.Layer);
         }
 
         /// <summary>Add a FREE linear dimension between two explicit points
@@ -4063,6 +4267,35 @@ namespace OpenSkp
             return (normal, xaxis, offset);
         }
 
+        private static void ValidateDimensionText(string text)
+        {
+            if (text == null)
+            {
+                throw new SkpWriteException("AddDimension text must be a string");
+            }
+            long utf16Len = text.Length;
+            if (utf16Len >= 0xFFFFFFFFL)
+            {
+                throw new SkpWriteException("string too long to encode");
+            }
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (char.IsHighSurrogate(ch))
+                {
+                    if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1]))
+                    {
+                        throw new SkpWriteException("AddDimension text contains an unpaired UTF-16 surrogate");
+                    }
+                    i++;
+                }
+                else if (char.IsLowSurrogate(ch))
+                {
+                    throw new SkpWriteException("AddDimension text contains an unpaired UTF-16 surrogate");
+                }
+            }
+        }
+
         internal void WriteDimensionTo(
             ArchiveWriter w,
             (double X, double Y, double Z) p1,
@@ -4070,10 +4303,12 @@ namespace OpenSkp
             double offset,
             (double X, double Y, double Z)? offsetVector,
             int? layer = null,
-            bool hidden = false)
+            bool hidden = false,
+            string text = "")
         {
+            ValidateDimensionText(text);
             var (normal, xaxis, resolvedOffset) = PrepareDimension(p1, p2, offset, offsetVector);
-            EmitDimensionTo(w, p1, p2, normal, xaxis, resolvedOffset, offsetVector.HasValue, layer, hidden);
+            EmitDimensionTo(w, p1, p2, normal, xaxis, resolvedOffset, offsetVector.HasValue, layer, hidden, text);
         }
 
         private void EmitDimensionTo(
@@ -4085,12 +4320,13 @@ namespace OpenSkp
             double offset,
             bool hasVector,
             int? layer = null,
-            bool hidden = false)
+            bool hidden = false,
+            string text = "")
         {
             w.NewOfKnownClass("CDimensionLinear", CreateConstants.DimensionLinearSchema);
             w.Preamble();
             w.Drawbase(0, layer ?? 0, hidden);
-            w.WriteStr(""); // auto-computed measurement text
+            w.WriteStr(text); // empty = auto-computed measurement text
             if (_dimFontSlot == null)
             {
                 _dimFontSlot = w.NewOfKnownClass("CSkFont", CreateConstants.SkFontSchema);
@@ -4260,14 +4496,27 @@ namespace OpenSkp
             (double X, double Y, double Z) p2,
             double offset = 10.0,
             int? layer = null,
-            bool hidden = false)
+            bool hidden = false,
+            string text = "")
         {
             CheckLayerHandle(layer);
+            ValidateDimensionText(text);
             var (normal, xaxis, resolvedOffset) = PrepareDimension(p1, p2, offset, null);
             EnsureGeometryWriter();
-            EmitDimensionTo(_geometryWriter!, p1, p2, normal, xaxis, resolvedOffset, false, layer, hidden);
+            EmitDimensionTo(_geometryWriter!, p1, p2, normal, xaxis, resolvedOffset, false, layer, hidden, text);
             _newEntityCount += 1;
             _faceCount += 1; // reuses the "at least one root entity" check in ToBytes
+        }
+
+        /// <summary>Places a linear dimension at signed scalar <paramref name="offset"/> in world space with <see cref="DimensionOptions"/>.</summary>
+        public void AddDimension(
+            (double X, double Y, double Z) p1,
+            (double X, double Y, double Z) p2,
+            double offset,
+            DimensionOptions options)
+        {
+            var opts = options ?? new DimensionOptions();
+            AddDimension(p1, p2, offset, opts.Layer, opts.Hidden, opts.Text ?? "");
         }
 
         /// <summary>Place a linear dimension using an explicit 3D offset vector
@@ -4278,12 +4527,14 @@ namespace OpenSkp
             (double X, double Y, double Z) p2,
             (double X, double Y, double Z) offsetVector,
             int? layer = null,
-            bool hidden = false)
+            bool hidden = false,
+            string text = "")
         {
             CheckLayerHandle(layer);
+            ValidateDimensionText(text);
             var (normal, xaxis, resolvedOffset) = PrepareDimension(p1, p2, 0.0, offsetVector);
             EnsureGeometryWriter();
-            EmitDimensionTo(_geometryWriter!, p1, p2, normal, xaxis, resolvedOffset, true, layer, hidden);
+            EmitDimensionTo(_geometryWriter!, p1, p2, normal, xaxis, resolvedOffset, true, layer, hidden, text);
             _newEntityCount += 1;
             _faceCount += 1; // reuses the "at least one root entity" check in ToBytes
         }
@@ -4296,7 +4547,7 @@ namespace OpenSkp
             DimensionOptions options)
         {
             var opts = options ?? new DimensionOptions();
-            AddDimension(p1, p2, offsetVector, opts.Layer, opts.Hidden);
+            AddDimension(p1, p2, offsetVector, opts.Layer, opts.Hidden, opts.Text ?? "");
         }
 
         /// <summary>Add a leader or screen text anchored at point (inches,
@@ -4413,26 +4664,29 @@ namespace OpenSkp
         /// ReadSectionPlane) - omitted here since this writer only ever
         /// produces v17-tagged files, same scope as AddDimension/AddText/
         /// AddConstructionLine.</summary>
-        public void AddSectionPlane((double X, double Y, double Z) point, (double X, double Y, double Z) normal)
+        public void AddSectionPlane(
+            (double X, double Y, double Z) point,
+            (double X, double Y, double Z) normal,
+            int? layer = null,
+            bool hidden = false,
+            bool locked = false)
         {
-            double nlen = Math.Sqrt(normal.X * normal.X + normal.Y * normal.Y + normal.Z * normal.Z);
-            if (nlen == 0.0)
-            {
-                throw new SkpWriteException("AddSectionPlane: normal must be nonzero");
-            }
-            double a = normal.X / nlen, b = normal.Y / nlen, c = normal.Z / nlen;
-            double d = -(a * point.X + b * point.Y + c * point.Z);
+            CheckLayerHandle(layer);
+            ArchiveWriter.PrepareSectionPlane(point, normal);
             EnsureGeometryWriter();
-            var w = _geometryWriter!;
-            w.NewOfKnownClass("CSectionPlane", CreateConstants.SectionPlaneSchema);
-            w.Preamble();
-            w.Drawbase();
-            w.AddF64(a);
-            w.AddF64(b);
-            w.AddF64(c);
-            w.AddF64(d);
+            _geometryWriter!.WriteSectionPlane(point, normal, layer ?? 0, hidden, locked);
             _newEntityCount += 1;
             _faceCount += 1; // reuses the "at least one root entity" check in ToBytes
+        }
+
+        /// <summary>Adds a root-level section plane configured with <see cref="SectionPlaneOptions"/>.</summary>
+        public void AddSectionPlane(
+            (double X, double Y, double Z) point,
+            (double X, double Y, double Z) normal,
+            SectionPlaneOptions options)
+        {
+            var opts = options ?? new SectionPlaneOptions();
+            AddSectionPlane(point, normal, opts.Layer, opts.Hidden, opts.Locked);
         }
 
         /// <summary>Return the finished file's bytes.</summary>

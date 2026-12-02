@@ -60,6 +60,7 @@ from .create import (
     _plane_from_polygon,
     _resolve_attribute_dicts,
     _resolve_matrix3x3,
+    _validate_dimension_text,
 )
 
 __all__ = [
@@ -564,18 +565,20 @@ class ComponentDefinitionBuilder:
         offset_vector: Optional[Point3] = None,
         layer: Optional[int] = None,
         hidden: bool = False,
+        text: str = "",
     ) -> None:
         """Add a free linear dimension inside this definition."""
         if self._closed:
             raise SkpWriteError("this definition is already closed")
         self._builder._validate_layer(layer)
+        text = _validate_dimension_text(text)
         # _prepare_dimension is a pure helper; it never touches the builder.
         prepared = SkpBuilder._prepare_dimension(
             None, p1, p2, offset=offset, offset_vector=offset_vector
         )
         a, b, normal, xaxis, scalar, _has_vector = prepared
         self._editor.add_dimension(
-            a, b, normal, xaxis, scalar, layer=layer, hidden=hidden
+            a, b, normal, xaxis, scalar, layer=layer, hidden=hidden, text=text
         )
 
     def add_construction_line(
@@ -616,20 +619,23 @@ class ComponentDefinitionBuilder:
         point: Point3,
         normal: Point3,
         *,
+        layer: Optional[int] = None,
+        hidden: bool = False,
+        locked: bool = False,
         name: str = "",
         symbol: str = "",
-        hidden: bool = False,
     ) -> None:
-        """Add a section plane inside this definition (VFF-only extra)."""
+        """Add a section plane inside this definition."""
         if self._closed:
             raise SkpWriteError("this definition is already closed")
+        self._builder._validate_layer(layer)
         p = _finite_point3(point, "add_section_plane")
         n = _finite_point3(normal, "add_section_plane")
         if n == (0.0, 0.0, 0.0):
             raise SkpWriteError("add_section_plane: normal must be nonzero")
         _validate_section_names(name, symbol)
         self._editor.add_section_plane(
-            p, n, name=name, symbol=symbol, hidden=hidden
+            p, n, name=name, symbol=symbol, layer=layer, hidden=hidden, locked=locked
         )
 
     def add_polyline(
@@ -639,12 +645,13 @@ class ComponentDefinitionBuilder:
         hidden_edges: bool = False,
         soft_edges: bool = False,
         smooth_edges: bool = False,
+        layer: Optional[int] = None,
     ) -> None:
         """Add one freeform polyline curve inside this definition."""
         if self._closed:
             raise SkpWriteError("this definition is already closed")
         self._builder._add_polyline_to(
-            self._editor, points, closed, hidden_edges, soft_edges, smooth_edges
+            self._editor, points, closed, hidden_edges, soft_edges, smooth_edges, layer
         )
 
     # -- placements -------------------------------------------------------
@@ -1001,6 +1008,66 @@ class VffBuilder:
         self.materials_by_name[name] = identifier
         return identifier
 
+    def add_texture_material_bytes(
+        self,
+        name: str,
+        image_bytes: Union[bytes, bytearray, memoryview],
+        applied_width: Optional[float] = None,
+        applied_height: Optional[float] = None,
+        opacity: Optional[float] = None,
+        filename: Optional[str] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
+        *,
+        image_name: Optional[str] = None,
+        average_color: Optional[Sequence[int]] = None,
+    ) -> int:
+        """Register a PNG/JPEG-textured material from bytes in memory."""
+        if name in self.materials_by_name:
+            return self.materials_by_name[name]
+        resolved = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
+        if not isinstance(image_bytes, (bytes, bytearray, memoryview)):
+            raise SkpWriteError("image_bytes must be bytes-like")
+        raw = bytes(image_bytes)
+        if not raw:
+            raise SkpWriteError(f"empty texture image bytes for material: {name}")
+        extension = _image_extension(raw)
+        default_name = f"{name}.{extension}"
+        source_name = image_name or default_name
+        stored_filename = default_name if filename is None else filename
+        entry_name = _texture_entry_name(source_name)
+        width = 1.0 if applied_width is None else float(applied_width)
+        height = 1.0 if applied_height is None else float(applied_height)
+        if not math.isfinite(width) or not math.isfinite(height):
+            raise SkpWriteError("a texture's applied size must be finite")
+        if width <= 0 or height <= 0:
+            raise SkpWriteError("a texture's applied size must be positive")
+        alpha = 1.0 if opacity is None else float(opacity)
+        if not math.isfinite(alpha):
+            raise SkpWriteError("texture opacity must be finite")
+        if average_color is not None:
+            red, green, blue, _alpha = _validated_rgba(average_color)
+            average = (red, green, blue)
+        else:
+            average = _average_color(raw)
+        try:
+            identifier = self._template.add_texture_material(
+                name,
+                raw,
+                entry_name,
+                width,
+                height,
+                alpha,
+                average,
+                stored_filename,
+                attribute_dicts=resolved,
+            )
+        except ValueError as exc:
+            raise SkpWriteError(str(exc)) from exc
+        self.materials_by_name[name] = identifier
+        return identifier
+
     def add_layer(
         self,
         name: str,
@@ -1208,7 +1275,9 @@ class VffBuilder:
         hidden_edges: bool,
         soft_edges: bool,
         smooth_edges: bool,
+        layer: Optional[int] = None,
     ) -> None:
+        self._validate_layer(layer)
         vertices = _points(points, "polyline")
         if len(vertices) < 2:
             raise SkpWriteError("a polyline needs at least 2 points")
@@ -1216,6 +1285,7 @@ class VffBuilder:
             editor.add_curve_edges(
                 vertices,
                 closed=closed,
+                layer=layer,
                 flags=_edge_flags(hidden_edges, soft_edges, smooth_edges),
             )
         except ValueError as exc:
@@ -1438,10 +1508,11 @@ class VffBuilder:
         hidden_edges: bool = False,
         soft_edges: bool = False,
         smooth_edges: bool = False,
+        layer: Optional[int] = None,
     ) -> None:
         """Add one freeform polyline curve to the model root."""
         self._add_polyline_to(
-            self._root, points, closed, hidden_edges, soft_edges, smooth_edges
+            self._root, points, closed, hidden_edges, soft_edges, smooth_edges, layer
         )
 
     def add_component_definition(
@@ -1574,16 +1645,18 @@ class VffBuilder:
         offset_vector: Optional[Point3] = None,
         layer: Optional[int] = None,
         hidden: bool = False,
+        text: str = "",
     ) -> None:
         """Add a free linear dimension to the model root."""
         self._validate_layer(layer)
+        text = _validate_dimension_text(text)
         # _prepare_dimension is a pure helper; it never touches the builder.
         prepared = SkpBuilder._prepare_dimension(
             None, p1, p2, offset=offset, offset_vector=offset_vector
         )
         a, b, normal, xaxis, scalar, _has_vector = prepared
         self._root.add_dimension(
-            a, b, normal, xaxis, scalar, layer=layer, hidden=hidden
+            a, b, normal, xaxis, scalar, layer=layer, hidden=hidden, text=text
         )
 
     def add_construction_line(
@@ -1622,19 +1695,23 @@ class VffBuilder:
         point: Point3,
         normal: Point3,
         *,
+        layer: Optional[int] = None,
+        hidden: bool = False,
+        locked: bool = False,
         name: str = "",
         symbol: str = "",
-        hidden: bool = False,
         active: bool = False,
     ) -> None:
         """Add a section plane; VFF extras are keyword-only."""
+        self._validate_layer(layer)
         p = _finite_point3(point, "add_section_plane")
         n = _finite_point3(normal, "add_section_plane")
         if n == (0.0, 0.0, 0.0):
             raise SkpWriteError("add_section_plane: normal must be nonzero")
         _validate_section_names(name, symbol)
         self._root.add_section_plane(
-            p, n, name=name, symbol=symbol, hidden=hidden, active=active
+            p, n, name=name, symbol=symbol,
+            layer=layer, hidden=hidden, locked=locked, active=active,
         )
 
     def _validate_camera(

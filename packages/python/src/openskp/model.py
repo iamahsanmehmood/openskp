@@ -437,6 +437,7 @@ class SectionPlane:
     name: str = ""
     label: str = ""
     hidden: bool = False
+    layer: str = ""
 
 
 @dataclass
@@ -1159,6 +1160,7 @@ class SkpFile:
                     name=sp.get("name", ""),
                     label=sp.get("label", ""),
                     hidden=sp.get("hidden", False),
+                    layer=_resolve_annotation_layer(sp.get("layer"), sp.get("layer_id")),
                 ))
             # Populate texts
             for txt in getattr(builder, "texts", []):

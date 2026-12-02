@@ -85,6 +85,8 @@ export interface SectionPlane {
   name: string;
   label: string;
   hidden: boolean;
+  /** Explicit tag name, or empty string for the default tag (Layer0). */
+  layer?: string;
 }
 
 export interface TextEntity {
@@ -1090,6 +1092,7 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     name: sp.name || '',
     label: sp.label || '',
     hidden: sp.hidden || false,
+    layer: resolveAnnotationLayer(sp.layer, sp.layerId, layerIdToName),
   }));
   const texts: TextEntity[] = (d.builder.texts || []).map((txt) => ({
     text: txt.text || '',

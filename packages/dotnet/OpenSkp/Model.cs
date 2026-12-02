@@ -300,6 +300,8 @@ namespace OpenSkp
         public string Label { get; set; } = "";
         /// <summary>Whether the section plane entity is hidden.</summary>
         public bool Hidden { get; set; }
+        /// <summary>Explicit tag name, or empty string for the default tag (Layer0).</summary>
+        public string Layer { get; set; } = "";
     }
 
     /// <summary>A leader or screen text annotation in a <see cref="Definition"/> or model root.</summary>

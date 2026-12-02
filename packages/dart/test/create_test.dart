@@ -1974,4 +1974,153 @@ void main() {
       }
     });
   });
+
+  group('writer options parity (#285 / #762)', () {
+    Uint8List fakePngBytes() => Uint8List.fromList([
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          ...List<int>.filled(64, 0x42),
+        ]);
+
+    test('addTextureMaterialBytes round-trips PNG, JPEG, TIFF and custom filename', () {
+      final b = create();
+      final brick = b.addTextureMaterialBytes(
+        'Brick',
+        fakePngBytes(),
+        appliedWidth: 24.0,
+        appliedHeight: 12.0,
+      );
+      expect(b.addTextureMaterialBytes('Brick', fakePngBytes()), equals(brick));
+      final jpgBytes = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0xFF, 0xD9];
+      final tile = b.addTextureMaterialBytes('Tile', jpgBytes);
+      final tifBytes = [0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00];
+      final scan = b.addTextureMaterialBytes('Scan', tifBytes);
+      final custom = b.addTextureMaterialBytes(
+        'Custom',
+        fakePngBytes(),
+        filename: 'assets/brick_albedo.png',
+      );
+      b.addFace(square, material: brick, backMaterial: tile);
+      b.addFace(
+        [(200.0, 0.0, 0.0), (300.0, 0.0, 0.0), (300.0, 100.0, 0.0), (200.0, 100.0, 0.0)],
+        material: scan,
+        backMaterial: custom,
+      );
+
+      final model = SkpFile.fromBuffer(b.toBytes()).parse();
+      expect(model.materials.length, equals(4));
+      final mat = model.materials[0];
+      expect(mat.name, equals('Brick'));
+      expect(mat.texture, isNotNull);
+      expect(mat.texture!.data, equals(fakePngBytes()));
+      expect(mat.texture!.filename, equals('Brick.png'));
+      expect(mat.texture!.width, equals(24.0));
+      expect(mat.texture!.height, equals(12.0));
+      expect(model.materials[1].texture!.filename, equals('Tile.jpg'));
+      expect(model.materials[2].texture!.filename, equals('Scan.tif'));
+      expect(model.materials[3].texture!.filename, equals('assets/brick_albedo.png'));
+    });
+
+    test('addTextureMaterialBytes rejects empty, unknown, and out-of-order calls', () {
+      final b = create();
+      expect(() => b.addTextureMaterialBytes('Empty', const []), throwsA(isA<SkpWriteError>()));
+      expect(
+        () => b.addTextureMaterialBytes('Gif', 'GIF89a'.codeUnits),
+        throwsA(isA<SkpWriteError>()),
+      );
+      b.addFace(square);
+      expect(
+        () => b.addTextureMaterialBytes('TooLate', fakePngBytes()),
+        throwsA(isA<SkpWriteError>()),
+      );
+    });
+
+    test('addPolyline layer round-trips on every edge and rejects foreign handle', () {
+      final b = create();
+      final walls = b.addLayer('Walls');
+      final room = b.addComponentDefinition('Room', (def) {
+        def.addPolyline([(0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (5.0, 5.0, 0.0)], layer: walls);
+      });
+      b.addInstance(room);
+      b.addPolyline([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0)], layer: walls);
+      b.addPolyline([(0.0, 20.0, 0.0), (10.0, 20.0, 0.0)]);
+
+      final model = SkpFile.fromBuffer(b.toBytes()).parse();
+      expect(model.root.edges.length, equals(3));
+      final onWalls = model.root.edges.values.where((e) => e.layer == 'Walls').length;
+      final untagged =
+          model.root.edges.values.where((e) => e.layer.isEmpty || e.layer == 'Layer0').length;
+      expect(onWalls, equals(2));
+      expect(untagged, equals(1));
+      final roomDef = model.definitions.values.firstWhere((d) => d.name == 'Room');
+      expect(roomDef.edges.length, equals(2));
+      expect(roomDef.edges.values.every((e) => e.layer == 'Walls'), isTrue);
+
+      final bad = create();
+      expect(
+        () => bad.addPolyline([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)], layer: 42),
+        throwsA(isA<SkpWriteError>()),
+      );
+    });
+
+    test('addDimension custom text override round-trips at root and in definition', () {
+      final b = create();
+      final room = b.addComponentDefinition('Room', (def) {
+        def.addFace(square);
+        def.addDimension(
+          (0.0, 0.0, 0.0),
+          (10.0, 0.0, 0.0),
+          offsetVector: (0.0, -5.0, 0.0),
+          text: 'Stud A',
+        );
+      });
+      b.addInstance(room);
+      b.addFace(square);
+      b.addDimension(
+        (0.0, 0.0, 0.0),
+        (10.0, 0.0, 0.0),
+        offsetVector: (0.0, -5.0, 0.0),
+        text: 'Wall A',
+      );
+      b.addDimension((0.0, 0.0, 0.0), (0.0, 10.0, 0.0), offsetVector: (-5.0, 0.0, 0.0));
+
+      final model = SkpFile.fromBuffer(b.toBytes()).parse();
+      expect(model.root.dimensions.length, equals(2));
+      expect(model.root.dimensions[0].text, equals('Wall A'));
+      expect(model.root.dimensions[1].text, isEmpty);
+      final roomDef = model.definitions.values.firstWhere((d) => d.name == 'Room');
+      expect(roomDef.dimensions.length, equals(1));
+      expect(roomDef.dimensions[0].text, equals('Stud A'));
+    });
+
+    test('addSectionPlane options round-trip at root and inside component definition', () {
+      final b = create();
+      final cuts = b.addLayer('Cuts');
+      final room = b.addComponentDefinition('Room', (def) {
+        def.addFace(square);
+        def.addSectionPlane((0.0, 0.0, 3.0), (0.0, 0.0, -1.0), layer: cuts, hidden: true);
+      });
+      b.addInstance(room);
+      b.addFace(square);
+      b.addSectionPlane((0.0, 0.0, 5.0), (0.0, 0.0, 1.0), layer: cuts, hidden: true, locked: true);
+      b.addSectionPlane((0.0, 5.0, 0.0), (0.0, 1.0, 0.0));
+
+      final model = SkpFile.fromBuffer(b.toBytes()).parse();
+      expect(model.root.sectionPlanes.length, equals(2));
+      expect(model.root.sectionPlanes[0].layer, equals('Cuts'));
+      expect(model.root.sectionPlanes[0].hidden, isTrue);
+      expect(model.root.sectionPlanes[1].hidden, isFalse);
+      expect(model.root.sectionPlanes[1].layer, isNot(equals('Cuts')));
+      final roomDef = model.definitions.values.firstWhere((d) => d.name == 'Room');
+      expect(roomDef.sectionPlanes.length, equals(1));
+      expect(roomDef.sectionPlanes[0].layer, equals('Cuts'));
+      expect(roomDef.sectionPlanes[0].hidden, isTrue);
+
+      final bad = create();
+      bad.addFace(square);
+      expect(
+        () => bad.addSectionPlane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), layer: 42),
+        throwsA(isA<SkpWriteError>()),
+      );
+    });
+  });
 }

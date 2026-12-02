@@ -1002,6 +1002,9 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                 }
                 sp.name = v.name.clone();
                 sp.label = v.label.clone();
+                if v.layer != 0 {
+                    sp.layer = v.layer.to_string();
+                }
                 sp.hidden = v.hidden != 0;
                 b.section_planes.push(sp);
             }

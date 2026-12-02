@@ -87,14 +87,14 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-170).
 | Opt-in progress reporting, structured parse errors, no unsolicited stderr/console output | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Writing** | | | | | | |
 | Writer base (`create()`): materials, layers, definitions (`guid`), groups, faces, holes, auto-triangulate, `set_document_options`, `attribute_dicts`, long strings | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: circular/arc curves + polylines | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: circular/arc curves + polylines (`layer` on polylines) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: instance/group rotation + visibility | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: Image entities (`add_image`) + optional stored texture `filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: Image entities (`add_image`), in-memory texture materials (`add_texture_material_bytes`), + optional stored texture `filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: applied texture width + material opacity | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: textured-material average colour (`CMaterial` image average + paint colour, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(PNG, JPEG, TIFF via Pillow)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG & JPEG built-in; TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* |
 | Writer: material/layer handle validation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: linear dimensions (`offset_vector`, `layer`, `hidden`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: section planes | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: linear dimensions (`offset_vector`, `layer`, `hidden`, `text`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: section planes (root + component definitions, `layer`, `hidden`, `locked`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: construction lines/points (root + component definitions, `layer` + `hidden`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer for 2021+ files (`create_vff()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | 🔶 on `main`, not released yet | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Writer: scenes (`add_scene`: camera + hidden layers) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
