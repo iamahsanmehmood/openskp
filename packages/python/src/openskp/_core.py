@@ -1375,9 +1375,14 @@ def _parse_one_5bcc(model_dat, view, j, id2pos, inst_world):
         return None
     layer = ""
     hidden = False
+    text_str = ""
     base = _tlv_find(body, 0x59D8)
     if base is not None:
-        draw = _tlv_find(_tlv_items(base) or [], 0x07D0)
+        base_items = _tlv_items(base) or []
+        text_b = _tlv_find(base_items, 0x59D9)
+        if text_b:
+            text_str = bytes(text_b).decode('utf-8', errors='replace')
+        draw = _tlv_find(base_items, 0x07D0)
         if draw is not None:
             props = _tlv_items(draw) or []
             layer_b = _tlv_find(props, 0x07D2)
@@ -1422,7 +1427,7 @@ def _parse_one_5bcc(model_dat, view, j, id2pos, inst_world):
         'offset_vector': offset_vector,
         'layer': layer,
         'hidden': hidden,
-        'text': '',
+        'text': text_str,
     }
 
 
@@ -1970,9 +1975,14 @@ def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallba
         return None
     layer = ""
     hidden = False
+    text_str = ""
     base = _tlv_find(body, 0x59D8)
     if base is not None:
-        draw = _tlv_find(_tlv_items(base) or [], 0x07D0)
+        base_items = _tlv_items(base) or []
+        text_b = _tlv_find(base_items, 0x59D9)
+        if text_b:
+            text_str = bytes(text_b).decode('utf-8', errors='replace')
+        draw = _tlv_find(base_items, 0x07D0)
         if draw is not None:
             props = _tlv_items(draw) or []
             layer_b = _tlv_find(props, 0x07D2)
@@ -2017,7 +2027,7 @@ def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallba
         'offset_vector': offset_vector,
         'layer': layer,
         'hidden': hidden,
-        'text': '',
+        'text': text_str,
     }
 
 
@@ -2818,6 +2828,12 @@ def _extract_geometry_nodes(elements, builder):
             plane_node = _find_tag(el.children, '5D44')
             name_node = _find_tag(el.children, '5E44')
             symbol_node = _find_tag(el.children, '5F44')
+            layer_node = _find_tag(el.children, 'D207')
+            sp_layer_id = (
+                parse_var_int(layer_node.payload, 0, len(layer_node.payload))
+                if layer_node and layer_node.payload
+                else None
+            )
             plane = (
                 [0.0, 0.0, 1.0, 0.0]
                 if plane_node is None or len(plane_node.payload) != 32
@@ -2830,6 +2846,7 @@ def _extract_geometry_nodes(elements, builder):
                 'label': symbol_node.payload.decode('utf-8', errors='replace')
                          if symbol_node is not None else '',
                 'hidden': _drawing_hidden(el),
+                'layer_id': sp_layer_id,
             })
 
         elif tag == '2C4C':

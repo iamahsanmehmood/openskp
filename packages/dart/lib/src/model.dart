@@ -579,12 +579,14 @@ class SectionPlane {
   final String name;
   final String label;
   final bool hidden;
+  final String layer;
 
   const SectionPlane({
     this.plane = const [0.0, 0.0, 1.0, 0.0],
     this.name = '',
     this.label = '',
     this.hidden = false,
+    this.layer = '',
   });
 }
 

@@ -3146,7 +3146,7 @@ class LegacyBuilder {
   edgeFlags = new EdgeFlagStore();
   faces = new Map<number, GeometryBuilderFace>();
   instances: GeometryBuilderInstance[] = [];
-  sectionPlanes: { plane: [number, number, number, number]; name: string; label: string; hidden: boolean }[] = [];
+  sectionPlanes: GeometryBuilder['sectionPlanes'] = [];
   texts: GeometryBuilder['texts'] = [];
   dimensions: GeometryBuilder['dimensions'] = [];
   constructionLines: {
@@ -3498,6 +3498,7 @@ function fillBuilder(
         name: v.name || '',
         label: v.label || '',
         hidden: Boolean(v.db && v.db.hidden),
+        layerId: (v.db && v.db.layer) || null,
       });
     } else if (k === 'text') {
       let pt: [number, number, number] | null = v.point ?? null;

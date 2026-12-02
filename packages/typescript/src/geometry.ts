@@ -81,7 +81,14 @@ export class GeometryBuilder {
   arcCurves = new Map<number, ArcFrame>();
   faces = new Map<number, GeometryBuilderFace>(); // id -> face data
   instances: GeometryBuilderInstance[] = [];
-  sectionPlanes: { plane: [number, number, number, number]; name: string; label: string; hidden: boolean }[] = [];
+  sectionPlanes: {
+    plane: [number, number, number, number];
+    name: string;
+    label: string;
+    hidden: boolean;
+    layer?: string;
+    layerId?: number | null;
+  }[] = [];
   texts: {
     text: string;
     hidden: boolean;
@@ -140,7 +147,14 @@ export interface ParsedDefinition {
   shadowsFaceSun?: boolean;
   attributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
   typedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
-  sectionPlanes?: { plane: [number, number, number, number]; name: string; label: string; hidden: boolean }[];
+  sectionPlanes?: {
+    plane: [number, number, number, number];
+    name: string;
+    label: string;
+    hidden: boolean;
+    layer?: string;
+    layerId?: number | null;
+  }[];
   texts?: {
     text: string;
     hidden: boolean;

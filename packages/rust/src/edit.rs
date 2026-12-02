@@ -342,8 +342,9 @@ fn replay_materials(
                 ordered_attribute_dicts: mat_dicts,
                 ..Default::default()
             };
-            let slot =
-                builder.add_texture_material_bytes(&mat.name, data, &tex_opts, Some(&mat_opts))?;
+            let slot = builder.add_texture_material_bytes_with_attributes(
+                &mat.name, data, &tex_opts, &mat_opts,
+            )?;
             if mat.colorized {
                 warnings.push(format!(
                     "material '{}': colorized tint not reproduced (base texture only)",

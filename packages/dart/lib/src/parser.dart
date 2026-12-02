@@ -332,7 +332,15 @@ class SkpFile {
       ));
     }
 
-    defn.sectionPlanes.addAll(d.builder.sectionPlanes);
+    for (final sp in d.builder.sectionPlanes) {
+      defn.sectionPlanes.add(SectionPlane(
+        plane: sp.plane,
+        name: sp.name,
+        label: sp.label,
+        hidden: sp.hidden,
+        layer: _resolveAnnotationLayer(sp.layer, layerIdToName),
+      ));
+    }
     for (final txt in d.builder.texts) {
       defn.texts.add(TextEntity(
         text: txt.text,

@@ -1197,11 +1197,11 @@ fn preserves_all_model_and_entity_attribute_dictionaries_and_all_13_typed_values
         ..Default::default()
     };
     let tex_mat = src_builder
-        .add_texture_material_bytes(
+        .add_texture_material_bytes_with_attributes(
             "SynthTile",
             &fake_png_bytes(),
             &tex_opts,
-            Some(&tex_mat_attrs),
+            &tex_mat_attrs,
         )
         .unwrap();
 

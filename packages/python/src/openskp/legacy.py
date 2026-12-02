@@ -2785,7 +2785,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'plane': v.get('plane', [0.0, 0.0, 1.0, 0.0]),
                 'name': v.get('name', ''),
                 'label': v.get('label', ''),
-                'hidden': bool(v.get('db', {}).get('hidden', False))
+                'hidden': bool(v.get('db', {}).get('hidden', False)),
+                'layer_id': v.get('db', {}).get('layer') or None,
             })
         elif k == 'text':
             pt = v.get('p')

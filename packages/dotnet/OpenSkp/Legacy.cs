@@ -3224,7 +3224,8 @@ namespace OpenSkp
                         Plane = spRec.Plane,
                         Name = spRec.Name,
                         Label = spRec.Label,
-                        Hidden = spRec.Db.Hidden != 0
+                        Hidden = spRec.Db.Hidden != 0,
+                        Layer = spRec.Db.Layer != 0 ? spRec.Db.Layer.ToString() : "",
                     });
                 }
                 else if (v is TextRec trRec)

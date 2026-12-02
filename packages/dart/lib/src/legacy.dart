@@ -3012,6 +3012,7 @@ class Legacy {
           name: v.name,
           label: v.label,
           hidden: v.db.hidden != 0,
+          layer: v.db.layer != 0 ? v.db.layer.toString() : '',
         ));
       } else if (v is TextRec) {
         var pt = v.point;
