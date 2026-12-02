@@ -518,13 +518,32 @@ fan-splits it into planar triangles, matching `create.py`'s behavior.
 
 Desktop SketchUp's validity check (*Model Info → Statistics → Fix Problems*) requires every `7C15` `CComponentDefinition` (components, groups, and images) to carry a trailing `8515` thumbnail container (`m_pThumbnail`). Omitting `8515` passes `SUModelFixErrors` in `SketchUpAPI.dll` (`0` errors) because `SketchUpAPI.dll` exposes no `SUComponentDefinitionGetThumbnail` check, but triggers `"The thumbnail for CComponentDefinition (...) is not valid - fixed"` in the SketchUp desktop application.
 
-When SketchUp's *Fix Problems* repairs a definition (and when `SUModelSaveToFileWithVersion` saves an unrendered definition), it writes a `281`-byte (`6`-byte header + `275`-byte payload) camera-only `CThumbnail` with **no** pixel bitmap and no `thumbnails/*` archive entry — the VFF counterpart of classic MFC `CThumbnail` (`CCamera` + null `CDib`):
+`openskp.create_vff` emits a `281`-byte (`6`-byte header + `275`-byte payload) camera-only `CThumbnail` with no pixel bitmap and no `thumbnails/*` archive entry — the VFF counterpart of classic MFC `CThumbnail` (`CCamera` + null `CDib`) — using OpenSKP's own `1/10`-scale `3-4-5` / `8-15-17` camera values around `(0, 0, 0)`. Existing `7C15` definitions in user-supplied `template=` files remain opaque, preserving both `1D25` and any optional `1E25` (`2823` -> `2923` format, `2A23` path `'thumbnails/<name>.jpg'`, `2C23` JPEG quality) + `thumbnails/*` archive entry untouched.
 
-- `8515` (`0x1585`, payload `275` B): definition thumbnail slot on `7C15`
-  - `1C25` (`0x251C`, payload `269` B): `CThumbnail` container
-    - `1D25` (`0x251D`, payload `263` B): `CThumbnail` camera wrapper
-      - `BC34` (`0x34BC`, payload `257` B): `CCamera` with `18` child records matching classic `CThumbnail` defaults: `BD34` `eye = (0.0, 0.0, 1.0)`, `BE34` `target = (0.0, 0.0, 2.0)`, `BF34` `up = (0.0, 1.0, 0.0)`, `C034` `clip_near = 0.0`, `C134` `clip_far = 0.0`, `C234` `perspective = 1`, `C434` `fov = 30.0`, `C334` `ortho_height = 1.0`, `C534` `aspect_ratio = 0.0`, `C634` `fov_is_height = 1`, `C734` `window_flag = 0`, `C834` `description = ""`, `C934` `image_width = 0.0`, `CA34` `is_2d = 0`, `CB34` `scale_2d = 1.0`, `CC34` `center_2d_x = 0.0`, `CD34` `center_2d_y = 0.0`, `CE34` `tail_flag = 0`.
-    - `1E25` (`0x251E`, optional; omitted when unrendered): archive image reference wrapping `2823` (`0x2328`) with `2923` (`u32` format: `1` = JPEG, `4` = PNG), `2A23` (UTF-8 path `"thumbnails/<name>.jpg"` or `.png`), and optional `2C23` (`u32 = 90` JPEG quality). Existing `7C15` definitions in user-supplied templates remain opaque in `openskp.create_vff`, preserving both `1D25` and any `1E25` + `thumbnails/*` archive entry untouched.
+| Offset | Record Size | Tag (file order) | Kind | Field & Value | Rationale (`default`) / What Breaks (`format`) |
+|---:|---:|---|---|---|---|
+| 0 (`0x0000`) | 281 | `8515` | format | Definition thumbnail slot (`m_pThumbnail`) on `7C15` (`1` child `1C25`) | Omitting `8515` triggers desktop *Fix Problems* (`'The thumbnail for CComponentDefinition (...) is not valid - fixed'`). |
+| 6 (`0x0006`) | 275 | `1C25` | format | ↳ `CThumbnail` container (`1` child `1D25`; `1E25` image ref omitted when unrendered) | Corrupting or omitting `1C25` invalidates the definition thumbnail container. |
+| 12 (`0x000c`) | 269 | `1D25` | format | ↳ ↳ `CThumbnail` camera wrapper (`1` child `BC34`) | Corrupting or omitting `1D25` leaves `CThumbnail` without its required `CCamera`. |
+| 18 (`0x0012`) | 263 | `BC34` | format | ↳ ↳ ↳ `CCamera` container (`18` child records) | Corrupting `BC34` breaks definition thumbnail camera deserialization (`SU_ERROR_MODEL_INVALID`). |
+| 24 (`0x0018`) | 30 | `BD34` | default | ↳ ↳ ↳ ↳ Thumbnail camera `eye` (`3 x f64 = (9.0, -12.0, 8.0)` in) | OpenSKP `1/10`-scale `3-4-5` (`15` in horizontal) and `8-15-17` (`17` in 3D) front-right-top viewpoint. |
+| 54 (`0x0036`) | 30 | `BE34` | default | ↳ ↳ ↳ ↳ Thumbnail camera `target` (`3 x f64 = (0.0, 0.0, 0.0)` in) | Frames the component or group around its local definition origin `(0, 0, 0)`. |
+| 84 (`0x0054`) | 30 | `BF34` | default | ↳ ↳ ↳ ↳ Thumbnail camera `up` (`3 x f64 = (-24/85, 32/85, 15/17)`) | Exact rational unit vector orthogonal to view direction `(-9/17, 12/17, -8/17)` with zero roll. |
+| 114 (`0x0072`) | 14 | `C034` | default | ↳ ↳ ↳ ↳ Thumbnail camera `clip_near` (`f64 = 0.0` in) | `0.0` lets SketchUp auto-fit the near clipping plane to the definition's bounding box. |
+| 128 (`0x0080`) | 14 | `C134` | default | ↳ ↳ ↳ ↳ Thumbnail camera `clip_far` (`f64 = 0.0` in) | `0.0` lets SketchUp auto-fit the far clipping plane to the definition's bounding box. |
+| 142 (`0x008e`) | 7 | `C234` | default | ↳ ↳ ↳ ↳ Thumbnail camera `perspective` (`u8 = 1`, perspective projection) | 3D perspective thumbnail projection matching the model start camera. |
+| 149 (`0x0095`) | 14 | `C434` | default | ↳ ↳ ↳ ↳ Thumbnail camera `fov` (`f64 = 35.0` deg) | 35-degree vertical field of view matching OpenSKP's model start camera. |
+| 163 (`0x00a3`) | 14 | `C334` | default | ↳ ↳ ↳ ↳ Thumbnail camera `ortho_height` (`f64 = 15.0` in) | 15-inch parallel height matching horizontal eye distance `hypot(9, -12) = 15` in. |
+| 177 (`0x00b1`) | 14 | `C534` | default | ↳ ↳ ↳ ↳ Thumbnail camera `aspect_ratio` (`f64 = 0.0`, unconstrained) | `0.0` leaves the thumbnail aspect ratio unconstrained. |
+| 191 (`0x00bf`) | 7 | `C634` | default | ↳ ↳ ↳ ↳ Thumbnail camera `fov_is_height` (`u8 = 1`) | Interprets `fov = 35.0` deg vertically. |
+| 198 (`0x00c6`) | 7 | `C734` | default | ↳ ↳ ↳ ↳ Thumbnail camera 2-point window shift flag (`u8 = 0`) | Standard centered frustum with no 2-point perspective shift. |
+| 205 (`0x00cd`) | 6 | `C834` | default | ↳ ↳ ↳ ↳ Thumbnail camera `description` UTF-8 string `''` | Empty camera description string. |
+| 211 (`0x00d3`) | 14 | `C934` | default | ↳ ↳ ↳ ↳ Thumbnail camera `image_width` (`f64 = 0.0` mm) | `0.0` disables physical film-back width. |
+| 225 (`0x00e1`) | 7 | `CA34` | default | ↳ ↳ ↳ ↳ Thumbnail camera `is_2d` (`u8 = 0`) | 3D camera mode (not 2D Pan/Zoom). |
+| 232 (`0x00e8`) | 14 | `CB34` | default | ↳ ↳ ↳ ↳ Thumbnail camera `scale_2d` (`f64 = 1.0`) | Neutral `1.0` 2D zoom scale. |
+| 246 (`0x00f6`) | 14 | `CC34` | default | ↳ ↳ ↳ ↳ Thumbnail camera `center_2d.x` (`f64 = 0.0`) | Zero 2D horizontal pan offset. |
+| 260 (`0x0104`) | 14 | `CD34` | default | ↳ ↳ ↳ ↳ Thumbnail camera `center_2d.y` (`f64 = 0.0`) | Zero 2D vertical pan offset. |
+| 274 (`0x0112`) | 7 | `CE34` | default | ↳ ↳ ↳ ↳ Thumbnail camera trailing flag byte (`u8 = 0`) | Zero trailing camera flag byte. |
 
 ---
 
@@ -999,607 +1018,574 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 
 ## 9. VFF 2021+ Blank Document
 
-Python's 2021+ VFF writer (`openskp._blank_document_vff.build_blank_vff()`) constructs an empty SketchUp 2025 (`{25.0.571}`, model revision `17`) VFF `.skp` container in code: a `69`-byte header followed by a deterministic `7`-entry ZIP archive holding OpenSKP's own minimal placeholder PNG thumbnails (`meta/model_thumbnail.png` and `meta/preview_thumbnail.png`), `meta/meta.dat` (`366` bytes), `materials/Layer_Layer0/material.xml` (`995` bytes), `styles/[Simple Style]/style.xml` (`5,238` bytes), `styles/[Simple Style]_1/style.xml` (`5,238` bytes), and `model.dat` (`5,282` bytes). Every field below is marked `format` (required by the VFF container or TLV/XML framing) or `default` (an initial model setting, name, UUID, or timestamp).
+Python's 2021+ VFF writer (`openskp._blank_document_vff.build_blank_vff()`) constructs an empty SketchUp 2025 (`{25.0.571}`, model revision `17`, `5,269` bytes under standard `zlib` / `5,876` bytes under CPython 3.14 `zlib-ng`, canonical archive `SHA-256 = 4b59a714e863714e5479c9d848cbfc7241f05814f5f6f20e259cfd4653393429`) VFF `.skp` container in code using OpenSKP's own defaults: a `69`-byte header followed by a deterministic `7`-entry ZIP archive holding OpenSKP's own `1x1` transparent RGBA PNG thumbnails (`meta/model_thumbnail.png` and `meta/preview_thumbnail.png`, `70` bytes each), `meta/meta.dat` (`311` bytes), `materials/Layer_Layer0/material.xml` (`995` bytes), `styles/OpenSKP Default/style.xml` (`5,217` bytes), `styles/OpenSKP Default_1/style.xml` (`5,217` bytes), and `model.dat` (`4,721` bytes). When `openskp.create_vff(template=...)` is given a user template, the writer preserves that template's own header, styles, settings, thumbnails, definitions, and attributes untouched.
 
 ### 9.1 69-byte VFF File Header (`0 .. 69`)
 
-| Offset | Size | Kind | Field & Value |
-|---:|---:|---|---|
-| 0 (`0x0000`) | 32 | format | File magic UTF-16LE string `'SketchUp Model'` (`0xFF 0xFE 0xFF 0x0E` + 14 UTF-16LE code units) |
-| 32 (`0x0020`) | 24 | default | Version UTF-16LE string `'{25.0.571}'` (`0xFF 0xFE 0xFF 0x0A` + 10 UTF-16LE code units) |
-| 56 (`0x0038`) | 3 | format | ASCII trailer signature `'VFF'` (`0x56 0x46 0x46`) |
-| 59 (`0x003b`) | 2 | format | Trailer payload byte count (`u16 = 8`: 2B container version + 2B model revision + 4B integrity word) |
-| 61 (`0x003d`) | 2 | format | VFF container format version (`u16 = 1`; matches `7300` in `meta/meta.dat`) |
-| 63 (`0x003f`) | 2 | format | VFF model schema revision (`u16 = 17`; matches `7400` in `meta/meta.dat`) |
-| 65 (`0x0041`) | 4 | format | Archive integrity word (`u32`, computed over the final ZIP entries; see [§7.1](#71-header-and-integrity-word)) |
+| Offset | Size | Kind | Field & Value | Rationale (`default`) / What Breaks (`format`) |
+|---:|---:|---|---|---|
+| 0 (`0x0000`) | 32 | format | File magic UTF-16LE string `'SketchUp Model'` (`0xFF 0xFE 0xFF 0x0E` + 14 UTF-16LE code units) | Changing any magic byte fails `SUModelCreateFromFileWithStatus` with `SU_ERROR_MODEL_INVALID (12)`. |
+| 32 (`0x0020`) | 24 | format | Archive version UTF-16LE string `'{25.0.571}'` (`0xFF 0xFE 0xFF 0x0A` + 10 UTF-16LE code units; matches `7500` in `meta/meta.dat`) | Corrupting the UTF-16LE version string fails with `SU_ERROR_MODEL_INVALID (12)`; identifies SketchUp 2025 VFF revision `17`. |
+| 56 (`0x0038`) | 3 | format | ASCII trailer signature `'VFF'` (`0x56 0x46 0x46`) | Changing `'VFF'` fails `SUModelCreateFromFileWithStatus` with `SU_ERROR_MODEL_INVALID (12)`. |
+| 59 (`0x003b`) | 2 | format | Trailer payload byte count (`u16 = 8`: 2B container version + 2B model revision + 4B integrity word) | Changing the payload length misaligns the header boundary before `PK\x03\x04` (`SU_ERROR_MODEL_INVALID`). |
+| 61 (`0x003d`) | 2 | format | VFF container format version (`u16 = 1`; matches `7300` in `meta/meta.dat`) | Container format version `1` checked alongside `7300` (`SU_ERROR_MODEL_VERSION (13)` if `7300 != 1`). |
+| 63 (`0x003f`) | 2 | format | VFF model schema revision (`u16 = 17`; matches `7400` in `meta/meta.dat`) | Declares SketchUp 2025 VFF schema revision `17` matching `7400`. |
+| 65 (`0x0041`) | 4 | format | Archive integrity word (`u32 = 0x96169f9d`, computed over the final ZIP entries; see [§7.1](#71-header-and-integrity-word)) | Changing this `u32` fails `verify_integrity` and desktop SketchUp 2025's file-integrity check. |
 
-### 9.2 Deterministic ZIP Container & Empirical SketchUp Requirements
+### 9.2 Deterministic ZIP Container & Empirical `format` Verification
 
 `build_blank_vff()` and `openskp._vff_writer.archive.build_zip()` emit a deterministic ZIP archive with fixed metadata:
 
 1. **Entry order** (`7` entries in the blank document):
-   1. `meta/model_thumbnail.png` (`DEFLATE` level `0`, `flag = 0x0000`, `internal_attr = 0`)
-   2. `meta/preview_thumbnail.png` (`DEFLATE` level `0`, `flag = 0x0000`, `internal_attr = 0`)
-   3. `meta/meta.dat` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 0`)
-   4. `materials/Layer_Layer0/material.xml` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 1`)
-   5. `styles/[Simple Style]/style.xml` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 1`)
-   6. `styles/[Simple Style]_1/style.xml` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 1`)
-   7. `model.dat` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 0`)
+   1. `meta/model_thumbnail.png` (`DEFLATE` level `0`, `flag = 0x0000`, `internal_attr = 0`, `70` B)
+   2. `meta/preview_thumbnail.png` (`DEFLATE` level `0`, `flag = 0x0000`, `internal_attr = 0`, `70` B)
+   3. `meta/meta.dat` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 0`, `311` B)
+   4. `materials/Layer_Layer0/material.xml` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 1`, `995` B)
+   5. `styles/OpenSKP Default/style.xml` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 1`, `5,217` B)
+   6. `styles/OpenSKP Default_1/style.xml` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 1`, `5,217` B)
+   7. `model.dat` (`DEFLATE` level `1`, `flag = 0x0006`, `internal_attr = 0`, `4,721` B)
 2. **Header fields & timestamps**: local file headers declare `version_needed = 45` with the 20-byte ZIP64 extended-information extra field (`tag = 0x0001`, `length = 16`, two zero `u64`s), no data descriptors, `mod_time = 0x0000`, and `mod_date = 0x0020` (`1980-01-01 00:00:00`); central directory headers declare `version_made_by = 0`, `version_needed = 20`, and `extra_len = 0`.
-3. **Empirical verification against `SketchUpAPI.dll` (SketchUp 2025) and desktop integrity checking**:
-   - **Compression methods**: `ZIP_STORED` (`method = 0`) and `DEFLATE` (`method = 8`, zlib levels `0`, `1`, `6`, `9`) load cleanly (`SU_ERROR_NONE = 0`, `load_status = 0`, `SUModelFixErrors = 0`). `BZIP2` (`method = 12`) and `LZMA` (`method = 14`) are rejected with `SU_ERROR_SERIALIZATION (7)`.
-   - **Required archive entries**: omitting `meta/meta.dat` or `styles/*/style.xml` fails with `SU_ERROR_MODEL_INVALID (12)`; omitting `model.dat` fails. Omitting `meta/model_thumbnail.png` and `meta/preview_thumbnail.png` opens cleanly in headless `SketchUpAPI.dll` (`SU_ERROR_NONE = 0`, `load_status = 0`, `SUModelFixErrors = 0`), and `SUModelSaveToFileWithVersion(..., 14)` itself omits thumbnails on headless saves. However, when thumbnail entries are present in the ZIP, `SketchUpAPI.dll` decodes them through its PNG image decoder on load; furthermore, `meta/meta.dat` (`6700` and `6800`) references `meta/model_thumbnail.png` and `meta/preview_thumbnail.png`, and desktop SketchUp 2025's header integrity word places `meta/meta.dat` at archive index `2` after the two thumbnails (`model.dat` last). `build_blank_vff()` therefore places OpenSKP's own code-generated `1x1` transparent RGBA PNG (`70` bytes, built via `struct` and `zlib.compress`) in both thumbnail slots.
-   - **Flags, extra fields, and order**: `SketchUpAPI.dll` reads via the central directory and accepts arbitrary entry order, `flag = 0x0000` / `0x0006` / `0x0800` (UTF-8 bit 11) / `0x0008` (data descriptors), omitting the 20-byte ZIP64 extra field, and non-zero DOS timestamps; desktop SketchUp 2025 additionally checks the 4-byte header integrity word at `0x0041..0x0044`, which binds the exact archive entry order (`meta/meta.dat` at index `2`, `model.dat` last) and entry CRCs.
+3. **Compression & entry requirements**: `ZIP_STORED` (`method = 0`) and `DEFLATE` (`method = 8`, zlib levels `0..9`) load cleanly (`SU_ERROR_NONE = 0`, `load_status = 0`, `SUModelFixErrors = 0`), whereas `BZIP2` (`method = 12`) and `LZMA` (`method = 14`) fail with `SU_ERROR_SERIALIZATION (7)`. `build_blank_vff()` places OpenSKP's own code-generated `1x1` transparent RGBA PNG (`70` bytes, built via `struct` and `zlib.compress`) in both thumbnail slots at indices `0` and `1` so `meta/meta.dat` remains at archive index `2` (`model.dat` last) as required by the header integrity word.
 
-### 9.3 `meta/meta.dat` (`0 .. 366`)
+Empirical `SketchUpAPI.dll` (SketchUp 2025) verification of `format` rows — mutating a single `format` field in the `5,876`-byte VFF blank document and calling `SUModelCreateFromFileWithStatus`:
 
-| Offset | Record Size | Tag (file order) | Kind | Field & Value |
-|---:|---:|---|---|---|
-| 0 (`0x0000`) | 366 (hdr 6 + 360) | `6400` | format | Outer `meta/meta.dat` wrapper container (payload `360` B, 20 child records) |
-| 6 (`0x0006`) | 14 (hdr 6 + 8) | `7500` | default | ↳ Writer application version UTF-8 string `'25.0.571'` (`SUModelGetVersion`) |
-| 20 (`0x0014`) | 8 (hdr 6 + 2) | `7600` | default | ↳ Release major/year code (`u16 = 24` for SketchUp 2025) |
-| 28 (`0x001c`) | 8 (hdr 6 + 2) | `7700` | default | ↳ Release channel / build kind (`u16 = 2`) |
-| 36 (`0x0024`) | 8 (hdr 6 + 2) | `7300` | format | ↳ VFF container format version (`u16 = 1`; matches header `@61`) |
-| 44 (`0x002c`) | 8 (hdr 6 + 2) | `7400` | format | ↳ VFF model schema revision (`u16 = 17`; matches header `@63`) |
-| 52 (`0x0034`) | 22 (hdr 6 + 16) | `6600` | default | ↳ Model UUID (`ccc9e7ac-a198-46ae-b942-b609057c057e`, Windows LE; updated on write) |
-| 74 (`0x004a`) | 52 (hdr 6 + 46) | `6700` | format | ↳ Model thumbnail reference container (`1` child `2823`) |
-| 80 (`0x0050`) | 46 (hdr 6 + 40) | `2823` | format | ↳ ↳ Archive file-reference container (payload `40` B) |
-| 86 (`0x0056`) | 10 (hdr 6 + 4) | `2923` | format | ↳ ↳ ↳ Thumbnail image format enum (`u32 = 4`, PNG) |
-| 96 (`0x0060`) | 30 (hdr 6 + 24) | `2A23` | format | ↳ ↳ ↳ Thumbnail archive path `'meta/model_thumbnail.png'` |
-| 126 (`0x007e`) | 54 (hdr 6 + 48) | `6800` | format | ↳ Preview thumbnail reference container (`1` child `2823`) |
-| 132 (`0x0084`) | 48 (hdr 6 + 42) | `2823` | format | ↳ ↳ Archive file-reference container (payload `42` B) |
-| 138 (`0x008a`) | 10 (hdr 6 + 4) | `2923` | format | ↳ ↳ ↳ Thumbnail image format enum (`u32 = 4`, PNG) |
-| 148 (`0x0094`) | 32 (hdr 6 + 26) | `2A23` | format | ↳ ↳ ↳ Thumbnail archive path `'meta/preview_thumbnail.png'` |
-| 180 (`0x00b4`) | 7 (hdr 6 + 1) | `6900` | default | ↳ Thumbnail present flag (`u8 = 1`) |
-| 187 (`0x00bb`) | 6 (hdr 6 + 0) | `6A00` | default | ↳ Model name UTF-8 string `''` (`SUModelGetName`) |
-| 193 (`0x00c1`) | 6 (hdr 6 + 0) | `6B00` | default | ↳ Model description UTF-8 string `''` (`SUModelGetDescription`) |
-| 199 (`0x00c7`) | 6 (hdr 6 + 0) | `6C00` | default | ↳ Author / credits UTF-8 string `''` |
-| 205 (`0x00cd`) | 6 (hdr 6 + 0) | `6E00` | default | ↳ Source / copyright UTF-8 string `''` |
-| 211 (`0x00d3`) | 7 (hdr 6 + 1) | `7100` | default | ↳ Geo-referenced flag (`u8 = 0`, `UsesGeoReferencing`) |
-| 218 (`0x00da`) | 7 (hdr 6 + 1) | `7900` | default | ↳ Classified flag (`u8 = 0`, `IsClassified`) |
-| 225 (`0x00e1`) | 7 (hdr 6 + 1) | `7200` | default | ↳ Dynamic / live component summary flag (`u8 = 0`) |
-| 232 (`0x00e8`) | 12 (hdr 6 + 6) | `6D00` | default | ↳ Display length unit UTF-8 string `'Inches'` (read by `_read_meta_units`) |
-| 244 (`0x00f4`) | 7 (hdr 6 + 1) | `7000` | default | ↳ Unit format / display flag (`u8 = 1`) |
-| 251 (`0x00fb`) | 27 (hdr 6 + 21) | `6F00` | default | ↳ Last-saved file path UTF-8 string `'C:/Temp/vff/blank.skp'` |
-| 278 (`0x0116`) | 88 (hdr 6 + 82) | `7800` | format | ↳ Save-history section container (`1` child `C800`) |
-| 284 (`0x011c`) | 82 (hdr 6 + 76) | `C800` | format | ↳ ↳ Save-history table wrapper (`1` child `C900`) |
-| 290 (`0x0122`) | 76 (hdr 6 + 70) | `C900` | format | ↳ ↳ ↳ Save-history entry list (`1` child `CA00`) |
-| 296 (`0x0128`) | 70 (hdr 6 + 64) | `CA00` | format | ↳ ↳ ↳ ↳ Save-history entry record (`3` child records) |
-| 302 (`0x012e`) | 40 (hdr 6 + 34) | `CB00` | default | ↳ ↳ ↳ ↳ ↳ Saving client identifier `'SketchUp Client (Windows) 25.0.571'` |
-| 342 (`0x0156`) | 10 (hdr 6 + 4) | `CC00` | default | ↳ ↳ ↳ ↳ ↳ Save timestamp (`u32 = 1795500289` = `2026-11-24T06:04:49Z`, Unix `time_t`; updated on write) |
-| 352 (`0x0160`) | 14 (hdr 6 + 8) | `CD00` | default | ↳ ↳ ↳ ↳ ↳ Save session / history token (`u64 = 0x778b43b4c931b848`; final 4 bytes feed the header integrity word) |
+| Mutated `format` Field | Location | Mutation | `SketchUpAPI.dll` Result |
+|---|---|---|---|
+| File magic `'SketchUp Model'` | Header `0` (`0x0000`) | corrupt `'S'` -> `'X'` | `SU_ERROR_MODEL_INVALID (12)` |
+| Archive version `'{25.0.571}'` | Header `32` (`0x0020`) | UTF-16 marker `0xFF` -> `0x00` | `SU_ERROR_MODEL_INVALID (12)` |
+| Trailer signature `'VFF'` | Header `56` (`0x0038`) | `'V'` -> `'X'` | `SU_ERROR_MODEL_INVALID (12)` |
+| `meta/meta.dat` archive entry | ZIP index `2` | omit entry | `SU_ERROR_MODEL_INVALID (12)` |
+| `styles/*/style.xml` entries | ZIP indices `4..5` | omit entries | `SU_ERROR_MODEL_INVALID (12)` |
+| `model.dat` archive entry | ZIP index `6` | omit entry | `SU_ERROR_SERIALIZATION (7)` |
+| `meta/meta.dat` root `6400` | `meta/meta.dat` `0` | tag `6400` -> `0x0000` | `SU_ERROR_MODEL_INVALID (12)` |
+| `meta/meta.dat` container version `7300` | `meta/meta.dat` `36` | `u16 = 1` -> `99` | `SU_ERROR_MODEL_VERSION (13)` |
+| `style.xml` root XML namespace | `styles/*/style.xml` | corrupt schema URI | `SU_ERROR_MODEL_INVALID (12)` |
+| `model.dat` root `F401` | `model.dat` `0` | tag `F401` -> `0x0000` | `SU_ERROR_MODEL_INVALID (12)` |
+| `CLayerManager` active layer `9A3A` | `model.dat` 3864 (`0x0f18`) | PID `1` -> `99` | `SU_ERROR_MODEL_INVALID (12)` |
+| `CDimensionStyle` font ref `B55F` | `model.dat` 4112 (`0x1010`) | PID `3` -> `99` | `SU_ERROR_MODEL_INVALID (12)` |
+| Saved `CSkpStyle` marker `706B` | `model.dat` 4526 (`0x11ae`) | empty `0` B -> non-empty | `SU_ERROR_MODEL_INVALID (12)` |
+| `CSkpStyleManager` selected ID `7A69` | `model.dat` 4532 (`0x11b4`) | PID `4` -> `99` | `SU_ERROR_MODEL_INVALID (12)` |
+
+### 9.3 `meta/meta.dat` (`0 .. 311`)
+
+| Offset | Record Size | Tag (file order) | Kind | Field & Value | Rationale (`default`) / What Breaks (`format`) |
+|---:|---:|---|---|---|---|
+| 0 (`0x0000`) | 311 (hdr 6 + 305) | `6400` | format | Outer `meta/meta.dat` wrapper container (`20` child records) | Changing `6400` makes `SketchUpAPI.dll` reject the file with `SU_ERROR_MODEL_INVALID (12)`. |
+| 6 (`0x0006`) | 14 (hdr 6 + 8) | `7500` | format | ↳ VFF target version UTF-8 string `'25.0.571'` (`SUModelGetVersion`, matches header `@32`) | Identifies SketchUp 2025 VFF format target matching `model_revision = 17` (`7400`). |
+| 20 (`0x0014`) | 8 (hdr 6 + 2) | `7600` | format | ↳ VFF release year code (`u16 = 24` for SketchUp 2025) | Pairs with `7500` and `7400 = 17` to identify SketchUp 2025 VFF schema version. |
+| 28 (`0x001c`) | 8 (hdr 6 + 2) | `7700` | default | ↳ Release channel / build kind (`u16 = 0`) | Neutral `0` instead of SketchUp's internal release-channel code. |
+| 36 (`0x0024`) | 8 (hdr 6 + 2) | `7300` | format | ↳ VFF container format version (`u16 = 1`; matches header `@61`) | Changing `7300` away from `1` fails with `SU_ERROR_MODEL_VERSION (13)`. |
+| 44 (`0x002c`) | 8 (hdr 6 + 2) | `7400` | format | ↳ VFF model schema revision (`u16 = 17`; matches header `@63`) | Increasing `7400` triggers `SUModelLoadStatus_Success_MoreRecent (1)`; mismatched schemas fail. |
+| 52 (`0x0034`) | 22 (hdr 6 + 16) | `6600` | default | ↳ Model UUID (`47a410a7-cea2-539e-8be9-a61d34f0bda9`, Windows LE; randomized per write in `create_vff()`) | Deterministic OpenSKP UUIDv5 (`openskp:vff:model`) in blank; `create_vff()` writes a fresh UUIDv4 unless `model_guid` or `guid_seed` is set. |
+| 74 (`0x004a`) | 52 (hdr 6 + 46) | `6700` | format | ↳ Model thumbnail reference container (`1` child `2823`) | Required wrapper binding `meta/model_thumbnail.png` in `meta/meta.dat`. |
+| 80 (`0x0050`) | 46 (hdr 6 + 40) | `2823` | format | ↳ ↳ Archive file-reference container (`2923` format + `2A23` path) | Corrupting `2823` breaks thumbnail metadata deserialization. |
+| 86 (`0x0056`) | 10 (hdr 6 + 4) | `2923` | format | ↳ ↳ ↳ Thumbnail image format enum (`u32 = 4`, PNG) | Must match PNG magic of `meta/model_thumbnail.png`. |
+| 96 (`0x0060`) | 30 (hdr 6 + 24) | `2A23` | format | ↳ ↳ ↳ Thumbnail archive path `'meta/model_thumbnail.png'` | Must match the ZIP entry path at archive index `0`. |
+| 126 (`0x007e`) | 54 (hdr 6 + 48) | `6800` | format | ↳ Preview thumbnail reference container (`1` child `2823`) | Required wrapper binding `meta/preview_thumbnail.png` in `meta/meta.dat`. |
+| 132 (`0x0084`) | 48 (hdr 6 + 42) | `2823` | format | ↳ ↳ Archive file-reference container (`2923` format + `2A23` path) | Corrupting `2823` breaks preview thumbnail metadata deserialization. |
+| 138 (`0x008a`) | 10 (hdr 6 + 4) | `2923` | format | ↳ ↳ ↳ Thumbnail image format enum (`u32 = 4`, PNG) | Must match PNG magic of `meta/preview_thumbnail.png`. |
+| 148 (`0x0094`) | 32 (hdr 6 + 26) | `2A23` | format | ↳ ↳ ↳ Thumbnail archive path `'meta/preview_thumbnail.png'` | Must match the ZIP entry path at archive index `1`. |
+| 180 (`0x00b4`) | 7 (hdr 6 + 1) | `6900` | default | ↳ Thumbnail present flag (`u8 = 1`) | Matches the presence of OpenSKP's two `1x1` transparent RGBA PNG entries. |
+| 187 (`0x00bb`) | 6 (hdr 6 + 0) | `6A00` | default | ↳ Model name UTF-8 string `''` (`SUModelGetName`) | Empty in a new untitled blank model. |
+| 193 (`0x00c1`) | 6 (hdr 6 + 0) | `6B00` | default | ↳ Model description UTF-8 string `''` (`SUModelGetDescription`) | Empty in a new blank model. |
+| 199 (`0x00c7`) | 6 (hdr 6 + 0) | `6C00` | default | ↳ Author / credits UTF-8 string `''` | Empty so no author or user identity is embedded. |
+| 205 (`0x00cd`) | 6 (hdr 6 + 0) | `6E00` | default | ↳ Source / copyright UTF-8 string `''` | Empty so no source attribution boilerplate is embedded. |
+| 211 (`0x00d3`) | 7 (hdr 6 + 1) | `7100` | default | ↳ Geo-referenced flag (`u8 = 0`, `SUModelIsGeoReferenced == False`) | Unlocated blank document with no real-world place. |
+| 218 (`0x00da`) | 7 (hdr 6 + 1) | `7900` | default | ↳ Classified flag (`u8 = 0`, `IsClassified == False`) | No BIM classification schemas are loaded in the blank document. |
+| 225 (`0x00e1`) | 7 (hdr 6 + 1) | `7200` | default | ↳ Dynamic / live component summary flag (`u8 = 0`) | No dynamic or live components exist in the blank document. |
+| 232 (`0x00e8`) | 12 (hdr 6 + 6) | `6D00` | default | ↳ Display length unit UTF-8 string `'Inches'` (read by `_read_meta_units`) | Matches SketchUp's internal inch unit and `UnitsOptions['LengthUnit'] = 0`. |
+| 244 (`0x00f4`) | 7 (hdr 6 + 1) | `7000` | default | ↳ Show units display flag (`u8 = 1`) | Matches `UnitsOptions['SuppressUnitsDisplay'] = False`. |
+| 251 (`0x00fb`) | 6 (hdr 6 + 0) | `6F00` | default | ↳ Last-saved file path UTF-8 string `''` | Empty string so no local path or template path is embedded. |
+| 257 (`0x0101`) | 54 (hdr 6 + 48) | `7800` | format | ↳ Save-history section container (`1` child `C800`) | Required trailing history container whose final `CD00` bytes feed the header integrity word. |
+| 263 (`0x0107`) | 48 (hdr 6 + 42) | `C800` | format | ↳ ↳ Save-history table wrapper (`1` child `C900`) | Required history wrapper inside `7800`. |
+| 269 (`0x010d`) | 42 (hdr 6 + 36) | `C900` | format | ↳ ↳ ↳ Save-history entry list (`1` child `CA00`) | Required history entry list inside `C800`. |
+| 275 (`0x0113`) | 36 (hdr 6 + 30) | `CA00` | format | ↳ ↳ ↳ ↳ Save-history entry record (`CB00`, `CC00`, `CD00`) | Required history item container inside `C900`. |
+| 281 (`0x0119`) | 6 (hdr 6 + 0) | `CB00` | default | ↳ ↳ ↳ ↳ ↳ Saving client identifier UTF-8 string `''` | Empty string so no desktop client banner is embedded (`provenance_report` clean). |
+| 287 (`0x011f`) | 10 (hdr 6 + 4) | `CC00` | default | ↳ ↳ ↳ ↳ ↳ Save timestamp (`u32 = 946684800` = `2000-01-01T00:00:00Z`, Unix `time_t`) | Fixed Y2K epoch (`2000-01-01T00:00:00Z`) matching classic `build_blank_v17()`. |
+| 297 (`0x0129`) | 14 (hdr 6 + 8) | `CD00` | default | ↳ ↳ ↳ ↳ ↳ Save session token (`u64 = 0x7d5a00a281ff1897`; high `32` bits feed header integrity word) | Deterministic OpenSKP token from `uuid5(NAMESPACE_OID, 'openskp:vff:history-token')[:8]`. |
 
 ### 9.4 Table-Driven XML Entries (`material.xml` and `style.xml`)
 
-- **`materials/Layer_Layer0/material.xml` (`995` bytes)**: UTF-8 XML 1.0 document (`standalone="no"`, LF newlines) with root `<materialDocument>` in namespace `http://sketchup.google.com/schemas/sketchup/1.0/material`. `serialize_material_xml_from_table()` emits `<mat:material>` attributes (`name="Layer_Layer0"`, `type="0"`, `workflow="0"`, `colorRed="255"`, `colorGreen="255"`, `colorBlue="255"`, `colorizeType="0"`, `trans="1"`, `useTrans="0"`, `pbrPromoState="0"`, `hasTexture="0"` — `name`, `type`, `workflow`, `pbrPromoState`, `hasTexture` are `format` for a solid tag-owned material; RGB and opacity settings are `default`) and `<mat:pbrMR xScale="1" yScale="1">` child elements (`enable_metalness=0`, `enable_roughness=0`, `enable_normal=0`, `enable_occlusion=0`, `metallicFactor=1`, `roughnessFactor=1`, `normalMapStyle=1`, `normalScale=1`, `occlusionStrength=1`, `baseColorFactor=4294967295`, all `default`). When a `SUMaterial` carries custom or plugin attribute dictionaries, SketchUp serializes them inside `<mat:material>` as `<n0:AttributeDictionaries count="N"><n0:AttributeDictionary name="..." count="K"><n0:Attribute key="..." type="T">...</n0:Attribute></n0:AttributeDictionary></n0:AttributeDictionaries>` (`n0="http://sketchup.google.com/schemas/1.0/types"`, `type="10"` string, `type="11"` `<value>` array, etc.) rather than in `model.dat`.
-- **`styles/[Simple Style]/style.xml` and `styles/[Simple Style]_1/style.xml` (`5,238` bytes each)**: identical UTF-8 XML 1.0 documents (`standalone="no"`, LF newlines) for the saved style and active working copy, with root `<styleDocument>` in namespace `http://sketchup.google.com/schemas/sketchup/1.0/style`. `serialize_style_xml_from_table()` emits `<sty:style name="[Simple Style]" desc="[Default face colors. Blue sky and gray background color.]">` (`default`) followed by `57` `<sty:item id="...">` elements (`id` and `<t:variant type="...">` wrapper are `format`; each setting value is `default`):
-  - `type="1"`: boolean (`0` or `1`) — style items 1004, 1006, 1008, 1010, 1012, 1015, 1016, 2004, 2005, 2007, 4002, 4004, 4006, 5000, 7008, 7010, 7011, 7012, 7015, 7017, 7018, 8000, 8002, 8100, and 8101.
-  - `type="4"`: signed 32-bit integer or signed 32-bit ABGR colour (`0xAABBGGRR` interpreted as two's-complement `int32`) — style items 1000, 1001, 1002, 1005, 1007, 1009, 1011, 1014, 2001, 2002 (`rgba(255,255,255,255)` = `-1`), 2003 (`rgba(162,183,198,255)` = `-3754078`), 2006, 4000, 4001, 4003, 4005, 4007, 7000, 7001, 7002, 7003, 7004, 7005, 7013, 7014, and 7016.
-  - `type="6"`: 32-bit float (`%.9g`) — style items 8102 (`10`) and 8103 (`0`).
-  - `type="7"`: 64-bit IEEE-754 double (`%.17g`, `DBL_DECIMAL_DIG`) — style items 2008 (`0.65000000000000002`), 8001 (`1`), and 8003 (`0.80000000000000004`).
-  - `type="13"`: watermark list in namespace `http://sketchup.google.com/schemas/sketchup/1.0/wmlist` — style item 5001 (`<n0:wmlist count="0"/>` when empty; when watermarks are present, `<n0:screenimages><n0:screenimage name="..." info_filename="..." ...><n0:images><n0:image id="..." path="..."/></n0:images></n0:screenimage></n0:screenimages>`).
+- **`materials/Layer_Layer0/material.xml` (`995` bytes)**: UTF-8 XML 1.0 document (`standalone="no"`, LF newlines) with root `<materialDocument>` in namespace `http://sketchup.google.com/schemas/sketchup/1.0/material` (`format`). `serialize_material_xml_from_table()` emits `<mat:material>` attributes (`name="Layer_Layer0"`, `type="0"`, `workflow="0"`, `pbrPromoState="0"`, `hasTexture="0"` are `format` for a solid layer-owned material; `colorRed="120"`, `colorGreen="120"`, `colorBlue="120"`, `colorizeType="0"`, `trans="1"`, `useTrans="0"` are `default` giving `Layer0` OpenSKP's neutral mid-grey `(120, 120, 120)` matching classic `build_blank_v17()`) and `<mat:pbrMR xScale="1" yScale="1">` child elements (`enable_metalness=0`, `enable_roughness=0`, `enable_normal=0`, `enable_occlusion=0`, `metallicFactor=1`, `roughnessFactor=1`, `normalMapStyle=1`, `normalScale=1`, `occlusionStrength=1`, `baseColorFactor=4294967295`, all neutral disabled PBR `default`s). When a `SUMaterial` carries custom or plugin attribute dictionaries, SketchUp serializes them inside `<mat:material>` as `<n0:AttributeDictionaries count="N"><n0:AttributeDictionary name="..." count="K"><n0:Attribute key="..." type="T">...</n0:Attribute></n0:AttributeDictionary></n0:AttributeDictionaries>` (`n0="http://sketchup.google.com/schemas/1.0/types"`, `type="10"` string, `type="11"` `<value>` array, etc.) rather than in `model.dat`.
+- **`styles/OpenSKP Default/style.xml` and `styles/OpenSKP Default_1/style.xml` (`5,217` bytes each)**: identical UTF-8 XML 1.0 documents (`standalone="no"`, LF newlines) for the saved style and active working copy, with root `<styleDocument>` in namespace `http://sketchup.google.com/schemas/sketchup/1.0/style` (`format`; corrupting the namespace URI fails with `SU_ERROR_MODEL_INVALID (12)`). `serialize_style_xml_from_table()` emits `<sty:style name="OpenSKP Default" desc="Plain white background with neutral front and back face shading.">` (`default`, read back by `SUStyleGetName` and `SUStyleGetDescription`) followed by `57` `<sty:item id="...">` elements (`id` and `<t:variant type="...">` wrapper are `format`; each setting value is `default`, matching classic `build_blank_v17()` and `model.dat` `CRenderingOptions` `3C73`):
+  - `type="1"` (boolean `0` or `1`): items 1004 (`ExtendLines = 0`), 1006 (`DrawSilhouettes = 1`), 1008 (`DrawDepthQue = 0`), 1010 (`DrawLineEnds = 0`), 1012 (`JitterEdges = 0`), 1015 (`DrawBackEdges = 0`), 1016 (`EdgeHaloFlag = 1`), 2004 (`ModelTransparency = 0`), 2005 (`MaterialTransparency = 1`), 2007 (`Texture = 1`), 4002 (`DrawHorizon = 0`, sky off), 4004 (`DrawGround = 0`, ground off), 4006 (`DrawUnderground = 1`), 5000 (`DisplayWatermarks = 0`, watermarks off), 7008 (`DisplaySketchAxes = 1`), 7010 (`DrawHidden = 0`), 7011 (`DisplayColorByLayer = 0`), 7012 (`HideConstructionGeometry = 0`), 7015 (`SectionCutFilled = 0`), 7017 (`DrawHiddenGeometry = 0`), 7018 (`DrawHiddenObjects = 0`), 8000 (`MatchPhotoBackgroundEnable = 1`), 8002 (`MatchPhotoForegroundEnable = 0`), 8100 (`AmbientOcclusion = 0`), and 8101 (`AmbientOcclusionAutoDistance = 1`).
+  - `type="4"` (signed 32-bit integer or signed two's-complement ABGR `0xAABBGGRR` colour): items 1000 (`EdgeDisplayMode = 1`), 1001 (`EdgeType = 0`), 1002 (`EdgeColorMode = 1`), 1005 (`LineExtension = 4`), 1007 (`SilhouetteWidth = 2`), 1009 (`DepthQueWidth = 3`), 1011 (`LineEndWidth = 4`), 1014 (`ForegroundColor = rgba(0,0,0,255)`), 2001 (`RenderMode = 2`), 2002 (`FaceFrontColor = rgba(242,242,242,255)`), 2003 (`FaceBackColor = rgba(148,166,184,255)`), 2006 (`TransparencySort = 0`), 4000 (`BackgroundColor = rgba(255,255,255,255)`), 4001 (`SkyColor = rgba(220,232,244,255)`), 4003 (`GroundColor = rgba(210,208,202,255)`), 4005 (`GroundTransparency = 50`), 4007 (`HorizonColor = rgba(255,255,255,0)`), 7000 (`HighlightColor = rgba(0,120,215,255)`), 7001 (`LockedColor = rgba(200,40,40,255)`), 7002 (`ConstructionColor = rgba(112,112,112,255)`), 7003 (`SectionActiveColor = rgba(80,120,160,255)`), 7004 (`SectionInactiveColor = rgba(176,176,176,255)`), 7005 (`SectionDefaultCutColor = rgba(32,32,32,255)`), 7013 (`SectionDisplayMode = 3`), 7014 (`SectionCutWidth = 3`), and 7016 (`SectionDefaultFillColor = rgba(48,48,48,255)`).
+  - `type="6"` (32-bit float `%.9g`): items 8102 (`AmbientOcclusionDistance = 10`) and 8103 (`AmbientOcclusionIntensity = 0`).
+  - `type="7"` (64-bit IEEE-754 double `%.17g`): items 2008 (`TransparencyFactor = 0.5`), 8001 (`MatchPhotoBackgroundOpacity = 1`), and 8003 (`MatchPhotoForegroundOpacity = 0.5`).
+  - `type="13"` (watermark list in namespace `http://sketchup.google.com/schemas/sketchup/1.0/wmlist`): item 5001 (`<n0:wmlist count="0"/>` when empty; when watermarks are present, `<n0:screenimages><n0:screenimage name="..." info_filename="..." ...><n0:images><n0:image id="..." path="..."/></n0:images></n0:screenimage></n0:screenimages>`).
 
-### 9.5 Complete `model.dat` Record-by-Record Specification (`0 .. 5,282`)
+### 9.5 Complete `model.dat` Record-by-Record Specification (`0 .. 4,721`)
 
-Every TLV record in the `5,282`-byte empty `model.dat` is listed below in exact file order (`6`-byte `<tag:u16, length:u32>` header included in `Record Size`; tags shown in two-byte file order):
+Every TLV record in the `4,721`-byte empty `model.dat` is listed below in exact file order (`6`-byte `<tag:u16, length:u32>` header included in `Record Size`; tags shown in two-byte file order). Each `format` row states what breaks if altered; each `default` row states why OpenSKP chose that value:
 
-| Offset | Record Size | Tag (file order) | Kind | Field & Value |
-|---:|---:|---|---|---|
-| 0 (`0x0000`) | 5282 | `F401` | format | Root VFF `model.dat` document container (`27` top-level child records) |
-| 6 (`0x0006`) | 10 | `6300` | format | ↳ Section header preamble word (`u32 = 0`) |
-| 16 (`0x0010`) | 19 | `0A02` | format | ↳ Embedded metadata path UTF-8 string `'meta/meta.dat'` |
-| 35 (`0x0023`) | 202 | `0902` | format | ↳ Model properties attribute section (`1` child `B136`) |
-| 41 (`0x0029`) | 196 | `B136` | format | ↳ ↳ Attribute container wrapper (`1` child `B236`) |
-| 47 (`0x002f`) | 190 | `B236` | format | ↳ ↳ ↳ Attribute dictionary set container |
-| 53 (`0x0035`) | 184 | `B336` | format | ↳ ↳ ↳ ↳ Named attribute dictionary container (`B036`, `B436`, `B536`, `B736`) |
-| 59 (`0x003b`) | 6 | `B036` | format | ↳ ↳ ↳ ↳ ↳ Attribute dictionary empty header marker |
-| 65 (`0x0041`) | 21 | `B436` | format | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'ModelProperties'` |
-| 86 (`0x0056`) | 141 | `B536` | format | ↳ ↳ ↳ ↳ ↳ Attribute dictionary key/value entry list |
-| 92 (`0x005c`) | 17 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'Description'` |
-| 109 (`0x006d`) | 12 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 115 (`0x0073`) | 6 | `AD38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'Description'`: UTF-8 string `''` |
-| 121 (`0x0079`) | 18 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'IsClassified'` |
-| 139 (`0x008b`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 145 (`0x0091`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'IsClassified'`: `bool = False` |
-| 152 (`0x0098`) | 15 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'IsDynamic'` |
-| 167 (`0x00a7`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 173 (`0x00ad`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'IsDynamic'`: `bool = False` |
-| 180 (`0x00b4`) | 12 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'IsLive'` |
-| 192 (`0x00c0`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 198 (`0x00c6`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'IsLive'`: `bool = False` |
-| 205 (`0x00cd`) | 10 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'Name'` |
-| 215 (`0x00d7`) | 12 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 221 (`0x00dd`) | 6 | `AD38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'Name'`: UTF-8 string `''` |
-| 227 (`0x00e3`) | 10 | `B736` | format | ↳ ↳ ↳ ↳ ↳ Attribute dictionary trailer word (`u32 = 0`) |
-| 237 (`0x00ed`) | 806 | `0002` | format | ↳ `SUOptionsManager` top-level section (`1` child `A861`) |
-| 243 (`0x00f3`) | 800 | `A861` | format | ↳ ↳ `SUOptionsManager` container (`1` child `A961`) |
-| 249 (`0x00f9`) | 794 | `A961` | format | ↳ ↳ ↳ Options providers list (`5` `AA61` providers) |
-| 255 (`0x00ff`) | 525 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) |
-| 261 (`0x0105`) | 18 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'UnitsOptions'` |
-| 279 (`0x0117`) | 501 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) |
-| 285 (`0x011d`) | 21 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthPrecision'` |
-| 306 (`0x0132`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 312 (`0x0138`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthPrecision'`: `i32 = 4` |
-| 322 (`0x0142`) | 18 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthFormat'` |
-| 340 (`0x0154`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 346 (`0x015a`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthFormat'`: `i32 = 1` |
-| 356 (`0x0164`) | 16 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthUnit'` |
-| 372 (`0x0174`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 378 (`0x017a`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthUnit'`: `i32 = 0` |
-| 388 (`0x0184`) | 23 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthSnapEnabled'` |
-| 411 (`0x019b`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 417 (`0x01a1`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthSnapEnabled'`: `bool = False` |
-| 424 (`0x01a8`) | 22 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthSnapLength'` |
-| 446 (`0x01be`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 452 (`0x01c4`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthSnapLength'`: `f64 = 0.0625` |
-| 466 (`0x01d2`) | 20 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AnglePrecision'` |
-| 486 (`0x01e6`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 492 (`0x01ec`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AnglePrecision'`: `i32 = 1` |
-| 502 (`0x01f6`) | 22 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AngleSnapEnabled'` |
-| 524 (`0x020c`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 530 (`0x0212`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AngleSnapEnabled'`: `bool = True` |
-| 537 (`0x0219`) | 15 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'SnapAngle'` |
-| 552 (`0x0228`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 558 (`0x022e`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'SnapAngle'`: `f64 = 15.0` |
-| 572 (`0x023c`) | 26 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'SuppressUnitsDisplay'` |
-| 598 (`0x0256`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 604 (`0x025c`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'SuppressUnitsDisplay'`: `bool = False` |
-| 611 (`0x0263`) | 22 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'ForceInchDisplay'` |
-| 633 (`0x0279`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 639 (`0x027f`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'ForceInchDisplay'`: `bool = False` |
-| 646 (`0x0286`) | 14 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AreaUnit'` |
-| 660 (`0x0294`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 666 (`0x029a`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AreaUnit'`: `i32 = 0` |
-| 676 (`0x02a4`) | 16 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'VolumeUnit'` |
-| 692 (`0x02b4`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 698 (`0x02ba`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'VolumeUnit'`: `i32 = 0` |
-| 708 (`0x02c4`) | 19 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AreaPrecision'` |
-| 727 (`0x02d7`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 733 (`0x02dd`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AreaPrecision'`: `i32 = 2` |
-| 743 (`0x02e7`) | 21 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'VolumePrecision'` |
-| 764 (`0x02fc`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 770 (`0x0302`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'VolumePrecision'`: `i32 = 2` |
-| 780 (`0x030c`) | 102 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) |
-| 786 (`0x0312`) | 17 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'PageOptions'` |
-| 803 (`0x0323`) | 79 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) |
-| 809 (`0x0329`) | 20 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'ShowTransition'` |
-| 829 (`0x033d`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 835 (`0x0343`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'ShowTransition'`: `bool = True` |
-| 842 (`0x034a`) | 20 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'TransitionTime'` |
-| 862 (`0x035e`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 868 (`0x0364`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'TransitionTime'`: `f64 = 2.0` |
-| 882 (`0x0372`) | 101 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) |
-| 888 (`0x0378`) | 22 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'SlideshowOptions'` |
-| 910 (`0x038e`) | 73 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) |
-| 916 (`0x0394`) | 19 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LoopSlideshow'` |
-| 935 (`0x03a7`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 941 (`0x03ad`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LoopSlideshow'`: `bool = True` |
-| 948 (`0x03b4`) | 15 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'SlideTime'` |
-| 963 (`0x03c3`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 969 (`0x03c9`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'SlideTime'`: `f64 = 1.0` |
-| 983 (`0x03d7`) | 30 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) |
-| 989 (`0x03dd`) | 18 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'NamedOptions'` |
-| 1007 (`0x03ef`) | 6 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) |
-| 1013 (`0x03f5`) | 30 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) |
-| 1019 (`0x03fb`) | 18 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'PrintOptions'` |
-| 1037 (`0x040d`) | 6 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) |
-| 1043 (`0x0413`) | 20 | `F501` | format | ↳ Next persistent entity ID section (`1` child `E803`) |
-| 1049 (`0x0419`) | 14 | `E803` | format | ↳ ↳ Next persistent ID inner wrapper (`1` child `E903`) |
-| 1055 (`0x041f`) | 8 | `E903` | default | ↳ ↳ ↳ Initial `next_persistent_id` counter (`varint = 41203` / `0xA0F3`; advanced by writer) |
-| 1063 (`0x0427`) | 269 | `FA01` | format | ↳ Model start camera section (`1` child `BC34`) |
-| 1069 (`0x042d`) | 263 | `BC34` | format | ↳ ↳ `CCamera` container (`18` child records) |
-| 1075 (`0x0433`) | 30 | `BD34` | default | ↳ ↳ ↳ Camera `eye` (`3 x f64 = (189.18162001962057, -240.1043324491603, 74.01764083499498)` in) |
-| 1105 (`0x0451`) | 30 | `BE34` | default | ↳ ↳ ↳ Camera `target` (`3 x f64 = (-332.7888510540576, 565.0165468333703, -38.71823019085756)` in) |
-| 1135 (`0x046f`) | 30 | `BF34` | default | ↳ ↳ ↳ Camera `up` (`3 x f64 = (-0.06347835297529261, 0.09791310082684807, 0.9931684264967428)`) |
-| 1165 (`0x048d`) | 14 | `C034` | default | ↳ ↳ ↳ Camera near clip distance (`f64 = 1.0` in) |
-| 1179 (`0x049b`) | 14 | `C134` | default | ↳ ↳ ↳ Camera far clip distance (`f64 = 1000.0` in) |
-| 1193 (`0x04a9`) | 7 | `C234` | default | ↳ ↳ ↳ Camera `perspective` (`u8 = 1`, perspective projection) |
-| 1200 (`0x04b0`) | 14 | `C434` | default | ↳ ↳ ↳ Camera `fov` (`f64 = 35.0` deg) |
-| 1214 (`0x04be`) | 14 | `C334` | default | ↳ ↳ ↳ Camera `ortho_height` (`f64 = 133.0` in) |
-| 1228 (`0x04cc`) | 14 | `C534` | default | ↳ ↳ ↳ Camera `aspect_ratio` (`f64 = 0.0`, unconstrained; `SUCameraSetAspectRatio`) |
-| 1242 (`0x04da`) | 7 | `C634` | default | ↳ ↳ ↳ Camera `fov_is_height` (`u8 = 1`; `SUCameraSetFOVIsHeight`) |
-| 1249 (`0x04e1`) | 7 | `C734` | default | ↳ ↳ ↳ Camera 2-point / window shift flag (`u8 = 0`; unexposed by C API) |
-| 1256 (`0x04e8`) | 6 | `C834` | default | ↳ ↳ ↳ Camera `description` UTF-8 string `''` (`SUCameraSetDescription`) |
-| 1262 (`0x04ee`) | 14 | `C934` | default | ↳ ↳ ↳ Camera `image_width` (`f64 = 0.0` mm; `SUCameraSetImageWidth`) |
-| 1276 (`0x04fc`) | 7 | `CA34` | default | ↳ ↳ ↳ Camera `is_2d` (`u8 = 0`; `SUCameraSet2D`) |
-| 1283 (`0x0503`) | 14 | `CB34` | default | ↳ ↳ ↳ Camera `scale_2d` (`f64 = 1.0`; `SUCameraSetScale2D`) |
-| 1297 (`0x0511`) | 14 | `CC34` | default | ↳ ↳ ↳ Camera `center_2d.x` (`f64 = 0.0`; `SUCameraSetCenter2D`) |
-| 1311 (`0x051f`) | 14 | `CD34` | default | ↳ ↳ ↳ Camera `center_2d.y` (`f64 = 0.0`; `SUCameraSetCenter2D`) |
-| 1325 (`0x052d`) | 7 | `CE34` | default | ↳ ↳ ↳ Camera trailing flag byte (`u8 = 0`; unexposed by C API) |
-| 1332 (`0x0534`) | 662 | `FB01` | format | ↳ `CRenderingOptions` top-level section (`1` child `3C73`) |
-| 1338 (`0x053a`) | 656 | `3C73` | format | ↳ ↳ `CRenderingOptions` container (`72` setting records) |
-| 1344 (`0x0540`) | 10 | `3D73` | default | ↳ ↳ ↳ `RenderingOptions['RenderMode']` (`u32 = 2`) |
-| 1354 (`0x054a`) | 7 | `3E73` | default | ↳ ↳ ↳ `RenderingOptions['ModelTransparency']` (`bool = False`) |
-| 1361 (`0x0551`) | 7 | `3F73` | default | ↳ ↳ ↳ `RenderingOptions['MaterialTransparency']` (`bool = True`) |
-| 1368 (`0x0558`) | 7 | `4073` | default | ↳ ↳ ↳ `RenderingOptions['Texture']` (`bool = True`) |
-| 1375 (`0x055f`) | 10 | `4173` | default | ↳ ↳ ↳ `RenderingOptions['EdgeDisplayMode']` (`u32 = 1`) |
-| 1385 (`0x0569`) | 10 | `4273` | default | ↳ ↳ ↳ `RenderingOptions['EdgeType']` (`u32 = 0`) |
-| 1395 (`0x0573`) | 7 | `4373` | default | ↳ ↳ ↳ `RenderingOptions['DisplaySketchAxes']` (`bool = True`) |
-| 1402 (`0x057a`) | 7 | `4473` | default | ↳ ↳ ↳ `RenderingOptions['DisplayText']` (`bool = True`) |
-| 1409 (`0x0581`) | 7 | `4573` | default | ↳ ↳ ↳ `RenderingOptions['DisplayDims']` (`bool = True`) |
-| 1416 (`0x0588`) | 7 | `4673` | default | ↳ ↳ ↳ `RenderingOptions['HideConstructionGeometry']` (`bool = False`) |
-| 1423 (`0x058f`) | 7 | `4773` | default | ↳ ↳ ↳ `RenderingOptions['DisplayColorByLayer']` (`bool = False`) |
-| 1430 (`0x0596`) | 10 | `4873` | default | ↳ ↳ ↳ `RenderingOptions['EdgeColorMode']` (`u32 = 1`) |
-| 1440 (`0x05a0`) | 7 | `4973` | default | ↳ ↳ ↳ `RenderingOptions['DisplayInstanceAxes']` (`bool = False`) |
-| 1447 (`0x05a7`) | 7 | `8073` | default | ↳ ↳ ↳ `RenderingOptions['DrawHiddenGeometry']` (`bool = False`) |
-| 1454 (`0x05ae`) | 7 | `8173` | default | ↳ ↳ ↳ `RenderingOptions['DrawHiddenObjects']` (`bool = False`) |
-| 1461 (`0x05b5`) | 7 | `4B73` | default | ↳ ↳ ↳ `RenderingOptions['JitterEdges']` (`bool = False`) |
-| 1468 (`0x05bc`) | 7 | `4C73` | default | ↳ ↳ ↳ `RenderingOptions['EdgeHaloFlag']` (`bool = True`) |
-| 1475 (`0x05c3`) | 7 | `4D73` | default | ↳ ↳ ↳ `RenderingOptions['ExtendLines']` (`bool = False`) |
-| 1482 (`0x05ca`) | 10 | `4E73` | default | ↳ ↳ ↳ `RenderingOptions['LineExtension']` (`u32 = 3`) |
-| 1492 (`0x05d4`) | 7 | `4F73` | default | ↳ ↳ ↳ `RenderingOptions['DrawSilhouettes']` (`bool = True`) |
-| 1499 (`0x05db`) | 10 | `5073` | default | ↳ ↳ ↳ `RenderingOptions['SilhouetteWidth']` (`u32 = 2`) |
-| 1509 (`0x05e5`) | 7 | `5173` | default | ↳ ↳ ↳ `RenderingOptions['DrawDepthQue']` (`bool = False`) |
-| 1516 (`0x05ec`) | 10 | `5273` | default | ↳ ↳ ↳ `RenderingOptions['DepthQueWidth']` (`u32 = 4`) |
-| 1526 (`0x05f6`) | 7 | `5373` | default | ↳ ↳ ↳ `RenderingOptions['DrawLineEnds']` (`bool = False`) |
-| 1533 (`0x05fd`) | 10 | `5473` | default | ↳ ↳ ↳ `RenderingOptions['LineEndWidth']` (`u32 = 9`) |
-| 1543 (`0x0607`) | 7 | `5573` | default | ↳ ↳ ↳ `RenderingOptions['DrawProfilesOnly']` (`bool = False`) |
-| 1550 (`0x060e`) | 7 | `5673` | default | ↳ ↳ ↳ `RenderingOptions['DrawBackEdges']` (`bool = False`) |
-| 1557 (`0x0615`) | 10 | `5773` | default | ↳ ↳ ↳ `RenderingOptions['BackgroundColor']` (`rgba = (191, 191, 198, 255)`) |
-| 1567 (`0x061f`) | 10 | `5873` | default | ↳ ↳ ↳ `RenderingOptions['ForegroundColor']` (`rgba = (0, 0, 0, 255)`) |
-| 1577 (`0x0629`) | 10 | `5973` | default | ↳ ↳ ↳ `RenderingOptions['HighlightColor']` (`rgba = (0, 1, 255, 255)`) |
-| 1587 (`0x0633`) | 10 | `5A73` | default | ↳ ↳ ↳ `RenderingOptions['LockedColor']` (`rgba = (255, 0, 0, 255)`) |
-| 1597 (`0x063d`) | 10 | `5B73` | default | ↳ ↳ ↳ `RenderingOptions['ConstructionColor']` (`rgba = (0, 0, 0, 255)`) |
-| 1607 (`0x0647`) | 10 | `5C73` | default | ↳ ↳ ↳ `RenderingOptions['FaceFrontColor']` (`rgba = (255, 255, 255, 255)`) |
-| 1617 (`0x0651`) | 10 | `5D73` | default | ↳ ↳ ↳ `RenderingOptions['FaceBackColor']` (`rgba = (162, 183, 198, 255)`) |
-| 1627 (`0x065b`) | 7 | `5E73` | default | ↳ ↳ ↳ `RenderingOptions['DisplayWatermarks']` (`bool = True`) |
-| 1634 (`0x0662`) | 7 | `5F73` | default | ↳ ↳ ↳ `RenderingOptions['DisplayFog']` (`bool = False`) |
-| 1641 (`0x0669`) | 10 | `6073` | default | ↳ ↳ ↳ `RenderingOptions['FogColor']` (`rgba = (0, 0, 0, 0)`) |
-| 1651 (`0x0673`) | 7 | `6173` | default | ↳ ↳ ↳ `RenderingOptions['FogUseBkColor']` (`bool = True`) |
-| 1658 (`0x067a`) | 14 | `6273` | default | ↳ ↳ ↳ `RenderingOptions['FogStartDist']` (`f64 = -1.0`) |
-| 1672 (`0x0688`) | 14 | `6373` | default | ↳ ↳ ↳ `RenderingOptions['FogEndDist']` (`f64 = -1.0`) |
-| 1686 (`0x0696`) | 10 | `6473` | default | ↳ ↳ ↳ `RenderingOptions['StrokeMode']` (`u32 = 1`) |
-| 1696 (`0x06a0`) | 10 | `6573` | default | ↳ ↳ ↳ `RenderingOptions['SkyColor']` (`rgba = (0, 154, 217, 255)`) |
-| 1706 (`0x06aa`) | 10 | `6673` | default | ↳ ↳ ↳ `RenderingOptions['HorizonColor']` (`rgba = (0, 0, 0, 0)`) |
-| 1716 (`0x06b4`) | 10 | `6773` | default | ↳ ↳ ↳ `RenderingOptions['GroundColor']` (`rgba = (151, 170, 136, 255)`) |
-| 1726 (`0x06be`) | 7 | `6873` | default | ↳ ↳ ↳ `RenderingOptions['DrawHorizon']` (`bool = True`) |
-| 1733 (`0x06c5`) | 7 | `6973` | default | ↳ ↳ ↳ `RenderingOptions['DrawGround']` (`bool = False`) |
-| 1740 (`0x06cc`) | 7 | `6A73` | default | ↳ ↳ ↳ `RenderingOptions['DrawUnderground']` (`bool = True`) |
-| 1747 (`0x06d3`) | 10 | `6B73` | default | ↳ ↳ ↳ `RenderingOptions['GroundTransparency']` (`u32 = 50`) |
-| 1757 (`0x06dd`) | 14 | `6C73` | default | ↳ ↳ ↳ `RenderingOptions['InactiveFade']` (`f64 = 0.25`) |
-| 1771 (`0x06eb`) | 14 | `6D73` | default | ↳ ↳ ↳ `RenderingOptions['InstanceFade']` (`f64 = 0.5`) |
-| 1785 (`0x06f9`) | 7 | `6E73` | default | ↳ ↳ ↳ `RenderingOptions['InactiveHidden']` (`bool = False`) |
-| 1792 (`0x0700`) | 7 | `6F73` | default | ↳ ↳ ↳ `RenderingOptions['InstanceHidden']` (`bool = False`) |
-| 1799 (`0x0707`) | 10 | `7073` | default | ↳ ↳ ↳ `RenderingOptions['SectionActiveColor']` (`rgba = (255, 135, 0, 255)`) |
-| 1809 (`0x0711`) | 10 | `7173` | default | ↳ ↳ ↳ `RenderingOptions['SectionInactiveColor']` (`rgba = (112, 105, 97, 255)`) |
-| 1819 (`0x071b`) | 10 | `7273` | default | ↳ ↳ ↳ `RenderingOptions['SectionDefaultCutColor']` (`rgba = (0, 0, 0, 255)`) |
-| 1829 (`0x0725`) | 10 | `7373` | default | ↳ ↳ ↳ `RenderingOptions['SectionDefaultFillColor']` (`rgba = (63, 63, 63, 255)`) |
-| 1839 (`0x072f`) | 10 | `7473` | default | ↳ ↳ ↳ `RenderingOptions['SectionCutWidth']` (`u32 = 3`) |
-| 1849 (`0x0739`) | 10 | `7573` | default | ↳ ↳ ↳ `RenderingOptions['SectionDisplayMode']` (`u32 = 2`) |
-| 1859 (`0x0743`) | 7 | `7673` | default | ↳ ↳ ↳ `RenderingOptions['SectionCutFilled']` (`bool = True`) |
-| 1866 (`0x074a`) | 10 | `7773` | default | ↳ ↳ ↳ `RenderingOptions['TransparencySort']` (`u32 = 0`) |
-| 1876 (`0x0754`) | 14 | `7873` | default | ↳ ↳ ↳ `RenderingOptions['TransparencyFactor']` (`f64 = 0.65`) |
-| 1890 (`0x0762`) | 7 | `7973` | default | ↳ ↳ ↳ `RenderingOptions['SectionCutDrawEdges']` (`bool = True`) |
-| 1897 (`0x0769`) | 14 | `7A73` | default | ↳ ↳ ↳ `RenderingOptions['CreaseAngleRad']` (`f64 = 0.34906585039886595`) |
-| 1911 (`0x0777`) | 7 | `7B73` | default | ↳ ↳ ↳ `RenderingOptions['ShowViewName']` (`bool = True`) |
-| 1918 (`0x077e`) | 7 | `7C73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoBackgroundEnable']` (`bool = True`) |
-| 1925 (`0x0785`) | 14 | `7D73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoBackgroundOpacity']` (`f64 = 1.0`) |
-| 1939 (`0x0793`) | 7 | `7E73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoForegroundEnable']` (`bool = True`) |
-| 1946 (`0x079a`) | 14 | `7F73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoForegroundOpacity']` (`f64 = 0.8`) |
-| 1960 (`0x07a8`) | 7 | `8273` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusionAutoDistanceOff']` (`bool = False`) |
-| 1967 (`0x07af`) | 7 | `8373` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusion']` (`bool = False`) |
-| 1974 (`0x07b6`) | 10 | `8573` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusionDistance']` (`f32 = 10.0`) |
-| 1984 (`0x07c0`) | 10 | `8673` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusionIntensity']` (`f32 = 0.0`) |
-| 1994 (`0x07ca`) | 190 | `0402` | format | ↳ `CShadowInfo` top-level section (`1` child `9065`) |
-| 2000 (`0x07d0`) | 184 | `9065` | format | ↳ ↳ `CShadowInfo` container (`16` setting records) |
-| 2006 (`0x07d6`) | 10 | `9165` | default | ↳ ↳ ↳ `ShadowInfo['ShadowTime']` (`u32 = 1794144600` = `2026-11-08T13:30:00Z`, Unix `time_t`) |
-| 2016 (`0x07e0`) | 7 | `9265` | default | ↳ ↳ ↳ `ShadowInfo['DaylightSavings']` (`u8 = 0`) |
-| 2023 (`0x07e7`) | 18 | `9365` | default | ↳ ↳ ↳ `ShadowInfo['City']` UTF-8 string `'Boulder (CO)'` |
-| 2041 (`0x07f9`) | 9 | `9465` | default | ↳ ↳ ↳ `ShadowInfo['Country']` UTF-8 string `'USA'` |
-| 2050 (`0x0802`) | 14 | `9565` | default | ↳ ↳ ↳ `ShadowInfo['Longitude']` (`f64 = -105.242139` deg) |
-| 2064 (`0x0810`) | 14 | `9665` | default | ↳ ↳ ↳ `ShadowInfo['Latitude']` (`f64 = 40.018309` deg) |
-| 2078 (`0x081e`) | 14 | `9765` | default | ↳ ↳ ↳ `ShadowInfo['TZOffset']` (`f64 = -7.0` h) |
-| 2092 (`0x082c`) | 30 | `9865` | default | ↳ ↳ ↳ `ShadowInfo['NorthAngle']` / north direction vector (`3 x f64 = (0.0, 1.0, 0.0)`) |
-| 2122 (`0x084a`) | 7 | `9965` | default | ↳ ↳ ↳ `ShadowInfo['DisplayShadows']` (`u8 = 0`) |
-| 2129 (`0x0851`) | 7 | `9A65` | default | ↳ ↳ ↳ `ShadowInfo['DisplayNorth']` (`u8 = 0`) |
-| 2136 (`0x0858`) | 7 | `9B65` | default | ↳ ↳ ↳ `ShadowInfo['DisplayOnAllFaces']` (`u8 = 1`) |
-| 2143 (`0x085f`) | 7 | `9C65` | default | ↳ ↳ ↳ `ShadowInfo['DisplayOnGroundPlane']` (`u8 = 1`) |
-| 2150 (`0x0866`) | 7 | `9D65` | default | ↳ ↳ ↳ `ShadowInfo['EdgesCastShadows']` (`u8 = 0`) |
-| 2157 (`0x086d`) | 10 | `9E65` | default | ↳ ↳ ↳ `ShadowInfo['Light']` (`u32 = 80`) |
-| 2167 (`0x0877`) | 10 | `9F65` | default | ↳ ↳ ↳ `ShadowInfo['Dark']` (`u32 = 45`) |
-| 2177 (`0x0881`) | 7 | `A065` | default | ↳ ↳ ↳ `ShadowInfo['UseSunForAllShading']` (`u8 = 0`) |
-| 2184 (`0x0888`) | 145 | `FC01` | format | ↳ `CSketchCS` model axes top-level section (`1` child `5046`) |
-| 2190 (`0x088e`) | 139 | `5046` | format | ↳ ↳ `CSketchCS` container (`D007` drawing + origin + 3 unit axes) |
-| 2196 (`0x0894`) | 13 | `D007` | format | ↳ ↳ ↳ Drawing-element base container |
-| 2202 (`0x089a`) | 7 | `D307` | default | ↳ ↳ ↳ ↳ Drawing display flags (`u8 = 0x06`) |
-| 2209 (`0x08a1`) | 30 | `5146` | default | ↳ ↳ ↳ Model axes `origin` (`3 x f64 = (0.0, 0.0, 0.0)` in) |
-| 2239 (`0x08bf`) | 30 | `5246` | default | ↳ ↳ ↳ Model axes `x_axis` (`3 x f64 = (1.0, 0.0, 0.0)`) |
-| 2269 (`0x08dd`) | 30 | `5346` | default | ↳ ↳ ↳ Model axes `y_axis` (`3 x f64 = (0.0, 1.0, 0.0)`) |
-| 2299 (`0x08fb`) | 30 | `5446` | default | ↳ ↳ ↳ Model axes `z_axis` (`3 x f64 = (0.0, 0.0, 1.0)`) |
-| 2329 (`0x0919`) | 1423 | `0802` | format | ↳ `CLineStyleManager` top-level section (`1` child `7440`) |
-| 2335 (`0x091f`) | 1417 | `7440` | format | ↳ ↳ `CLineStyleManager` container (`1` child `7540`) |
-| 2341 (`0x0925`) | 1411 | `7540` | format | ↳ ↳ ↳ Line-style table (`12` built-in `7640` line styles) |
-| 2347 (`0x092b`) | 92 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 2353 (`0x0931`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 2359 (`0x0937`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13870` / `0x362e`) |
-| 2367 (`0x093f`) | 17 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Solid Basic'` |
-| 2384 (`0x0950`) | 10 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'16.0'` |
-| 2394 (`0x095a`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 2408 (`0x0968`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 2422 (`0x0976`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 2432 (`0x0980`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 2439 (`0x0987`) | 96 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 2445 (`0x098d`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 2451 (`0x0993`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13871` / `0x362f`) |
-| 2459 (`0x099b`) | 16 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Short dash'` |
-| 2475 (`0x09ab`) | 15 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'6.0, -6.0'` |
-| 2490 (`0x09ba`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 2504 (`0x09c8`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 2518 (`0x09d6`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 2528 (`0x09e0`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 2535 (`0x09e7`) | 91 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 2541 (`0x09ed`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 2547 (`0x09f3`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13872` / `0x3630`) |
-| 2555 (`0x09fb`) | 10 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Dash'` |
-| 2565 (`0x0a05`) | 16 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'12.0, -6.0'` |
-| 2581 (`0x0a15`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 2595 (`0x0a23`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 2609 (`0x0a31`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 2619 (`0x0a3b`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 2626 (`0x0a42`) | 89 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 2632 (`0x0a48`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 2638 (`0x0a4e`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13873` / `0x3631`) |
-| 2646 (`0x0a56`) | 9 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Dot'` |
-| 2655 (`0x0a5f`) | 15 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'1.0, -6.0'` |
-| 2670 (`0x0a6e`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 2684 (`0x0a7c`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 2698 (`0x0a8a`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 2708 (`0x0a94`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 2715 (`0x0a9b`) | 106 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 2721 (`0x0aa1`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 2727 (`0x0aa7`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13874` / `0x3632`) |
-| 2735 (`0x0aaf`) | 14 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Dash dot'` |
-| 2749 (`0x0abd`) | 27 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'12.0, -6.0, 1.0, -6.0'` |
-| 2776 (`0x0ad8`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 2790 (`0x0ae6`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 2804 (`0x0af4`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 2814 (`0x0afe`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 2821 (`0x0b05`) | 124 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 2827 (`0x0b0b`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 2833 (`0x0b11`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13875` / `0x3633`) |
-| 2841 (`0x0b19`) | 21 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Dash double-dot'` |
-| 2862 (`0x0b2e`) | 38 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'12.0, -6.0, 1.0, -6.0, 1.0, -6.0'` |
-| 2900 (`0x0b54`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 2914 (`0x0b62`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 2928 (`0x0b70`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 2938 (`0x0b7a`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 2945 (`0x0b81`) | 135 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 2951 (`0x0b87`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 2957 (`0x0b8d`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13876` / `0x3634`) |
-| 2965 (`0x0b95`) | 21 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Dash triple-dot'` |
-| 2986 (`0x0baa`) | 49 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0'` |
-| 3035 (`0x0bdb`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 3049 (`0x0be9`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 3063 (`0x0bf7`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 3073 (`0x0c01`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 3080 (`0x0c08`) | 125 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 3086 (`0x0c0e`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3092 (`0x0c14`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13877` / `0x3635`) |
-| 3100 (`0x0c1c`) | 21 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Double-dash dot'` |
-| 3121 (`0x0c31`) | 39 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'12.0, -6.0, 12.0, -6.0, 1.0, -6.0'` |
-| 3160 (`0x0c58`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 3174 (`0x0c66`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 3188 (`0x0c74`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 3198 (`0x0c7e`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 3205 (`0x0c85`) | 143 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 3211 (`0x0c8b`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3217 (`0x0c91`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13878` / `0x3636`) |
-| 3225 (`0x0c99`) | 28 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Double-dash double-dot'` |
-| 3253 (`0x0cb5`) | 50 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0'` |
-| 3303 (`0x0ce7`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 3317 (`0x0cf5`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 3331 (`0x0d03`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 3341 (`0x0d0d`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 3348 (`0x0d14`) | 154 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 3354 (`0x0d1a`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3360 (`0x0d20`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13879` / `0x3637`) |
-| 3368 (`0x0d28`) | 28 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Double-dash triple-dot'` |
-| 3396 (`0x0d44`) | 61 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0'` |
-| 3457 (`0x0d81`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 3471 (`0x0d8f`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 3485 (`0x0d9d`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 3495 (`0x0da7`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 3502 (`0x0dae`) | 115 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 3508 (`0x0db4`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3514 (`0x0dba`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13880` / `0x3638`) |
-| 3522 (`0x0dc2`) | 20 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Long-dash dash'` |
-| 3542 (`0x0dd6`) | 30 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'36.0, -10.0, 12.0, -10.0'` |
-| 3572 (`0x0df4`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 3586 (`0x0e02`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 3600 (`0x0e10`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 3610 (`0x0e1a`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 3617 (`0x0e21`) | 135 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) |
-| 3623 (`0x0e27`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3629 (`0x0e2d`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13881` / `0x3639`) |
-| 3637 (`0x0e35`) | 27 | `7740` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Long-dash double-dash'` |
-| 3664 (`0x0e50`) | 43 | `7840` | default | ↳ ↳ ↳ ↳ ↳ Line-style stipple pattern `'36.0, -10.0, 12.0, -10.0, 12.0, -10.0'` |
-| 3707 (`0x0e7b`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) |
-| 3721 (`0x0e89`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) |
-| 3735 (`0x0e97`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) |
-| 3745 (`0x0ea1`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` custom/user-created flag (`u8 = 0` for built-in styles) |
-| 3752 (`0x0ea8`) | 18 | `F701` | format | ↳ `CMaterialManager` top-level section (`1` child `D430`) |
-| 3758 (`0x0eae`) | 12 | `D430` | format | ↳ ↳ `CMaterialManager` wrapper (`1` child `D530`) |
-| 3764 (`0x0eb4`) | 6 | `D530` | format | ↳ ↳ ↳ Model material list (`empty`; user materials append here) |
-| 3770 (`0x0eba`) | 176 | `F801` | format | ↳ `CLayerManager` top-level section (`1` child `983A`) |
-| 3776 (`0x0ec0`) | 170 | `983A` | format | ↳ ↳ `CLayerManager` container (`993A` list, `9A3A` active ID, `9B3A` folders) |
-| 3782 (`0x0ec6`) | 112 | `993A` | format | ↳ ↳ ↳ Layer list (`1` default `8C3C` layer; new tags append here) |
-| 3788 (`0x0ecc`) | 106 | `8C3C` | format | ↳ ↳ ↳ ↳ Default `CLayer` record (`'Layer0'`) |
-| 3794 (`0x0ed2`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3800 (`0x0ed8`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13869` / `0x362d`) |
-| 3808 (`0x0ee0`) | 12 | `8D3C` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Layer0'` |
-| 3820 (`0x0eec`) | 7 | `8E3C` | default | ↳ ↳ ↳ ↳ ↳ `Layer0` hidden flag (`u8 = 0`, visible) |
-| 3827 (`0x0ef3`) | 57 | `8F3C` | format | ↳ ↳ ↳ ↳ ↳ `Layer0` owned tag-material wrapper (`1` child `C832`) |
-| 3833 (`0x0ef9`) | 51 | `C832` | format | ↳ ↳ ↳ ↳ ↳ ↳ Embedded `CMaterial` record (`'Layer_Layer0'`) |
-| 3839 (`0x0eff`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3845 (`0x0f05`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 16049` / `0x3eb1`) |
-| 3853 (`0x0f0d`) | 18 | `CC32` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Layer_Layer0'` |
-| 3871 (`0x0f1f`) | 7 | `CA32` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Material owner kind (`u8 = 1`, owned by parent layer) |
-| 3878 (`0x0f26`) | 6 | `CB32` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Material empty texture/extra marker |
-| 3884 (`0x0f2c`) | 10 | `903C` | format | ↳ ↳ ↳ ↳ ↳ `CLayer` trailing word (`u32 = 0`) |
-| 3894 (`0x0f36`) | 8 | `9A3A` | default | ↳ ↳ ↳ Active layer entity ID (`varint = 13869` -> `'Layer0'`) |
-| 3902 (`0x0f3e`) | 44 | `9B3A` | format | ↳ ↳ ↳ Tag-folder hierarchy wrapper (`1` child `803E`) |
-| 3908 (`0x0f44`) | 38 | `803E` | format | ↳ ↳ ↳ ↳ Root tag-folder tree container (`empty`) |
-| 3914 (`0x0f4a`) | 6 | `813E` | format | ↳ ↳ ↳ ↳ ↳ Root tag-folder name (`''`) |
-| 3920 (`0x0f50`) | 6 | `833E` | format | ↳ ↳ ↳ ↳ ↳ Child tag-folders list (`empty`) |
-| 3926 (`0x0f56`) | 6 | `843E` | format | ↳ ↳ ↳ ↳ ↳ Folder-assigned tags list (`empty`) |
-| 3932 (`0x0f5c`) | 7 | `823E` | default | ↳ ↳ ↳ ↳ ↳ Root tag-folder visibility byte (`u8 = 0`) |
-| 3939 (`0x0f63`) | 7 | `853E` | format | ↳ ↳ ↳ ↳ ↳ Root tag-folder trailing byte (`u8 = 0`) |
-| 3946 (`0x0f6a`) | 95 | `FD01` | format | ↳ `CFontManager` top-level section (`1` child `204E`) |
-| 3952 (`0x0f70`) | 89 | `204E` | format | ↳ ↳ `CFontManager` container (`1` child `214E`) |
-| 3958 (`0x0f76`) | 83 | `214E` | format | ↳ ↳ ↳ Font table (`1` default `1450` font) |
-| 3964 (`0x0f7c`) | 77 | `1450` | format | ↳ ↳ ↳ ↳ Default `CSkFont` record (`'Tahoma'`, referenced by text & dimension styles) |
-| 3970 (`0x0f82`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 3976 (`0x0f88`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 16047` / `0x3eaf`) |
-| 3984 (`0x0f90`) | 12 | `1550` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'Tahoma'` |
-| 3996 (`0x0f9c`) | 7 | `1650` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` italic flag (`u8 = 0`) |
-| 4003 (`0x0fa3`) | 7 | `1750` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` bold flag (`u8 = 0`) |
-| 4010 (`0x0faa`) | 10 | `1850` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` point size (`u32 = 12`) |
-| 4020 (`0x0fb4`) | 7 | `1950` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` use-world-height flag (`u8 = 0`) |
-| 4027 (`0x0fbb`) | 14 | `1A50` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` world height (`f64 = 10.0` in) |
-| 4041 (`0x0fc9`) | 92 | `FE01` | format | ↳ `CTextStyle` top-level section (`1` child `E457`) |
-| 4047 (`0x0fcf`) | 86 | `E457` | format | ↳ ↳ `CTextStyle` container (`9` child records) |
-| 4053 (`0x0fd5`) | 8 | `E557` | default | ↳ ↳ ↳ `CTextStyle` primary font ID (`varint = 16047` -> `'Tahoma'`) |
-| 4061 (`0x0fdd`) | 8 | `E657` | default | ↳ ↳ ↳ `CTextStyle` leader/secondary font ID (`varint = 16047` -> `'Tahoma'`) |
-| 4069 (`0x0fe5`) | 10 | `E757` | default | ↳ ↳ ↳ `CTextStyle` arrow type (`u32 = 3`, closed arrow) |
-| 4079 (`0x0fef`) | 10 | `E857` | default | ↳ ↳ ↳ `CTextStyle` alignment / mode word (`u32 = 1`) |
-| 4089 (`0x0ff9`) | 7 | `E957` | default | ↳ ↳ ↳ `CTextStyle` flag byte (`u8 = 0`) |
-| 4096 (`0x1000`) | 10 | `EA57` | default | ↳ ↳ ↳ `CTextStyle` leader type (`u32 = 2`, pushpin) |
-| 4106 (`0x100a`) | 7 | `EB57` | default | ↳ ↳ ↳ `CTextStyle` display-leader flag (`u8 = 1`) |
-| 4113 (`0x1011`) | 10 | `EC57` | default | ↳ ↳ ↳ `CTextStyle` text colour RGBA `(63, 63, 63, 255)` |
-| 4123 (`0x101b`) | 10 | `ED57` | default | ↳ ↳ ↳ `CTextStyle` leader colour RGBA `(63, 63, 63, 255)` |
-| 4133 (`0x1025`) | 180 | `FF01` | format | ↳ `CDimensionStyle` top-level section (`1` child `B45F`) |
-| 4139 (`0x102b`) | 174 | `B45F` | format | ↳ ↳ `CDimensionStyle` container (`18` child records) |
-| 4145 (`0x1031`) | 8 | `B55F` | default | ↳ ↳ ↳ `CDimensionStyle` font ID (`varint = 16047` -> `'Tahoma'`) |
-| 4153 (`0x1039`) | 7 | `B65F` | default | ↳ ↳ ↳ `CDimensionStyle` `has_3d` (`u8 = 0`; `SUDimensionStyleGetHas3D`) |
-| 4160 (`0x1040`) | 7 | `B75F` | default | ↳ ↳ ↳ `CDimensionStyle` show-units flag (`u8 = 1`) |
-| 4167 (`0x1047`) | 10 | `B85F` | default | ↳ ↳ ↳ `CDimensionStyle` extension-line offset (`u32 = 5`; `SUDimensionStyleGetExtensionLineOffset`) |
-| 4177 (`0x1051`) | 10 | `B95F` | default | ↳ ↳ ↳ `CDimensionStyle` extension-line overshoot (`u32 = 10`; `SUDimensionStyleGetExtensionLineOvershoot`) |
-| 4187 (`0x105b`) | 10 | `BA5F` | default | ↳ ↳ ↳ `CDimensionStyle` line weight (`u32 = 1`; `SUDimensionStyleGetLineWeight`) |
-| 4197 (`0x1065`) | 10 | `BB5F` | default | ↳ ↳ ↳ `CDimensionStyle` arrow type (`u32 = 3`, closed; `SUDimensionStyleGetArrowType`) |
-| 4207 (`0x106f`) | 10 | `BC5F` | default | ↳ ↳ ↳ `CDimensionStyle` arrow size (`u32 = 10`; `SUDimensionStyleGetArrowSize`) |
-| 4217 (`0x1079`) | 7 | `BD5F` | default | ↳ ↳ ↳ `CDimensionStyle` highlight non-associative (`u8 = 0`) |
-| 4224 (`0x1080`) | 10 | `BE5F` | default | ↳ ↳ ↳ `CDimensionStyle` non-associative highlight RGBA `(255, 0, 0, 255)` |
-| 4234 (`0x108a`) | 7 | `BF5F` | default | ↳ ↳ ↳ `CDimensionStyle` show radial prefix (`u8 = 1`) |
-| 4241 (`0x1091`) | 7 | `C05F` | default | ↳ ↳ ↳ `CDimensionStyle` hide out-of-plane (`u8 = 0`) |
-| 4248 (`0x1098`) | 14 | `C15F` | default | ↳ ↳ ↳ `CDimensionStyle` out-of-plane threshold (`f64 = 0.6`) |
-| 4262 (`0x10a6`) | 7 | `C25F` | default | ↳ ↳ ↳ `CDimensionStyle` hide small dimensions (`u8 = 0`) |
-| 4269 (`0x10ad`) | 14 | `C35F` | default | ↳ ↳ ↳ `CDimensionStyle` small-dimension threshold (`f64 = 10.0`) |
-| 4283 (`0x10bb`) | 10 | `C45F` | default | ↳ ↳ ↳ `CDimensionStyle` dimension line RGBA `(63, 63, 63, 255)` |
-| 4293 (`0x10c5`) | 10 | `C55F` | default | ↳ ↳ ↳ `CDimensionStyle` custom text RGBA `(0, 0, 0, 255)` (`use_text_color = False`) |
-| 4303 (`0x10cf`) | 10 | `C65F` | default | ↳ ↳ ↳ `CDimensionStyle` text alignment mode (`u32 = 3`) |
-| 4313 (`0x10d9`) | 6 | `0102` | format | ↳ Legacy embedded preview `CDib` placeholder (`empty` in VFF) |
-| 4319 (`0x10df`) | 28 | `0302` | format | ↳ BIM classifications / schema manager section (`1` child `EC2C`) |
-| 4325 (`0x10e5`) | 22 | `EC2C` | format | ↳ ↳ Schema manager container (`ED2C` list + `EE2C` flags) |
-| 4331 (`0x10eb`) | 6 | `ED2C` | format | ↳ ↳ ↳ Loaded classification schemas (`empty`) |
-| 4337 (`0x10f1`) | 10 | `EE2C` | format | ↳ ↳ ↳ Schema manager flags (`u32 = 0`) |
-| 4347 (`0x10fb`) | 48 | `F901` | format | ↳ `CDefinitionList` top-level section (`6300` word + `7017` wrapper) |
-| 4353 (`0x1101`) | 10 | `6300` | format | ↳ ↳ Section header preamble word (`u32 = 0`) |
-| 4363 (`0x110b`) | 32 | `7017` | format | ↳ ↳ Definition-list wrapper (`6300` word + `7117` list) |
-| 4369 (`0x1111`) | 10 | `6300` | format | ↳ ↳ ↳ Section header preamble word (`u32 = 0`) |
-| 4379 (`0x111b`) | 16 | `7117` | format | ↳ ↳ ↳ Component/group definitions pool (`6300` header word; definitions append here) |
-| 4385 (`0x1121`) | 10 | `6300` | format | ↳ ↳ ↳ ↳ Section header preamble word (`u32 = 0`) |
-| 4395 (`0x112b`) | 589 | `F601` | format | ↳ Root model entities top-level section (`1` child `8813`) |
-| 4401 (`0x1131`) | 583 | `8813` | format | ↳ ↳ Root entity container (`D007` drawing, `9E13`, `9B13` relationships, `9F13` flags) |
-| 4407 (`0x1137`) | 546 | `D007` | format | ↳ ↳ ↳ Drawing-element base container |
-| 4413 (`0x113d`) | 533 | `DC05` | format | ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 4419 (`0x1143`) | 527 | `DD05` | format | ↳ ↳ ↳ ↳ ↳ Entity attribute-dictionaries block (`DD05`) |
-| 4425 (`0x1149`) | 521 | `B136` | format | ↳ ↳ ↳ ↳ ↳ ↳ Attribute container wrapper (`1` child `B236`) |
-| 4431 (`0x114f`) | 515 | `B236` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary set container |
-| 4437 (`0x1155`) | 324 | `B336` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Named attribute dictionary container (`B036`, `B436`, `B536`, `B736`) |
-| 4443 (`0x115b`) | 6 | `B036` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary empty header marker |
-| 4449 (`0x1161`) | 18 | `B436` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'GeoReference'` |
-| 4467 (`0x1173`) | 284 | `B536` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary key/value entry list |
-| 4473 (`0x1179`) | 28 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'GeoReferenceNorthAngle'` |
-| 4501 (`0x1195`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4507 (`0x119b`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'GeoReferenceNorthAngle'`: `f64 = 0.1557307335588798` |
-| 4521 (`0x11a9`) | 14 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'Latitude'` |
-| 4535 (`0x11b7`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4541 (`0x11bd`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'Latitude'`: `f64 = 40.018309` |
-| 4555 (`0x11cb`) | 20 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'LocationSource'` |
-| 4575 (`0x11df`) | 18 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4581 (`0x11e5`) | 12 | `AD38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LocationSource'`: UTF-8 string `'Manual'` |
-| 4593 (`0x11f1`) | 15 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'Longitude'` |
-| 4608 (`0x1200`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4614 (`0x1206`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'Longitude'`: `f64 = -105.242139` |
-| 4628 (`0x1214`) | 23 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'ModelTranslationX'` |
-| 4651 (`0x122b`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4657 (`0x1231`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'ModelTranslationX'`: `f64 = -18871519.616960514` |
-| 4671 (`0x123f`) | 23 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'ModelTranslationY'` |
-| 4694 (`0x1256`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4700 (`0x125c`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'ModelTranslationY'`: `f64 = -174402260.58333763` |
-| 4714 (`0x126a`) | 24 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'UsesGeoReferencing'` |
-| 4738 (`0x1282`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4744 (`0x1288`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'UsesGeoReferencing'`: `bool = False` |
-| 4751 (`0x128f`) | 10 | `B736` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary trailer word (`u32 = 0`) |
-| 4761 (`0x1299`) | 64 | `B336` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Named attribute dictionary container (`B036`, `B436`, `B536`, `B736`) |
-| 4767 (`0x129f`) | 6 | `B036` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary empty header marker |
-| 4773 (`0x12a5`) | 10 | `B436` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'temp'` |
-| 4783 (`0x12af`) | 32 | `B536` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary key/value entry list |
-| 4789 (`0x12b5`) | 10 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'temp'` |
-| 4799 (`0x12bf`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4805 (`0x12c5`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'temp'`: `i32 = 0` |
-| 4815 (`0x12cf`) | 10 | `B736` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary trailer word (`u32 = 0`) |
-| 4825 (`0x12d9`) | 121 | `B336` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Named attribute dictionary container (`B036`, `B436`, `B536`, `B736`) |
-| 4831 (`0x12df`) | 6 | `B036` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary empty header marker |
-| 4837 (`0x12e5`) | 26 | `B436` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'GSU_ContributorsInfo'` |
-| 4863 (`0x12ff`) | 73 | `B536` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary key/value entry list |
-| 4869 (`0x1305`) | 23 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'LastModifiedByKey'` |
-| 4892 (`0x131c`) | 12 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4898 (`0x1322`) | 6 | `AD38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LastModifiedByKey'`: UTF-8 string `''` |
-| 4904 (`0x1328`) | 16 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Key `'VersionKey'` |
-| 4920 (`0x1338`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) |
-| 4926 (`0x133e`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'VersionKey'`: `i32 = 1000` |
-| 4936 (`0x1348`) | 10 | `B736` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Attribute dictionary trailer word (`u32 = 1`) |
-| 4946 (`0x1352`) | 7 | `D307` | default | ↳ ↳ ↳ ↳ Drawing display flags (`u8 = 0x06`) |
-| 4953 (`0x1359`) | 6 | `9E13` | format | ↳ ↳ ↳ Empty root entity pool marker (`9E13`) |
-| 4959 (`0x135f`) | 18 | `9B13` | format | ↳ ↳ ↳ Entity relationships container (`1` child `9F63`) |
-| 4965 (`0x1365`) | 12 | `9F63` | format | ↳ ↳ ↳ ↳ Relationship map wrapper (`1` child `A063`) |
-| 4971 (`0x136b`) | 6 | `A063` | format | ↳ ↳ ↳ ↳ ↳ Relationship list (`empty`) |
-| 4977 (`0x1371`) | 7 | `9F13` | format | ↳ ↳ ↳ Entity container state flag (`u8 = 0` on empty root) |
-| 4984 (`0x1378`) | 7 | `0C02` | default | ↳ Model post-entities flag (`u8 = 1`) |
-| 4991 (`0x137f`) | 10 | `0D02` | default | ↳ Model feature/version mask (`u32 = 1`) |
-| 5001 (`0x1389`) | 169 | `0602` | format | ↳ `CSkpStyleManager` top-level section (`1` child `7869`) |
-| 5007 (`0x138f`) | 163 | `7869` | format | ↳ ↳ `CSkpStyleManager` container (`7969` saved, `7A69` selected, `7B69` working, `7C69` changed) |
-| 5013 (`0x1395`) | 80 | `7969` | format | ↳ ↳ ↳ Saved styles list (`1` `6C6B` style) |
-| 5019 (`0x139b`) | 74 | `6C6B` | format | ↳ ↳ ↳ ↳ `CSkpStyle` entry referencing `styles/<folder>/style.xml` |
-| 5025 (`0x13a1`) | 14 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) |
-| 5031 (`0x13a7`) | 8 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 16050` / `0x3eb2`) |
-| 5039 (`0x13af`) | 22 | `6D6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` UUID (`89cb0288-1dbb-432d-a638-fcd642799541`, Windows LE) |
-| 5061 (`0x13c5`) | 6 | `6E6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` external `.style` source path (`''`) |
-| 5067 (`0x13cb`) | 20 | `6F6B` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'[Simple Style]'` |
-| 5087 (`0x13df`) | 6 | `706B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` inline description override (`''`; description lives in `style.xml`) |
-| 5093 (`0x13e5`) | 8 | `7A69` | default | ↳ ↳ ↳ Selected saved style entity ID (`varint = 16050` -> `'[Simple Style]'`) |
-| 5101 (`0x13ed`) | 62 | `7B69` | format | ↳ ↳ ↳ Active working style wrapper (`1` child `6C6B`) |
-| 5107 (`0x13f3`) | 56 | `6C6B` | format | ↳ ↳ ↳ ↳ `CSkpStyle` entry referencing `styles/<folder>/style.xml` |
-| 5113 (`0x13f9`) | 22 | `6D6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` UUID (`89cb0288-1dbb-432d-a638-fcd642799541`, Windows LE) |
-| 5135 (`0x140f`) | 6 | `6E6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` external `.style` source path (`''`) |
-| 5141 (`0x1415`) | 22 | `6F6B` | default | ↳ ↳ ↳ ↳ ↳ Name / folder UTF-8 string `'[Simple Style]_1'` |
-| 5163 (`0x142b`) | 7 | `7C69` | default | ↳ ↳ ↳ `active_style_changed` flag (`u8 = 0`) |
-| 5170 (`0x1432`) | 18 | `1002` | format | ↳ `COverlayManager` / environments section (`1` child `1879`) |
-| 5176 (`0x1438`) | 12 | `1879` | format | ↳ ↳ Overlay manager wrapper (`1` child `1979`) |
-| 5182 (`0x143e`) | 6 | `1979` | format | ↳ ↳ ↳ Overlays list (`empty`) |
-| 5188 (`0x1444`) | 18 | `0702` | format | ↳ `CPageList` scenes top-level section (`1` child `606D`) |
-| 5194 (`0x144a`) | 12 | `606D` | format | ↳ ↳ Page-list wrapper (`1` child `616D`) |
-| 5200 (`0x1450`) | 6 | `616D` | format | ↳ ↳ ↳ Scene items list (`empty`; `add_scene` appends `4871` pages here) |
-| 5206 (`0x1456`) | 6 | `0502` | format | ↳ Loaded classification schemas list (`empty`; each `SUClassificationsLoadSchema` entry adds `8467` containing `8567` source directory path, `8667` schema name e.g. `'IFC 2x3'`, and `8767` archive member path `'classifications/<Name>.skc'`) |
-| 5212 (`0x145c`) | 60 | `0E02` | format | ↳ Root `CComponentBehavior` section (`1` child `581B`) |
-| 5218 (`0x1462`) | 54 | `581B` | format | ↳ ↳ `CComponentBehavior` container (`6` child records) |
-| 5224 (`0x1468`) | 10 | `591B` | default | ↳ ↳ ↳ Root `snap_to` plane mode (`u32 = 0`) |
-| 5234 (`0x1472`) | 10 | `5A1B` | default | ↳ ↳ ↳ Root `no_scale_mask` (`u32 = 0`) |
-| 5244 (`0x147c`) | 7 | `5B1B` | default | ↳ ↳ ↳ Root `cuts_opening` (`u8 = 0`) |
-| 5251 (`0x1483`) | 7 | `5C1B` | default | ↳ ↳ ↳ Root `is_2d` flag (`u8 = 0`) |
-| 5258 (`0x148a`) | 7 | `5D1B` | default | ↳ ↳ ↳ Root `always_face_camera` (`u8 = 0`) |
-| 5265 (`0x1491`) | 7 | `5E1B` | default | ↳ ↳ ↳ Root `shadows_face_sun` (`u8 = 0`) |
-| 5272 (`0x1498`) | 10 | `0F02` | format | ↳ Closing `model.dat` trailer word (`u32 = 0`) |
+| Offset | Record Size | Tag (file order) | Kind | Field & Value | Rationale (`default`) / What Breaks (`format`) |
+|---:|---:|---|---|---|---|
+| 0 (`0x0000`) | 4721 | `F401` | format | Root VFF `model.dat` document container (`27` top-level child records) | Changing `F401` fails `SUModelCreateFromFileWithStatus` with `SU_ERROR_MODEL_INVALID (12)`. |
+| 6 (`0x0006`) | 10 | `6300` | format | ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
+| 16 (`0x0010`) | 19 | `0A02` | format | ↳ Embedded metadata path UTF-8 string `'meta/meta.dat'` | Binds `model.dat` to `meta/meta.dat` inside the VFF archive. |
+| 35 (`0x0023`) | 202 | `0902` | format | ↳ Model properties attribute section (`1` child `B136`) | Required top-level `ModelProperties` section (`0902`). |
+| 41 (`0x0029`) | 196 | `B136` | format | ↳ ↳ Attribute container wrapper (`1` child `B236`) | Required `CAttributeContainer` TLV wrapper (`B136`). |
+| 47 (`0x002f`) | 190 | `B236` | format | ↳ ↳ ↳ Attribute dictionary set container | Required `B236` list wrapper holding `B336` dictionaries. |
+| 53 (`0x0035`) | 184 | `B336` | format | ↳ ↳ ↳ ↳ Named attribute dictionary container (`B036`, `B436`, `B536`, `B736`) | Required `CAttributeNamed` dictionary record (`B336`). |
+| 59 (`0x003b`) | 6 | `B036` | format | ↳ ↳ ↳ ↳ ↳ Attribute dictionary empty header marker | Required empty preamble tag inside `B336`. |
+| 65 (`0x0041`) | 21 | `B436` | format | ↳ ↳ ↳ ↳ ↳ Dictionary name UTF-8 string `'ModelProperties'` | Built-in `'ModelProperties'` dictionary name expected by SketchUp. |
+| 86 (`0x0056`) | 141 | `B536` | format | ↳ ↳ ↳ ↳ ↳ Attribute dictionary key/value entry list | Required `B536` container of alternating `B636` / `A438` pairs. |
+| 92 (`0x005c`) | 17 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'Description'` | Built-in `'ModelProperties'` key `'Description'`. |
+| 109 (`0x006d`) | 12 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 115 (`0x0073`) | 6 | `AD38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'Description'`: UTF-8 string `''` | Empty model `Description` in a new untitled blank document. |
+| 121 (`0x0079`) | 18 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'IsClassified'` | Built-in `'ModelProperties'` key `'IsClassified'`. |
+| 139 (`0x008b`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 145 (`0x0091`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'IsClassified'`: `bool = False` | `IsClassified = False` in an unclassified plain blank model. |
+| 152 (`0x0098`) | 15 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'IsDynamic'` | Built-in `'ModelProperties'` key `'IsDynamic'`. |
+| 167 (`0x00a7`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 173 (`0x00ad`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'IsDynamic'`: `bool = False` | `IsDynamic = False` in an unclassified plain blank model. |
+| 180 (`0x00b4`) | 12 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'IsLive'` | Built-in `'ModelProperties'` key `'IsLive'`. |
+| 192 (`0x00c0`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 198 (`0x00c6`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'IsLive'`: `bool = False` | `IsLive = False` in an unclassified plain blank model. |
+| 205 (`0x00cd`) | 10 | `B636` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'Name'` | Built-in `'ModelProperties'` key `'Name'`. |
+| 215 (`0x00d7`) | 12 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 221 (`0x00dd`) | 6 | `AD38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'Name'`: UTF-8 string `''` | Empty model `Name` in a new untitled blank document. |
+| 227 (`0x00e3`) | 10 | `B736` | format | ↳ ↳ ↳ ↳ ↳ Attribute dictionary trailer word (`u32 = 0`) | Required `u32` dictionary trailer record (`B736`). |
+| 237 (`0x00ed`) | 806 | `0002` | format | ↳ `SUOptionsManager` top-level section (`1` child `A861`) | Required top-level options section (`0002`). |
+| 243 (`0x00f3`) | 800 | `A861` | format | ↳ ↳ `SUOptionsManager` container (`1` child `A961`) | Required `A861` manager container. |
+| 249 (`0x00f9`) | 794 | `A961` | format | ↳ ↳ ↳ Options providers list (`5` `AA61` providers) | Required `A961` list of named options providers. |
+| 255 (`0x00ff`) | 525 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) | Required `AA61` provider record. |
+| 261 (`0x0105`) | 18 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Provider name UTF-8 string `'UnitsOptions'` | Built-in `SUOptionsProvider` name `'UnitsOptions'` queried by C API / UI. |
+| 279 (`0x0117`) | 501 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) | Required `AC61` entry list (empty on `'NamedOptions'` and `'PrintOptions'`). |
+| 285 (`0x011d`) | 21 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthPrecision'` | Built-in options key `'LengthPrecision'` expected by `SUOptionsProvider`. |
+| 306 (`0x0132`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 312 (`0x0138`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthPrecision'`: `i32 = 3` | 3 decimal places (`0.001` in) matching classic `build_blank_v17()`. |
+| 322 (`0x0142`) | 18 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthFormat'` | Built-in options key `'LengthFormat'` expected by `SUOptionsProvider`. |
+| 340 (`0x0154`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 346 (`0x015a`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthFormat'`: `i32 = 0` | `0` (`Decimal`) instead of architectural fractions, matching classic `build_blank_v17()`. |
+| 356 (`0x0164`) | 16 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthUnit'` | Built-in options key `'LengthUnit'` expected by `SUOptionsProvider`. |
+| 372 (`0x0174`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 378 (`0x017a`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthUnit'`: `i32 = 0` | `0` (`Inches`), matching SketchUp's native internal unit. |
+| 388 (`0x0184`) | 23 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthSnapEnabled'` | Built-in options key `'LengthSnapEnabled'` expected by `SUOptionsProvider`. |
+| 411 (`0x019b`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 417 (`0x01a1`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthSnapEnabled'`: `bool = False` | Length snapping off by default for unconstrained coordinate entry. |
+| 424 (`0x01a8`) | 22 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LengthSnapLength'` | Built-in options key `'LengthSnapLength'` expected by `SUOptionsProvider`. |
+| 446 (`0x01be`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 452 (`0x01c4`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LengthSnapLength'`: `f64 = 0.1` | `0.1` in decimal snap increment matching `LengthFormat = 0`. |
+| 466 (`0x01d2`) | 20 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AnglePrecision'` | Built-in options key `'AnglePrecision'` expected by `SUOptionsProvider`. |
+| 486 (`0x01e6`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 492 (`0x01ec`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AnglePrecision'`: `i32 = 1` | 1 decimal place (`0.1` deg) for angular readouts. |
+| 502 (`0x01f6`) | 22 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AngleSnapEnabled'` | Built-in options key `'AngleSnapEnabled'` expected by `SUOptionsProvider`. |
+| 524 (`0x020c`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 530 (`0x0212`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AngleSnapEnabled'`: `bool = True` | 15-degree rotation snapping enabled. |
+| 537 (`0x0219`) | 15 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'SnapAngle'` | Built-in options key `'SnapAngle'` expected by `SUOptionsProvider`. |
+| 552 (`0x0228`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 558 (`0x022e`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'SnapAngle'`: `f64 = 15.0` | `15.0` deg standard rotation snap increment. |
+| 572 (`0x023c`) | 26 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'SuppressUnitsDisplay'` | Built-in options key `'SuppressUnitsDisplay'` expected by `SUOptionsProvider`. |
+| 598 (`0x0256`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 604 (`0x025c`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'SuppressUnitsDisplay'`: `bool = False` | `False` so unit suffixes (`'"'`) are shown on dimensions. |
+| 611 (`0x0263`) | 22 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'ForceInchDisplay'` | Built-in options key `'ForceInchDisplay'` expected by `SUOptionsProvider`. |
+| 633 (`0x0279`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 639 (`0x027f`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'ForceInchDisplay'`: `bool = False` | `False` for standard decimal formatting. |
+| 646 (`0x0286`) | 14 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AreaUnit'` | Built-in options key `'AreaUnit'` expected by `SUOptionsProvider`. |
+| 660 (`0x0294`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 666 (`0x029a`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AreaUnit'`: `i32 = 0` | `0` (square inches), matching `LengthUnit = 0`. |
+| 676 (`0x02a4`) | 16 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'VolumeUnit'` | Built-in options key `'VolumeUnit'` expected by `SUOptionsProvider`. |
+| 692 (`0x02b4`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 698 (`0x02ba`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'VolumeUnit'`: `i32 = 0` | `0` (cubic inches), matching `LengthUnit = 0`. |
+| 708 (`0x02c4`) | 19 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'AreaPrecision'` | Built-in options key `'AreaPrecision'` expected by `SUOptionsProvider`. |
+| 727 (`0x02d7`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 733 (`0x02dd`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'AreaPrecision'`: `i32 = 3` | 3 decimal places matching `LengthPrecision = 3`. |
+| 743 (`0x02e7`) | 21 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'VolumePrecision'` | Built-in options key `'VolumePrecision'` expected by `SUOptionsProvider`. |
+| 764 (`0x02fc`) | 16 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 770 (`0x0302`) | 10 | `A738` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'VolumePrecision'`: `i32 = 3` | 3 decimal places matching `LengthPrecision = 3`. |
+| 780 (`0x030c`) | 102 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) | Required `AA61` provider record. |
+| 786 (`0x0312`) | 17 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Provider name UTF-8 string `'PageOptions'` | Built-in `SUOptionsProvider` name `'PageOptions'` queried by C API / UI. |
+| 803 (`0x0323`) | 79 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) | Required `AC61` entry list (empty on `'NamedOptions'` and `'PrintOptions'`). |
+| 809 (`0x0329`) | 20 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'ShowTransition'` | Built-in options key `'ShowTransition'` expected by `SUOptionsProvider`. |
+| 829 (`0x033d`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 835 (`0x0343`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'ShowTransition'`: `bool = True` | Smooth camera transitions enabled between scene tabs. |
+| 842 (`0x034a`) | 20 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'TransitionTime'` | Built-in options key `'TransitionTime'` expected by `SUOptionsProvider`. |
+| 862 (`0x035e`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 868 (`0x0364`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'TransitionTime'`: `f64 = 1.0` | `1.0` s scene transition duration matching classic `build_blank_v17()`. |
+| 882 (`0x0372`) | 101 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) | Required `AA61` provider record. |
+| 888 (`0x0378`) | 22 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Provider name UTF-8 string `'SlideshowOptions'` | Built-in `SUOptionsProvider` name `'SlideshowOptions'` queried by C API / UI. |
+| 910 (`0x038e`) | 73 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) | Required `AC61` entry list (empty on `'NamedOptions'` and `'PrintOptions'`). |
+| 916 (`0x0394`) | 19 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'LoopSlideshow'` | Built-in options key `'LoopSlideshow'` expected by `SUOptionsProvider`. |
+| 935 (`0x03a7`) | 13 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 941 (`0x03ad`) | 7 | `AA38` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'LoopSlideshow'`: `bool = True` | Continuous slideshow looping enabled. |
+| 948 (`0x03b4`) | 15 | `AD61` | format | ↳ ↳ ↳ ↳ ↳ ↳ Key `'SlideTime'` | Built-in options key `'SlideTime'` expected by `SUOptionsProvider`. |
+| 963 (`0x03c3`) | 20 | `A438` | format | ↳ ↳ ↳ ↳ ↳ ↳ Typed value wrapper (`A438`) | Required `SUTypedValue` envelope wrapping one typed leaf tag. |
+| 969 (`0x03c9`) | 14 | `A938` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Value for `'SlideTime'`: `f64 = 2.0` | `2.0` s pause per scene slide matching classic `build_blank_v17()`. |
+| 983 (`0x03d7`) | 30 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) | Required `AA61` provider record. |
+| 989 (`0x03dd`) | 18 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Provider name UTF-8 string `'NamedOptions'` | Built-in `SUOptionsProvider` name `'NamedOptions'` queried by C API / UI. |
+| 1007 (`0x03ef`) | 6 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) | Required `AC61` entry list (empty on `'NamedOptions'` and `'PrintOptions'`). |
+| 1013 (`0x03f5`) | 30 | `AA61` | format | ↳ ↳ ↳ ↳ Options provider record (`AB61` name + `AC61` entries) | Required `AA61` provider record. |
+| 1019 (`0x03fb`) | 18 | `AB61` | format | ↳ ↳ ↳ ↳ ↳ Provider name UTF-8 string `'PrintOptions'` | Built-in `SUOptionsProvider` name `'PrintOptions'` queried by C API / UI. |
+| 1037 (`0x040d`) | 6 | `AC61` | format | ↳ ↳ ↳ ↳ ↳ Options provider key/value entries (`AD61` / `A438` pairs) | Required `AC61` entry list (empty on `'NamedOptions'` and `'PrintOptions'`). |
+| 1043 (`0x0413`) | 19 | `F501` | format | ↳ Next persistent entity ID section (`1` child `E803`) | Required `F501` PID allocator section; omitting fails template/writer initialization. |
+| 1049 (`0x0419`) | 13 | `E803` | format | ↳ ↳ Next persistent ID inner wrapper (`1` child `E903`) | Required `E803` wrapper around `E903`. |
+| 1055 (`0x041f`) | 7 | `E903` | default | ↳ ↳ ↳ Initial `next_persistent_id` counter (`varint = 17`; advanced by writer) | Starts at `17` immediately after the `16` sequential built-in entity IDs (`1..16`). |
+| 1062 (`0x0426`) | 269 | `FA01` | format | ↳ Model start camera section (`1` child `BC34`) | Required `FA01` start-view camera section. |
+| 1068 (`0x042c`) | 263 | `BC34` | format | ↳ ↳ `CCamera` container (`18` child records) | Corrupting `BC34` breaks camera deserialization (`SU_ERROR_MODEL_INVALID`). |
+| 1074 (`0x0432`) | 30 | `BD34` | default | ↳ ↳ ↳ Camera `eye` (`3 x f64 = (90.0, -120.0, 80.0)` in) | OpenSKP `3-4-5 * 30` (`150` in horizontal) and `8-15-17 * 10` (`170` in 3D) front-right-top viewpoint. |
+| 1104 (`0x0450`) | 30 | `BE34` | default | ↳ ↳ ↳ Camera `target` (`3 x f64 = (0.0, 0.0, 0.0)` in) | Looks directly at the world origin `(0, 0, 0)`. |
+| 1134 (`0x046e`) | 30 | `BF34` | default | ↳ ↳ ↳ Camera `up` (`3 x f64 = (-24/85, 32/85, 15/17)`) | Exact rational unit vector orthogonal to view direction `(-9/17, 12/17, -8/17)` with zero roll. |
+| 1164 (`0x048c`) | 14 | `C034` | default | ↳ ↳ ↳ Camera `clip_near` (`f64 = 1.0` in) | 1-inch near clipping plane. |
+| 1178 (`0x049a`) | 14 | `C134` | default | ↳ ↳ ↳ Camera `clip_far` (`f64 = 2000.0` in) | 2000-inch far clipping plane matching classic `build_blank_v17()`. |
+| 1192 (`0x04a8`) | 7 | `C234` | default | ↳ ↳ ↳ Camera `perspective` (`u8 = 1`, perspective projection) | 3D perspective start view. |
+| 1199 (`0x04af`) | 14 | `C434` | default | ↳ ↳ ↳ Camera `fov` (`f64 = 35.0` deg) | 35-degree vertical field of view. |
+| 1213 (`0x04bd`) | 14 | `C334` | default | ↳ ↳ ↳ Camera `ortho_height` (`f64 = 150.0` in) | 150-inch parallel height matching horizontal eye distance `hypot(90, -120) = 150` in. |
+| 1227 (`0x04cb`) | 14 | `C534` | default | ↳ ↳ ↳ Camera `aspect_ratio` (`f64 = 0.0`, unconstrained) | `0.0` uses the host viewport's natural aspect ratio. |
+| 1241 (`0x04d9`) | 7 | `C634` | default | ↳ ↳ ↳ Camera `fov_is_height` (`u8 = 1`) | Interprets `fov = 35.0` deg vertically. |
+| 1248 (`0x04e0`) | 7 | `C734` | default | ↳ ↳ ↳ Camera 2-point window shift flag (`u8 = 0`) | Standard centered frustum with no 2-point shift. |
+| 1255 (`0x04e7`) | 6 | `C834` | default | ↳ ↳ ↳ Camera `description` UTF-8 string `''` | Empty start-camera description. |
+| 1261 (`0x04ed`) | 14 | `C934` | default | ↳ ↳ ↳ Camera `image_width` (`f64 = 0.0` mm) | `0.0` disables physical film-back width. |
+| 1275 (`0x04fb`) | 7 | `CA34` | default | ↳ ↳ ↳ Camera `is_2d` (`u8 = 0`) | 3D camera mode. |
+| 1282 (`0x0502`) | 14 | `CB34` | default | ↳ ↳ ↳ Camera `scale_2d` (`f64 = 1.0`) | Neutral `1.0` 2D zoom scale. |
+| 1296 (`0x0510`) | 14 | `CC34` | default | ↳ ↳ ↳ Camera `center_2d.x` (`f64 = 0.0`) | Zero 2D horizontal pan offset. |
+| 1310 (`0x051e`) | 14 | `CD34` | default | ↳ ↳ ↳ Camera `center_2d.y` (`f64 = 0.0`) | Zero 2D vertical pan offset. |
+| 1324 (`0x052c`) | 7 | `CE34` | default | ↳ ↳ ↳ Camera trailing flag byte (`u8 = 0`) | Zero trailing camera flag byte. |
+| 1331 (`0x0533`) | 662 | `FB01` | format | ↳ `CRenderingOptions` top-level section (`1` child `3C73`) | Required `FB01` rendering-options section. |
+| 1337 (`0x0539`) | 656 | `3C73` | format | ↳ ↳ `CRenderingOptions` container (`72` setting records) | Required `3C73` rendering-options container. |
+| 1343 (`0x053f`) | 10 | `3D73` | default | ↳ ↳ ↳ `RenderingOptions['RenderMode']` (`u32 = 2`) | Textured shaded rendering (`2 = ShadedWithTextures`) displays face colours and UVs. |
+| 1353 (`0x0549`) | 7 | `3E73` | default | ↳ ↳ ↳ `RenderingOptions['ModelTransparency']` (`bool = False`) | X-ray mode off by default so solid geometry renders opaquely. |
+| 1360 (`0x0550`) | 7 | `3F73` | default | ↳ ↳ ↳ `RenderingOptions['MaterialTransparency']` (`bool = True`) | Material alpha transparency enabled so translucent materials render properly. |
+| 1367 (`0x0557`) | 7 | `4073` | default | ↳ ↳ ↳ `RenderingOptions['Texture']` (`bool = True`) | Texture display enabled so textured materials show their UVs. |
+| 1374 (`0x055e`) | 10 | `4173` | default | ↳ ↳ ↳ `RenderingOptions['EdgeDisplayMode']` (`u32 = 1`) | Edges visible (`1`) so geometry boundaries are crisp. |
+| 1384 (`0x0568`) | 10 | `4273` | default | ↳ ↳ ↳ `RenderingOptions['EdgeType']` (`u32 = 0`) | Standard clean strokes (`0`) rather than jittered sketchy strokes. |
+| 1394 (`0x0572`) | 7 | `4373` | default | ↳ ↳ ↳ `RenderingOptions['DisplaySketchAxes']` (`bool = True`) | World RGB axes visible at the origin for spatial orientation. |
+| 1401 (`0x0579`) | 7 | `4473` | default | ↳ ↳ ↳ `RenderingOptions['DisplayText']` (`bool = True`) | Text annotations visible when added. |
+| 1408 (`0x0580`) | 7 | `4573` | default | ↳ ↳ ↳ `RenderingOptions['DisplayDims']` (`bool = True`) | Linear and radial dimensions visible when added. |
+| 1415 (`0x0587`) | 7 | `4673` | default | ↳ ↳ ↳ `RenderingOptions['HideConstructionGeometry']` (`bool = False`) | Guides (`CConstructionLine` / `CConstructionPoint`) visible when added. |
+| 1422 (`0x058e`) | 7 | `4773` | default | ↳ ↳ ↳ `RenderingOptions['DisplayColorByLayer']` (`bool = False`) | Faces use their own material colours rather than tag colours. |
+| 1429 (`0x0595`) | 10 | `4873` | default | ↳ ↳ ↳ `RenderingOptions['EdgeColorMode']` (`u32 = 1`) | Edges use single `ForegroundColor` (`1`) for uniform linework. |
+| 1439 (`0x059f`) | 7 | `4973` | default | ↳ ↳ ↳ `RenderingOptions['DisplayInstanceAxes']` (`bool = False`) | Per-instance local axes hidden to avoid visual clutter. |
+| 1446 (`0x05a6`) | 7 | `8073` | default | ↳ ↳ ↳ `RenderingOptions['DrawHiddenGeometry']` (`bool = False`) | Hidden edges/faces stay hidden unless revealed by the user. |
+| 1453 (`0x05ad`) | 7 | `8173` | default | ↳ ↳ ↳ `RenderingOptions['DrawHiddenObjects']` (`bool = False`) | Hidden instances/groups stay hidden unless revealed by the user. |
+| 1460 (`0x05b4`) | 7 | `4B73` | default | ↳ ↳ ↳ `RenderingOptions['JitterEdges']` (`bool = False`) | Jitter off for clean CAD-style linework. |
+| 1467 (`0x05bb`) | 7 | `4C73` | default | ↳ ↳ ↳ `RenderingOptions['EdgeHaloFlag']` (`bool = True`) | Standard depth-buffered edge stroke rendering enabled. |
+| 1474 (`0x05c2`) | 7 | `4D73` | default | ↳ ↳ ↳ `RenderingOptions['ExtendLines']` (`bool = False`) | Edge extensions off so corners terminate cleanly at vertices. |
+| 1481 (`0x05c9`) | 10 | `4E73` | default | ↳ ↳ ↳ `RenderingOptions['LineExtension']` (`u32 = 4`) | 4 px stroke extension length if `ExtendLines` is toggled on (matches classic v17). |
+| 1491 (`0x05d3`) | 7 | `4F73` | default | ↳ ↳ ↳ `RenderingOptions['DrawSilhouettes']` (`bool = True`) | 2 px profile outlines enabled so 3D silhouettes read clearly. |
+| 1498 (`0x05da`) | 10 | `5073` | default | ↳ ↳ ↳ `RenderingOptions['SilhouetteWidth']` (`u32 = 2`) | 2 px silhouette profile width matching classic v17. |
+| 1508 (`0x05e4`) | 7 | `5173` | default | ↳ ↳ ↳ `RenderingOptions['DrawDepthQue']` (`bool = False`) | Depth-cue stroke thickening off for uniform line weight. |
+| 1515 (`0x05eb`) | 10 | `5273` | default | ↳ ↳ ↳ `RenderingOptions['DepthQueWidth']` (`u32 = 3`) | 3 px depth-cue width if toggled on (matches classic v17). |
+| 1525 (`0x05f5`) | 7 | `5373` | default | ↳ ↳ ↳ `RenderingOptions['DrawLineEnds']` (`bool = False`) | Endpoint ticks off for clean vertex junctions. |
+| 1532 (`0x05fc`) | 10 | `5473` | default | ↳ ↳ ↳ `RenderingOptions['LineEndWidth']` (`u32 = 4`) | 4 px endpoint tick width if toggled on (matches classic v17). |
+| 1542 (`0x0606`) | 7 | `5573` | default | ↳ ↳ ↳ `RenderingOptions['DrawProfilesOnly']` (`bool = False`) | Interior non-profile edges remain visible alongside silhouettes. |
+| 1549 (`0x060d`) | 7 | `5673` | default | ↳ ↳ ↳ `RenderingOptions['DrawBackEdges']` (`bool = False`) | Dashed occluded back-edges off by default. |
+| 1556 (`0x0614`) | 10 | `5773` | default | ↳ ↳ ↳ `RenderingOptions['BackgroundColor']` (`rgba = (255, 255, 255, 255)`) | Pure white `(255, 255, 255, 255)` viewport background (`'OpenSKP Default'`). |
+| 1566 (`0x061e`) | 10 | `5873` | default | ↳ ↳ ↳ `RenderingOptions['ForegroundColor']` (`rgba = (0, 0, 0, 255)`) | Pure black `(0, 0, 0, 255)` edge strokes for maximum contrast on white. |
+| 1576 (`0x0628`) | 10 | `5973` | default | ↳ ↳ ↳ `RenderingOptions['HighlightColor']` (`rgba = (0, 120, 215, 255)`) | Clean selection blue `(0, 120, 215, 255)` matching classic v17. |
+| 1586 (`0x0632`) | 10 | `5A73` | default | ↳ ↳ ↳ `RenderingOptions['LockedColor']` (`rgba = (200, 40, 40, 255)`) | Crimson `(200, 40, 40, 255)` locked-entity indicator matching classic v17. |
+| 1596 (`0x063c`) | 10 | `5B73` | default | ↳ ↳ ↳ `RenderingOptions['ConstructionColor']` (`rgba = (112, 112, 112, 255)`) | Mid-grey `(112, 112, 112, 255)` guides distinct from black geometry edges. |
+| 1606 (`0x0646`) | 10 | `5C73` | default | ↳ ↳ ↳ `RenderingOptions['FaceFrontColor']` (`rgba = (242, 242, 242, 255)`) | Neutral light grey `(242, 242, 242, 255)` front faces distinct from white background. |
+| 1616 (`0x0650`) | 10 | `5D73` | default | ↳ ↳ ↳ `RenderingOptions['FaceBackColor']` (`rgba = (148, 166, 184, 255)`) | Muted slate blue-grey `(148, 166, 184, 255)` back faces so reversed normals stand out. |
+| 1626 (`0x065a`) | 7 | `5E73` | default | ↳ ↳ ↳ `RenderingOptions['DisplayWatermarks']` (`bool = False`) | Watermarks disabled (`False`) in the plain blank style. |
+| 1633 (`0x0661`) | 7 | `5F73` | default | ↳ ↳ ↳ `RenderingOptions['DisplayFog']` (`bool = False`) | Distance fog disabled in the blank model. |
+| 1640 (`0x0668`) | 10 | `6073` | default | ↳ ↳ ↳ `RenderingOptions['FogColor']` (`rgba = (255, 255, 255, 255)`) | White `(255, 255, 255, 255)` fog colour matching `BackgroundColor`. |
+| 1650 (`0x0672`) | 7 | `6173` | default | ↳ ↳ ↳ `RenderingOptions['FogUseBkColor']` (`bool = True`) | Links fog colour to background colour if fog is toggled on. |
+| 1657 (`0x0679`) | 14 | `6273` | default | ↳ ↳ ↳ `RenderingOptions['FogStartDist']` (`f64 = -1.0`) | `-1.0` sentinel selects automatic fog start distance. |
+| 1671 (`0x0687`) | 14 | `6373` | default | ↳ ↳ ↳ `RenderingOptions['FogEndDist']` (`f64 = -1.0`) | `-1.0` sentinel selects automatic fog end distance. |
+| 1685 (`0x0695`) | 10 | `6473` | default | ↳ ↳ ↳ `RenderingOptions['StrokeMode']` (`u32 = 1`) | Standard raster/vector stroke mode (`1`). |
+| 1695 (`0x069f`) | 10 | `6573` | default | ↳ ↳ ↳ `RenderingOptions['SkyColor']` (`rgba = (220, 232, 244, 255)`) | Soft pale sky tint `(220, 232, 244, 255)` if sky is toggled on. |
+| 1705 (`0x06a9`) | 10 | `6673` | default | ↳ ↳ ↳ `RenderingOptions['HorizonColor']` (`rgba = (255, 255, 255, 0)`) | Transparent white `(255, 255, 255, 0)` horizon blend. |
+| 1715 (`0x06b3`) | 10 | `6773` | default | ↳ ↳ ↳ `RenderingOptions['GroundColor']` (`rgba = (210, 208, 202, 255)`) | Neutral warm grey `(210, 208, 202, 255)` ground tint if ground is toggled on. |
+| 1725 (`0x06bd`) | 7 | `6873` | default | ↳ ↳ ↳ `RenderingOptions['DrawHorizon']` (`bool = False`) | Sky/horizon disabled (`False`) for a plain white studio background. |
+| 1732 (`0x06c4`) | 7 | `6973` | default | ↳ ↳ ↳ `RenderingOptions['DrawGround']` (`bool = False`) | Ground plane disabled (`False`) for an unobstructed 3D viewport. |
+| 1739 (`0x06cb`) | 7 | `6A73` | default | ↳ ↳ ↳ `RenderingOptions['DrawUnderground']` (`bool = True`) | Geometry below `z = 0` stays visible if ground is toggled on. |
+| 1746 (`0x06d2`) | 10 | `6B73` | default | ↳ ↳ ↳ `RenderingOptions['GroundTransparency']` (`u32 = 50`) | 50% ground plane opacity if ground is toggled on. |
+| 1756 (`0x06dc`) | 14 | `6C73` | default | ↳ ↳ ↳ `RenderingOptions['InactiveFade']` (`f64 = 0.7`) | `0.70` fade factor when editing inside a component or group (matches classic v17). |
+| 1770 (`0x06ea`) | 14 | `6D73` | default | ↳ ↳ ↳ `RenderingOptions['InstanceFade']` (`f64 = 0.5`) | `0.50` fade factor for non-edited instances (matches classic v17). |
+| 1784 (`0x06f8`) | 7 | `6E73` | default | ↳ ↳ ↳ `RenderingOptions['InactiveHidden']` (`bool = False`) | Rest of model stays visible (faded, not hidden) during in-place component edit. |
+| 1791 (`0x06ff`) | 7 | `6F73` | default | ↳ ↳ ↳ `RenderingOptions['InstanceHidden']` (`bool = False`) | Sibling instances stay visible during in-place component edit. |
+| 1798 (`0x0706`) | 10 | `7073` | default | ↳ ↳ ↳ `RenderingOptions['SectionActiveColor']` (`rgba = (80, 120, 160, 255)`) | Steel blue `(80, 120, 160, 255)` active section plane indicator. |
+| 1808 (`0x0710`) | 10 | `7173` | default | ↳ ↳ ↳ `RenderingOptions['SectionInactiveColor']` (`rgba = (176, 176, 176, 255)`) | Light grey `(176, 176, 176, 255)` inactive section plane indicator. |
+| 1818 (`0x071a`) | 10 | `7273` | default | ↳ ↳ ↳ `RenderingOptions['SectionDefaultCutColor']` (`rgba = (32, 32, 32, 255)`) | Dark charcoal `(32, 32, 32, 255)` section cut boundary line colour. |
+| 1828 (`0x0724`) | 10 | `7373` | default | ↳ ↳ ↳ `RenderingOptions['SectionDefaultFillColor']` (`rgba = (48, 48, 48, 255)`) | Dark charcoal `(48, 48, 48, 255)` section cut fill colour (matches `style.xml` item 7016). |
+| 1838 (`0x072e`) | 10 | `7473` | default | ↳ ↳ ↳ `RenderingOptions['SectionCutWidth']` (`u32 = 3`) | 3 px section cut line width. |
+| 1848 (`0x0738`) | 10 | `7573` | default | ↳ ↳ ↳ `RenderingOptions['SectionDisplayMode']` (`u32 = 3`) | `3` (`planes | cuts`) displays both section planes and active cuts when added. |
+| 1858 (`0x0742`) | 7 | `7673` | default | ↳ ↳ ↳ `RenderingOptions['SectionCutFilled']` (`bool = False`) | Section cut PoE fill disabled (`False`) by default (matches classic v17). |
+| 1865 (`0x0749`) | 10 | `7773` | default | ↳ ↳ ↳ `RenderingOptions['TransparencySort']` (`u32 = 0`) | `0` selects standard single-pass transparency sorting. |
+| 1875 (`0x0753`) | 14 | `7873` | default | ↳ ↳ ↳ `RenderingOptions['TransparencyFactor']` (`f64 = 0.5`) | `0.5` (50% opacity) when X-ray mode is toggled on (matches classic v17). |
+| 1889 (`0x0761`) | 7 | `7973` | default | ↳ ↳ ↳ `RenderingOptions['SectionCutDrawEdges']` (`bool = True`) | Section cut boundary edges drawn when a section plane cuts geometry. |
+| 1896 (`0x0768`) | 14 | `7A73` | default | ↳ ↳ ↳ `RenderingOptions['CreaseAngleRad']` (`f64 = 0.2617993877991494`) | `pi / 12` rad (`15` deg) normal-smoothing threshold matching classic v17. |
+| 1910 (`0x0776`) | 7 | `7B73` | default | ↳ ↳ ↳ `RenderingOptions['ShowViewName']` (`bool = True`) | Displays standard view labels (`'Top'`, `'Front'`, etc.) in the viewport corner. |
+| 1917 (`0x077d`) | 7 | `7C73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoBackgroundEnable']` (`bool = True`) | Match Photo background image enabled when a Match Photo scene is active. |
+| 1924 (`0x0784`) | 14 | `7D73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoBackgroundOpacity']` (`f64 = 1.0`) | `1.0` full Match Photo background opacity. |
+| 1938 (`0x0792`) | 7 | `7E73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoForegroundEnable']` (`bool = False`) | Match Photo foreground overlay disabled (`False`) by default (matches classic v17). |
+| 1945 (`0x0799`) | 14 | `7F73` | default | ↳ ↳ ↳ `RenderingOptions['MatchPhotoForegroundOpacity']` (`f64 = 0.5`) | `0.5` (exact binary fraction) Match Photo foreground opacity. |
+| 1959 (`0x07a7`) | 7 | `8273` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusionAutoDistanceOff']` (`bool = False`) | `False` keeps automatic ambient-occlusion distance scaling enabled. |
+| 1966 (`0x07ae`) | 7 | `8373` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusion']` (`bool = False`) | Ambient occlusion off by default for plain flat/shaded display. |
+| 1973 (`0x07b5`) | 10 | `8573` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusionDistance']` (`f32 = 10.0`) | `10.0` in ambient-occlusion radius if enabled. |
+| 1983 (`0x07bf`) | 10 | `8673` | default | ↳ ↳ ↳ `RenderingOptions['AmbientOcclusionIntensity']` (`f32 = 0.0`) | `0.0` ambient-occlusion intensity when disabled. |
+| 1993 (`0x07c9`) | 175 | `0402` | format | ↳ `CShadowInfo` top-level section (`1` child `9065`) | Required `0402` shadow/location section. |
+| 1999 (`0x07cf`) | 169 | `9065` | format | ↳ ↳ `CShadowInfo` container (`16` setting records) | Required `9065` shadow settings container. |
+| 2005 (`0x07d5`) | 10 | `9165` | default | ↳ ↳ ↳ `ShadowInfo['ShadowTime']` (`u32 = 1742479200` = `2025-03-20T14:00:00Z`, Unix `time_t`) | Fixed 2025 vernal equinox 14:00 UTC shadow timestamp matching classic `build_blank_v17()`. |
+| 2015 (`0x07df`) | 7 | `9265` | default | ↳ ↳ ↳ `ShadowInfo['DaylightSavings']` (`u8 = 0`) | Daylight saving time off for UTC `TZOffset = 0.0`. |
+| 2022 (`0x07e6`) | 6 | `9365` | default | ↳ ↳ ↳ `ShadowInfo['City']` UTF-8 string `''` | Empty city string so no real-world location is embedded. |
+| 2028 (`0x07ec`) | 6 | `9465` | default | ↳ ↳ ↳ `ShadowInfo['Country']` UTF-8 string `''` | Empty country string so no real-world location is embedded. |
+| 2034 (`0x07f2`) | 14 | `9565` | default | ↳ ↳ ↳ `ShadowInfo['Longitude']` (`f64 = 0.0` deg) | Zero longitude for an unlocated blank document. |
+| 2048 (`0x0800`) | 14 | `9665` | default | ↳ ↳ ↳ `ShadowInfo['Latitude']` (`f64 = 0.0` deg) | Zero latitude for an unlocated blank document. |
+| 2062 (`0x080e`) | 14 | `9765` | default | ↳ ↳ ↳ `ShadowInfo['TZOffset']` (`f64 = 0.0` h) | UTC+0 time-zone offset for an unlocated blank document. |
+| 2076 (`0x081c`) | 30 | `9865` | default | ↳ ↳ ↳ `ShadowInfo['NorthAngle']` / north direction vector (`3 x f64 = (0.0, 1.0, 0.0)`) | Model north aligned with world `+Y` (`NorthAngle = 0.0`). |
+| 2106 (`0x083a`) | 7 | `9965` | default | ↳ ↳ ↳ `ShadowInfo['DisplayShadows']` (`u8 = 0`) | Cast shadows off by default in the viewport. |
+| 2113 (`0x0841`) | 7 | `9A65` | default | ↳ ↳ ↳ `ShadowInfo['DisplayNorth']` (`u8 = 0`) | Solar north indicator hidden by default. |
+| 2120 (`0x0848`) | 7 | `9B65` | default | ↳ ↳ ↳ `ShadowInfo['DisplayOnAllFaces']` (`u8 = 1`) | Faces receive shadows when shadows are enabled. |
+| 2127 (`0x084f`) | 7 | `9C65` | default | ↳ ↳ ↳ `ShadowInfo['DisplayOnGroundPlane']` (`u8 = 1`) | Ground plane receives shadows when shadows are enabled. |
+| 2134 (`0x0856`) | 7 | `9D65` | default | ↳ ↳ ↳ `ShadowInfo['EdgesCastShadows']` (`u8 = 0`) | Standalone edges do not cast shadows by default. |
+| 2141 (`0x085d`) | 10 | `9E65` | default | ↳ ↳ ↳ `ShadowInfo['Light']` (`u32 = 75`) | Sunlit shading slider `75` matching classic `build_blank_v17()`. |
+| 2151 (`0x0867`) | 10 | `9F65` | default | ↳ ↳ ↳ `ShadowInfo['Dark']` (`u32 = 35`) | Shadowed shading slider `35` matching classic `build_blank_v17()`. |
+| 2161 (`0x0871`) | 7 | `A065` | default | ↳ ↳ ↳ `ShadowInfo['UseSunForAllShading']` (`u8 = 0`) | Camera-headlight shading used when shadows are off. |
+| 2168 (`0x0878`) | 145 | `FC01` | format | ↳ `CSketchCS` model axes top-level section (`1` child `5046`) | Required `FC01` model coordinate-axes section. |
+| 2174 (`0x087e`) | 139 | `5046` | format | ↳ ↳ `CSketchCS` container (`D007` drawing + origin + 3 unit axes) | Required `5046` axes container. |
+| 2180 (`0x0884`) | 13 | `D007` | format | ↳ ↳ ↳ Drawing-element base container | Required `CDrawingElement` base inside `5046`. |
+| 2186 (`0x088a`) | 7 | `D307` | default | ↳ ↳ ↳ ↳ Drawing display flags (`u8 = 0x06`) | Standard visible/unlocked `CDrawingElement` flags (`0x06`). |
+| 2193 (`0x0891`) | 30 | `5146` | default | ↳ ↳ ↳ Model axes `origin` (`3 x f64 = (0.0, 0.0, 0.0)` in) | Identity world origin `(0, 0, 0)`. |
+| 2223 (`0x08af`) | 30 | `5246` | default | ↳ ↳ ↳ Model axes `x_axis` (`3 x f64 = (1.0, 0.0, 0.0)`) | Identity unit `+X` red axis. |
+| 2253 (`0x08cd`) | 30 | `5346` | default | ↳ ↳ ↳ Model axes `y_axis` (`3 x f64 = (0.0, 1.0, 0.0)`) | Identity unit `+Y` green axis. |
+| 2283 (`0x08eb`) | 30 | `5446` | default | ↳ ↳ ↳ Model axes `z_axis` (`3 x f64 = (0.0, 0.0, 1.0)`) | Identity unit `+Z` blue axis. |
+| 2313 (`0x0909`) | 1411 | `0802` | format | ↳ `CLineStyleManager` top-level section (`1` child `7440`) | Required `0802` line-styles section. |
+| 2319 (`0x090f`) | 1405 | `7440` | format | ↳ ↳ `CLineStyleManager` container (`1` child `7540`) | Required `7440` manager container. |
+| 2325 (`0x0915`) | 1399 | `7540` | format | ↳ ↳ ↳ Line-style table (`12` built-in `7640` line styles) | Required `7540` list of the 12 built-in CAD stipple styles. |
+| 2331 (`0x091b`) | 91 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 2337 (`0x0921`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 2343 (`0x0927`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 5`) | Sequential OpenSKP built-in persistent ID `5` (`5..16` for the 12 line styles). |
+| 2350 (`0x092e`) | 17 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Solid Basic'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 2367 (`0x093f`) | 10 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'16.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 2377 (`0x0949`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 2391 (`0x0957`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 2405 (`0x0965`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 2415 (`0x096f`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 2422 (`0x0976`) | 95 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 2428 (`0x097c`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 2434 (`0x0982`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 6`) | Sequential OpenSKP built-in persistent ID `6` (`5..16` for the 12 line styles). |
+| 2441 (`0x0989`) | 16 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Short dash'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 2457 (`0x0999`) | 15 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'6.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 2472 (`0x09a8`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 2486 (`0x09b6`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 2500 (`0x09c4`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 2510 (`0x09ce`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 2517 (`0x09d5`) | 90 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 2523 (`0x09db`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 2529 (`0x09e1`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 7`) | Sequential OpenSKP built-in persistent ID `7` (`5..16` for the 12 line styles). |
+| 2536 (`0x09e8`) | 10 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Dash'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 2546 (`0x09f2`) | 16 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'12.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 2562 (`0x0a02`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 2576 (`0x0a10`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 2590 (`0x0a1e`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 2600 (`0x0a28`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 2607 (`0x0a2f`) | 88 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 2613 (`0x0a35`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 2619 (`0x0a3b`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 8`) | Sequential OpenSKP built-in persistent ID `8` (`5..16` for the 12 line styles). |
+| 2626 (`0x0a42`) | 9 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Dot'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 2635 (`0x0a4b`) | 15 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'1.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 2650 (`0x0a5a`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 2664 (`0x0a68`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 2678 (`0x0a76`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 2688 (`0x0a80`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 2695 (`0x0a87`) | 105 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 2701 (`0x0a8d`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 2707 (`0x0a93`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 9`) | Sequential OpenSKP built-in persistent ID `9` (`5..16` for the 12 line styles). |
+| 2714 (`0x0a9a`) | 14 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Dash dot'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 2728 (`0x0aa8`) | 27 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'12.0, -6.0, 1.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 2755 (`0x0ac3`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 2769 (`0x0ad1`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 2783 (`0x0adf`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 2793 (`0x0ae9`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 2800 (`0x0af0`) | 123 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 2806 (`0x0af6`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 2812 (`0x0afc`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 10`) | Sequential OpenSKP built-in persistent ID `10` (`5..16` for the 12 line styles). |
+| 2819 (`0x0b03`) | 21 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Dash double-dot'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 2840 (`0x0b18`) | 38 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'12.0, -6.0, 1.0, -6.0, 1.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 2878 (`0x0b3e`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 2892 (`0x0b4c`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 2906 (`0x0b5a`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 2916 (`0x0b64`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 2923 (`0x0b6b`) | 134 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 2929 (`0x0b71`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 2935 (`0x0b77`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 11`) | Sequential OpenSKP built-in persistent ID `11` (`5..16` for the 12 line styles). |
+| 2942 (`0x0b7e`) | 21 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Dash triple-dot'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 2963 (`0x0b93`) | 49 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 3012 (`0x0bc4`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 3026 (`0x0bd2`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 3040 (`0x0be0`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 3050 (`0x0bea`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 3057 (`0x0bf1`) | 124 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 3063 (`0x0bf7`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3069 (`0x0bfd`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 12`) | Sequential OpenSKP built-in persistent ID `12` (`5..16` for the 12 line styles). |
+| 3076 (`0x0c04`) | 21 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Double-dash dot'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 3097 (`0x0c19`) | 39 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'12.0, -6.0, 12.0, -6.0, 1.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 3136 (`0x0c40`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 3150 (`0x0c4e`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 3164 (`0x0c5c`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 3174 (`0x0c66`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 3181 (`0x0c6d`) | 142 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 3187 (`0x0c73`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3193 (`0x0c79`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 13`) | Sequential OpenSKP built-in persistent ID `13` (`5..16` for the 12 line styles). |
+| 3200 (`0x0c80`) | 28 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Double-dash double-dot'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 3228 (`0x0c9c`) | 50 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 3278 (`0x0cce`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 3292 (`0x0cdc`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 3306 (`0x0cea`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 3316 (`0x0cf4`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 3323 (`0x0cfb`) | 153 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 3329 (`0x0d01`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3335 (`0x0d07`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 14`) | Sequential OpenSKP built-in persistent ID `14` (`5..16` for the 12 line styles). |
+| 3342 (`0x0d0e`) | 28 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Double-dash triple-dot'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 3370 (`0x0d2a`) | 61 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 3431 (`0x0d67`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 3445 (`0x0d75`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 3459 (`0x0d83`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 3469 (`0x0d8d`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 3476 (`0x0d94`) | 114 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 3482 (`0x0d9a`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3488 (`0x0da0`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 15`) | Sequential OpenSKP built-in persistent ID `15` (`5..16` for the 12 line styles). |
+| 3495 (`0x0da7`) | 20 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Long-dash dash'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 3515 (`0x0dbb`) | 30 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'36.0, -10.0, 12.0, -10.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 3545 (`0x0dd9`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 3559 (`0x0de7`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 3573 (`0x0df5`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 3583 (`0x0dff`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 3590 (`0x0e06`) | 134 | `7640` | format | ↳ ↳ ↳ ↳ `CLineStyle` record (`DC05` ID, `7740` name, `7840` pattern, scales & flags) | Required `7640` built-in line-style entry. |
+| 3596 (`0x0e0c`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3602 (`0x0e12`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 16`) | Sequential OpenSKP built-in persistent ID `16` (`5..16` for the 12 line styles). |
+| 3609 (`0x0e19`) | 27 | `7740` | format | ↳ ↳ ↳ ↳ ↳ Built-in line-style name UTF-8 string `'Long-dash double-dash'` | Standard SketchUp built-in line-style name resolved by `SULineStylesGetLineStyleByName`. |
+| 3636 (`0x0e34`) | 43 | `7840` | format | ↳ ↳ ↳ ↳ ↳ Built-in stipple pattern UTF-8 string `'36.0, -10.0, 12.0, -10.0, 12.0, -10.0'` | Standard dash/gap stipple definition paired with the built-in line-style name. |
+| 3679 (`0x0e5f`) | 14 | `7A40` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` length scale (`f64 = 1.0`) | Unscaled `1.0` stipple dash/gap length multiplier. |
+| 3693 (`0x0e6d`) | 14 | `7940` | default | ↳ ↳ ↳ ↳ ↳ `CLineStyle` width scale (`f64 = 1.0`) | Unscaled `1.0` stroke width multiplier. |
+| 3707 (`0x0e7b`) | 10 | `7B40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` built-in kind word (`u32 = 0`) | Marks a standard built-in stipple entry (`u32 = 0`). |
+| 3717 (`0x0e85`) | 7 | `7C40` | format | ↳ ↳ ↳ ↳ ↳ `CLineStyle` user-created flag (`u8 = 0`) | `0` marks a built-in (non-user-created) line style. |
+| 3724 (`0x0e8c`) | 18 | `F701` | format | ↳ `CMaterialManager` top-level section (`1` child `D430`) | Required `F701` materials section; omitting fails writer/SDK load. |
+| 3730 (`0x0e92`) | 12 | `D430` | format | ↳ ↳ `CMaterialManager` wrapper (`1` child `D530`) | Required `D430` manager container. |
+| 3736 (`0x0e98`) | 6 | `D530` | format | ↳ ↳ ↳ Model material list (`empty`; user materials append here) | Empty `D530` pool in a blank model with zero user materials. |
+| 3742 (`0x0e9e`) | 173 | `F801` | format | ↳ `CLayerManager` top-level section (`1` child `983A`) | Required `F801` tags/layers section. |
+| 3748 (`0x0ea4`) | 167 | `983A` | format | ↳ ↳ `CLayerManager` container (`993A` list, `9A3A` active ID, `9B3A` folders) | Required `983A` layer-manager container. |
+| 3754 (`0x0eaa`) | 110 | `993A` | format | ↳ ↳ ↳ Layer list (`1` default `8C3C` layer; new tags append here) | Every SketchUp model requires at least the built-in `'Layer0'` record. |
+| 3760 (`0x0eb0`) | 104 | `8C3C` | format | ↳ ↳ ↳ ↳ Default `CLayer` record (`'Layer0'`) | Required `8C3C` record for untagged (`'Layer0'`) geometry. |
+| 3766 (`0x0eb6`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3772 (`0x0ebc`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 1`) | Sequential OpenSKP built-in persistent ID `1` for default `'Layer0'` tag. |
+| 3779 (`0x0ec3`) | 12 | `8D3C` | format | ↳ ↳ ↳ ↳ ↳ Built-in default tag name UTF-8 string `'Layer0'` | SketchUp's untagged default layer must be named `'Layer0'` internally. |
+| 3791 (`0x0ecf`) | 7 | `8E3C` | default | ↳ ↳ ↳ ↳ ↳ `Layer0` hidden flag (`u8 = 0`, visible) | `Layer0` is visible by default. |
+| 3798 (`0x0ed6`) | 56 | `8F3C` | format | ↳ ↳ ↳ ↳ ↳ `Layer0` owned tag-material wrapper (`1` child `C832`) | Required `8F3C` wrapper linking `Layer0` to its swatch material. |
+| 3804 (`0x0edc`) | 50 | `C832` | format | ↳ ↳ ↳ ↳ ↳ ↳ Embedded `CMaterial` record (`'Layer_Layer0'`) | Required `C832` material referencing `materials/Layer_Layer0/material.xml`. |
+| 3810 (`0x0ee2`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3816 (`0x0ee8`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 2`) | Sequential OpenSKP built-in persistent ID `2` for embedded `'Layer_Layer0'` tag material. |
+| 3823 (`0x0eef`) | 18 | `CC32` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Archive folder name UTF-8 string `'Layer_Layer0'` | Must match `materials/Layer_Layer0/material.xml` in the ZIP archive. |
+| 3841 (`0x0f01`) | 7 | `CA32` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Material owner kind (`u8 = 1`, owned by parent layer) | `1` marks a layer-owned tag material so it is not listed as a paint material. |
+| 3848 (`0x0f08`) | 6 | `CB32` | format | ↳ ↳ ↳ ↳ ↳ ↳ ↳ Material empty extra marker | Required empty trailing tag inside `C832`. |
+| 3854 (`0x0f0e`) | 10 | `903C` | format | ↳ ↳ ↳ ↳ ↳ `CLayer` trailing word (`u32 = 0`) | Required `u32 = 0` trailer on `8C3C`. |
+| 3864 (`0x0f18`) | 7 | `9A3A` | format | ↳ ↳ ↳ Active layer entity ID (`varint = 1` -> `'Layer0'`) | Changing `9A3A` to a non-existent layer ID fails with `SU_ERROR_MODEL_INVALID (12)`. |
+| 3871 (`0x0f1f`) | 44 | `9B3A` | format | ↳ ↳ ↳ Tag-folder hierarchy wrapper (`1` child `803E`) | Required `9B3A` tag-folder tree wrapper. |
+| 3877 (`0x0f25`) | 38 | `803E` | format | ↳ ↳ ↳ ↳ Root tag-folder tree container (`empty`) | Required `803E` root folder node. |
+| 3883 (`0x0f2b`) | 6 | `813E` | format | ↳ ↳ ↳ ↳ ↳ Root tag-folder name (`''`) | Root tag-folder node always has an empty name. |
+| 3889 (`0x0f31`) | 6 | `833E` | format | ↳ ↳ ↳ ↳ ↳ Child tag-folders list (`empty`) | Empty `833E` child-folder list in blank document. |
+| 3895 (`0x0f37`) | 6 | `843E` | format | ↳ ↳ ↳ ↳ ↳ Folder-assigned tags list (`empty`) | Empty `843E` folder-membership list in blank document. |
+| 3901 (`0x0f3d`) | 7 | `823E` | default | ↳ ↳ ↳ ↳ ↳ Root tag-folder visibility byte (`u8 = 0`) | Root tag hierarchy visible (`0`). |
+| 3908 (`0x0f44`) | 7 | `853E` | format | ↳ ↳ ↳ ↳ ↳ Root tag-folder trailing byte (`u8 = 0`) | Required trailing byte on `803E`. |
+| 3915 (`0x0f4b`) | 95 | `FD01` | format | ↳ `CFontManager` top-level section (`1` child `204E`) | Required `FD01` font table section. |
+| 3921 (`0x0f51`) | 89 | `204E` | format | ↳ ↳ `CFontManager` container (`1` child `214E`) | Required `204E` font-manager container. |
+| 3927 (`0x0f57`) | 83 | `214E` | format | ↳ ↳ ↳ Font table (`1` default `1450` font) | Holds `CSkFont` entries referenced by `CTextStyle` and `CDimensionStyle`. |
+| 3933 (`0x0f5d`) | 77 | `1450` | format | ↳ ↳ ↳ ↳ Default `CSkFont` record (`'Verdana'`, PID `3`) | Required `1450` font record referenced by PID `3` in `FE01` and `FF01`. |
+| 3939 (`0x0f63`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID. |
+| 3945 (`0x0f69`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 3`) | Sequential OpenSKP built-in persistent ID `3` for the default annotation font. |
+| 3952 (`0x0f70`) | 13 | `1550` | default | ↳ ↳ ↳ ↳ ↳ Font family UTF-8 string `'Verdana'` | Cross-platform sans-serif font shipped on both Windows and macOS (matches classic `build_blank_v17()`). |
+| 3965 (`0x0f7d`) | 7 | `1650` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` italic flag (`u8 = 0`) | Upright (non-italic) default annotation text. |
+| 3972 (`0x0f84`) | 7 | `1750` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` bold flag (`u8 = 0`) | Regular-weight (non-bold) default annotation text. |
+| 3979 (`0x0f8b`) | 10 | `1850` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` point size (`u32 = 10`) | 10 pt screen font size matching classic `build_blank_v17()`. |
+| 3989 (`0x0f95`) | 7 | `1950` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` use-world-height flag (`u8 = 0`) | Screen-point sizing (`False`) rather than model-space height. |
+| 3996 (`0x0f9c`) | 14 | `1A50` | default | ↳ ↳ ↳ ↳ ↳ `CSkFont` world height (`f64 = 6.0` in) | 6-inch fallback height if switched to model-space sizing. |
+| 4010 (`0x0faa`) | 90 | `FE01` | format | ↳ `CTextStyle` top-level section (`1` child `E457`) | Required `FE01` model text-style section. |
+| 4016 (`0x0fb0`) | 84 | `E457` | format | ↳ ↳ `CTextStyle` container (`9` child records) | Required `E457` text-style container. |
+| 4022 (`0x0fb6`) | 7 | `E557` | default | ↳ ↳ ↳ `CTextStyle` primary font ID (`varint = 3` -> `'Verdana'`) | References built-in `'Verdana'` `CSkFont` (PID `3`). |
+| 4029 (`0x0fbd`) | 7 | `E657` | default | ↳ ↳ ↳ `CTextStyle` leader/secondary font ID (`varint = 3` -> `'Verdana'`) | References built-in `'Verdana'` `CSkFont` (PID `3`). |
+| 4036 (`0x0fc4`) | 10 | `E757` | default | ↳ ↳ ↳ `CTextStyle` arrow type (`u32 = 3`, closed arrow) | Closed leader arrowhead matching classic `build_blank_v17()`. |
+| 4046 (`0x0fce`) | 10 | `E857` | default | ↳ ↳ ↳ `CTextStyle` alignment / mode word (`u32 = 1`) | Standard left-aligned leader text mode (`1`). |
+| 4056 (`0x0fd8`) | 7 | `E957` | default | ↳ ↳ ↳ `CTextStyle` flag byte (`u8 = 0`) | Default text-style option byte (`0`). |
+| 4063 (`0x0fdf`) | 10 | `EA57` | default | ↳ ↳ ↳ `CTextStyle` leader type (`u32 = 2`, pushpin) | 3D pushpin leader mode (`2`) matching classic `build_blank_v17()`. |
+| 4073 (`0x0fe9`) | 7 | `EB57` | default | ↳ ↳ ↳ `CTextStyle` display-leader flag (`u8 = 1`) | Leader lines visible on attached text labels. |
+| 4080 (`0x0ff0`) | 10 | `EC57` | default | ↳ ↳ ↳ `CTextStyle` text colour RGBA `(32, 32, 32, 255)` | Dark charcoal `(32, 32, 32, 255)` text matching classic `build_blank_v17()`. |
+| 4090 (`0x0ffa`) | 10 | `ED57` | default | ↳ ↳ ↳ `CTextStyle` leader colour RGBA `(32, 32, 32, 255)` | Dark charcoal `(32, 32, 32, 255)` leader stroke matching classic `build_blank_v17()`. |
+| 4100 (`0x1004`) | 179 | `FF01` | format | ↳ `CDimensionStyle` top-level section (`1` child `B45F`) | Required `FF01` dimension-style section. |
+| 4106 (`0x100a`) | 173 | `B45F` | format | ↳ ↳ `CDimensionStyle` container (`18` child records) | Required `B45F` dimension-style container. |
+| 4112 (`0x1010`) | 7 | `B55F` | format | ↳ ↳ ↳ `CDimensionStyle` font ID (`varint = 3` -> `'Verdana'`) | Referencing a non-existent font ID in `B55F` fails with `SU_ERROR_MODEL_INVALID (12)`. |
+| 4119 (`0x1017`) | 7 | `B65F` | default | ↳ ↳ ↳ `CDimensionStyle` `has_3d` (`u8 = 0`; `SUDimensionStyleGetHas3D`) | 2D screen-aligned dimension text (`False`). |
+| 4126 (`0x101e`) | 7 | `B75F` | default | ↳ ↳ ↳ `CDimensionStyle` show-units flag (`u8 = 1`) | Unit suffixes shown on dimension labels. |
+| 4133 (`0x1025`) | 10 | `B85F` | default | ↳ ↳ ↳ `CDimensionStyle` extension-line offset (`u32 = 4`) | 4 px gap from geometry to extension line matching classic `build_blank_v17()`. |
+| 4143 (`0x102f`) | 10 | `B95F` | default | ↳ ↳ ↳ `CDimensionStyle` extension-line overshoot (`u32 = 8`) | 8 px extension overshoot past dimension line matching classic `build_blank_v17()`. |
+| 4153 (`0x1039`) | 10 | `BA5F` | default | ↳ ↳ ↳ `CDimensionStyle` line weight (`u32 = 1`) | 1 px dimension stroke weight. |
+| 4163 (`0x1043`) | 10 | `BB5F` | default | ↳ ↳ ↳ `CDimensionStyle` arrow type (`u32 = 3`, closed) | Closed arrow terminators matching classic `build_blank_v17()`. |
+| 4173 (`0x104d`) | 10 | `BC5F` | default | ↳ ↳ ↳ `CDimensionStyle` arrow size (`u32 = 8`) | 8 px arrowhead size matching classic `build_blank_v17()`. |
+| 4183 (`0x1057`) | 7 | `BD5F` | default | ↳ ↳ ↳ `CDimensionStyle` highlight non-associative (`u8 = 0`) | Non-associative highlight off by default. |
+| 4190 (`0x105e`) | 10 | `BE5F` | default | ↳ ↳ ↳ `CDimensionStyle` non-associative highlight RGBA `(200, 40, 40, 255)` | Matches OpenSKP `LockedColor` `(200, 40, 40, 255)` if toggled on. |
+| 4200 (`0x1068`) | 7 | `BF5F` | default | ↳ ↳ ↳ `CDimensionStyle` show radial prefix (`u8 = 1`) | Prefixes `'R'` / diameter symbol on radial dimensions. |
+| 4207 (`0x106f`) | 7 | `C05F` | default | ↳ ↳ ↳ `CDimensionStyle` hide out-of-plane (`u8 = 0`) | Foreshortened dimensions stay visible by default. |
+| 4214 (`0x1076`) | 14 | `C15F` | default | ↳ ↳ ↳ `CDimensionStyle` out-of-plane threshold (`f64 = 0.5`) | Exact `0.5` foreshortening threshold matching classic `build_blank_v17()`. |
+| 4228 (`0x1084`) | 7 | `C25F` | default | ↳ ↳ ↳ `CDimensionStyle` hide small dimensions (`u8 = 0`) | Small dimensions stay visible at all zoom levels by default. |
+| 4235 (`0x108b`) | 14 | `C35F` | default | ↳ ↳ ↳ `CDimensionStyle` small-dimension threshold (`f64 = 8.0`) | 8.0 px small-dimension threshold matching classic `build_blank_v17()`. |
+| 4249 (`0x1099`) | 10 | `C45F` | default | ↳ ↳ ↳ `CDimensionStyle` dimension line RGBA `(48, 48, 48, 255)` | Dark charcoal `(48, 48, 48, 255)` dimension strokes matching classic `build_blank_v17()`. |
+| 4259 (`0x10a3`) | 10 | `C55F` | default | ↳ ↳ ↳ `CDimensionStyle` custom text RGBA `(32, 32, 32, 255)` | Dark charcoal `(32, 32, 32, 255)` matching `CTextStyle` text colour. |
+| 4269 (`0x10ad`) | 10 | `C65F` | default | ↳ ↳ ↳ `CDimensionStyle` text alignment mode (`u32 = 3`) | Centered above/along dimension line (`3`). |
+| 4279 (`0x10b7`) | 6 | `0102` | format | ↳ Legacy embedded preview `CDib` placeholder (`empty` in VFF) | Required empty `0102` placeholder; VFF stores PNG thumbnails in `meta/` instead. |
+| 4285 (`0x10bd`) | 28 | `0302` | format | ↳ BIM classifications / schema manager section (`1` child `EC2C`) | Required `0302` classifications section. |
+| 4291 (`0x10c3`) | 22 | `EC2C` | format | ↳ ↳ Schema manager container (`ED2C` list + `EE2C` flags) | Required `EC2C` schema-manager container. |
+| 4297 (`0x10c9`) | 6 | `ED2C` | format | ↳ ↳ ↳ Loaded classification schemas (`empty`) | Empty `ED2C` list in an unclassified blank document. |
+| 4303 (`0x10cf`) | 10 | `EE2C` | format | ↳ ↳ ↳ Schema manager flags (`u32 = 0`) | Required `u32 = 0` flags word on `EC2C`. |
+| 4313 (`0x10d9`) | 48 | `F901` | format | ↳ `CDefinitionList` top-level section (`6300` word + `7017` wrapper) | Required `F901` definitions section; omitting fails writer/SDK load. |
+| 4319 (`0x10df`) | 10 | `6300` | format | ↳ ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
+| 4329 (`0x10e9`) | 32 | `7017` | format | ↳ ↳ Definition-list wrapper (`6300` word + `7117` list) | Required `7017` wrapper inside `F901`. |
+| 4335 (`0x10ef`) | 10 | `6300` | format | ↳ ↳ ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
+| 4345 (`0x10f9`) | 16 | `7117` | format | ↳ ↳ ↳ Component/group definitions pool (`6300` header word; definitions append here) | Empty `7117` pool in a blank model with zero definitions. |
+| 4351 (`0x10ff`) | 10 | `6300` | format | ↳ ↳ ↳ ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
+| 4361 (`0x1109`) | 62 | `F601` | format | ↳ Root model entities top-level section (`1` child `8813`) | Required `F601` root entities section; omitting fails writer/SDK load. |
+| 4367 (`0x110f`) | 56 | `8813` | format | ↳ ↳ Root entity container (`D007` drawing, `9E13`, `9B13` relationships, `9F13` flags) | Required `8813` entity container where vertices, edges, faces, instances, and groups live. |
+| 4373 (`0x1115`) | 19 | `D007` | format | ↳ ↳ ↳ Drawing-element base container (`DC05` + `D307`) | Required `CDrawingElement` base on `8813`. |
+| 4379 (`0x111b`) | 6 | `DC05` | default | ↳ ↳ ↳ ↳ Empty root `CEntity` base (`DC05`, `0` attribute dictionaries) | Omits `DD05` so the blank model has `0` attribute dictionaries (no Boulder `GeoReference`, `temp`, or `GSU_ContributorsInfo`); `set_model_attributes()` appends `DD05` on demand. |
+| 4385 (`0x1121`) | 7 | `D307` | default | ↳ ↳ ↳ ↳ Drawing display flags (`u8 = 0x06`) | Standard visible/unlocked `CDrawingElement` flags (`0x06`). |
+| 4392 (`0x1128`) | 6 | `9E13` | format | ↳ ↳ ↳ Empty root entity pool marker (`9E13`) | Required empty pool marker before `9B13` when no geometry pools exist yet. |
+| 4398 (`0x112e`) | 18 | `9B13` | format | ↳ ↳ ↳ Entity relationships container (`1` child `9F63`) | Required `CRelationshipMap` section (`9B13`). |
+| 4404 (`0x1134`) | 12 | `9F63` | format | ↳ ↳ ↳ ↳ Relationship map wrapper (`1` child `A063`) | Required `9F63` wrapper inside `9B13`. |
+| 4410 (`0x113a`) | 6 | `A063` | format | ↳ ↳ ↳ ↳ ↳ Relationship list (`empty`) | Empty `A063` relationship list in a blank model. |
+| 4416 (`0x1140`) | 7 | `9F13` | format | ↳ ↳ ↳ Entity container state flag (`u8 = 0` on empty root) | Required trailing `9F13` byte on `8813`. |
+| 4423 (`0x1147`) | 7 | `0C02` | format | ↳ Model post-entities flag (`u8 = 1`) | Required `u8 = 1` post-entities marker before `0D02` and `0602`. |
+| 4430 (`0x114e`) | 10 | `0D02` | format | ↳ Model feature/version mask (`u32 = 1`) | Required `u32 = 1` model feature word before `0602`. |
+| 4440 (`0x1158`) | 169 | `0602` | format | ↳ `CSkpStyleManager` top-level section (`1` child `7869`) | Required `0602` styles section; omitting fails with `SU_ERROR_MODEL_INVALID (12)`. |
+| 4446 (`0x115e`) | 163 | `7869` | format | ↳ ↳ `CSkpStyleManager` container (`7969` saved, `7A69` selected, `7B69` working, `7C69` changed) | Required `7869` style-manager container. |
+| 4452 (`0x1164`) | 80 | `7969` | format | ↳ ↳ ↳ Saved styles list (`1` `6C6B` style) | Holds the model's saved style list (`SUStylesGetNumStyles == 1`). |
+| 4458 (`0x116a`) | 74 | `6C6B` | format | ↳ ↳ ↳ ↳ `CSkpStyle` entry (saved) referencing `styles/<folder>/style.xml` | Required `6C6B` style record binding `model.dat` to `styles/*/style.xml`. |
+| 4464 (`0x1170`) | 13 | `DC05` | format | ↳ ↳ ↳ ↳ ↳ Entity-base container (`DC05`) | Required `CEntity` wrapper holding `DE05` persistent ID on saved style. |
+| 4470 (`0x1176`) | 7 | `DE05` | default | ↳ ↳ ↳ ↳ ↳ ↳ Persistent entity ID (`varint = 4`) | Sequential OpenSKP built-in persistent ID `4` for `'OpenSKP Default'`. |
+| 4477 (`0x117d`) | 22 | `6D6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` UUID (`dbc39fea-8813-510b-84df-c2be5594bbc8`, Windows LE) | Deterministic OpenSKP UUIDv5 (`openskp:vff:saved-style`). |
+| 4499 (`0x1193`) | 6 | `6E6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` external `.style` source path (`''`) | Empty string so no local `.style` file path is embedded. |
+| 4505 (`0x1199`) | 21 | `6F6B` | default | ↳ ↳ ↳ ↳ ↳ Style name / archive folder UTF-8 string `'OpenSKP Default'` | OpenSKP plain white style folder (`styles/OpenSKP Default/style.xml`). |
+| 4526 (`0x11ae`) | 6 | `706B` | format | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` empty marker (`706B`, `0` bytes; style `desc` lives in `style.xml`) | Putting non-empty bytes in `706B` fails `SUModelCreateFromFileWithStatus` with `SU_ERROR_MODEL_INVALID (12)`. |
+| 4532 (`0x11b4`) | 7 | `7A69` | format | ↳ ↳ ↳ Selected saved style entity ID (`varint = 4` -> `'OpenSKP Default'`) | Changing `7A69` to a non-existent style ID fails with `SU_ERROR_MODEL_INVALID (12)`. |
+| 4539 (`0x11bb`) | 63 | `7B69` | format | ↳ ↳ ↳ Active working style wrapper (`1` child `6C6B`) | Required `7B69` working-style container (`SUStylesGetActiveStyle`). |
+| 4545 (`0x11c1`) | 57 | `6C6B` | format | ↳ ↳ ↳ ↳ `CSkpStyle` entry (working) referencing `styles/<folder>/style.xml` | Required `6C6B` style record binding `model.dat` to `styles/*/style.xml`. |
+| 4551 (`0x11c7`) | 22 | `6D6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` UUID (`8b2a89e7-d2fd-5716-9035-4446a1d5f99d`, Windows LE) | Deterministic OpenSKP UUIDv5 (`openskp:vff:working-style`). |
+| 4573 (`0x11dd`) | 6 | `6E6B` | default | ↳ ↳ ↳ ↳ ↳ `CSkpStyle` external `.style` source path (`''`) | Empty string so no local `.style` file path is embedded. |
+| 4579 (`0x11e3`) | 23 | `6F6B` | default | ↳ ↳ ↳ ↳ ↳ Style name / archive folder UTF-8 string `'OpenSKP Default_1'` | OpenSKP plain white style folder (`styles/OpenSKP Default_1/style.xml`). |
+| 4602 (`0x11fa`) | 7 | `7C69` | default | ↳ ↳ ↳ `active_style_changed` flag (`u8 = 0`) | `0` (`False`) because the working copy is unmodified from `'OpenSKP Default'`. |
+| 4609 (`0x1201`) | 18 | `1002` | format | ↳ `COverlayManager` / environments section (`1` child `1879`) | Required `1002` overlays section. |
+| 4615 (`0x1207`) | 12 | `1879` | format | ↳ ↳ Overlay manager wrapper (`1` child `1979`) | Required `1879` overlay-manager wrapper. |
+| 4621 (`0x120d`) | 6 | `1979` | format | ↳ ↳ ↳ Overlays list (`empty`) | Empty `1979` overlays list in blank document. |
+| 4627 (`0x1213`) | 18 | `0702` | format | ↳ `CPageList` scenes top-level section (`1` child `606D`) | Required `0702` scenes section. |
+| 4633 (`0x1219`) | 12 | `606D` | format | ↳ ↳ Page-list wrapper (`1` child `616D`) | Required `606D` scene-list wrapper. |
+| 4639 (`0x121f`) | 6 | `616D` | format | ↳ ↳ ↳ Scene items list (`empty`; `add_scene` appends `4871` pages here) | Empty `616D` scene pool in a blank model with zero scenes. |
+| 4645 (`0x1225`) | 6 | `0502` | format | ↳ Loaded classification schemas list (`empty`; each `SUClassificationsLoadSchema` entry adds `8467` containing `8567` source directory path, `8667` schema name e.g. `'IFC 2x3'`, and `8767` archive member path `'classifications/<Name>.skc'`) | Empty `0502` schema archive table in an unclassified blank document. |
+| 4651 (`0x122b`) | 60 | `0E02` | format | ↳ Root `CComponentBehavior` section (`1` child `581B`) | Required `0E02` root component-behaviour section. |
+| 4657 (`0x1231`) | 54 | `581B` | format | ↳ ↳ `CComponentBehavior` container (`6` child records) | Required `581B` behaviour container. |
+| 4663 (`0x1237`) | 10 | `591B` | default | ↳ ↳ ↳ Root `snap_to` plane mode (`u32 = 0`) | No gluing plane (`0 = SnapTo_None`) when model is inserted as a component. |
+| 4673 (`0x1241`) | 10 | `5A1B` | default | ↳ ↳ ↳ Root `no_scale_mask` (`u32 = 0`) | All scale-tool handles enabled (`0`). |
+| 4683 (`0x124b`) | 7 | `5B1B` | default | ↳ ↳ ↳ Root `cuts_opening` (`u8 = 0`) | Does not cut openings (`False`) when inserted as a component. |
+| 4690 (`0x1252`) | 7 | `5C1B` | default | ↳ ↳ ↳ Root `is_2d` flag (`u8 = 0`) | 3D model behaviour (`False`). |
+| 4697 (`0x1259`) | 7 | `5D1B` | default | ↳ ↳ ↳ Root `always_face_camera` (`u8 = 0`) | Billboard camera-facing disabled (`False`). |
+| 4704 (`0x1260`) | 7 | `5E1B` | default | ↳ ↳ ↳ Root `shadows_face_sun` (`u8 = 0`) | Sun-facing billboard shadow mode disabled (`False`). |
+| 4711 (`0x1267`) | 10 | `0F02` | format | ↳ Closing `model.dat` trailer word (`u32 = 0`) | Required `0F02` (`u32 = 0`) end-of-document record. |
 
-### 9.6 Fields That Could Not Be Toggled Through `SketchUpAPI.dll`
+### 9.6 Fields Without Direct `SketchUpAPI.dll` Setters
 
-Every `SURenderingOptions`, `SUShadowInfo`, `SUOptionsProvider`, `SUCamera`, `SUDimensionStyle`, `SUStyles`, `SULayers`, `SULineStyles`, `SUFont`, and `SUModel` getter/setter exposed by `SketchUpAPI.dll` (SketchUp 2025) was queried and toggled against the blank VFF document. The following records could not be toggled directly via `SketchUpAPI.dll` setters (identified by structural comparison across multi-version SketchUp 2021–2026 desktop saves and classic `blank_v17` counterparts):
+Every `SURenderingOptions`, `SUShadowInfo`, `SUOptionsProvider`, `SUCamera`, `SUDimensionStyle`, `SUStyles`, `SULayers`, `SULineStyles`, `SUFont`, and `SUModel` getter/setter exposed by `SketchUpAPI.dll` (SketchUp 2025) was queried against `build_blank_vff()`. Records without a standalone C API setter:
 
-- **`meta/meta.dat`**: `7600` (`u16 = 24`, release year code), `7700` (`u16 = 2`, release channel), `7200` (`u8 = 0`, dynamic/live summary byte), and `CD00` (`u64` history session token) are written internally by SketchUp on save with no C API setter.
-- **`model.dat` preamble & closing words**: `6300` (`u32 = 0` at `@6`, `@4353`, `@4369`, `@4385`), `0102` (empty `CDib` placeholder at `@4313`), `0C02` (`u8 = 1` at `@4984`), `0D02` (`u32 = 1` at `@4991`), and `0F02` (`u32 = 0` at `@5272`).
-- **`SUOptionsManager` (`0002`)**: the empty `'PrintOptions'` `AA61` provider (`@1013`) is written by desktop SketchUp on Windows but is not returned by `SUOptionsManagerGetOptionsProviderNames`.
-- **`CCamera` (`BC34`)**: `C734` (`u8 = 0` at `@1249`, 2-point window shift flag) and `CE34` (`u8 = 0` at `@1325`, trailing camera byte) have no `SUCameraSet*` setter.
-- **`CRenderingOptions` (`3C73`)**: `59` of the `72` child records toggle directly via `SURenderingOptionsSetValue`; the remaining `13` (`4C73` edge halo flag, `6473` fog/stroke mode `1`, `7873` transparency factor `0.65`, `7973` section-cut edge flag, `7A73` `20°` crease angle in radians, `7B73` `ShowViewName` `1`, `7C73`–`7F73` Match Photo background/foreground flags and opacities, `8273` AO auto-distance flag, and `8673` AO intensity `0.0`) are either style-only items (1016, 2008, 8000–8003, 8101, 8103) or read-only in `SURenderingOptionsSetValue`.
-- **`CTextStyle` (`FE01 > E457`)**: `SketchUpAPI.dll` exposes `SUDimensionStyle` getters/setters (`FF01 > B45F`), whereas model-level `CTextStyle` (`E457`) has no standalone `SUTextStyle*` C API; its `9` child tags (`E557`–`ED57`) match per-entity `CText` (`F055`) font/arrow/leader/colour fields and classic `CTextStyle`.
-- **Root `GeoReference` / `temp` / `GSU_ContributorsInfo` dictionaries (`F601 > ... > B236`)**: written by the desktop SketchUp 2025 template (`'temp'`, `'GSU_ContributorsInfo'` with `B736` trailer `u32 = 1`).
+- **`meta/meta.dat`**: `7600` (`u16 = 24`, release year code), `7700` (`u16 = 0`, release channel), `7200` (`u8 = 0`, dynamic/live summary byte), and `CD00` (`u64` history session token) have no C API setter.
+- **`model.dat` preamble, style marker, & closing words**: `6300` (`u32 = 0` section header words), `0102` (empty `CDib` placeholder), `0C02` (`u8 = 1`), `0D02` (`u32 = 1`), `706B` (`0`-byte marker on saved `CSkpStyle`), and `0F02` (`u32 = 0` end-of-document trailer).
+- **`SUOptionsManager` (`0002`)**: the empty `'PrintOptions'` `AA61` provider is written on Windows saves but is not returned by `SUOptionsManagerGetOptionsProviderNames`.
+- **`CCamera` (`BC34`)**: `C734` (`u8 = 0`, 2-point window shift flag) and `CE34` (`u8 = 0`, trailing camera byte) have no `SUCameraSet*` setter.
+- **`CRenderingOptions` (`3C73`)**: `59` of the `72` child records toggle via `SURenderingOptionsSetValue`; the remaining `13` (`4C73`, `6473`, `7873`, `7973`, `7A73`, `7B73`, `7C73`–`7F73`, `8273`, and `8673`) are style-backed items (1016, 2008, 8000–8003, 8101, 8103) or read-only in `SURenderingOptionsSetValue`.
+- **`CTextStyle` (`FE01 > E457`)**: model-level `CTextStyle` has no standalone `SUTextStyle*` C API; its `9` child tags (`E557`–`ED57`) match per-entity `CText` (`F055`) font/arrow/leader/colour fields and classic `CTextStyle`.

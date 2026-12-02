@@ -35,35 +35,47 @@ _FILE_MAGIC_TEXT = "SketchUp Model"
 _DEFAULT_VERSION_STRING = "{25.0.571}"
 _DEFAULT_APP_VERSION = "25.0.571"
 _DEFAULT_RELEASE_YEAR_CODE = 24
-_DEFAULT_RELEASE_CHANNEL = 2
+_DEFAULT_RELEASE_CHANNEL = 0
 _DEFAULT_MODEL_REVISION = 17
 
-# ── Default identifiers, names, and timestamps ───────────────────────────
+# ── OpenSKP default identifiers, names, and timestamps ───────────────────
+#
+# Deterministic RFC 4122 UUIDv5 identifiers under NAMESPACE_OID in the blank
+# document (create_vff() replaces the file's model GUID with a fresh UUIDv4 on
+# every write unless model_guid or guid_seed is supplied):
+#   uuid5(NAMESPACE_OID, "openskp:vff:model")         = 47a410a7-cea2-539e-8be9-a61d34f0bda9
+#   uuid5(NAMESPACE_OID, "openskp:vff:saved-style")   = dbc39fea-8813-510b-84df-c2be5594bbc8
+#   uuid5(NAMESPACE_OID, "openskp:vff:working-style") = 8b2a89e7-d2fd-5716-9035-4446a1d5f99d
+#   uuid5(NAMESPACE_OID, "openskp:vff:history-token")[:8] LE = 0x7D5A00A281FF1897
 
-_DEFAULT_MODEL_GUID = "ccc9e7ac-a198-46ae-b942-b609057c057e"
-_DEFAULT_SAVED_PATH = "C:/Temp/vff/blank.skp"
-_DEFAULT_CLIENT_APP = "SketchUp Client (Windows) 25.0.571"
-_DEFAULT_SAVE_TIMESTAMP_UNIX = 1795500289  # 2026-11-24T06:04:49Z (time_t)
-_DEFAULT_HISTORY_SESSION_TOKEN = 0x778B43B4C931B848
+_DEFAULT_MODEL_GUID = "47a410a7-cea2-539e-8be9-a61d34f0bda9"
+_DEFAULT_SAVED_PATH = ""
+_DEFAULT_CLIENT_APP = ""
+_DEFAULT_SAVE_TIMESTAMP_UNIX = 946684800  # 2000-01-01T00:00:00Z (time_t)
+_DEFAULT_HISTORY_SESSION_TOKEN = 0x7D5A00A281FF1897
 _DEFAULT_UNITS_NAME = "Inches"
 
-_INITIAL_NEXT_PERSISTENT_ID = 41203  # 0xA0F3
-
+# Sequential persistent entity IDs for the 16 built-in entities (1..16 -> next = 17):
+#   1 = Layer0, 2 = Layer_Layer0, 3 = Verdana font, 4 = OpenSKP Default style,
+#   5..16 = 12 built-in CLineStyle records.
 _DEFAULT_LAYER_NAME = "Layer0"
-_DEFAULT_LAYER_PID = 13869           # 0x362D
-_DEFAULT_LAYER_MATERIAL_PID = 16049  # 0x3EB1
-_DEFAULT_LAYER0_COLOR_RGB: Tuple[int, int, int] = (255, 255, 255)
-_DEFAULT_NEW_LAYER_COLOR_RGB: Tuple[int, int, int] = (136, 136, 136)
+_DEFAULT_LAYER_PID = 1
+_DEFAULT_LAYER_MATERIAL_PID = 2
+_DEFAULT_LAYER0_COLOR_RGB: Tuple[int, int, int] = (120, 120, 120)
+_DEFAULT_NEW_LAYER_COLOR_RGB: Tuple[int, int, int] = (120, 120, 120)
 
-_DEFAULT_FONT_NAME = "Tahoma"
-_DEFAULT_FONT_PID = 16047            # 0x3EAF
-_DEFAULT_FONT_POINT_SIZE = 12
-_DEFAULT_FONT_WORLD_SIZE = 10.0
+_DEFAULT_FONT_NAME = "Verdana"
+_DEFAULT_FONT_PID = 3
+_DEFAULT_FONT_POINT_SIZE = 10
+_DEFAULT_FONT_WORLD_SIZE = 6.0
 
-_DEFAULT_STYLE_NAME = "[Simple Style]"
-_DEFAULT_STYLE_DESCRIPTION = "[Default face colors. Blue sky and gray background color.]"
-_DEFAULT_STYLE_PID = 16050           # 0x3EB2
-_DEFAULT_STYLE_GUID = "89cb0288-1dbb-432d-a638-fcd642799541"
+_DEFAULT_STYLE_NAME = "OpenSKP Default"
+_DEFAULT_STYLE_DESCRIPTION = "Plain white background with neutral front and back face shading."
+_DEFAULT_STYLE_PID = 4
+_DEFAULT_STYLE_GUID = "dbc39fea-8813-510b-84df-c2be5594bbc8"
+_DEFAULT_WORKING_STYLE_GUID = "8b2a89e7-d2fd-5716-9035-4446a1d5f99d"
+
+_INITIAL_NEXT_PERSISTENT_ID = 17
 
 _MODEL_THUMBNAIL_ENTRY = "meta/model_thumbnail.png"
 _PREVIEW_THUMBNAIL_ENTRY = "meta/preview_thumbnail.png"
@@ -71,27 +83,23 @@ _META_DAT_ENTRY = "meta/meta.dat"
 _MODEL_DAT_ENTRY = "model.dat"
 _META_IMAGE_FORMAT_PNG = 4
 
-# Default camera parameters in the empty 2025 VFF document (inches, degrees).
-_DEFAULT_CAMERA_EYE: Point3 = (
-    189.18162001962057,
-    -240.1043324491603,
-    74.01764083499498,
-)
-_DEFAULT_CAMERA_TARGET: Point3 = (
-    -332.7888510540576,
-    565.0165468333703,
-    -38.71823019085756,
-)
-_DEFAULT_CAMERA_UP: Point3 = (
-    -0.06347835297529261,
-    0.09791310082684807,
-    0.9931684264967428,
-)
+# OpenSKP start camera rule (matching classic _blank_document.py):
+#   - target at world origin (0, 0, 0);
+#   - eye at (90, -120, 80) inches in the front-right-top (+X, -Y, +Z) octant:
+#     horizontal distance hypot(90, -120) = 150 in (3-4-5 right triangle * 30),
+#     eye-to-origin distance hypot(150, 80) = 170 in (8-15-17 right triangle * 10);
+#   - up = world +Z orthogonalized against view direction (-9/17, 12/17, -8/17),
+#     giving exact rational unit vector (-24/85, 32/85, 15/17);
+#   - 35 deg vertical field of view in 3D perspective, 150 in parallel height,
+#     near/far clip planes at 1 in and 2000 in.
+_DEFAULT_CAMERA_EYE: Point3 = (90.0, -120.0, 80.0)
+_DEFAULT_CAMERA_TARGET: Point3 = (0.0, 0.0, 0.0)
+_DEFAULT_CAMERA_UP: Point3 = (-24.0 / 85.0, 32.0 / 85.0, 15.0 / 17.0)
 _DEFAULT_CAMERA_CLIP_NEAR = 1.0
-_DEFAULT_CAMERA_CLIP_FAR = 1000.0
+_DEFAULT_CAMERA_CLIP_FAR = 2000.0
 _DEFAULT_CAMERA_PERSPECTIVE = True
 _DEFAULT_CAMERA_FOV = 35.0
-_DEFAULT_CAMERA_ORTHO_HEIGHT = 133.0
+_DEFAULT_CAMERA_ORTHO_HEIGHT = 150.0
 _DEFAULT_CAMERA_ASPECT_RATIO = 0.0
 _DEFAULT_CAMERA_FOV_IS_HEIGHT = True
 _DEFAULT_CAMERA_IMAGE_WIDTH = 0.0
@@ -99,16 +107,47 @@ _DEFAULT_CAMERA_IS_2D = False
 _DEFAULT_CAMERA_SCALE_2D = 1.0
 _DEFAULT_CAMERA_CENTER_2D: Tuple[float, float] = (0.0, 0.0)
 
-# Default shadow / geo-location settings ("Boulder (CO)", "USA").
-_DEFAULT_SHADOW_TIME_UNIX = 1794144600  # 2026-11-08T13:30:00Z
-_DEFAULT_CITY = "Boulder (CO)"
-_DEFAULT_COUNTRY = "USA"
-_DEFAULT_LONGITUDE = -105.242139
-_DEFAULT_LATITUDE = 40.018309
-_DEFAULT_TZ_OFFSET = -7.0
+# OpenSKP definition thumbnail camera rule (0x1585 > 0x251C > 0x251D > 0x34BC):
+#   Same 3-4-5 / 8-15-17 geometric basis scaled by 1/10 around local origin
+#   (0, 0, 0): eye at (9, -12, 8) inches (horizontal 15 in, 3D range 17 in),
+#   exact rational unit up (-24/85, 32/85, 15/17), 35 deg vertical FOV,
+#   15 in parallel height, and 0/0 auto-fit clip planes.
+_DEFAULT_THUMBNAIL_CAMERA_EYE: Point3 = (9.0, -12.0, 8.0)
+_DEFAULT_THUMBNAIL_CAMERA_TARGET: Point3 = (0.0, 0.0, 0.0)
+_DEFAULT_THUMBNAIL_CAMERA_UP: Point3 = (-24.0 / 85.0, 32.0 / 85.0, 15.0 / 17.0)
+_DEFAULT_THUMBNAIL_CAMERA_FOV = 35.0
+_DEFAULT_THUMBNAIL_CAMERA_ORTHO_HEIGHT = 15.0
+_DEFAULT_THUMBNAIL_CAMERA_SCALE_2D = 1.0
+
+# Default unlocated shadow settings (no city/country, 0 lat/lon/TZ, 2025 vernal equinox 14:00 UTC).
+_DEFAULT_SHADOW_TIME_UNIX = 1742479200  # 2025-03-20T14:00:00Z
+_DEFAULT_CITY = ""
+_DEFAULT_COUNTRY = ""
+_DEFAULT_LONGITUDE = 0.0
+_DEFAULT_LATITUDE = 0.0
+_DEFAULT_TZ_OFFSET = 0.0
 _DEFAULT_NORTH_VECTOR: Point3 = (0.0, 1.0, 0.0)
-_DEFAULT_SHADOW_LIGHT = 80
-_DEFAULT_SHADOW_DARK = 45
+_DEFAULT_SHADOW_LIGHT = 75
+_DEFAULT_SHADOW_DARK = 35
+
+# Plain OpenSKP style palette (RGBA, matching classic _blank_document.py).
+_DEFAULT_BACKGROUND_COLOR: RGBA = (255, 255, 255, 255)
+_DEFAULT_FOREGROUND_COLOR: RGBA = (0, 0, 0, 255)
+_DEFAULT_FACE_FRONT_COLOR: RGBA = (242, 242, 242, 255)
+_DEFAULT_FACE_BACK_COLOR: RGBA = (148, 166, 184, 255)
+_DEFAULT_SKY_COLOR: RGBA = (220, 232, 244, 255)
+_DEFAULT_GROUND_COLOR: RGBA = (210, 208, 202, 255)
+_DEFAULT_HORIZON_COLOR: RGBA = (255, 255, 255, 0)
+_DEFAULT_HIGHLIGHT_COLOR: RGBA = (0, 120, 215, 255)
+_DEFAULT_LOCKED_COLOR: RGBA = (200, 40, 40, 255)
+_DEFAULT_CONSTRUCTION_COLOR: RGBA = (112, 112, 112, 255)
+_DEFAULT_SECTION_ACTIVE_COLOR: RGBA = (80, 120, 160, 255)
+_DEFAULT_SECTION_INACTIVE_COLOR: RGBA = (176, 176, 176, 255)
+_DEFAULT_SECTION_CUT_COLOR: RGBA = (32, 32, 32, 255)
+_DEFAULT_SECTION_FILL_COLOR: RGBA = (48, 48, 48, 255)
+_DEFAULT_TEXT_COLOR: RGBA = (32, 32, 32, 255)
+_DEFAULT_DIM_COLOR: RGBA = (48, 48, 48, 255)
+_DEFAULT_CREASE_ANGLE_RAD = 0.2617993877991494  # 15 deg = pi / 12 rad
 
 # ── TLV Tags (16-bit little-endian integers; file order = low byte first) ─
 
@@ -553,11 +592,11 @@ _DEFAULT_OPTIONS_PROVIDERS: Tuple[Tuple[str, Tuple[Tuple[str, str, object], ...]
     (
         "UnitsOptions",
         (
-            ("LengthPrecision", _VAL_INT32, 4),
-            ("LengthFormat", _VAL_INT32, 1),          # 1 = Architectural
+            ("LengthPrecision", _VAL_INT32, 3),
+            ("LengthFormat", _VAL_INT32, 0),          # 0 = Decimal
             ("LengthUnit", _VAL_INT32, 0),            # 0 = Inches
             ("LengthSnapEnabled", _VAL_BOOL, False),
-            ("LengthSnapLength", _VAL_FLOAT64, 0.0625),
+            ("LengthSnapLength", _VAL_FLOAT64, 0.1),
             ("AnglePrecision", _VAL_INT32, 1),
             ("AngleSnapEnabled", _VAL_BOOL, True),
             ("SnapAngle", _VAL_FLOAT64, 15.0),
@@ -565,22 +604,22 @@ _DEFAULT_OPTIONS_PROVIDERS: Tuple[Tuple[str, Tuple[Tuple[str, str, object], ...]
             ("ForceInchDisplay", _VAL_BOOL, False),
             ("AreaUnit", _VAL_INT32, 0),
             ("VolumeUnit", _VAL_INT32, 0),
-            ("AreaPrecision", _VAL_INT32, 2),
-            ("VolumePrecision", _VAL_INT32, 2),
+            ("AreaPrecision", _VAL_INT32, 3),
+            ("VolumePrecision", _VAL_INT32, 3),
         ),
     ),
     (
         "PageOptions",
         (
             ("ShowTransition", _VAL_BOOL, True),
-            ("TransitionTime", _VAL_FLOAT64, 2.0),
+            ("TransitionTime", _VAL_FLOAT64, 1.0),
         ),
     ),
     (
         "SlideshowOptions",
         (
             ("LoopSlideshow", _VAL_BOOL, True),
-            ("SlideTime", _VAL_FLOAT64, 1.0),
+            ("SlideTime", _VAL_FLOAT64, 2.0),
         ),
     ),
     ("NamedOptions", ()),
@@ -607,56 +646,56 @@ _DEFAULT_RENDERING_OPTIONS: Tuple[Tuple[int, str, str, object], ...] = (
     (T_RO_JITTER_EDGES, "JitterEdges", _VAL_BOOL, False),
     (T_RO_EDGE_HALO_FLAG, "EdgeHaloFlag", _VAL_BOOL, True),
     (T_RO_EXTEND_LINES, "ExtendLines", _VAL_BOOL, False),
-    (T_RO_LINE_EXTENSION, "LineExtension", _VAL_UINT32, 3),
+    (T_RO_LINE_EXTENSION, "LineExtension", _VAL_UINT32, 4),
     (T_RO_DRAW_SILHOUETTES, "DrawSilhouettes", _VAL_BOOL, True),
     (T_RO_SILHOUETTE_WIDTH, "SilhouetteWidth", _VAL_UINT32, 2),
     (T_RO_DRAW_DEPTH_QUE, "DrawDepthQue", _VAL_BOOL, False),
-    (T_RO_DEPTH_QUE_WIDTH, "DepthQueWidth", _VAL_UINT32, 4),
+    (T_RO_DEPTH_QUE_WIDTH, "DepthQueWidth", _VAL_UINT32, 3),
     (T_RO_DRAW_LINE_ENDS, "DrawLineEnds", _VAL_BOOL, False),
-    (T_RO_LINE_END_WIDTH, "LineEndWidth", _VAL_UINT32, 9),
+    (T_RO_LINE_END_WIDTH, "LineEndWidth", _VAL_UINT32, 4),
     (T_RO_DRAW_PROFILES_ONLY, "DrawProfilesOnly", _VAL_BOOL, False),
     (T_RO_DRAW_BACK_EDGES, "DrawBackEdges", _VAL_BOOL, False),
-    (T_RO_BACKGROUND_COLOR, "BackgroundColor", _VAL_RGBA, (191, 191, 198, 255)),
-    (T_RO_FOREGROUND_COLOR, "ForegroundColor", _VAL_RGBA, (0, 0, 0, 255)),
-    (T_RO_HIGHLIGHT_COLOR, "HighlightColor", _VAL_RGBA, (0, 1, 255, 255)),
-    (T_RO_LOCKED_COLOR, "LockedColor", _VAL_RGBA, (255, 0, 0, 255)),
-    (T_RO_CONSTRUCTION_COLOR, "ConstructionColor", _VAL_RGBA, (0, 0, 0, 255)),
-    (T_RO_FACE_FRONT_COLOR, "FaceFrontColor", _VAL_RGBA, (255, 255, 255, 255)),
-    (T_RO_FACE_BACK_COLOR, "FaceBackColor", _VAL_RGBA, (162, 183, 198, 255)),
-    (T_RO_DISPLAY_WATERMARKS, "DisplayWatermarks", _VAL_BOOL, True),
+    (T_RO_BACKGROUND_COLOR, "BackgroundColor", _VAL_RGBA, _DEFAULT_BACKGROUND_COLOR),
+    (T_RO_FOREGROUND_COLOR, "ForegroundColor", _VAL_RGBA, _DEFAULT_FOREGROUND_COLOR),
+    (T_RO_HIGHLIGHT_COLOR, "HighlightColor", _VAL_RGBA, _DEFAULT_HIGHLIGHT_COLOR),
+    (T_RO_LOCKED_COLOR, "LockedColor", _VAL_RGBA, _DEFAULT_LOCKED_COLOR),
+    (T_RO_CONSTRUCTION_COLOR, "ConstructionColor", _VAL_RGBA, _DEFAULT_CONSTRUCTION_COLOR),
+    (T_RO_FACE_FRONT_COLOR, "FaceFrontColor", _VAL_RGBA, _DEFAULT_FACE_FRONT_COLOR),
+    (T_RO_FACE_BACK_COLOR, "FaceBackColor", _VAL_RGBA, _DEFAULT_FACE_BACK_COLOR),
+    (T_RO_DISPLAY_WATERMARKS, "DisplayWatermarks", _VAL_BOOL, False),
     (T_RO_DISPLAY_FOG, "DisplayFog", _VAL_BOOL, False),
-    (T_RO_FOG_COLOR, "FogColor", _VAL_RGBA, (0, 0, 0, 0)),
+    (T_RO_FOG_COLOR, "FogColor", _VAL_RGBA, _DEFAULT_BACKGROUND_COLOR),
     (T_RO_FOG_USE_BK_COLOR, "FogUseBkColor", _VAL_BOOL, True),
     (T_RO_FOG_START_DIST, "FogStartDist", _VAL_FLOAT64, -1.0),
     (T_RO_FOG_END_DIST, "FogEndDist", _VAL_FLOAT64, -1.0),
     (T_RO_STROKE_MODE, "StrokeMode", _VAL_UINT32, 1),
-    (T_RO_SKY_COLOR, "SkyColor", _VAL_RGBA, (0, 154, 217, 255)),
-    (T_RO_HORIZON_COLOR, "HorizonColor", _VAL_RGBA, (0, 0, 0, 0)),
-    (T_RO_GROUND_COLOR, "GroundColor", _VAL_RGBA, (151, 170, 136, 255)),
-    (T_RO_DRAW_HORIZON, "DrawHorizon", _VAL_BOOL, True),
+    (T_RO_SKY_COLOR, "SkyColor", _VAL_RGBA, _DEFAULT_SKY_COLOR),
+    (T_RO_HORIZON_COLOR, "HorizonColor", _VAL_RGBA, _DEFAULT_HORIZON_COLOR),
+    (T_RO_GROUND_COLOR, "GroundColor", _VAL_RGBA, _DEFAULT_GROUND_COLOR),
+    (T_RO_DRAW_HORIZON, "DrawHorizon", _VAL_BOOL, False),
     (T_RO_DRAW_GROUND, "DrawGround", _VAL_BOOL, False),
     (T_RO_DRAW_UNDERGROUND, "DrawUnderground", _VAL_BOOL, True),
     (T_RO_GROUND_TRANSPARENCY, "GroundTransparency", _VAL_UINT32, 50),
-    (T_RO_INACTIVE_FADE, "InactiveFade", _VAL_FLOAT64, 0.25),
-    (T_RO_INSTANCE_FADE, "InstanceFade", _VAL_FLOAT64, 0.5),
+    (T_RO_INACTIVE_FADE, "InactiveFade", _VAL_FLOAT64, 0.70),
+    (T_RO_INSTANCE_FADE, "InstanceFade", _VAL_FLOAT64, 0.50),
     (T_RO_INACTIVE_HIDDEN, "InactiveHidden", _VAL_BOOL, False),
     (T_RO_INSTANCE_HIDDEN, "InstanceHidden", _VAL_BOOL, False),
-    (T_RO_SECTION_ACTIVE_COLOR, "SectionActiveColor", _VAL_RGBA, (255, 135, 0, 255)),
-    (T_RO_SECTION_INACTIVE_COLOR, "SectionInactiveColor", _VAL_RGBA, (112, 105, 97, 255)),
-    (T_RO_SECTION_DEFAULT_CUT_COLOR, "SectionDefaultCutColor", _VAL_RGBA, (0, 0, 0, 255)),
-    (T_RO_SECTION_DEFAULT_FILL_COLOR, "SectionDefaultFillColor", _VAL_RGBA, (63, 63, 63, 255)),
+    (T_RO_SECTION_ACTIVE_COLOR, "SectionActiveColor", _VAL_RGBA, _DEFAULT_SECTION_ACTIVE_COLOR),
+    (T_RO_SECTION_INACTIVE_COLOR, "SectionInactiveColor", _VAL_RGBA, _DEFAULT_SECTION_INACTIVE_COLOR),
+    (T_RO_SECTION_DEFAULT_CUT_COLOR, "SectionDefaultCutColor", _VAL_RGBA, _DEFAULT_SECTION_CUT_COLOR),
+    (T_RO_SECTION_DEFAULT_FILL_COLOR, "SectionDefaultFillColor", _VAL_RGBA, _DEFAULT_SECTION_FILL_COLOR),
     (T_RO_SECTION_CUT_WIDTH, "SectionCutWidth", _VAL_UINT32, 3),
-    (T_RO_SECTION_DISPLAY_MODE, "SectionDisplayMode", _VAL_UINT32, 2),
-    (T_RO_SECTION_CUT_FILLED, "SectionCutFilled", _VAL_BOOL, True),
+    (T_RO_SECTION_DISPLAY_MODE, "SectionDisplayMode", _VAL_UINT32, 3),
+    (T_RO_SECTION_CUT_FILLED, "SectionCutFilled", _VAL_BOOL, False),
     (T_RO_TRANSPARENCY_SORT, "TransparencySort", _VAL_UINT32, 0),
-    (T_RO_TRANSPARENCY_FACTOR, "TransparencyFactor", _VAL_FLOAT64, 0.65),
+    (T_RO_TRANSPARENCY_FACTOR, "TransparencyFactor", _VAL_FLOAT64, 0.5),
     (T_RO_SECTION_CUT_DRAW_EDGES, "SectionCutDrawEdges", _VAL_BOOL, True),
-    (T_RO_CREASE_ANGLE_RAD, "CreaseAngleRad", _VAL_FLOAT64, 0.34906585039886595),
+    (T_RO_CREASE_ANGLE_RAD, "CreaseAngleRad", _VAL_FLOAT64, _DEFAULT_CREASE_ANGLE_RAD),
     (T_RO_SHOW_VIEW_NAME, "ShowViewName", _VAL_BOOL, True),
     (T_RO_MATCH_PHOTO_BG_ENABLE, "MatchPhotoBackgroundEnable", _VAL_BOOL, True),
     (T_RO_MATCH_PHOTO_BG_OPACITY, "MatchPhotoBackgroundOpacity", _VAL_FLOAT64, 1.0),
-    (T_RO_MATCH_PHOTO_FG_ENABLE, "MatchPhotoForegroundEnable", _VAL_BOOL, True),
-    (T_RO_MATCH_PHOTO_FG_OPACITY, "MatchPhotoForegroundOpacity", _VAL_FLOAT64, 0.8),
+    (T_RO_MATCH_PHOTO_FG_ENABLE, "MatchPhotoForegroundEnable", _VAL_BOOL, False),
+    (T_RO_MATCH_PHOTO_FG_OPACITY, "MatchPhotoForegroundOpacity", _VAL_FLOAT64, 0.5),
     (T_RO_AO_AUTO_DISTANCE, "AmbientOcclusionAutoDistanceOff", _VAL_BOOL, False),
     (T_RO_AMBIENT_OCCLUSION, "AmbientOcclusion", _VAL_BOOL, False),
     (T_RO_AO_DISTANCE, "AmbientOcclusionDistance", _VAL_FLOAT32, 10.0),
@@ -665,50 +704,23 @@ _DEFAULT_RENDERING_OPTIONS: Tuple[Tuple[int, str, str, object], ...] = (
 
 # 4. Built-in CLineStyle table (0x0208 > 0x4074 > 0x4075): (entity_id, name, stipple_pattern)
 _DEFAULT_LINE_STYLES: Tuple[Tuple[int, str, str], ...] = (
-    (13870, "Solid Basic", "16.0"),
-    (13871, "Short dash", "6.0, -6.0"),
-    (13872, "Dash", "12.0, -6.0"),
-    (13873, "Dot", "1.0, -6.0"),
-    (13874, "Dash dot", "12.0, -6.0, 1.0, -6.0"),
-    (13875, "Dash double-dot", "12.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
-    (13876, "Dash triple-dot", "12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
-    (13877, "Double-dash dot", "12.0, -6.0, 12.0, -6.0, 1.0, -6.0"),
-    (13878, "Double-dash double-dot", "12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
-    (13879, "Double-dash triple-dot", "12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
-    (13880, "Long-dash dash", "36.0, -10.0, 12.0, -10.0"),
-    (13881, "Long-dash double-dash", "36.0, -10.0, 12.0, -10.0, 12.0, -10.0"),
+    (5, "Solid Basic", "16.0"),
+    (6, "Short dash", "6.0, -6.0"),
+    (7, "Dash", "12.0, -6.0"),
+    (8, "Dot", "1.0, -6.0"),
+    (9, "Dash dot", "12.0, -6.0, 1.0, -6.0"),
+    (10, "Dash double-dot", "12.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
+    (11, "Dash triple-dot", "12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
+    (12, "Double-dash dot", "12.0, -6.0, 12.0, -6.0, 1.0, -6.0"),
+    (13, "Double-dash double-dot", "12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
+    (14, "Double-dash triple-dot", "12.0, -6.0, 12.0, -6.0, 1.0, -6.0, 1.0, -6.0, 1.0, -6.0"),
+    (15, "Long-dash dash", "36.0, -10.0, 12.0, -10.0"),
+    (16, "Long-dash double-dash", "36.0, -10.0, 12.0, -10.0, 12.0, -10.0"),
 )
 
-# 5. Root model attribute dictionaries in 0x01F6 > 0x1388 > 0x07D0 > 0x05DC > 0x05DD:
-#    (dict_name, trailer_u32, ((key, type, value), ...))
-_DEFAULT_ROOT_ATTRIBUTE_DICTS: Tuple[Tuple[str, int, Tuple[Tuple[str, str, object], ...]], ...] = (
-    (
-        "GeoReference",
-        0,
-        (
-            ("GeoReferenceNorthAngle", _VAL_FLOAT64, 0.1557307335588798),
-            ("Latitude", _VAL_FLOAT64, _DEFAULT_LATITUDE),
-            ("LocationSource", _VAL_STRING, "Manual"),
-            ("Longitude", _VAL_FLOAT64, _DEFAULT_LONGITUDE),
-            ("ModelTranslationX", _VAL_FLOAT64, -18871519.616960514),
-            ("ModelTranslationY", _VAL_FLOAT64, -174402260.58333763),
-            ("UsesGeoReferencing", _VAL_BOOL, False),
-        ),
-    ),
-    (
-        "temp",
-        0,
-        (("temp", _VAL_INT32, 0),),
-    ),
-    (
-        "GSU_ContributorsInfo",
-        1,
-        (
-            ("LastModifiedByKey", _VAL_STRING, ""),
-            ("VersionKey", _VAL_INT32, 1000),
-        ),
-    ),
-)
+# 5. Root model attribute dictionaries in 0x01F6 > 0x1388 > 0x07D0 > 0x05DC:
+#    empty in OpenSKP's unlocated blank document (set_model_attributes() adds 0x05DD on demand).
+_DEFAULT_ROOT_ATTRIBUTE_DICTS: Tuple[Tuple[str, int, Tuple[Tuple[str, str, object], ...]], ...] = ()
 
 # 6. material.xml named setting tables: (name, type, value)
 _MATERIAL_NAMESPACE = "http://sketchup.google.com/schemas/sketchup/1.0/material"
@@ -760,55 +772,55 @@ _DEFAULT_STYLE_XML_SETTINGS: Tuple[Tuple[int, str, int, object], ...] = (
     (1001, "EdgeType", _STYLE_VAR_INT32, 0),
     (1002, "EdgeColorMode", _STYLE_VAR_INT32, 1),
     (1004, "ExtendLines", _STYLE_VAR_BOOL, False),
-    (1005, "LineExtension", _STYLE_VAR_INT32, 3),
+    (1005, "LineExtension", _STYLE_VAR_INT32, 4),
     (1006, "DrawSilhouettes", _STYLE_VAR_BOOL, True),
     (1007, "SilhouetteWidth", _STYLE_VAR_INT32, 2),
     (1008, "DrawDepthQue", _STYLE_VAR_BOOL, False),
-    (1009, "DepthQueWidth", _STYLE_VAR_INT32, 4),
+    (1009, "DepthQueWidth", _STYLE_VAR_INT32, 3),
     (1010, "DrawLineEnds", _STYLE_VAR_BOOL, False),
-    (1011, "LineEndWidth", _STYLE_VAR_INT32, 9),
+    (1011, "LineEndWidth", _STYLE_VAR_INT32, 4),
     (1012, "JitterEdges", _STYLE_VAR_BOOL, False),
-    (1014, "ForegroundColor", _STYLE_VAR_INT32, (0, 0, 0, 255)),
+    (1014, "ForegroundColor", _STYLE_VAR_INT32, _DEFAULT_FOREGROUND_COLOR),
     (1015, "DrawBackEdges", _STYLE_VAR_BOOL, False),
     (1016, "EdgeHaloFlag", _STYLE_VAR_BOOL, True),
     (2001, "RenderMode", _STYLE_VAR_INT32, 2),
-    (2002, "FaceFrontColor", _STYLE_VAR_INT32, (255, 255, 255, 255)),
-    (2003, "FaceBackColor", _STYLE_VAR_INT32, (162, 183, 198, 255)),
+    (2002, "FaceFrontColor", _STYLE_VAR_INT32, _DEFAULT_FACE_FRONT_COLOR),
+    (2003, "FaceBackColor", _STYLE_VAR_INT32, _DEFAULT_FACE_BACK_COLOR),
     (2004, "ModelTransparency", _STYLE_VAR_BOOL, False),
     (2005, "MaterialTransparency", _STYLE_VAR_BOOL, True),
     (2006, "TransparencySort", _STYLE_VAR_INT32, 0),
     (2007, "Texture", _STYLE_VAR_BOOL, True),
-    (2008, "TransparencyFactor", _STYLE_VAR_FLOAT64, 0.65),
-    (4000, "BackgroundColor", _STYLE_VAR_INT32, (191, 191, 198, 255)),
-    (4001, "SkyColor", _STYLE_VAR_INT32, (0, 154, 217, 255)),
-    (4002, "DrawHorizon", _STYLE_VAR_BOOL, True),
-    (4003, "GroundColor", _STYLE_VAR_INT32, (151, 170, 136, 255)),
+    (2008, "TransparencyFactor", _STYLE_VAR_FLOAT64, 0.5),
+    (4000, "BackgroundColor", _STYLE_VAR_INT32, _DEFAULT_BACKGROUND_COLOR),
+    (4001, "SkyColor", _STYLE_VAR_INT32, _DEFAULT_SKY_COLOR),
+    (4002, "DrawHorizon", _STYLE_VAR_BOOL, False),
+    (4003, "GroundColor", _STYLE_VAR_INT32, _DEFAULT_GROUND_COLOR),
     (4004, "DrawGround", _STYLE_VAR_BOOL, False),
     (4005, "GroundTransparency", _STYLE_VAR_INT32, 50),
     (4006, "DrawUnderground", _STYLE_VAR_BOOL, True),
-    (4007, "HorizonColor", _STYLE_VAR_INT32, (0, 0, 0, 0)),
-    (5000, "DisplayWatermarks", _STYLE_VAR_BOOL, True),
+    (4007, "HorizonColor", _STYLE_VAR_INT32, _DEFAULT_HORIZON_COLOR),
+    (5000, "DisplayWatermarks", _STYLE_VAR_BOOL, False),
     (5001, "WatermarksList", _STYLE_VAR_WMLIST, 0),
-    (7000, "HighlightColor", _STYLE_VAR_INT32, (0, 1, 255, 255)),
-    (7001, "LockedColor", _STYLE_VAR_INT32, (255, 0, 0, 255)),
-    (7002, "ConstructionColor", _STYLE_VAR_INT32, (0, 0, 0, 255)),
-    (7003, "SectionActiveColor", _STYLE_VAR_INT32, (255, 135, 0, 255)),
-    (7004, "SectionInactiveColor", _STYLE_VAR_INT32, (112, 105, 97, 255)),
-    (7005, "SectionDefaultCutColor", _STYLE_VAR_INT32, (0, 0, 0, 255)),
+    (7000, "HighlightColor", _STYLE_VAR_INT32, _DEFAULT_HIGHLIGHT_COLOR),
+    (7001, "LockedColor", _STYLE_VAR_INT32, _DEFAULT_LOCKED_COLOR),
+    (7002, "ConstructionColor", _STYLE_VAR_INT32, _DEFAULT_CONSTRUCTION_COLOR),
+    (7003, "SectionActiveColor", _STYLE_VAR_INT32, _DEFAULT_SECTION_ACTIVE_COLOR),
+    (7004, "SectionInactiveColor", _STYLE_VAR_INT32, _DEFAULT_SECTION_INACTIVE_COLOR),
+    (7005, "SectionDefaultCutColor", _STYLE_VAR_INT32, _DEFAULT_SECTION_CUT_COLOR),
     (7008, "DisplaySketchAxes", _STYLE_VAR_BOOL, True),
     (7010, "DrawHidden", _STYLE_VAR_BOOL, False),
     (7011, "DisplayColorByLayer", _STYLE_VAR_BOOL, False),
     (7012, "HideConstructionGeometry", _STYLE_VAR_BOOL, False),
-    (7013, "SectionDisplayMode", _STYLE_VAR_INT32, 2),
+    (7013, "SectionDisplayMode", _STYLE_VAR_INT32, 3),
     (7014, "SectionCutWidth", _STYLE_VAR_INT32, 3),
-    (7015, "SectionCutFilled", _STYLE_VAR_BOOL, True),
-    (7016, "SectionDefaultFillColor", _STYLE_VAR_INT32, (0, 0, 0, 255)),
+    (7015, "SectionCutFilled", _STYLE_VAR_BOOL, False),
+    (7016, "SectionDefaultFillColor", _STYLE_VAR_INT32, _DEFAULT_SECTION_FILL_COLOR),
     (7017, "DrawHiddenGeometry", _STYLE_VAR_BOOL, False),
     (7018, "DrawHiddenObjects", _STYLE_VAR_BOOL, False),
     (8000, "MatchPhotoBackgroundEnable", _STYLE_VAR_BOOL, True),
     (8001, "MatchPhotoBackgroundOpacity", _STYLE_VAR_FLOAT64, 1.0),
-    (8002, "MatchPhotoForegroundEnable", _STYLE_VAR_BOOL, True),
-    (8003, "MatchPhotoForegroundOpacity", _STYLE_VAR_FLOAT64, 0.8),
+    (8002, "MatchPhotoForegroundEnable", _STYLE_VAR_BOOL, False),
+    (8003, "MatchPhotoForegroundOpacity", _STYLE_VAR_FLOAT64, 0.5),
     (8100, "AmbientOcclusion", _STYLE_VAR_BOOL, False),
     (8101, "AmbientOcclusionAutoDistance", _STYLE_VAR_BOOL, True),
     (8102, "AmbientOcclusionDistance", _STYLE_VAR_FLOAT32, 10.0),
@@ -1326,8 +1338,8 @@ class _BlankDocumentVffWriter:
                 record(T_TEXT_STYLE_FLAG, u8(0)),
                 record(T_TEXT_STYLE_LEADER_TYPE, u32(2)),
                 record(T_TEXT_STYLE_DISPLAY_LEADER, u8(1)),
-                record(T_TEXT_STYLE_COLOR, _pack_rgba_bytes((63, 63, 63, 255))),
-                record(T_TEXT_STYLE_LEADER_COLOR, _pack_rgba_bytes((63, 63, 63, 255))),
+                record(T_TEXT_STYLE_COLOR, _pack_rgba_bytes(_DEFAULT_TEXT_COLOR)),
+                record(T_TEXT_STYLE_LEADER_COLOR, _pack_rgba_bytes(_DEFAULT_TEXT_COLOR)),
             ],
         )
         return Record(T_TEXT_STYLE, children=[tstyle])
@@ -1339,20 +1351,20 @@ class _BlankDocumentVffWriter:
                 record(T_DIM_STYLE_FONT, varint(_DEFAULT_FONT_PID)),
                 record(T_DIM_STYLE_HAS_3D, u8(0)),
                 record(T_DIM_STYLE_SHOW_UNITS, u8(1)),
-                record(T_DIM_STYLE_EXT_OFFSET, u32(5)),
-                record(T_DIM_STYLE_EXT_OVERSHOOT, u32(10)),
+                record(T_DIM_STYLE_EXT_OFFSET, u32(4)),
+                record(T_DIM_STYLE_EXT_OVERSHOOT, u32(8)),
                 record(T_DIM_STYLE_LINE_WEIGHT, u32(1)),
                 record(T_DIM_STYLE_ARROW_TYPE, u32(3)),
-                record(T_DIM_STYLE_ARROW_SIZE, u32(10)),
+                record(T_DIM_STYLE_ARROW_SIZE, u32(8)),
                 record(T_DIM_STYLE_HL_NONASSOC, u8(0)),
-                record(T_DIM_STYLE_HL_COLOR, _pack_rgba_bytes((255, 0, 0, 255))),
+                record(T_DIM_STYLE_HL_COLOR, _pack_rgba_bytes(_DEFAULT_LOCKED_COLOR)),
                 record(T_DIM_STYLE_RADIAL_PREFIX, u8(1)),
                 record(T_DIM_STYLE_HIDE_OUT_OF_PLANE, u8(0)),
-                record(T_DIM_STYLE_HIDE_OOP_VAL, f64s([0.6])),
+                record(T_DIM_STYLE_HIDE_OOP_VAL, f64s([0.5])),
                 record(T_DIM_STYLE_HIDE_SMALL, u8(0)),
-                record(T_DIM_STYLE_HIDE_SMALL_VAL, f64s([10.0])),
-                record(T_DIM_STYLE_COLOR, _pack_rgba_bytes((63, 63, 63, 255))),
-                record(T_DIM_STYLE_TEXT_COLOR, _pack_rgba_bytes((0, 0, 0, 255))),
+                record(T_DIM_STYLE_HIDE_SMALL_VAL, f64s([8.0])),
+                record(T_DIM_STYLE_COLOR, _pack_rgba_bytes(_DEFAULT_DIM_COLOR)),
+                record(T_DIM_STYLE_TEXT_COLOR, _pack_rgba_bytes(_DEFAULT_TEXT_COLOR)),
                 record(T_DIM_STYLE_ALIGN_MODE, u32(3)),
             ],
         )
@@ -1391,18 +1403,22 @@ class _BlankDocumentVffWriter:
         return [preview_dib, classifications, definitions]
 
     def _record_root_entities(self) -> Record:
-        dict_records = [
-            self._encode_attr_dict(dname, dentries, trailer=dtrailer)
-            for dname, dtrailer, dentries in _DEFAULT_ROOT_ATTRIBUTE_DICTS
-        ]
-        attr_block = Record(
-            T_ATTR_BLOCK,
-            children=[Record(T_ATTR_LIST, children=[Record(T_ATTR_SET, children=dict_records)])],
-        )
+        entity_children: List[Record] = []
+        if _DEFAULT_ROOT_ATTRIBUTE_DICTS:
+            dict_records = [
+                self._encode_attr_dict(dname, dentries, trailer=dtrailer)
+                for dname, dtrailer, dentries in _DEFAULT_ROOT_ATTRIBUTE_DICTS
+            ]
+            entity_children.append(
+                Record(
+                    T_ATTR_BLOCK,
+                    children=[Record(T_ATTR_LIST, children=[Record(T_ATTR_SET, children=dict_records)])],
+                )
+            )
         drawing = Record(
             T_DRAWING,
             children=[
-                Record(T_ENTITY_BASE, children=[attr_block]),
+                Record(T_ENTITY_BASE, children=entity_children),
                 record(T_FLAGS, u8(0x06)),
             ],
         )
@@ -1431,12 +1447,16 @@ class _BlankDocumentVffWriter:
         saved_style_folder: str,
         working_style_folder: str,
     ) -> List[Record]:
-        style_guid_bytes = uuid.UUID(_DEFAULT_STYLE_GUID).bytes_le
+        saved_style_guid_bytes = uuid.UUID(_DEFAULT_STYLE_GUID).bytes_le
+        working_style_guid_bytes = uuid.UUID(_DEFAULT_WORKING_STYLE_GUID).bytes_le
+        # Tag 0x6B70 (T_STYLE_DESC) on a saved VFF CSkpStyle is an empty format
+        # marker (non-empty bytes fail SUModelCreateFromFileWithStatus with
+        # SU_ERROR_MODEL_INVALID); the style description lives in style.xml.
         saved_style = Record(
             T_STYLE,
             children=[
                 self._entity_id_record(_DEFAULT_STYLE_PID),
-                record(T_STYLE_GUID, style_guid_bytes),
+                record(T_STYLE_GUID, saved_style_guid_bytes),
                 record(T_STYLE_PATH, b""),
                 record(T_STYLE_NAME, saved_style_folder.encode("utf-8")),
                 record(T_STYLE_DESC, b""),
@@ -1445,7 +1465,7 @@ class _BlankDocumentVffWriter:
         working_style = Record(
             T_STYLE,
             children=[
-                record(T_STYLE_GUID, style_guid_bytes),
+                record(T_STYLE_GUID, working_style_guid_bytes),
                 record(T_STYLE_PATH, b""),
                 record(T_STYLE_NAME, working_style_folder.encode("utf-8")),
             ],
