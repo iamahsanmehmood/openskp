@@ -609,7 +609,7 @@ class ArchiveWriter {
   // One CSkFont per file, serialized inline at the first dimension/text's
   // font field (exactly as SketchUp writes it) and re-used by back-ref
   // afterwards - see writeDimension/writeText.
-  private dimFontSlot: number | null = null;
+  dimFontSlot: number | null = null;
   private dimFontPayload: Uint8Array;
 
   constructor(
@@ -2730,8 +2730,18 @@ export class SkpBuilder {
   /** First persistent id this builder hands out: the blank document's initial counter. */
   private pidStart: number;
 
-  constructor(doc: BlankDocument = BLANK_DOC) {
+  constructor(doc: BlankDocument = BLANK_DOC, preserveDocGuid = false) {
     this.doc = doc;
+    let hasCustomDocGuid = preserveDocGuid;
+    if (!hasCustomDocGuid && doc !== BLANK_DOC) {
+      for (let i = 0; i < 16; i++) {
+        if (doc.data[doc.modelGuidOffset + i] !== BLANK_DOC.data[BLANK_DOC.modelGuidOffset + i]) {
+          hasCustomDocGuid = true;
+          break;
+        }
+      }
+    }
+    this.modelGuid = hasCustomDocGuid ? null : archiveUuid('');
     this.data = doc.data;
     this.materialInsertPos = doc.materialInsertPos;
     this.base = doc.materialBaseSlot;
@@ -3286,6 +3296,9 @@ export class SkpBuilder {
       this.nextPid(),
       this.dimFontPayload
     );
+    if (this.definitionWriterInstance !== null) {
+      this.geometryWriter.dimFontSlot = this.definitionWriterInstance.dimFontSlot;
+    }
     // Flush any groups that closed earlier, in the order they were
     // created - deferred until now so closing one group doesn't lock in
     // root-level slot numbering before a later addGroup/

@@ -139,7 +139,10 @@ def open_existing(
     model = SkpFile.open(path).parse()
     warnings: List[str] = []
     defaults = extract_classic_defaults(raw, model)
-    builder = SkpBuilder(_doc=build_blank_v17(defaults))
+    builder = SkpBuilder(
+        _doc=build_blank_v17(defaults),
+        _preserve_doc_guid=defaults.has_model_guid,
+    )
 
     material_slots = _replay_materials(builder, model, warnings)
     material_shift = builder._material_writer.next_slot - builder._base

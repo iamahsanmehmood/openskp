@@ -1344,6 +1344,9 @@ impl SkpBuilder {
             &self.doc,
             self.dim_font_payload.clone(),
         ));
+        if let Some(dw) = &self.definition_writer {
+            writer.dim_font_slot = dw.dim_font_slot;
+        }
         // Flush groups that closed earlier, in creation order - deferred until now so closing one
         // group doesn't lock in root slot numbering before a later add_group/
         // add_component_definition call has run.

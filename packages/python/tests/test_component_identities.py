@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from openskp import SkpFile, create
+from openskp import SkpFile, create, open_existing
 from openskp.create import SkpWriteError
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
@@ -112,6 +112,41 @@ def test_vff_definition_dictionaries_preserve_aa38_booleans(tmp_path: pathlib.Pa
     assert attrs["nothing"] is None
     assert model.root.instances[0].properties["flag"] == "1"
     assert model.root.instances[0].properties["disabled"] == "0"
+
+
+def test_model_guid_is_unique_per_builder_and_stable_across_writes() -> None:
+    default_blank = bytes.fromhex("bc4b7776de1cba5fb9ba6914fe7e4bda")
+    first = create()
+    second = create()
+    first.add_face(SQUARE_PTS)
+    second.add_face(SQUARE_PTS)
+    a = first.to_bytes()
+    b = second.to_bytes()
+    again = first.to_bytes()
+    assert len(a) >= 68
+    assert len(b) >= 68
+    assert len(again) >= 68
+    guid = a[52:68]
+    assert guid != default_blank
+    assert guid != b[52:68]
+    assert guid == again[52:68]
+    assert (guid[7] & 0xF0) == 0x40
+    assert (guid[8] & 0xC0) == 0x80
+
+
+def test_open_existing_preserves_model_guid(tmp_path: pathlib.Path) -> None:
+    native = bytes([
+        0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x46,
+        0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+    ])
+    src = tmp_path / "src_guid.skp"
+    builder = create()
+    builder.set_guid("00112233-4455-4677-8899-aabbccddeeff")
+    builder.add_face(SQUARE_PTS)
+    builder.save(str(src))
+    rebuilt_builder, _, _ = open_existing(str(src))
+    rebuilt = rebuilt_builder.to_bytes()
+    assert rebuilt[52:68] == native
 
 
 def test_explicit_model_guid_uses_native_byte_order() -> None:

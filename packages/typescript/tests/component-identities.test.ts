@@ -1,6 +1,6 @@
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
-import { SkpFile, SkpWriteError, create } from '../src';
+import { SkpFile, SkpWriteError, create, openExisting } from '../src';
 import { CONTAINER_TAGS, parseTlvRecursive } from '../src/parser';
 import {
   GeometryBuilder,
@@ -170,6 +170,41 @@ describe('component identities and typed definition attributes (#478)', () => {
     expect(extractAttributeDictionaries(childD007)).toEqual({
       Plugin: { count: 99 },
     });
+  });
+
+  it('generates a unique model GUID per builder and keeps it stable across writes', () => {
+    const defaultBlank = new Uint8Array([
+      0xbc, 0x4b, 0x77, 0x76, 0xde, 0x1c, 0xba, 0x5f,
+      0xb9, 0xba, 0x69, 0x14, 0xfe, 0x7e, 0x4b, 0xda,
+    ]);
+    const first = create();
+    const second = create();
+    first.addFace(SQUARE_PTS);
+    second.addFace(SQUARE_PTS);
+    const a = first.toBytes();
+    const b = second.toBytes();
+    const again = first.toBytes();
+    expect(a.length).toBeGreaterThanOrEqual(68);
+    expect(b.length).toBeGreaterThanOrEqual(68);
+    expect(again.length).toBeGreaterThanOrEqual(68);
+    const guid = a.slice(52, 68);
+    expect(guid).not.toEqual(defaultBlank);
+    expect(guid).not.toEqual(b.slice(52, 68));
+    expect(guid).toEqual(again.slice(52, 68));
+    expect(guid[7] & 0xf0).toBe(0x40);
+    expect(guid[8] & 0xc0).toBe(0x80);
+  });
+
+  it('preserves the source model GUID across openExisting', () => {
+    const native = new Uint8Array([
+      0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x46,
+      0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+    ]);
+    const builder = create();
+    builder.setGuid('00112233-4455-4677-8899-aabbccddeeff');
+    builder.addFace(SQUARE_PTS);
+    const { builder: rebuiltBuilder } = openExisting(builder.toBytes());
+    expect(rebuiltBuilder.toBytes().slice(52, 68)).toEqual(native);
   });
 
   it('writes explicit model GUID in native Windows byte order', () => {

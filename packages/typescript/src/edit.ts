@@ -191,7 +191,7 @@ export function openExisting(
   const model = parseSkp(bytes);
   const warnings: string[] = [];
   const defaults = extractClassicDefaults(bytes, model);
-  const builder = new SkpBuilder(buildBlankV17(defaults));
+  const builder = new SkpBuilder(buildBlankV17(defaults), defaults.hasModelGuid);
 
   const materialSlots = replayMaterials(builder, model, warnings);
   const layer0Slot = builder._registerBuiltInLayer0();

@@ -706,18 +706,29 @@ class TestComponentDefinitionTextAndConstructionPoints:
 
     def test_add_text_and_construction_point_share_one_font_slot_with_root(self, tmp_path):
         # _dim_font_slot is cached on the shared SkpBuilder, not the
-        # per-definition builder - a definition-level add_text followed by
-        # a root-level one must reuse the same CSkFont record (matching
-        # SkpBuilder.add_text's own root-to-root caching) rather than
-        # writing (and back-referencing) a second, redundant one.
+        # per-definition builder - definition-level dimensions/texts followed
+        # by root-level ones must reuse the same CSkFont object (2 Verdana
+        # strings in blank-document styles + 1 shared annotation CSkFont = 3).
         builder = create()
-        with builder.add_component_definition("Cabinet") as cab:
-            cab.add_face(SQUARE)
-            cab.add_text("In definition", (0.0, 0.0, 0.0))
-        builder.add_instance(cab)
+        with builder.add_component_definition("Room") as room:
+            room.add_face(SQUARE)
+            room.add_dimension((0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, -8.0, 0.0), text="Stud A")
+            room.add_text("In definition", (0.0, 0.0, 0.0))
+        builder.add_instance(room)
+        builder.add_face(SQUARE)
+        builder.add_dimension((0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, -12.0, 0.0), text="Wall A")
         builder.add_text("At root", (50.0, 50.0, 0.0))
         data = builder.to_bytes()
         assert data.count("CSkFont".encode("utf-16-le")) == 1
+        assert data.count("Verdana".encode("utf-16-le")) == 3
+        out = tmp_path / "shared_skfont.skp"
+        out.write_bytes(data)
+        model = SkpFile.open(str(out)).parse()
+        room_def = model.definitions[room.slot]
+        assert [d.text for d in room_def.dimensions] == ["Stud A"]
+        assert [t.text for t in room_def.texts] == ["In definition"]
+        assert [d.text for d in model.root.dimensions] == ["Wall A"]
+        assert [t.text for t in model.root.texts] == ["At root"]
 
     def test_add_text_after_definition_closed_raises(self):
         builder = create()

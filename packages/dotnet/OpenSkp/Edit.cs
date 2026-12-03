@@ -108,7 +108,7 @@ namespace OpenSkp
             var model = SkpFile.Parse(raw);
             var defaults = BlankDocumentBuilder.ExtractClassicDefaults(raw, model);
             var warnings = new List<string>();
-            var builder = new SkpBuilder(BlankDocumentBuilder.BuildBlankV17(defaults));
+            var builder = new SkpBuilder(BlankDocumentBuilder.BuildBlankV17(defaults), defaults.HasModelGuid);
 
             var materialSlots = ReplayMaterials(builder, model, warnings);
             var layerSlots = new Dictionary<string, int>

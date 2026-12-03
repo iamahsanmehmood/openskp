@@ -1725,4 +1725,35 @@ describe('Face UV + attributes and curves over existing edges', () => {
     expect(roomDef!.sectionPlanes[0].layer).toBe('Cuts');
     expect(roomDef!.sectionPlanes[0].hidden).toBe(true);
   });
+
+  it('shares a single CSkFont record across component and root annotations', () => {
+    const b = create();
+    const room = b.addComponentDefinition('Room', (def) => {
+      def.addFace(SQUARE);
+      def.addDimension([0, 0, 0], [100, 0, 0], [0, -8, 0], { text: 'Stud A' });
+      def.addText('In definition', [0, 0, 0]);
+    });
+    b.addInstance(room);
+    b.addFace(SQUARE);
+    b.addDimension([0, 0, 0], [100, 0, 0], [0, -12, 0], { text: 'Wall A' });
+    b.addText('At root', [50, 50, 0]);
+
+    const raw = b.toBytes();
+    const verdanaUtf16 = Buffer.from('Verdana', 'utf16le');
+    let verdanaCount = 0;
+    for (let pos = 0; ; ) {
+      const idx = Buffer.from(raw).indexOf(verdanaUtf16, pos);
+      if (idx === -1) break;
+      verdanaCount += 1;
+      pos = idx + verdanaUtf16.length;
+    }
+    expect(verdanaCount).toBe(3);
+
+    const model = parseSkp(toBuffer(raw));
+    const roomDef = [...model.definitions.values()].find((d) => d.name === 'Room')!;
+    expect(roomDef.dimensions.map((d) => d.text)).toEqual(['Stud A']);
+    expect(roomDef.texts.map((t) => t.text)).toEqual(['In definition']);
+    expect(model.root.dimensions.map((d) => d.text)).toEqual(['Wall A']);
+    expect(model.root.texts.map((t) => t.text)).toEqual(['At root']);
+  });
 });

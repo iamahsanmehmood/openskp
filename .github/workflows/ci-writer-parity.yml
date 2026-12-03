@@ -93,10 +93,21 @@ jobs:
                   + chunk(b"IEND", b"")
               )
 
-          def mask_random_fields(raw: bytes, def_names: list[str], mask_model_guid: bool = False) -> bytes:
+          # Mask only fields that are random or wall-clock-dependent by design:
+          #   1. Bytes 0x34..0x43 (16 bytes): per-file random UUIDv4 model GUID in the file header.
+          #   2. Per CComponentDefinition tail: 16-byte definition UUIDv4 immediately before the
+          #      UTF-16LE definition name, plus the 4-byte u32 Unix load timestamp immediately
+          #      after the two empty UTF-16LE description/path strings.
+          #   3. Per CComponentInstance / CGroup record: 16-byte placement UUIDv4 immediately after
+          #      the UTF-16LE instance name.
+          # Every other byte in the file (persistent IDs, material RGBA/alpha, CSkFont slot sharing,
+          # blank-document metadata, geometry, UVs, curves, dimensions, section planes, attributes)
+          # is compared unmasked against the single C++ reference baseline across all six writers.
+          DEFAULT_BLANK_MODEL_GUID_LE = bytes.fromhex("bc4b7776de1cba5fb9ba6914fe7e4bda")
+
+          def mask_random_fields(raw: bytes, def_names: list[str]) -> bytes:
               buf = bytearray(raw)
-              if mask_model_guid:
-                  buf[0x34:0x44] = b"\x00" * 16
+              buf[0x34:0x44] = b"\x00" * 16
               for name in def_names:
                   marker = b"\xff\xfe\xff" + bytes([len(name)]) + name.encode("utf-16-le")
                   pos = 0
@@ -182,6 +193,28 @@ jobs:
                       material=front_tex, back_material=back_tex, front_uv=cf_pins, back_uv=cb_pins,
                   )
                   b.save("py_uv_scaled.skp")
+
+                  png_bytes = (work / "tex.png").read_bytes()
+                  b = create()
+                  brick = b.add_texture_material_bytes("Brick", png_bytes, applied_width=24.0, applied_height=12.0)
+                  trim = b.add_texture_material_bytes(
+                      "Trim", png_bytes, applied_width=18.0, applied_height=6.0, opacity=0.75, filename="custom/trim.png",
+                  )
+                  walls = b.add_layer("Walls", color=(180, 60, 40))
+                  cuts = b.add_layer("Cuts", color=(40, 120, 200), hidden=True)
+                  with b.add_component_definition("Room") as room:
+                      room.add_face([(0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0)], material=brick)
+                      room.add_polyline([(0, 0, 10), (30, 0, 10), (30, 20, 10)], layer=walls)
+                      room.add_dimension((0, 0, 0), (60, 0, 0), (0, -8, 0), layer=walls, text="Stud A")
+                      room.add_section_plane((30, 20, 0), (1, 0, 0), layer=cuts, hidden=True, locked=True)
+                  b.add_instance(room, translation=(100, 0, 0))
+                  b.add_face([(0, 0, 0), (120, 0, 0), (120, 80, 0), (0, 80, 0)], material=brick, back_material=trim)
+                  b.add_polyline([(0, 0, 20), (40, 0, 20), (40, 30, 20)], closed=True, layer=walls)
+                  b.add_dimension((0, 0, 0), (120, 0, 0), (0, -12, 0), layer=walls, hidden=True, text="Wall A")
+                  b.add_dimension((0, 80, 0), (120, 80, 0), 10.0)
+                  b.add_section_plane((0, 0, 40), (0, 0, 1), layer=cuts, hidden=True, locked=True)
+                  b.add_section_plane((0, 40, 0), (0, 1, 0))
+                  b.save("py_options_and_dims.skp")
               finally:
                   os.chdir(prev_cwd)
 
@@ -244,6 +277,30 @@ jobs:
               numSegments: 8, material: frontTex, backMaterial: backTex, frontUv: cfPins, backUv: cbPins,
             }});
             b.save('ts_uv_scaled.skp');
+          }}
+          {{
+            const b = create();
+            const png = new Uint8Array(fs.readFileSync('tex.png'));
+            const brick = b.addTextureMaterialBytes('Brick', png, {{ appliedWidth: 24.0, appliedHeight: 12.0 }});
+            const trim = b.addTextureMaterialBytes('Trim', png, {{
+              appliedWidth: 18.0, appliedHeight: 6.0, opacity: 0.75, filename: 'custom/trim.png',
+            }});
+            const walls = b.addLayer('Walls', {{ color: [180, 60, 40] }});
+            const cuts = b.addLayer('Cuts', {{ color: [40, 120, 200], hidden: true }});
+            const room = b.addComponentDefinition('Room', (def) => {{
+              def.addFace([[0, 0, 0], [60, 0, 0], [60, 40, 0], [0, 40, 0]], {{ material: brick }});
+              def.addPolyline([[0, 0, 10], [30, 0, 10], [30, 20, 10]], {{ layer: walls }});
+              def.addDimension([0, 0, 0], [60, 0, 0], [0, -8, 0], {{ layer: walls, text: 'Stud A' }});
+              def.addSectionPlane([30, 20, 0], [1, 0, 0], {{ layer: cuts, hidden: true, locked: true }});
+            }});
+            b.addInstance(room, {{ translation: [100, 0, 0] }});
+            b.addFace([[0, 0, 0], [120, 0, 0], [120, 80, 0], [0, 80, 0]], {{ material: brick, backMaterial: trim }});
+            b.addPolyline([[0, 0, 20], [40, 0, 20], [40, 30, 20]], {{ closed: true, layer: walls }});
+            b.addDimension([0, 0, 0], [120, 0, 0], [0, -12, 0], {{ layer: walls, hidden: true, text: 'Wall A' }});
+            b.addDimension([0, 80, 0], [120, 80, 0], 10.0);
+            b.addSectionPlane([0, 0, 40], [0, 0, 1], {{ layer: cuts, hidden: true, locked: true }});
+            b.addSectionPlane([0, 40, 0], [0, 1, 0]);
+            b.save('ts_options_and_dims.skp');
           }}
           """, encoding="utf-8")
               subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
@@ -339,12 +396,37 @@ jobs:
               b.AddCircle((120, 100, 0), (0, 0, 1), 20.0, numSegments: 8, material: frontTex, backMaterial: backTex, frontUv: cfPins, backUv: cbPins);
               b.Save("dotnet_uv_scaled.skp");
           }
+          {
+              var b = SkpCreate.NewFile();
+              byte[] png = File.ReadAllBytes("tex.png");
+              int brick = b.AddTextureMaterialBytes("Brick", png, appliedHeight: 12.0, appliedWidth: 24.0);
+              int trim = b.AddTextureMaterialBytes("Trim", png, appliedHeight: 6.0, appliedWidth: 18.0, opacity: 0.75, filename: "custom/trim.png");
+              int walls = b.AddLayer("Walls", color: (180, 60, 40));
+              int cuts = b.AddLayer("Cuts", color: (40, 120, 200), hidden: true);
+              ComponentDefinitionBuilder room;
+              using (room = b.AddComponentDefinition("Room"))
+              {
+                  room.AddFace(new (double, double, double)[] { (0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0) }, material: brick);
+                  room.AddPolyline(new (double, double, double)[] { (0, 0, 10), (30, 0, 10), (30, 20, 10) }, layer: walls);
+                  room.AddDimension((0, 0, 0), (60, 0, 0), (0.0, -8.0, 0.0), layer: walls, text: "Stud A");
+                  room.AddSectionPlane((30, 20, 0), (1, 0, 0), layer: cuts, hidden: true, locked: true);
+              }
+              b.AddInstance(room, translation: (100, 0, 0));
+              b.AddFace(new (double, double, double)[] { (0, 0, 0), (120, 0, 0), (120, 80, 0), (0, 80, 0) }, material: brick, backMaterial: trim);
+              b.AddPolyline(new (double, double, double)[] { (0, 0, 20), (40, 0, 20), (40, 30, 20) }, closed: true, layer: walls);
+              b.AddDimension((0, 0, 0), (120, 0, 0), (0.0, -12.0, 0.0), layer: walls, hidden: true, text: "Wall A");
+              b.AddDimension((0, 80, 0), (120, 80, 0), 10.0);
+              b.AddSectionPlane((0, 0, 40), (0, 0, 1), layer: cuts, hidden: true, locked: true);
+              b.AddSectionPlane((0, 40, 0), (0, 1, 0));
+              b.Save("dotnet_options_and_dims.skp");
+          }
           """, encoding="utf-8")
               subprocess.check_call(["dotnet", "run", "-c", "Release", "--project", str(net_dir / "Driver.csproj")], cwd=str(work))
 
               # 4. Dart
               dart_driver = work / "driver.dart"
-              dart_driver.write_text("""import 'package:openskp/openskp.dart';
+              dart_driver.write_text("""import 'dart:io';
+          import 'package:openskp/openskp.dart';
           void main() {
             {
               final b = create();
@@ -401,6 +483,30 @@ jobs:
               );
               b.save('dart_uv_scaled.skp');
             }
+            {
+              final b = create();
+              final png = File('tex.png').readAsBytesSync();
+              final brick = b.addTextureMaterialBytes('Brick', png, appliedHeight: 12.0, appliedWidth: 24.0);
+              final trim = b.addTextureMaterialBytes(
+                'Trim', png, appliedHeight: 6.0, appliedWidth: 18.0, opacity: 0.75, filename: 'custom/trim.png',
+              );
+              final walls = b.addLayer('Walls', color: [180, 60, 40]);
+              final cuts = b.addLayer('Cuts', color: [40, 120, 200], hidden: true);
+              final room = b.addComponentDefinition('Room', (def) {
+                def.addFace([(0.0, 0.0, 0.0), (60.0, 0.0, 0.0), (60.0, 40.0, 0.0), (0.0, 40.0, 0.0)], material: brick);
+                def.addPolyline([(0.0, 0.0, 10.0), (30.0, 0.0, 10.0), (30.0, 20.0, 10.0)], layer: walls);
+                def.addDimension((0.0, 0.0, 0.0), (60.0, 0.0, 0.0), offsetVector: (0.0, -8.0, 0.0), layer: walls, text: 'Stud A');
+                def.addSectionPlane((30.0, 20.0, 0.0), (1.0, 0.0, 0.0), layer: cuts, hidden: true, locked: true);
+              });
+              b.addInstance(room, translation: (100.0, 0.0, 0.0));
+              b.addFace([(0.0, 0.0, 0.0), (120.0, 0.0, 0.0), (120.0, 80.0, 0.0), (0.0, 80.0, 0.0)], material: brick, backMaterial: trim);
+              b.addPolyline([(0.0, 0.0, 20.0), (40.0, 0.0, 20.0), (40.0, 30.0, 20.0)], closed: true, layer: walls);
+              b.addDimension((0.0, 0.0, 0.0), (120.0, 0.0, 0.0), offsetVector: (0.0, -12.0, 0.0), layer: walls, hidden: true, text: 'Wall A');
+              b.addDimension((0.0, 80.0, 0.0), (120.0, 80.0, 0.0), offset: 10.0);
+              b.addSectionPlane((0.0, 0.0, 40.0), (0.0, 0.0, 1.0), layer: cuts, hidden: true, locked: true);
+              b.addSectionPlane((0.0, 40.0, 0.0), (0.0, 1.0, 0.0));
+              b.save('dart_options_and_dims.skp');
+            }
           }
           """, encoding="utf-8")
               subprocess.check_call(
@@ -411,7 +517,9 @@ jobs:
               # 5. C++
               cpp_dir = work / "cpp_driver"
               cpp_dir.mkdir(parents=True)
-              (cpp_dir / "driver.cpp").write_text("""#include <openskp/create.hpp>
+              (cpp_dir / "driver.cpp").write_text("""#include <fstream>
+          #include <iterator>
+          #include <openskp/create.hpp>
           int main() {
             {
               auto b = openskp::create();
@@ -507,6 +615,66 @@ jobs:
               b->add_circle({120, 100, 0}, {0, 0, 1}, 20.0, circle_opts);
               b->save("cpp_uv_scaled.skp");
             }
+            {
+              std::ifstream tex_in("tex.png", std::ios::binary);
+              openskp::ByteBuffer png((std::istreambuf_iterator<char>(tex_in)),
+                                      std::istreambuf_iterator<char>());
+              auto b = openskp::create();
+              openskp::TextureMaterialOptions brick_opts;
+              brick_opts.width = 24.0;
+              brick_opts.height = 12.0;
+              int brick = b->add_texture_material_bytes("Brick", png, brick_opts);
+              openskp::TextureMaterialOptions trim_opts;
+              trim_opts.width = 18.0;
+              trim_opts.height = 6.0;
+              trim_opts.transparency = 0.75;
+              trim_opts.filename = "custom/trim.png";
+              int trim = b->add_texture_material_bytes("Trim", png, trim_opts);
+              openskp::LayerOptions walls_opts;
+              walls_opts.color = openskp::Color4{180, 60, 40, 255};
+              int walls = b->add_layer("Walls", walls_opts);
+              openskp::LayerOptions cuts_opts;
+              cuts_opts.color = openskp::Color4{40, 120, 200, 255};
+              cuts_opts.hidden = true;
+              int cuts = b->add_layer("Cuts", cuts_opts);
+              auto& room = b->add_component_definition("Room");
+              openskp::FaceOptions room_face;
+              room_face.material = brick;
+              room.add_face({{0, 0, 0}, {60, 0, 0}, {60, 40, 0}, {0, 40, 0}}, room_face);
+              openskp::PolylineOptions room_poly;
+              room_poly.layer = walls;
+              room.add_polyline({{0, 0, 10}, {30, 0, 10}, {30, 20, 10}}, room_poly);
+              openskp::DimensionOptions room_dim;
+              room_dim.layer = walls;
+              room_dim.text = "Stud A";
+              room.add_dimension({0, 0, 0}, {60, 0, 0}, openskp::Point3{0, -8, 0}, room_dim);
+              openskp::SectionPlaneOptions cut_sp;
+              cut_sp.layer = cuts;
+              cut_sp.hidden = true;
+              cut_sp.locked = true;
+              room.add_section_plane({30, 20, 0}, {1, 0, 0}, cut_sp);
+              room.close();
+              openskp::InstanceOptions inst_opts;
+              inst_opts.translation = {100, 0, 0};
+              b->add_instance(room, inst_opts);
+              openskp::FaceOptions root_face;
+              root_face.material = brick;
+              root_face.back_material = trim;
+              b->add_face({{0, 0, 0}, {120, 0, 0}, {120, 80, 0}, {0, 80, 0}}, root_face);
+              openskp::PolylineOptions root_poly;
+              root_poly.closed = true;
+              root_poly.layer = walls;
+              b->add_polyline({{0, 0, 20}, {40, 0, 20}, {40, 30, 20}}, root_poly);
+              openskp::DimensionOptions root_dim;
+              root_dim.layer = walls;
+              root_dim.hidden = true;
+              root_dim.text = "Wall A";
+              b->add_dimension({0, 0, 0}, {120, 0, 0}, openskp::Point3{0, -12, 0}, root_dim);
+              b->add_dimension({0, 80, 0}, {120, 80, 0}, 10.0);
+              b->add_section_plane({0, 0, 40}, {0, 0, 1}, cut_sp);
+              b->add_section_plane({0, 40, 0}, {0, 1, 0});
+              b->save("cpp_options_and_dims.skp");
+            }
             return 0;
           }
           """, encoding="utf-8")
@@ -543,9 +711,11 @@ jobs:
           [dependencies]
           openskp = {{ path = {str(repo / 'packages/rust')!r} }}
           """, encoding="utf-8")
-              (rust_dir / "src/main.rs").write_text("""use openskp::create::{
-              create, AttributeDict, CircleOptions, DefinitionOptions, FaceOptions, GroupOptions,
-              InstanceOptions, LayerOptions,
+              (rust_dir / "src/main.rs").write_text("""use std::fs;
+          use openskp::create::{
+              create, AttributeDict, CircleOptions, DefinitionOptions, DimensionOptions, FaceOptions,
+              GroupOptions, InstanceOptions, LayerOptions, PolylineOptions, SectionPlaneOptions,
+              TextureMaterialOptions,
           };
 
           fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -693,17 +863,131 @@ jobs:
                   b.add_circle([120.0, 100.0, 0.0], [0.0, 0.0, 1.0], 20.0, &circle_opts)?;
                   b.save("rust_uv_scaled.skp")?;
               }
+              {
+                  let png = fs::read("tex.png")?;
+                  let mut b = create();
+                  let brick = b.add_texture_material_bytes(
+                      "Brick",
+                      &png,
+                      &TextureMaterialOptions {
+                          applied_height: Some(12.0),
+                          applied_width: Some(24.0),
+                          opacity: None,
+                          filename: None,
+                      },
+                  )?;
+                  let trim = b.add_texture_material_bytes(
+                      "Trim",
+                      &png,
+                      &TextureMaterialOptions {
+                          applied_height: Some(6.0),
+                          applied_width: Some(18.0),
+                          opacity: Some(0.75),
+                          filename: Some("custom/trim.png".to_owned()),
+                      },
+                  )?;
+                  let walls = b.add_layer(
+                      "Walls",
+                      &LayerOptions {
+                          color: Some([180, 60, 40, 255]),
+                          ..Default::default()
+                      },
+                  )?;
+                  let cuts = b.add_layer(
+                      "Cuts",
+                      &LayerOptions {
+                          color: Some([40, 120, 200, 255]),
+                          hidden: true,
+                          ..Default::default()
+                      },
+                  )?;
+                  let cut_sp = SectionPlaneOptions {
+                      layer: Some(cuts),
+                      hidden: true,
+                      locked: true,
+                  };
+                  let mut room = b.add_component_definition("Room", &DefinitionOptions::default())?;
+                  room.add_face(
+                      &[[0.0, 0.0, 0.0], [60.0, 0.0, 0.0], [60.0, 40.0, 0.0], [0.0, 40.0, 0.0]],
+                      &FaceOptions {
+                          material: Some(brick),
+                          ..Default::default()
+                      },
+                  )?;
+                  room.add_polyline(
+                      &[[0.0, 0.0, 10.0], [30.0, 0.0, 10.0], [30.0, 20.0, 10.0]],
+                      &PolylineOptions {
+                          layer: Some(walls),
+                          ..Default::default()
+                      },
+                  )?;
+                  room.add_dimension_with_options(
+                      [0.0, 0.0, 0.0],
+                      [60.0, 0.0, 0.0],
+                      [0.0, -8.0, 0.0],
+                      &DimensionOptions {
+                          layer: Some(walls),
+                          hidden: false,
+                          text: "Stud A".to_owned(),
+                      },
+                  )?;
+                  room.add_section_plane_with_options([30.0, 20.0, 0.0], [1.0, 0.0, 0.0], &cut_sp)?;
+                  let room = room.close()?;
+                  b.add_instance(
+                      room,
+                      &InstanceOptions {
+                          translation: [100.0, 0.0, 0.0],
+                          ..Default::default()
+                      },
+                  )?;
+                  b.add_face(
+                      &[[0.0, 0.0, 0.0], [120.0, 0.0, 0.0], [120.0, 80.0, 0.0], [0.0, 80.0, 0.0]],
+                      &FaceOptions {
+                          material: Some(brick),
+                          back_material: Some(trim),
+                          ..Default::default()
+                      },
+                  )?;
+                  b.add_polyline(
+                      &[[0.0, 0.0, 20.0], [40.0, 0.0, 20.0], [40.0, 30.0, 20.0]],
+                      &PolylineOptions {
+                          closed: true,
+                          layer: Some(walls),
+                          ..Default::default()
+                      },
+                  )?;
+                  b.add_dimension_with_options(
+                      [0.0, 0.0, 0.0],
+                      [120.0, 0.0, 0.0],
+                      [0.0, -12.0, 0.0],
+                      &DimensionOptions {
+                          layer: Some(walls),
+                          hidden: true,
+                          text: "Wall A".to_owned(),
+                      },
+                  )?;
+                  b.add_dimension([0.0, 80.0, 0.0], [120.0, 80.0, 0.0], 10.0)?;
+                  b.add_section_plane_with_options([0.0, 0.0, 40.0], [0.0, 0.0, 1.0], &cut_sp)?;
+                  b.add_section_plane([0.0, 40.0, 0.0], [0.0, 1.0, 0.0])?;
+                  b.save("rust_options_and_dims.skp")?;
+              }
               Ok(())
           }
           """, encoding="utf-8")
-              subprocess.check_call(["cargo", "build", "--release", "--manifest-path", str(rust_dir / "Cargo.toml")])
-              subprocess.check_call([str(rust_dir / "target/release/writer_parity_driver")], cwd=str(work))
+              subprocess.check_call([
+                  "cargo", "build", "--release", "-j", "2",
+                  "--manifest-path", str(rust_dir / "Cargo.toml"),
+                  "--target-dir", str(rust_dir / "target"),
+              ])
+              rust_bin = rust_dir / "target/release/writer_parity_driver"
+              if not rust_bin.exists():
+                  rust_bin = rust_dir / "target/release/writer_parity_driver.exe"
+              subprocess.check_call([str(rust_bin)], cwd=str(work))
 
-              # Verify parsed structure + byte parity across all 6 writers
-              writers = ["py", "ts", "dotnet", "dart", "cpp", "rust"]
+              # Verify parsed structure + unified 6-way byte parity against C++ baseline
+              writers = ["cpp", "py", "ts", "dotnet", "dart", "rust"]
               failures = []
-
-              for scenario, names, expected_mats, expected_layers, expected_defs, expected_root_faces, expected_insts in [
+              scenarios = [
                   ("basic", ["Chair"], ["Red"], ["Layer0", "Roof"], [("Chair", 1, False)], 1, [("Chair", {})]),
                   (
                       "rich",
@@ -723,9 +1007,33 @@ jobs:
                       2,
                       [("Panel", {})],
                   ),
-              ]:
+                  (
+                      "options_and_dims",
+                      ["Room"],
+                      ["Brick", "Trim"],
+                      ["Layer0", "Walls", "Cuts"],
+                      [("Room", 1, False)],
+                      1,
+                      [("Room", {})],
+                  ),
+              ]
+
+              # Every writer must generate a fresh random UUIDv4 model GUID at 0x34..0x43 per builder.
+              for w in writers:
+                  guids = []
+                  for scenario, *_ in scenarios:
+                      guid = (work / f"{w}_{scenario}.skp").read_bytes()[0x34:0x44]
+                      if guid == DEFAULT_BLANK_MODEL_GUID_LE:
+                          failures.append(f"[{scenario}] {w} wrote static blank-document model GUID at 0x34..0x43")
+                      if (guid[7] & 0xF0) != 0x40 or (guid[8] & 0xC0) != 0x80:
+                          failures.append(f"[{scenario}] {w} model GUID at 0x34..0x43 lacks RFC 4122 v4 bits: {guid.hex()}")
+                      guids.append(guid)
+                  if len(set(guids)) != len(scenarios):
+                      failures.append(f"{w} reused model GUID across independent create() calls")
+
+              for scenario, names, expected_mats, expected_layers, expected_defs, expected_root_faces, expected_insts in scenarios:
                   raw = {w: (work / f"{w}_{scenario}.skp").read_bytes() for w in writers}
-                  print(f"=== Scenario: {scenario} ({len(raw['py'])} bytes) ===")
+                  print(f"=== Scenario: {scenario} ({len(raw['cpp'])} bytes) ===")
 
                   for w in writers:
                       m = SkpFile.open(work / f"{w}_{scenario}.skp").parse()
@@ -748,53 +1056,39 @@ jobs:
                           sizes = [(x.name, x.texture.width, x.texture.height) for x in m.materials]
                           if sizes != [("FrontTex", 10.0, 20.0), ("BackTex", 4.0, 8.0)]:
                               failures.append(f"[{scenario}] {w} texture sizes mismatch: {sizes}")
+                      if scenario == "options_and_dims":
+                          tex_meta = [(x.name, x.texture.width, x.texture.height, x.texture.filename) for x in m.materials]
+                          if tex_meta != [("Brick", 24.0, 12.0, "Brick.png"), ("Trim", 18.0, 6.0, "custom/trim.png")]:
+                              failures.append(f"[{scenario}] {w} in-memory texture metadata mismatch: {tex_meta}")
+                          room_def = next(iter(m.definitions.values()))
+                          room_dims = [(d.text, d.layer, d.hidden) for d in room_def.dimensions]
+                          root_dims = [(d.text, d.layer, d.hidden) for d in m.root.dimensions]
+                          room_sps = [(sp.layer, sp.hidden) for sp in room_def.section_planes]
+                          root_sps = [(sp.layer, sp.hidden) for sp in m.root.section_planes]
+                          verdana_count = raw[w].count("Verdana".encode("utf-16-le"))
+                          if (room_dims, root_dims, room_sps, root_sps, verdana_count) != (
+                              [("Stud A", "Walls", False)],
+                              [("Wall A", "Walls", True), ("", "", False)],
+                              [("Cuts", True)],
+                              [("Cuts", True), ("", False)],
+                              3,
+                          ):
+                              failures.append(
+                                  f"[{scenario}] {w} options/dims/font mismatch: "
+                                  f"room_dims={room_dims}, root_dims={root_dims}, "
+                                  f"room_sps={room_sps}, root_sps={root_sps}, verdana_count={verdana_count}"
+                              )
 
-                  # Assert TS, .NET, Dart == Python (byte-for-byte outside random UUIDs/timestamps)
-                  masked_py = mask_random_fields(raw["py"], names)
-                  for w in ["ts", "dotnet", "dart"]:
+                  # Unified 6-way baseline check: every writer must match C++ byte-for-byte
+                  # outside the masked random UUIDs (0x34..0x43, definition/instance GUIDs)
+                  # and u32 definition timestamps.
+                  masked_cpp = mask_random_fields(raw["cpp"], names)
+                  for w in ["py", "ts", "dotnet", "dart", "rust"]:
                       masked_w = mask_random_fields(raw[w], names)
-                      if masked_w != masked_py:
-                          failures.append(f"[{scenario}] {w} != py: {format_diffs(masked_py, masked_w)}")
+                      if masked_w != masked_cpp:
+                          failures.append(f"[{scenario}] {w} != cpp: {format_diffs(masked_cpp, masked_w)}")
                       else:
-                          print(f"  PASS: {w} == py (0 non-GUID/timestamp byte differences)")
-
-                  # Assert Rust == C++ (byte-for-byte outside model GUID, random UUIDs, and timestamps)
-                  masked_cpp = mask_random_fields(raw["cpp"], names, mask_model_guid=True)
-                  masked_rust = mask_random_fields(raw["rust"], names, mask_model_guid=True)
-                  if masked_rust != masked_cpp:
-                      failures.append(f"[{scenario}] rust != cpp: {format_diffs(masked_cpp, masked_rust)}")
-                  else:
-                      print(f"  PASS: rust == cpp (0 non-GUID/timestamp byte differences)")
-
-                  # Compare C++ vs Python: fail on any divergence outside the 3 documented items
-                  # (0x34..0x43 model GUID, -1 entity PID start 18 vs 19, 0xff vs 0xfe textured-material alpha).
-                  masked_py_gm = mask_random_fields(raw["py"], names, mask_model_guid=True)
-                  if len(masked_py_gm) != len(masked_cpp):
-                      failures.append(
-                          f"[{scenario}] cpp vs py length mismatch: {len(masked_cpp)} vs {len(masked_py_gm)}"
-                      )
-                  else:
-                      pid_diffs = 0
-                      alpha_diffs = 0
-                      unexpected = []
-                      for idx, (pb, cb) in enumerate(zip(masked_py_gm, masked_cpp)):
-                          if pb == cb:
-                              continue
-                          if scenario in ("rich", "uv_scaled") and pb == 0xFE and cb == 0xFF:
-                              alpha_diffs += 1
-                          elif cb == pb - 1:
-                              pid_diffs += 1
-                          else:
-                              unexpected.append(f"0x{idx:04x} (py={pb:02x}, cpp={cb:02x})")
-                      print(
-                          f"  INFO: cpp/rust vs py/ts/dotnet/dart known deltas: "
-                          f"model_guid=16B (0x34..0x43), entity_pid_minus_1={pid_diffs}B, alpha_ff_vs_fe={alpha_diffs}B"
-                      )
-                      if unexpected:
-                          failures.append(
-                              f"[{scenario}] unexpected cpp vs py byte differences ({len(unexpected)}): "
-                              + ", ".join(unexpected[:12])
-                          )
+                          print(f"  PASS: {w} == cpp (0 non-GUID/timestamp byte differences)")
 
               if failures:
                   print("\nWRITER PARITY CHECK FAILED:", file=sys.stderr)

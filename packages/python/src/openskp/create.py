@@ -2615,7 +2615,12 @@ class SkpBuilder:
     """Accumulates geometry and writes it into a new legacy-format (v17)
     ``.skp`` file. Construct via :func:`create`, not directly."""
 
-    def __init__(self, _doc: Optional[BlankDocument] = None) -> None:
+    def __init__(
+        self,
+        _doc: Optional[BlankDocument] = None,
+        *,
+        _preserve_doc_guid: bool = False,
+    ) -> None:
         doc = _doc if _doc is not None else _BLANK_DOC
         self._doc = doc
         self._data = doc.data
@@ -2681,7 +2686,12 @@ class SkpBuilder:
         self._face_count = 0
         self._dim_font_slot: Optional[int] = None
         self._document_options: Optional[DocumentOptions] = None
-        self._model_guid: Optional[bytes] = None
+        has_custom_doc_guid = (
+            _preserve_doc_guid
+            or self._data[doc.model_guid_offset : doc.model_guid_offset + 16]
+            != _BLANK_DOC.data[_BLANK_DOC.model_guid_offset : _BLANK_DOC.model_guid_offset + 16]
+        )
+        self._model_guid: Optional[bytes] = None if has_custom_doc_guid else _archive_uuid("")
 
     def set_document_options(
         self,

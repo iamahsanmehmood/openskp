@@ -3054,9 +3054,20 @@ class SkpBuilder implements GeometryHost {
   @visibleForTesting
   int? get debugGeometryNextSlot => _geometryWriter?.nextSlot;
 
-  SkpBuilder([BlankDocument? docOverride]) {
+  SkpBuilder([BlankDocument? docOverride, bool preserveDocGuid = false]) {
     final doc = docOverride ?? _blankDoc;
     _doc = doc;
+    var hasCustomDocGuid = preserveDocGuid;
+    if (!hasCustomDocGuid && docOverride != null) {
+      for (var i = 0; i < 16; i++) {
+        if (doc.data[doc.modelGuidOffset + i] !=
+            _blankDoc.data[_blankDoc.modelGuidOffset + i]) {
+          hasCustomDocGuid = true;
+          break;
+        }
+      }
+    }
+    _modelGuid = hasCustomDocGuid ? null : _archiveUuid('');
     _dimFontPayload = packSkFontBody(
       faceName: doc.dimFontName,
       pointSize: doc.dimFontPointSize,
@@ -3761,6 +3772,9 @@ class SkpBuilder implements GeometryHost {
       ccameraSlot: _doc.ccameraSlot,
       dimFontPayload: _dimFontPayload,
     );
+    if (_definitionWriter != null) {
+      _geometryWriter!._dimFontSlot = _definitionWriter!._dimFontSlot;
+    }
     // Flush any groups that closed earlier, in the order they were created
     // - deferred until now so closing one group doesn't lock in root-level
     // slot numbering before a later addGroup/addComponentDefinition call

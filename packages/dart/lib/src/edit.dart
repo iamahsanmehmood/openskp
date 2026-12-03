@@ -105,7 +105,7 @@ OpenExistingResult openExisting(String path) {
   final model = SkpFile.fromBuffer(raw).parse();
   final defaults = extractClassicDefaults(raw, model);
   final warnings = <String>[];
-  final builder = SkpBuilder(buildBlankV17(defaults));
+  final builder = SkpBuilder(buildBlankV17(defaults), defaults.hasModelGuid);
 
   final materialSlots = _replayMaterials(builder, model, warnings);
   final layerSlots = <String, int>{
