@@ -1687,7 +1687,7 @@ jobs:
             const pySeeded = new Uint8Array(fs.readFileSync(path.join('py_seeded', name)));
             for (const [label, buf] of [['ts_unseeded', unseeded], ['ts_seeded', seeded], ['py_unseeded', pyUnseeded], ['py_seeded', pySeeded]]) {{
               if (!checkIntegrity(buf)) {{
-                throw new Error(`TypeScript checkIntegrity failed on ${{label}}/${{name}}`);
+                throw new Error('TypeScript checkIntegrity failed on ' + label + '/' + name);
               }}
               parseSkp(buf);
             }}
