@@ -432,6 +432,7 @@ export function extractGeometryFromNodes(
         let uvFront: number[] | null = null;
         let uvBack: number[] | null = null;
         let faceHidden = false;
+        let faceAttrDicts: Record<string, Record<string, VffAttrValue>> | undefined;
         const d007 = el.children.find((c) => c.tag === 'D007');
         if (d007) {
           const d107 = d007.children.find((c) => c.tag === 'D107');
@@ -445,6 +446,12 @@ export function extractGeometryFromNodes(
           const dc05 = d007.children.find((c) => c.tag === 'DC05');
           if (dc05) {
             [uvFront, uvBack] = extractUvTransforms(dc05.payload);
+            if (findFlat(tlvFlat(dc05.payload), 'DD05') !== null) {
+              const dicts = extractAttributeDictionaries(d007, options);
+              if (Object.keys(dicts).length > 0) {
+                faceAttrDicts = dicts;
+              }
+            }
           }
           // D307 = display flags, same record edges already read (base
           // 0x06, +0x01 hidden) - faces carry the identical tag under
@@ -472,6 +479,7 @@ export function extractGeometryFromNodes(
           uvTransformBack: uvBack,
           hidden: faceHidden,
           layerId: faceLayerId,
+          attributeDicts: faceAttrDicts,
         });
       }
     } else if (tag === '6419') {
@@ -517,6 +525,8 @@ export function extractGeometryFromNodes(
       let instLayerId: number | null = null;
       let instHidden = false;
       let instPid = '';
+      let instAttrDicts: Record<string, Record<string, VffAttrValue>> | undefined;
+      let instProps: Record<string, string> | undefined;
       const d007 = el.children.find((c) => c.tag === 'D007');
       if (d007) {
         const dc05 = d007.children.find((c) => c.tag === 'DC05');
@@ -529,6 +539,19 @@ export function extractGeometryFromNodes(
           for (let k = 0; k < idb.length; k++) {
             const h = idb[k].toString(16).toUpperCase();
             instPid += h.length === 1 ? '0' + h : h;
+          }
+          if (findFlat(tlvFlat(dc05.payload), 'DD05') !== null) {
+            const dicts = extractAttributeDictionaries(d007, options);
+            if (Object.keys(dicts).length > 0) {
+              instAttrDicts = dicts;
+              const dynamic = dicts['dynamic_attributes'];
+              if (dynamic) {
+                instProps = {};
+                for (const key of Object.keys(dynamic)) {
+                  instProps[key] = stringifyVffAttrValue(dynamic[key]);
+                }
+              }
+            }
           }
         }
         const d107 = d007.children.find((c) => c.tag === 'D107');
@@ -559,6 +582,8 @@ export function extractGeometryFromNodes(
         materialId: instMatId,
         layerId: instLayerId,
         hidden: instHidden,
+        properties: instProps,
+        attributeDicts: instAttrDicts,
         children: el.children,
       });
     } else if (tag === '6942') {
@@ -611,6 +636,35 @@ export function extractGeometryFromNodes(
           hidden,
         });
       }
+    } else if (tag === '5C44') {
+      // VFF section plane (9313 -> 5C44 -> 5D44 plane, 5E44 name, 5F44 symbol, D007 drawbase).
+      const planeNode = findChildTag(el.children, '5D44');
+      const nameNode = findChildTag(el.children, '5E44');
+      const symbolNode = findChildTag(el.children, '5F44');
+      const flagsNode = findChildTag(el.children, 'D307');
+      const hidden = flagsNode && flagsNode.payload.length > 0 ? (flagsNode.payload[0] & 0x01) !== 0 : false;
+      const layerNode = findChildTag(el.children, 'D207');
+      const layerId =
+        layerNode && layerNode.payload.length > 0
+          ? parseVarInt(layerNode.payload, 0, layerNode.payload.length)
+          : null;
+      const plane: [number, number, number, number] =
+        planeNode && planeNode.payload.length === 32
+          ? [
+              readF64(planeNode.payload, 0),
+              readF64(planeNode.payload, 8),
+              readF64(planeNode.payload, 16),
+              readF64(planeNode.payload, 24),
+            ]
+          : [0.0, 0.0, 1.0, 0.0];
+      const decoder = new TextDecoder('utf-8');
+      builder.sectionPlanes.push({
+        plane,
+        name: nameNode ? decoder.decode(nameNode.payload) : '',
+        label: symbolNode ? decoder.decode(symbolNode.payload) : '',
+        hidden,
+        layerId,
+      });
     } else if (el.children && el.children.length > 0) {
       extractGeometryFromNodes(el.children, builder, options);
     }
