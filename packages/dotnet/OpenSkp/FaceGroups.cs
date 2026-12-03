@@ -46,6 +46,7 @@ namespace OpenSkp
             public bool UnpaintedBack;
             public bool Colorized;
             public int ColorizeType;
+            public (int R, int G, int B)? AvgRgb;
             public string? MaterialName;
             public List<(double X, double Y, double Z)> LocalVerts = new List<(double, double, double)>();
             public List<(double U, double V)> LocalUvs = new List<(double, double)>();
@@ -426,6 +427,9 @@ namespace OpenSkp
                 int? texIndex = ctx.TextureIndexFor(mat?.Texture, mat?.Name);
                 bool colorized = mat != null && texIndex.HasValue && mat.Colorized;
                 int colorizeType = colorized ? mat!.ColorizeType : 0;
+                (int R, int G, int B)? avgRgb = colorized && mat!.Texture?.AvgColor is var ac && ac.HasValue
+                    ? (ac.Value.R, ac.Value.G, ac.Value.B)
+                    : ((int R, int G, int B)?)null;
                 double transparency = ResolveTransparency(mat);
                 string matName = !string.IsNullOrEmpty(mat?.Name) ? mat!.Name : "";
                 var key = (color, doubleSided, texIndex, transparency, unpaintedBack, colorized, colorizeType, matName);
@@ -440,6 +444,7 @@ namespace OpenSkp
                         UnpaintedBack = unpaintedBack,
                         Colorized = colorized,
                         ColorizeType = colorizeType,
+                        AvgRgb = avgRgb,
                         MaterialName = matName.Length > 0 ? matName : null,
                     };
                     faceGroups[key] = group;

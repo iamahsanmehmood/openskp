@@ -721,23 +721,33 @@ void colorizePixelsImpl(
   int colorizeType,
   bool keepAlpha, [
   int maxBlockPixels = maxColorizeBlockPixels,
+  (int, int, int)? avgRgb,
 ]) {
   if (width <= 0 || height <= 0) return;
   final nPx = width * height;
   final outChannels = keepAlpha ? 4 : 3;
 
-  var sumR = 0;
-  var sumG = 0;
-  var sumB = 0;
-  for (var i = 0; i < nPx; i++) {
-    final p4 = i * 4;
-    sumR += rgba[p4];
-    sumG += rgba[p4 + 1];
-    sumB += rgba[p4 + 2];
+  final double avgR;
+  final double avgG;
+  final double avgB;
+  if (avgRgb != null) {
+    avgR = avgRgb.$1 / 255.0;
+    avgG = avgRgb.$2 / 255.0;
+    avgB = avgRgb.$3 / 255.0;
+  } else {
+    var sumR = 0;
+    var sumG = 0;
+    var sumB = 0;
+    for (var i = 0; i < nPx; i++) {
+      final p4 = i * 4;
+      sumR += rgba[p4];
+      sumG += rgba[p4 + 1];
+      sumB += rgba[p4 + 2];
+    }
+    avgR = (sumR ~/ nPx) / 255.0;
+    avgG = (sumG ~/ nPx) / 255.0;
+    avgB = (sumB ~/ nPx) / 255.0;
   }
-  final avgR = (sumR ~/ nPx) / 255.0;
-  final avgG = (sumG ~/ nPx) / 255.0;
-  final avgB = (sumB ~/ nPx) / 255.0;
   final (avgH, avgL, avgS) = _rgbToHlsF64(avgR, avgG, avgB);
   final (tgtH, tgtL, tgtS) = _rgbToHlsF64(
     targetRgb.$1 / 255.0,
@@ -881,6 +891,7 @@ Uint8List colorizeImageU8(
   int colorizeType, {
   bool keepAlpha = true,
   int maxBlockPixels = maxColorizeBlockPixels,
+  (int, int, int)? avgRgb,
 }) {
   if (width <= 0 || height <= 0) return Uint8List(0);
   final outChannels = keepAlpha ? 4 : 3;
@@ -894,6 +905,7 @@ Uint8List colorizeImageU8(
     colorizeType,
     keepAlpha,
     maxBlockPixels,
+    avgRgb,
   );
   return out;
 }
@@ -922,14 +934,28 @@ Map<String, dynamic> _linearizePbr(
   return newPbr;
 }
 
-(bool, int) _readColorizeInfo(Map<String, dynamic> mat) {
+(bool, int, (int, int, int)?) _readColorizeInfo(Map<String, dynamic> mat) {
   final extras = mat['extras'];
   final sketchup = extras is Map ? extras['sketchup'] : null;
   if (sketchup is! Map || sketchup['colorized'] != true) {
-    return (false, 0);
+    return (false, 0, null);
   }
   final ct = sketchup['colorize_type'];
-  return (true, ct is num ? ct.toInt() : 0);
+  (int, int, int)? avgRgb;
+  final rawAvg = sketchup['avg_color'];
+  if (rawAvg is List && rawAvg.length >= 3) {
+    final a0 = rawAvg[0];
+    final a1 = rawAvg[1];
+    final a2 = rawAvg[2];
+    if (a0 is num && a1 is num && a2 is num) {
+      avgRgb = (
+        _clampByte(a0.toInt()),
+        _clampByte(a1.toInt()),
+        _clampByte(a2.toInt()),
+      );
+    }
+  }
+  return (true, ct is num ? ct.toInt() : 0, avgRgb);
 }
 
 int _clampByte(int v) => v < 0 ? 0 : (v > 255 ? 255 : v);
@@ -999,7 +1025,7 @@ class _DecodedEntry {
     }
   }
 
-  final uniqueColorizeKeys = <(int, int, int, int, int)>{};
+  final uniqueColorizeKeys = <(int, int, int, int, int, (int, int, int)?)>{};
   final remainingVariants = <int, int>{};
   for (final rawMat in rawMaterials) {
     final pbr = rawMat['pbrMetallicRoughness'] as Map<String, dynamic>?;
@@ -1015,17 +1041,18 @@ class _DecodedEntry {
     final tex = rawTextures[texIdx];
     if (tex.mimeType != 'image/png' && tex.mimeType != 'image/jpeg') continue;
     if (tex.mimeType == 'image/jpeg' && imageCodec == null) continue;
-    final (isCol, ctype) = _readColorizeInfo(rawMat);
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(rawMat);
     if (!isCol) continue;
     final (r, g, b) = _quantizeTargetRgb(pbr);
-    if (uniqueColorizeKeys.add((texIdx, ctype, r, g, b))) {
+    if (uniqueColorizeKeys.add((texIdx, ctype, r, g, b, avgRgb))) {
       remainingVariants[texIdx] = (remainingVariants[texIdx] ?? 0) + 1;
     }
   }
 
   final outTextures = <SceneTexture>[];
   final plainByTex = <int, int>{};
-  final bakedByKey = <(int, int, int, int, int), (int, bool)>{};
+  final bakedByKey =
+      <(int, int, int, int, int, (int, int, int)?), (int, bool)>{};
   final decodedByTex = <int, _DecodedEntry?>{};
   var warnedNoJpegCodec = false;
 
@@ -1122,7 +1149,7 @@ class _DecodedEntry {
     final alpha =
         (bcf is List && bcf.length > 3) ? (bcf[3] as num).toDouble() : 1.0;
 
-    final (isCol, ctype) = _readColorizeInfo(m);
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(m);
     if (!isCol) {
       final mapped = getPlainTextureIndex(texIdx);
       final newPbr = Map<String, dynamic>.from(pbr)
@@ -1151,7 +1178,7 @@ class _DecodedEntry {
     }
 
     final (r, g, b) = _quantizeTargetRgb(pbr);
-    final ckey = (texIdx, ctype, r, g, b);
+    final ckey = (texIdx, ctype, r, g, b, avgRgb);
     var resolved = bakedByKey[ckey];
     if (resolved == null) {
       final rem = (remainingVariants[texIdx] ?? 1) - 1;
@@ -1174,6 +1201,7 @@ class _DecodedEntry {
               (r, g, b),
               ctype,
               keepAlpha: true,
+              avgRgb: avgRgb,
             );
             if (rem <= 0) decodedByTex.remove(texIdx);
             encoded = imageCodec!.encode(
@@ -1207,6 +1235,8 @@ class _DecodedEntry {
                 (r, g, b),
                 ctype,
                 keepAlpha,
+                maxColorizeBlockPixels,
+                avgRgb,
               );
               encoded = encodePngU8(
                 Uint8List.sublistView(rawRgba, 0, nPx * outCh),
@@ -1223,6 +1253,7 @@ class _DecodedEntry {
                 (r, g, b),
                 ctype,
                 keepAlpha: keepAlpha,
+                avgRgb: avgRgb,
               );
               encoded =
                   encodePngU8(baked, decoded.width, decoded.height, outCh);
@@ -1283,7 +1314,8 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
     if (skp is Map) {
       final nextSkp = Map<String, dynamic>.from(skp)
         ..remove('colorized')
-        ..remove('colorize_type');
+        ..remove('colorize_type')
+        ..remove('avg_color');
       if (nextSkp.isNotEmpty) {
         nextExtras['sketchup'] = nextSkp;
       } else {
@@ -1326,7 +1358,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
         texIdx >= rawTextures.length) {
       continue;
     }
-    final (isCol, _) = _readColorizeInfo(rawMat);
+    final (isCol, _, _) = _readColorizeInfo(rawMat);
     if (isCol) {
       hasColorized = true;
       break;
@@ -1336,7 +1368,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
     return (rawTextures, rawMaterials);
   }
 
-  final uniqueColorizeKeys = <(int, int, int, int, int)>{};
+  final uniqueColorizeKeys = <(int, int, int, int, int, (int, int, int)?)>{};
   final remainingVariants = <int, int>{};
   var sawUnbakedJpegWithoutCodec = false;
   for (final rawMat in rawMaterials) {
@@ -1350,7 +1382,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
         texIdx >= rawTextures.length) {
       continue;
     }
-    final (isCol, ctype) = _readColorizeInfo(rawMat);
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(rawMat);
     if (!isCol) continue;
     final tex = rawTextures[texIdx];
     if (tex.mimeType != 'image/png' && tex.mimeType != 'image/jpeg') continue;
@@ -1359,7 +1391,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
       continue;
     }
     final (r, g, b) = _quantizeTargetRgb(pbr);
-    if (uniqueColorizeKeys.add((texIdx, ctype, r, g, b))) {
+    if (uniqueColorizeKeys.add((texIdx, ctype, r, g, b, avgRgb))) {
       remainingVariants[texIdx] = (remainingVariants[texIdx] ?? 0) + 1;
     }
   }
@@ -1376,7 +1408,8 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
 
   final outTextures = <SceneTexture>[];
   final plainByTex = <int, int>{};
-  final bakedByKey = <(int, int, int, int, int), (int, bool)>{};
+  final bakedByKey =
+      <(int, int, int, int, int, (int, int, int)?), (int, bool)>{};
   final decodedByTex = <int, _DecodedEntry?>{};
   var warnedNoJpegCodec = false;
 
@@ -1456,7 +1489,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
     }
     final tex = rawTextures[texIdx];
 
-    final (isCol, ctype) = _readColorizeInfo(m);
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(m);
     if (!isCol) {
       final mapped = getPlainTextureIndex(texIdx);
       if (mapped == texIdx) return m;
@@ -1492,7 +1525,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
     }
 
     final (r, g, b) = _quantizeTargetRgb(pbr);
-    final ckey = (texIdx, ctype, r, g, b);
+    final ckey = (texIdx, ctype, r, g, b, avgRgb);
     var resolved = bakedByKey[ckey];
     if (resolved == null) {
       final rem = (remainingVariants[texIdx] ?? 1) - 1;
@@ -1515,6 +1548,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
               (r, g, b),
               ctype,
               keepAlpha: true,
+              avgRgb: avgRgb,
             );
             if (rem <= 0) decodedByTex.remove(texIdx);
             encoded = imageCodec!.encode(
@@ -1548,6 +1582,8 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
                 (r, g, b),
                 ctype,
                 keepAlpha,
+                maxColorizeBlockPixels,
+                avgRgb,
               );
               encoded = encodePngU8(
                 Uint8List.sublistView(rawRgba, 0, nPx * outCh),
@@ -1564,6 +1600,7 @@ Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
                 (r, g, b),
                 ctype,
                 keepAlpha: keepAlpha,
+                avgRgb: avgRgb,
               );
               encoded =
                   encodePngU8(baked, decoded.width, decoded.height, outCh);

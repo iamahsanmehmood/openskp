@@ -93,25 +93,35 @@ Hls64 rgb_to_hls_f64(double r, double g, double b) {
 
 void colorize_pixels_impl(const std::uint8_t* rgba, std::uint8_t* dst, int width, int height,
                           Color3 target_rgb, int colorize_type, bool keep_alpha,
-                          std::size_t max_block_pixels) {
+                          std::size_t max_block_pixels,
+                          std::optional<Color3> avg_rgb = std::nullopt) {
   if (width <= 0 || height <= 0) return;
   const std::size_t w_px = static_cast<std::size_t>(width);
   const std::size_t h_px = static_cast<std::size_t>(height);
   const std::size_t n_px = w_px * h_px;
   const std::size_t out_channels = keep_alpha ? 4u : 3u;
 
-  // SUTextureGetAverageColor truncates each channel's mean over all pixels to uint8.
-  std::uint64_t sum_r = 0;
-  std::uint64_t sum_g = 0;
-  std::uint64_t sum_b = 0;
-  for (std::size_t i = 0; i < n_px; ++i) {
-    sum_r += rgba[i * 4 + 0];
-    sum_g += rgba[i * 4 + 1];
-    sum_b += rgba[i * 4 + 2];
+  double avg_r = 0.0;
+  double avg_g = 0.0;
+  double avg_b = 0.0;
+  if (avg_rgb) {
+    avg_r = (*avg_rgb)[0] / 255.0;
+    avg_g = (*avg_rgb)[1] / 255.0;
+    avg_b = (*avg_rgb)[2] / 255.0;
+  } else {
+    // SUTextureGetAverageColor truncates each channel's mean over all pixels to uint8.
+    std::uint64_t sum_r = 0;
+    std::uint64_t sum_g = 0;
+    std::uint64_t sum_b = 0;
+    for (std::size_t i = 0; i < n_px; ++i) {
+      sum_r += rgba[i * 4 + 0];
+      sum_g += rgba[i * 4 + 1];
+      sum_b += rgba[i * 4 + 2];
+    }
+    avg_r = static_cast<double>(sum_r / n_px) / 255.0;
+    avg_g = static_cast<double>(sum_g / n_px) / 255.0;
+    avg_b = static_cast<double>(sum_b / n_px) / 255.0;
   }
-  const double avg_r = static_cast<double>(sum_r / n_px) / 255.0;
-  const double avg_g = static_cast<double>(sum_g / n_px) / 255.0;
-  const double avg_b = static_cast<double>(sum_b / n_px) / 255.0;
   const Hls64 avg = rgb_to_hls_f64(avg_r, avg_g, avg_b);
   const Hls64 tgt =
       rgb_to_hls_f64(target_rgb[0] / 255.0, target_rgb[1] / 255.0, target_rgb[2] / 255.0);
@@ -453,12 +463,13 @@ std::optional<DecodedRgbaImage> decode_texture_rgba(const ByteBuffer& data,
 }
 
 ByteBuffer colorize_image_u8(const std::uint8_t* rgba, int width, int height, Color3 target_rgb,
-                             int colorize_type, bool keep_alpha, std::size_t max_block_pixels) {
+                             int colorize_type, bool keep_alpha, std::size_t max_block_pixels,
+                             std::optional<Color3> avg_rgb) {
   if (!rgba || width <= 0 || height <= 0) return {};
   const std::size_t out_channels = keep_alpha ? 4u : 3u;
   ByteBuffer out(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * out_channels);
   colorize_pixels_impl(rgba, out.data(), width, height, target_rgb, colorize_type, keep_alpha,
-                       max_block_pixels);
+                       max_block_pixels, avg_rgb);
   return out;
 }
 
@@ -838,7 +849,7 @@ ResolvedGltfTextures resolve_gltf_textures(
     }
   }
 
-  using BakeKey = std::tuple<std::size_t, bool, int, Color3>;
+  using BakeKey = std::tuple<std::size_t, bool, int, Color3, std::optional<Color3>>;
 
   // Count distinct colorized variants per source texture so a large decoded
   // RGBA buffer can be colorized in place and released immediately on its
@@ -860,7 +871,7 @@ ResolvedGltfTextures resolve_gltf_textures(
         static_cast<std::uint8_t>(
             std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[2] * 255.0)), 0, 255)),
     };
-    const BakeKey ckey{tex_idx, true, mat.colorize_type, target_rgb};
+    const BakeKey ckey{tex_idx, true, mat.colorize_type, target_rgb, mat.texture_avg_color};
     if (unique_colorize_keys.insert(ckey).second) {
       ++remaining_variants[tex_idx];
     }
@@ -870,7 +881,7 @@ ResolvedGltfTextures resolve_gltf_textures(
   std::map<std::size_t, std::optional<DecodedRgbaImage>> decoded_by_tex;
 
   auto get_plain_image = [&](std::size_t tex_idx) -> int {
-    const BakeKey key{tex_idx, false, 0, {0, 0, 0}};
+    const BakeKey key{tex_idx, false, 0, {0, 0, 0}, std::nullopt};
     auto hit = image_by_key.find(key);
     if (hit != image_by_key.end() && hit->second.gltf_texture_index.has_value()) {
       return *hit->second.gltf_texture_index;
@@ -924,7 +935,7 @@ ResolvedGltfTextures resolve_gltf_textures(
         static_cast<std::uint8_t>(
             std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[2] * 255.0)), 0, 255)),
     };
-    const BakeKey ckey{tex_idx, true, mat.colorize_type, target_rgb};
+    const BakeKey ckey{tex_idx, true, mat.colorize_type, target_rgb, mat.texture_avg_color};
     auto hit = image_by_key.find(ckey);
     if (hit != image_by_key.end()) {
       out.by_material[mat_i] = hit->second;
@@ -964,7 +975,7 @@ ResolvedGltfTextures resolve_gltf_textures(
       // decoded stbi buffer (0 extra pixel allocation), encode, and release it.
       colorize_pixels_impl(decoded->pixels.get(), decoded->pixels.get(), decoded->width,
                            decoded->height, target_rgb, mat.colorize_type, keep_alpha,
-                           kMaxColorizeBlockPixels);
+                           kMaxColorizeBlockPixels, mat.texture_avg_color);
       if (output_mime == "image/jpeg") {
         encoded = encode_jpeg_444(decoded->pixels.get(), decoded->width, decoded->height,
                                   out_channels, 95);
@@ -974,9 +985,9 @@ ResolvedGltfTextures resolve_gltf_textures(
       }
       decoded_by_tex.erase(tex_idx);
     } else {
-      ByteBuffer baked =
-          colorize_image_u8(decoded->pixels.get(), decoded->width, decoded->height, target_rgb,
-                            mat.colorize_type, keep_alpha, kMaxColorizeBlockPixels);
+      ByteBuffer baked = colorize_image_u8(decoded->pixels.get(), decoded->width, decoded->height,
+                                           target_rgb, mat.colorize_type, keep_alpha,
+                                           kMaxColorizeBlockPixels, mat.texture_avg_color);
       if (output_mime == "image/jpeg") {
         encoded = encode_jpeg_444(baked.data(), decoded->width, decoded->height, out_channels, 95);
       } else {
@@ -1009,7 +1020,7 @@ void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMa
   }
   if (!has_colorized) return;
 
-  using BakeKey = std::tuple<std::size_t, int, Color3>;
+  using BakeKey = std::tuple<std::size_t, int, Color3, std::optional<Color3>>;
   std::set<BakeKey> unique_colorize_keys;
   std::map<std::size_t, std::size_t> remaining_variants;
   for (const auto& mat : materials) {
@@ -1026,7 +1037,7 @@ void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMa
         static_cast<std::uint8_t>(
             std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[2] * 255.0)), 0, 255)),
     };
-    const BakeKey ckey{tex_idx, mat.colorize_type, target_rgb};
+    const BakeKey ckey{tex_idx, mat.colorize_type, target_rgb, mat.texture_avg_color};
     if (unique_colorize_keys.insert(ckey).second) {
       ++remaining_variants[tex_idx];
     }
@@ -1085,7 +1096,7 @@ void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMa
         static_cast<std::uint8_t>(
             std::clamp(static_cast<int>(std::lround(pbr.base_color_factor[2] * 255.0)), 0, 255)),
     };
-    const BakeKey ckey{tex_idx, mat.colorize_type, target_rgb};
+    const BakeKey ckey{tex_idx, mat.colorize_type, target_rgb, mat.texture_avg_color};
     auto hit = baked_by_key.find(ckey);
     if (hit == baked_by_key.end()) {
       auto& rem = remaining_variants[tex_idx];
@@ -1117,7 +1128,7 @@ void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMa
         if (rem == 0) {
           colorize_pixels_impl(decoded->pixels.get(), decoded->pixels.get(), decoded->width,
                                decoded->height, target_rgb, mat.colorize_type, keep_alpha,
-                               kMaxColorizeBlockPixels);
+                               kMaxColorizeBlockPixels, mat.texture_avg_color);
           if (output_mime == "image/jpeg") {
             encoded = encode_jpeg_444(decoded->pixels.get(), decoded->width, decoded->height,
                                       out_channels, 95);
@@ -1127,9 +1138,9 @@ void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMa
           }
           decoded_by_tex.erase(tex_idx);
         } else {
-          ByteBuffer baked =
-              colorize_image_u8(decoded->pixels.get(), decoded->width, decoded->height, target_rgb,
-                                mat.colorize_type, keep_alpha, kMaxColorizeBlockPixels);
+          ByteBuffer baked = colorize_image_u8(
+              decoded->pixels.get(), decoded->width, decoded->height, target_rgb, mat.colorize_type,
+              keep_alpha, kMaxColorizeBlockPixels, mat.texture_avg_color);
           if (output_mime == "image/jpeg") {
             encoded =
                 encode_jpeg_444(baked.data(), decoded->width, decoded->height, out_channels, 95);
@@ -1148,6 +1159,7 @@ void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMa
     if (hit->second.second) {
       mat.colorized = false;
       mat.colorize_type = 0;
+      mat.texture_avg_color = std::nullopt;
     }
   }
 

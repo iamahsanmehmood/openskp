@@ -276,8 +276,18 @@ class InstancedSceneBuilder {
     final textures = <SceneTexture>[];
     final textureIndexFor = createTextureIndexFor(textures, options);
 
-    final colorToMaterialIndex =
-        <((int, int, int), bool, int?, double, bool, int, String?), int>{};
+    final colorToMaterialIndex = <
+        (
+          (int, int, int),
+          bool,
+          int?,
+          double,
+          bool,
+          int,
+          (int, int, int)?,
+          String?,
+        ),
+        int>{};
     final gltfMaterials = <Map<String, dynamic>>[];
 
     int getMaterialIndex(
@@ -288,9 +298,11 @@ class InstancedSceneBuilder {
       bool colorized = false,
       int colorizeType = 0,
       String? materialName,
+      (int, int, int)? avgRgb,
     ]) {
       final effectiveColorized = colorized && textureIndex != null;
       final effectiveColorizeType = effectiveColorized ? colorizeType : 0;
+      final effectiveAvgRgb = effectiveColorized ? avgRgb : null;
       final normalizedName =
           (materialName != null && materialName.isNotEmpty) ? materialName : null;
       final key = (
@@ -300,6 +312,7 @@ class InstancedSceneBuilder {
         transparency,
         effectiveColorized,
         effectiveColorizeType,
+        effectiveAvgRgb,
         normalizedName,
       );
       final existing = colorToMaterialIndex[key];
@@ -319,12 +332,18 @@ class InstancedSceneBuilder {
         material['name'] = normalizedName;
       }
       if (effectiveColorized) {
-        material['extras'] = <String, dynamic>{
-          'sketchup': <String, dynamic>{
-            'colorized': true,
-            'colorize_type': effectiveColorizeType,
-          },
+        final skpExtras = <String, dynamic>{
+          'colorized': true,
+          'colorize_type': effectiveColorizeType,
         };
+        if (effectiveAvgRgb != null) {
+          skpExtras['avg_color'] = <int>[
+            effectiveAvgRgb.$1,
+            effectiveAvgRgb.$2,
+            effectiveAvgRgb.$3,
+          ];
+        }
+        material['extras'] = <String, dynamic>{'sketchup': skpExtras};
       }
       if (doubleSided) material['doubleSided'] = true;
       // See scene.dart's getMaterialIndex for why: BLEND for genuinely
@@ -486,7 +505,9 @@ class InstancedSceneBuilder {
           final dataKey = (data != null && data.isNotEmpty) ? '${byteContentKey(data)}' : '-';
           final tileW = tex.xScale > 1e-9 ? tex.xScale : 1.0;
           final tileH = tex.yScale > 1e-9 ? tex.yScale : 1.0;
-          texPart = '$dataKey:${tileW}x$tileH';
+          final ac = tex.avgColor;
+          final avgPart = ac != null ? '${ac.$1},${ac.$2},${ac.$3}' : '-';
+          texPart = '$dataKey:${tileW}x$tileH:$avgPart';
         } else {
           texPart = '-';
         }
@@ -585,6 +606,7 @@ class InstancedSceneBuilder {
             colorized,
             colorizeType,
             materialName,
+            group.avgRgb,
           ),
           unpaintedBack: unpaintedBack,
         ));

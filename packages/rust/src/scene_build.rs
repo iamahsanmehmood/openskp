@@ -489,6 +489,7 @@ impl<'a> Baker<'a> {
                     } else {
                         0
                     };
+                    gm.texture_avg_color = if gm.colorized { mat_key.avg_rgb } else { None };
                     self.scene.gltf_materials.push(gm);
                     self.materials.insert(mat_key, idx);
                     idx

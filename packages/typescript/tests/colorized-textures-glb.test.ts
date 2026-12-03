@@ -1068,4 +1068,88 @@ describe('Colorized textures in GLB and instanced GLB (#285)', () => {
       }
     }
   });
+
+  it('uses stored <mat:texture avgColor> when different from pixel mean and falls back when missing', () => {
+    const writerGroundTruth: Record<string, { srgb: [number, number, number]; rgb: number[] }> = {
+      MosaicPlain: {
+        srgb: [120, 120, 100],
+        rgb: [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+      },
+      MosaicShiftStoredAvg: {
+        srgb: [40, 150, 210],
+        rgb: [31, 169, 223, 179, 35, 123, 213, 210, 41, 80, 74, 170],
+      },
+      MosaicTintStoredAvg: {
+        srgb: [195, 110, 45],
+        rgb: [220, 118, 40, 180, 100, 40, 210, 119, 50, 170, 119, 80],
+      },
+      MosaicIdentityStoredAvg: {
+        srgb: [165, 95, 55],
+        rgb: [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+      },
+    };
+
+    const skp = SkpFile.open(path.join(__dirname, 'fixtures', 'writer_colorized_avgcolor_2021.skp'));
+    const scene = skp.buildScene();
+    const instanced = skp.buildInstancedScene();
+
+    for (const built of [scene, instanced]) {
+      const byName = new Map<string, any>();
+      for (const m of built.gltfMaterials as any[]) {
+        if (m.pbrMetallicRoughness?.baseColorTexture) {
+          byName.set(m.name, m);
+        }
+      }
+      expect([...byName.keys()].sort()).toEqual(Object.keys(writerGroundTruth).sort());
+      for (const [mname, gt] of Object.entries(writerGroundTruth)) {
+        const mat = byName.get(mname)!;
+        expect(mat.extras).toBeUndefined();
+        const bcf = mat.pbrMetallicRoughness.baseColorFactor;
+        expect(bcf[0]).toBeCloseTo(gt.srgb[0] / 255, 4);
+        expect(bcf[1]).toBeCloseTo(gt.srgb[1] / 255, 4);
+        expect(bcf[2]).toBeCloseTo(gt.srgb[2] / 255, 4);
+        expect(bcf[3]).toBeCloseTo(1.0, 4);
+        const tex = built.textures[mat.pbrMetallicRoughness.baseColorTexture.index];
+        const dec = decodePngRgba(tex.data);
+        expect(dec.width).toBe(2);
+        expect(dec.height).toBe(2);
+        for (let p = 0; p < 4; p++) {
+          for (let c = 0; c < 3; c++) {
+            expect(Math.abs(dec.rgba[p * 4 + c] - gt.rgb[p * 3 + c])).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+    }
+
+    const srcRgba = new Uint8Array([
+      220, 60, 40, 255, 40, 180, 70, 255,
+      50, 80, 210, 255, 170, 160, 80, 255,
+    ]);
+    const fallbackRgb = colorizeImageU8(srcRgba, 2, 2, [40, 150, 210], 0, false);
+    const storedRgb = colorizeImageU8(srcRgba, 2, 2, [40, 150, 210], 0, false, undefined, [210, 75, 45]);
+    let maxDiff = 0;
+    for (let i = 0; i < 12; i++) {
+      maxDiff = Math.max(maxDiff, Math.abs(storedRgb[i] - fallbackRgb[i]));
+    }
+    expect(maxDiff).toBeGreaterThan(50);
+
+    for (const glbBytes of [
+      toGLB(scene, { textures: true }),
+      toInstancedGLB(instanced, { textures: true }),
+    ]) {
+      const { json, binary } = parseGlb(glbBytes);
+      for (const m of json.materials) {
+        if (!m.pbrMetallicRoughness?.baseColorTexture) continue;
+        const gt = writerGroundTruth[m.name];
+        expect(m.extras).toBeUndefined();
+        const imgIdx = json.textures[m.pbrMetallicRoughness.baseColorTexture.index].source;
+        const dec = decodePngRgba(extractGlbImageBytes(json, binary, imgIdx));
+        for (let p = 0; p < 4; p++) {
+          for (let c = 0; c < 3; c++) {
+            expect(Math.abs(dec.rgba[p * 4 + c] - gt.rgb[p * 3 + c])).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+    }
+  });
 });

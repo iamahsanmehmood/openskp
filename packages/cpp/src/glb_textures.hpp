@@ -63,7 +63,8 @@ std::optional<DecodedRgbaImage> decode_texture_rgba(const ByteBuffer& data,
 /// SUTextureGetColorizedImageRep within 1/255.
 ByteBuffer colorize_image_u8(const std::uint8_t* rgba, int width, int height, Color3 target_rgb,
                              int colorize_type, bool keep_alpha = true,
-                             std::size_t max_block_pixels = kMaxColorizeBlockPixels);
+                             std::size_t max_block_pixels = kMaxColorizeBlockPixels,
+                             std::optional<Color3> avg_rgb = std::nullopt);
 
 /// Encode 8-bit RGB (channels = 3) or RGBA (channels = 4) pixels to PNG bytes.
 ByteBuffer encode_png_u8(const std::uint8_t* pixels, int width, int height, int channels);

@@ -54,12 +54,13 @@ struct GroupKey {
   bool colorized{};
   int colorize_type{};
   std::string material_name;
+  std::optional<Color3> avg_rgb;
 
   bool operator<(const GroupKey& other) const {
     return std::tie(color, double_sided, texture_index, unpainted_back, colorized, colorize_type,
-                    material_name) < std::tie(other.color, other.double_sided, other.texture_index,
-                                              other.unpainted_back, other.colorized,
-                                              other.colorize_type, other.material_name);
+                    material_name, avg_rgb) <
+           std::tie(other.color, other.double_sided, other.texture_index, other.unpainted_back,
+                    other.colorized, other.colorize_type, other.material_name, other.avg_rgb);
   }
 };
 

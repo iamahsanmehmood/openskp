@@ -869,26 +869,37 @@ namespace OpenSkp
             (int R, int G, int B) targetRgb,
             int colorizeType,
             bool keepAlpha,
-            int maxBlockPixels = MaxColorizeBlockPixels)
+            int maxBlockPixels = MaxColorizeBlockPixels,
+            (int R, int G, int B)? avgRgb = null)
         {
             if (width <= 0 || height <= 0) return;
             int nPx = width * height;
             int outChannels = keepAlpha ? 4 : 3;
 
-            ulong sumR = 0;
-            ulong sumG = 0;
-            ulong sumB = 0;
-            for (int i = 0; i < nPx; i++)
+            double avgR, avgG, avgB;
+            if (avgRgb.HasValue)
             {
-                int p4 = i * 4;
-                sumR += rgba[p4];
-                sumG += rgba[p4 + 1];
-                sumB += rgba[p4 + 2];
+                avgR = avgRgb.Value.R / 255.0;
+                avgG = avgRgb.Value.G / 255.0;
+                avgB = avgRgb.Value.B / 255.0;
             }
-            ulong uPx = (ulong)nPx;
-            double avgR = (double)(sumR / uPx) / 255.0;
-            double avgG = (double)(sumG / uPx) / 255.0;
-            double avgB = (double)(sumB / uPx) / 255.0;
+            else
+            {
+                ulong sumR = 0;
+                ulong sumG = 0;
+                ulong sumB = 0;
+                for (int i = 0; i < nPx; i++)
+                {
+                    int p4 = i * 4;
+                    sumR += rgba[p4];
+                    sumG += rgba[p4 + 1];
+                    sumB += rgba[p4 + 2];
+                }
+                ulong uPx = (ulong)nPx;
+                avgR = (double)(sumR / uPx) / 255.0;
+                avgG = (double)(sumG / uPx) / 255.0;
+                avgB = (double)(sumB / uPx) / 255.0;
+            }
             var (avgH, avgL, avgS) = RgbToHlsF64(avgR, avgG, avgB);
             var (tgtH, tgtL, tgtS) = RgbToHlsF64(
                 targetRgb.R / 255.0,
@@ -1027,12 +1038,13 @@ namespace OpenSkp
             (int R, int G, int B) targetRgb,
             int colorizeType,
             bool keepAlpha = true,
-            int maxBlockPixels = MaxColorizeBlockPixels)
+            int maxBlockPixels = MaxColorizeBlockPixels,
+            (int R, int G, int B)? avgRgb = null)
         {
             if (width <= 0 || height <= 0) return Array.Empty<byte>();
             int outChannels = keepAlpha ? 4 : 3;
             var output = new byte[width * height * outChannels];
-            ColorizePixelsImpl(rgba, output, width, height, targetRgb, colorizeType, keepAlpha, maxBlockPixels);
+            ColorizePixelsImpl(rgba, output, width, height, targetRgb, colorizeType, keepAlpha, maxBlockPixels, avgRgb);
             return output;
         }
 
@@ -1107,9 +1119,13 @@ namespace OpenSkp
             };
         }
 
-        private static bool TryGetColorizeInfo(IDictionary<string, object> mat, out int colorizeType)
+        private static bool TryGetColorizeInfo(
+            IDictionary<string, object> mat,
+            out int colorizeType,
+            out (int R, int G, int B)? avgRgb)
         {
             colorizeType = 0;
+            avgRgb = null;
             if (!mat.TryGetValue("extras", out var extrasObj)) return false;
             var extras = ToObjectDictionary(extrasObj);
             if (extras == null || !extras.TryGetValue("sketchup", out var skpObj)) return false;
@@ -1121,6 +1137,19 @@ namespace OpenSkp
             if (skp.TryGetValue("colorize_type", out var ctObj) && ctObj != null)
             {
                 colorizeType = Convert.ToInt32(ctObj, CultureInfo.InvariantCulture);
+            }
+            if (skp.TryGetValue("avg_color", out var avgObj) && avgObj is IEnumerable avgEnum && avgObj is not string)
+            {
+                var comps = new List<int>(3);
+                foreach (var item in avgEnum)
+                {
+                    if (comps.Count >= 3) break;
+                    comps.Add(ClampByte(Convert.ToInt32(item, CultureInfo.InvariantCulture)));
+                }
+                if (comps.Count == 3)
+                {
+                    avgRgb = (comps[0], comps[1], comps[2]);
+                }
             }
             return true;
         }
@@ -1216,7 +1245,7 @@ namespace OpenSkp
                 }
             }
 
-            var uniqueColorizeKeys = new HashSet<(int TexIdx, int ColorizeType, int R, int G, int B)>();
+            var uniqueColorizeKeys = new HashSet<(int TexIdx, int ColorizeType, int R, int G, int B, (int, int, int)? AvgRgb)>();
             var remainingVariants = new Dictionary<int, int>();
             foreach (var rawMat in rawMaterials)
             {
@@ -1230,9 +1259,9 @@ namespace OpenSkp
                 var tex = rawTextures[texIdx];
                 if (tex.MimeType != "image/png" && tex.MimeType != "image/jpeg") continue;
                 if (tex.MimeType == "image/jpeg" && imageCodec == null) continue;
-                if (!TryGetColorizeInfo(dict, out int ctype)) continue;
+                if (!TryGetColorizeInfo(dict, out int ctype, out var avgRgb)) continue;
                 var (r, g, b) = QuantizeTargetRgb(pbr);
-                if (uniqueColorizeKeys.Add((texIdx, ctype, r, g, b)))
+                if (uniqueColorizeKeys.Add((texIdx, ctype, r, g, b, avgRgb)))
                 {
                     remainingVariants[texIdx] = remainingVariants.TryGetValue(texIdx, out int cur) ? cur + 1 : 1;
                 }
@@ -1240,7 +1269,7 @@ namespace OpenSkp
 
             var outTextures = new List<SceneTexture>(rawTextures.Count);
             var plainByTex = new Dictionary<int, int>();
-            var bakedByKey = new Dictionary<(int TexIdx, int ColorizeType, int R, int G, int B), (int Index, bool Baked)>();
+            var bakedByKey = new Dictionary<(int TexIdx, int ColorizeType, int R, int G, int B, (int, int, int)? AvgRgb), (int Index, bool Baked)>();
             var decodedByTex = new Dictionary<int, DecodedEntry?>();
             bool warnedNoJpegCodec = false;
 
@@ -1361,7 +1390,7 @@ namespace OpenSkp
                     alpha = parsedAlpha;
                 }
 
-                if (!TryGetColorizeInfo(dict, out int ctype))
+                if (!TryGetColorizeInfo(dict, out int ctype, out var avgRgb))
                 {
                     int mapped = GetPlainTextureIndex(texIdx);
                     var newPbr = new Dictionary<string, object>(pbr)
@@ -1402,7 +1431,7 @@ namespace OpenSkp
                 }
 
                 var (r, g, b) = QuantizeTargetRgb(pbr);
-                var ckey = (texIdx, ctype, r, g, b);
+                var ckey = (texIdx, ctype, r, g, b, avgRgb);
                 if (!bakedByKey.TryGetValue(ckey, out var resolved))
                 {
                     int rem = (remainingVariants.TryGetValue(texIdx, out int curRem) ? curRem : 1) - 1;
@@ -1429,7 +1458,8 @@ namespace OpenSkp
                                     decoded.Height,
                                     (r, g, b),
                                     ctype,
-                                    keepAlpha: true);
+                                    keepAlpha: true,
+                                    avgRgb: avgRgb);
                                 if (rem <= 0) decodedByTex.Remove(texIdx);
                                 encoded = imageCodec!.Encode(bakedRgba, decoded.Width, decoded.Height, "image/jpeg", 95);
                                 if (encoded == null || encoded.Length == 0)
@@ -1459,7 +1489,8 @@ namespace OpenSkp
                                         decoded.Height,
                                         (r, g, b),
                                         ctype,
-                                        keepAlpha);
+                                        keepAlpha,
+                                        avgRgb: avgRgb);
                                     encoded = EncodePngU8(rawRgba, decoded.Width, decoded.Height, outCh);
                                     decodedByTex.Remove(texIdx);
                                 }
@@ -1471,7 +1502,8 @@ namespace OpenSkp
                                         decoded.Height,
                                         (r, g, b),
                                         ctype,
-                                        keepAlpha);
+                                        keepAlpha,
+                                        avgRgb: avgRgb);
                                     encoded = EncodePngU8(baked, decoded.Width, decoded.Height, outCh);
                                 }
                             }
@@ -1544,6 +1576,7 @@ namespace OpenSkp
                         {
                             skp.Remove("colorized");
                             skp.Remove("colorize_type");
+                            skp.Remove("avg_color");
                             if (skp.Count > 0)
                             {
                                 extras["sketchup"] = skp;
@@ -1590,7 +1623,7 @@ namespace OpenSkp
                 var texRef = texRefObj as IDictionary<string, object> ?? ToObjectDictionary(texRefObj);
                 if (texRef == null || !texRef.TryGetValue("index", out var idxObj) || idxObj is not int texIdx) continue;
                 if (texIdx < 0 || texIdx >= rawTextures.Count) continue;
-                if (TryGetColorizeInfo(dict, out _))
+                if (TryGetColorizeInfo(dict, out _, out _))
                 {
                     hasColorized = true;
                     break;
@@ -1601,7 +1634,7 @@ namespace OpenSkp
                 return (rawTextures, rawMaterials);
             }
 
-            var uniqueColorizeKeys = new HashSet<(int TexIdx, int ColorizeType, int R, int G, int B)>();
+            var uniqueColorizeKeys = new HashSet<(int TexIdx, int ColorizeType, int R, int G, int B, (int, int, int)? AvgRgb)>();
             var remainingVariants = new Dictionary<int, int>();
             bool sawUnbakedJpegWithoutCodec = false;
             foreach (var rawMat in rawMaterials)
@@ -1613,7 +1646,7 @@ namespace OpenSkp
                 var texRef = texRefObj as IDictionary<string, object> ?? ToObjectDictionary(texRefObj);
                 if (texRef == null || !texRef.TryGetValue("index", out var idxObj) || idxObj is not int texIdx) continue;
                 if (texIdx < 0 || texIdx >= rawTextures.Count) continue;
-                if (!TryGetColorizeInfo(dict, out int ctype)) continue;
+                if (!TryGetColorizeInfo(dict, out int ctype, out var avgRgb)) continue;
                 var tex = rawTextures[texIdx];
                 if (tex.MimeType != "image/png" && tex.MimeType != "image/jpeg") continue;
                 if (tex.MimeType == "image/jpeg" && imageCodec == null)
@@ -1622,7 +1655,7 @@ namespace OpenSkp
                     continue;
                 }
                 var (r, g, b) = QuantizeTargetRgb(pbr);
-                if (uniqueColorizeKeys.Add((texIdx, ctype, r, g, b)))
+                if (uniqueColorizeKeys.Add((texIdx, ctype, r, g, b, avgRgb)))
                 {
                     remainingVariants[texIdx] = remainingVariants.TryGetValue(texIdx, out int cur) ? cur + 1 : 1;
                 }
@@ -1641,7 +1674,7 @@ namespace OpenSkp
 
             var outTextures = new List<SceneTexture>(rawTextures.Count);
             var plainByTex = new Dictionary<int, int>();
-            var bakedByKey = new Dictionary<(int TexIdx, int ColorizeType, int R, int G, int B), (int Index, bool Baked)>();
+            var bakedByKey = new Dictionary<(int TexIdx, int ColorizeType, int R, int G, int B, (int, int, int)? AvgRgb), (int Index, bool Baked)>();
             var decodedByTex = new Dictionary<int, DecodedEntry?>();
             bool warnedNoJpegCodec = false;
 
@@ -1738,7 +1771,7 @@ namespace OpenSkp
                 }
 
                 var tex = rawTextures[texIdx];
-                if (!TryGetColorizeInfo(dict, out int ctype))
+                if (!TryGetColorizeInfo(dict, out int ctype, out var avgRgb))
                 {
                     int mapped = GetPlainTextureIndex(texIdx);
                     if (mapped == texIdx)
@@ -1800,7 +1833,7 @@ namespace OpenSkp
                 }
 
                 var (r, g, b) = QuantizeTargetRgb(pbr);
-                var ckey = (texIdx, ctype, r, g, b);
+                var ckey = (texIdx, ctype, r, g, b, avgRgb);
                 if (!bakedByKey.TryGetValue(ckey, out var resolved))
                 {
                     int rem = (remainingVariants.TryGetValue(texIdx, out int curRem) ? curRem : 1) - 1;
@@ -1827,7 +1860,8 @@ namespace OpenSkp
                                     decoded.Height,
                                     (r, g, b),
                                     ctype,
-                                    keepAlpha: true);
+                                    keepAlpha: true,
+                                    avgRgb: avgRgb);
                                 if (rem <= 0) decodedByTex.Remove(texIdx);
                                 encoded = imageCodec!.Encode(bakedRgba, decoded.Width, decoded.Height, "image/jpeg", 95);
                                 if (encoded == null || encoded.Length == 0)
@@ -1857,7 +1891,8 @@ namespace OpenSkp
                                         decoded.Height,
                                         (r, g, b),
                                         ctype,
-                                        keepAlpha);
+                                        keepAlpha,
+                                        avgRgb: avgRgb);
                                     encoded = EncodePngU8(rawRgba, decoded.Width, decoded.Height, outCh);
                                     decodedByTex.Remove(texIdx);
                                 }
@@ -1869,7 +1904,8 @@ namespace OpenSkp
                                         decoded.Height,
                                         (r, g, b),
                                         ctype,
-                                        keepAlpha);
+                                        keepAlpha,
+                                        avgRgb: avgRgb);
                                     encoded = EncodePngU8(baked, decoded.Width, decoded.Height, outCh);
                                 }
                             }

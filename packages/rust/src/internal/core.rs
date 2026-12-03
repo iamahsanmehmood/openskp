@@ -270,11 +270,27 @@ fn material_xml(zip: &Zip, path: &[u8], xml: &[u8]) -> Result<Option<RawMaterial
     out.colorize_type = integer(&attr(a, "colorizeType"), 0);
     if let Some(tt) = find_open_tag(xml, 0, "texture", true) {
         let ta = &xml[tt.attrs];
+        let avg_raw = attr(ta, "avgColor");
+        let avg_trimmed = avg_raw.trim();
+        let avg_color =
+            if !avg_trimmed.is_empty() && avg_trimmed.bytes().all(|b| b.is_ascii_digit()) {
+                avg_trimmed.parse::<u32>().ok().map(|v| {
+                    [
+                        (v & 0xFF) as u8,
+                        ((v >> 8) & 0xFF) as u8,
+                        ((v >> 16) & 0xFF) as u8,
+                        ((v >> 24) & 0xFF) as u8,
+                    ]
+                })
+            } else {
+                None
+            };
         let mut t = RawTexture {
             filename: attr(ta, "textureFilename"),
             x_scale: number(&attr(ta, "xScale"), 0.0),
             y_scale: number(&attr(ta, "yScale"), 0.0),
             data: None,
+            avg_color,
         };
         let folder: &[u8] = match path.iter().rposition(|&c| c == b'/') {
             Some(s) => &path[..s],

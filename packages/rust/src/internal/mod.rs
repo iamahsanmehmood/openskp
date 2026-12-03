@@ -341,6 +341,7 @@ pub struct RawTexture {
     pub x_scale: f64,
     pub y_scale: f64,
     pub data: Option<Vec<u8>>,
+    pub avg_color: Option<[u8; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

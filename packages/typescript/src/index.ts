@@ -213,6 +213,7 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
               width: parsedMat.xScale,
               height: parsedMat.yScale,
               data: resolved.data,
+              ...(parsedMat.avgColor !== null ? { avgColor: parsedMat.avgColor } : {}),
             };
           }
           const matObj: Material = {

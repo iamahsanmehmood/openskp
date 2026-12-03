@@ -263,6 +263,12 @@ def _add_face_side(
     transparency = resolve_transparency(mat)
     colorized = bool(mat.get("colorized")) if mat and tex_index is not None else False
     colorize_type = int(mat.get("colorize_type") or 0) if mat and colorized else 0
+    raw_avg = tex.get("avg_color") if colorized and tex else None
+    avg_rgb: Optional[Tuple[int, int, int]] = (
+        (int(raw_avg[0]), int(raw_avg[1]), int(raw_avg[2]))
+        if raw_avg is not None and len(raw_avg) >= 3
+        else None
+    )
     key = (color, double_sided, tex_index, transparency, material_name, unpainted_back)
     group = face_groups.get(key)
     if group is None:
@@ -274,6 +280,7 @@ def _add_face_side(
             "material_name": material_name,
             "colorized": colorized,
             "colorize_type": colorize_type,
+            "avg_rgb": avg_rgb,
             "local_verts": [],
             "local_uvs": [],
             "normals_accum": [],

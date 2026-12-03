@@ -310,7 +310,7 @@ namespace OpenSkp
             var textures = new List<SceneTexture>();
             var textureIndexFor = FaceGroups.CreateTextureIndexFor(textures, options);
 
-            var colorToMaterialIndex = new Dictionary<((int, int, int) Color, bool DoubleSided, int? TextureIndex, double Transparency, bool Colorized, int ColorizeType, string MaterialName), int>();
+            var colorToMaterialIndex = new Dictionary<((int, int, int) Color, bool DoubleSided, int? TextureIndex, double Transparency, bool Colorized, int ColorizeType, (int, int, int)? AvgRgb, string MaterialName), int>();
             var gltfMaterials = new List<object>();
 
             int GetMaterialIndex(
@@ -320,12 +320,14 @@ namespace OpenSkp
                 double transparency = 1.0,
                 bool colorized = false,
                 int colorizeType = 0,
-                string? materialName = null)
+                string? materialName = null,
+                (int R, int G, int B)? avgRgb = null)
             {
                 bool effectiveColorized = colorized && textureIndex.HasValue;
                 int effectiveColorizeType = effectiveColorized ? colorizeType : 0;
+                (int R, int G, int B)? effectiveAvgRgb = effectiveColorized ? avgRgb : null;
                 string matNameKey = !string.IsNullOrEmpty(materialName) ? materialName! : "";
-                var key = (color, doubleSided, textureIndex, transparency, effectiveColorized, effectiveColorizeType, matNameKey);
+                var key = (color, doubleSided, textureIndex, transparency, effectiveColorized, effectiveColorizeType, effectiveAvgRgb, matNameKey);
                 if (colorToMaterialIndex.TryGetValue(key, out var existing)) return existing;
                 int idx = gltfMaterials.Count;
                 var pbr = new Dictionary<string, object>
@@ -345,13 +347,19 @@ namespace OpenSkp
                 }
                 if (effectiveColorized)
                 {
+                    var skpExtras = new Dictionary<string, object>
+                    {
+                        ["colorized"] = true,
+                        ["colorize_type"] = effectiveColorizeType,
+                    };
+                    if (effectiveAvgRgb.HasValue)
+                    {
+                        var ac = effectiveAvgRgb.Value;
+                        skpExtras["avg_color"] = new[] { ac.R, ac.G, ac.B };
+                    }
                     material["extras"] = new Dictionary<string, object>
                     {
-                        ["sketchup"] = new Dictionary<string, object>
-                        {
-                            ["colorized"] = true,
-                            ["colorize_type"] = effectiveColorizeType,
-                        },
+                        ["sketchup"] = skpExtras,
                     };
                 }
                 if (doubleSided) material["doubleSided"] = true;
@@ -535,10 +543,13 @@ namespace OpenSkp
                             : "-";
                         double tileW = tex.XScale > 1e-9 ? tex.XScale : 1.0;
                         double tileH = tex.YScale > 1e-9 ? tex.YScale : 1.0;
+                        string avgPart = tex.AvgColor.HasValue
+                            ? $"{tex.AvgColor.Value.R},{tex.AvgColor.Value.G},{tex.AvgColor.Value.B}"
+                            : "-";
                         texPart = string.Format(
                             System.Globalization.CultureInfo.InvariantCulture,
-                            "{0}:{1:R}x{2:R}",
-                            dataKey, tileW, tileH);
+                            "{0}:{1:R}x{2:R}:{3}",
+                            dataKey, tileW, tileH, avgPart);
                     }
                     else
                     {
@@ -648,7 +659,8 @@ namespace OpenSkp
                             group.Transparency,
                             group.Colorized,
                             group.ColorizeType,
-                            group.MaterialName),
+                            group.MaterialName,
+                            group.AvgRgb),
                         UnpaintedBack = group.UnpaintedBack,
                     });
                 }

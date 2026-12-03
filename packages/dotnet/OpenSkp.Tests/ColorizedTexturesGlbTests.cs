@@ -1235,5 +1235,109 @@ namespace OpenSkp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void WriterAvgColorFixtureUsesStoredAvgColorAndFallsBackWhenMissing()
+        {
+            var writerGroundTruth = new Dictionary<string, ((int R, int G, int B) Srgb, int[] Rgb)>
+            {
+                ["MosaicPlain"] = (
+                    (120, 120, 100),
+                    new[] { 220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80 }),
+                ["MosaicShiftStoredAvg"] = (
+                    (40, 150, 210),
+                    new[] { 31, 169, 223, 179, 35, 123, 213, 210, 41, 80, 74, 170 }),
+                ["MosaicTintStoredAvg"] = (
+                    (195, 110, 45),
+                    new[] { 220, 118, 40, 180, 100, 40, 210, 119, 50, 170, 119, 80 }),
+                ["MosaicIdentityStoredAvg"] = (
+                    (165, 95, 55),
+                    new[] { 220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80 }),
+            };
+
+            string path = FixturePath("writer_colorized_avgcolor_2021.skp");
+            var scene = SkpFile.BuildScene(path);
+            var instanced = SkpFile.BuildInstancedScene(path);
+
+            foreach (var (materials, textures) in new[]
+            {
+                (scene.GltfMaterials, scene.Textures),
+                (instanced.GltfMaterials, instanced.Textures),
+            })
+            {
+                var byName = new Dictionary<string, IDictionary<string, object>>();
+                foreach (var rawMat in materials)
+                {
+                    var dict = (IDictionary<string, object>)rawMat;
+                    var pbr = (IDictionary<string, object>)dict["pbrMetallicRoughness"];
+                    if (pbr.ContainsKey("baseColorTexture"))
+                    {
+                        byName[(string)dict["name"]] = dict;
+                    }
+                }
+                Assert.Equal(writerGroundTruth.Keys.OrderBy(k => k), byName.Keys.OrderBy(k => k));
+                foreach (var kv in writerGroundTruth)
+                {
+                    var mat = byName[kv.Key];
+                    Assert.False(mat.ContainsKey("extras"));
+                    var pbr = (IDictionary<string, object>)mat["pbrMetallicRoughness"];
+                    var bcf = (double[])pbr["baseColorFactor"];
+                    Assert.Equal(kv.Value.Srgb.R / 255.0, bcf[0], 4);
+                    Assert.Equal(kv.Value.Srgb.G / 255.0, bcf[1], 4);
+                    Assert.Equal(kv.Value.Srgb.B / 255.0, bcf[2], 4);
+                    Assert.Equal(1.0, bcf[3], 4);
+                    var texRef = (IDictionary<string, object>)pbr["baseColorTexture"];
+                    var dec = GlbTextures.DecodePngRgba(textures[(int)texRef["index"]].Data);
+                    Assert.Equal(2, dec.Width);
+                    Assert.Equal(2, dec.Height);
+                    for (int p = 0; p < 4; p++)
+                    {
+                        for (int c = 0; c < 3; c++)
+                        {
+                            Assert.InRange(Math.Abs(dec.Rgba[p * 4 + c] - kv.Value.Rgb[p * 3 + c]), 0, 1);
+                        }
+                    }
+                }
+            }
+
+            byte[] srcRgba =
+            {
+                220, 60, 40, 255, 40, 180, 70, 255,
+                50, 80, 210, 255, 170, 160, 80, 255,
+            };
+            byte[] fallbackRgb = GlbTextures.ColorizeImageU8(srcRgba, 2, 2, (40, 150, 210), 0, keepAlpha: false);
+            byte[] storedRgb = GlbTextures.ColorizeImageU8(srcRgba, 2, 2, (40, 150, 210), 0, keepAlpha: false, avgRgb: (210, 75, 45));
+            int maxDiff = 0;
+            for (int i = 0; i < 12; i++)
+            {
+                maxDiff = Math.Max(maxDiff, Math.Abs(storedRgb[i] - fallbackRgb[i]));
+            }
+            Assert.True(maxDiff > 50);
+
+            foreach (byte[] glbBytes in new[]
+            {
+                GlbExport.ToGlb(scene, new GlbOptions { Textures = true }),
+                InstancedGlbExport.ToInstancedGlb(instanced, new InstancedGlbOptions { Textures = true }),
+            })
+            {
+                var (json, binary) = ParseGlb(glbBytes);
+                foreach (var m in json.GetProperty("materials").EnumerateArray())
+                {
+                    var pbr = m.GetProperty("pbrMetallicRoughness");
+                    if (!pbr.TryGetProperty("baseColorTexture", out var texRef)) continue;
+                    var gt = writerGroundTruth[m.GetProperty("name").GetString()!];
+                    Assert.False(m.TryGetProperty("extras", out _));
+                    int imgIdx = json.GetProperty("textures")[texRef.GetProperty("index").GetInt32()].GetProperty("source").GetInt32();
+                    var dec = GlbTextures.DecodePngRgba(ExtractGlbImageBytes(json, binary, imgIdx));
+                    for (int p = 0; p < 4; p++)
+                    {
+                        for (int c = 0; c < 3; c++)
+                        {
+                            Assert.InRange(Math.Abs(dec.Rgba[p * 4 + c] - gt.Rgb[p * 3 + c]), 0, 1);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

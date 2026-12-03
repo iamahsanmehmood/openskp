@@ -43,6 +43,7 @@ pub struct GroupKey {
     pub colorized: bool,
     pub colorize_type: i32,
     pub material_name: String,
+    pub avg_rgb: Option<[u8; 3]>,
 }
 
 /// A vertex is keyed by (source vertex id, u, v): UVs are per-face, so a
@@ -550,6 +551,13 @@ pub fn build_local_face_groups(
         {
             same_side = false;
         }
+        let avg_rgb_for = |m: Option<&RawMaterial>, is_col: bool| -> Option<[u8; 3]> {
+            if !is_col {
+                return None;
+            }
+            let ac = m?.texture.as_ref()?.avg_color?;
+            Some([ac[0], ac[1], ac[2]])
+        };
         if same_side {
             let (tw, th) = tile_size(front_mat);
             let tex = (ctx.texture_index_for)(front_mat);
@@ -562,6 +570,7 @@ pub fn build_local_face_groups(
                 colorized: col,
                 colorize_type: if col { front_raw_ctype } else { 0 },
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
+                avg_rgb: avg_rgb_for(front_mat, col),
             };
             add_side(key, false, &front_uv, tw, th)?;
         } else {
@@ -576,6 +585,7 @@ pub fn build_local_face_groups(
                 colorized: fcol,
                 colorize_type: if fcol { front_raw_ctype } else { 0 },
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
+                avg_rgb: avg_rgb_for(front_mat, fcol),
             };
             add_side(key, false, &front_uv, ftw, fth)?;
             let back_raw_col = back_mat.is_some_and(|m| m.colorized);
@@ -595,6 +605,7 @@ pub fn build_local_face_groups(
                 colorized: bcol,
                 colorize_type: if bcol { back_raw_ctype } else { 0 },
                 material_name: back_mat.map(|m| m.name.clone()).unwrap_or_default(),
+                avg_rgb: avg_rgb_for(back_mat, bcol),
             };
             add_side(key, true, &back_uv, btw, bth)?;
         }

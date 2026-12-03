@@ -710,3 +710,76 @@ def test_sdk_fixtures_scene_and_glb_match_sketchup_ground_truth(tmp_path, fixtur
             assert rgba.shape == (2, 4, 4)
             got_rgb = rgba[..., :3].reshape(-1).astype(int)
             assert int(np.max(np.abs(got_rgb - np.asarray(exp_rgb, dtype=int)))) <= 1
+
+
+WRITER_AVGCOLOR_GROUND_TRUTH: Dict[str, Tuple[Tuple[int, int, int], List[int]]] = {
+    "MosaicPlain": (
+        (120, 120, 100),
+        [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+    ),
+    "MosaicShiftStoredAvg": (
+        (40, 150, 210),
+        [31, 169, 223, 179, 35, 123, 213, 210, 41, 80, 74, 170],
+    ),
+    "MosaicTintStoredAvg": (
+        (195, 110, 45),
+        [220, 118, 40, 180, 100, 40, 210, 119, 50, 170, 119, 80],
+    ),
+    "MosaicIdentityStoredAvg": (
+        (165, 95, 55),
+        [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+    ),
+}
+
+
+def test_writer_avgcolor_fixture_uses_stored_avgcolor_and_falls_back_when_missing(tmp_path):
+    PIL_Image = pytest.importorskip("PIL.Image")
+
+    skp = SkpFile.open(str(FIXTURES / "writer_colorized_avgcolor_2021.skp"))
+    skp.parse()
+    scene = skp.build_scene()
+    instanced = skp.build_instanced_scene()
+
+    for built in (scene, instanced):
+        by_name = {
+            m["name"]: m
+            for m in built.gltf_materials
+            if "baseColorTexture" in m.get("pbrMetallicRoughness", {})
+        }
+        assert set(by_name.keys()) == set(WRITER_AVGCOLOR_GROUND_TRUTH.keys())
+        for mname, (srgb, exp_rgb) in WRITER_AVGCOLOR_GROUND_TRUTH.items():
+            mat = by_name[mname]
+            assert "extras" not in mat
+            pbr = mat["pbrMetallicRoughness"]
+            assert pbr["baseColorFactor"] == pytest.approx(
+                [srgb[0] / 255.0, srgb[1] / 255.0, srgb[2] / 255.0, 1.0], abs=1e-4
+            )
+            tex = built.textures[pbr["baseColorTexture"]["index"]]
+            with PIL_Image.open(io.BytesIO(tex.data)) as im:
+                got_rgb = np.asarray(im.convert("RGB"), dtype=np.uint8).reshape(-1).astype(int)
+            assert int(np.max(np.abs(got_rgb - np.asarray(exp_rgb, dtype=int)))) <= 1
+
+    # Missing avg_color in extras falls back to the decoded pixel mean (120, 120, 100).
+    px = np.array(
+        [[[220, 60, 40, 255], [40, 180, 70, 255]], [[50, 80, 210, 255], [170, 160, 80, 255]]],
+        dtype=np.uint8,
+    )
+    fallback_px = glb._colorize_rgba_u8(px, (40, 150, 210), 0, avg_rgb=None)[..., :3].reshape(-1)
+    stored_px = glb._colorize_rgba_u8(px, (40, 150, 210), 0, avg_rgb=(210, 75, 45))[..., :3].reshape(-1)
+    assert int(np.max(np.abs(stored_px.astype(int) - fallback_px.astype(int)))) > 50
+
+    for mod_label, exporter_mod in (("baked", glb), ("instanced", instanced_glb)):
+        out_glb = tmp_path / f"writer_avgcolor_{mod_label}.glb"
+        exporter_mod.export(skp, str(out_glb), textures=True)
+        tree, bin_chunk = _read_glb(out_glb)
+        for mat in tree["materials"]:
+            pbr = mat.get("pbrMetallicRoughness", {})
+            if "baseColorTexture" not in pbr:
+                continue
+            _, exp_rgb = WRITER_AVGCOLOR_GROUND_TRUTH[mat["name"]]
+            assert "extras" not in mat
+            img_idx = tree["textures"][pbr["baseColorTexture"]["index"]]["source"]
+            raw = _extract_glb_image_bytes(tree, bin_chunk, img_idx)
+            with PIL_Image.open(io.BytesIO(raw)) as im:
+                got_rgb = np.asarray(im.convert("RGB"), dtype=np.uint8).reshape(-1).astype(int)
+            assert int(np.max(np.abs(got_rgb - np.asarray(exp_rgb, dtype=int)))) <= 1

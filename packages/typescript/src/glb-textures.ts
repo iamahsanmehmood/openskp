@@ -667,25 +667,35 @@ export function colorizePixelsImpl(
   targetRgb: readonly [number, number, number],
   colorizeType: number,
   keepAlpha: boolean,
-  maxBlockPixels: number = MAX_COLORIZE_BLOCK_PIXELS
+  maxBlockPixels: number = MAX_COLORIZE_BLOCK_PIXELS,
+  avgRgb?: readonly [number, number, number] | null
 ): void {
   if (width <= 0 || height <= 0) return;
   const nPx = width * height;
   const outChannels = keepAlpha ? 4 : 3;
 
-  // SUTextureGetAverageColor truncates each channel's mean over all pixels to uint8.
-  let sumR = 0;
-  let sumG = 0;
-  let sumB = 0;
-  for (let i = 0; i < nPx; i++) {
-    const p4 = i * 4;
-    sumR += rgba[p4];
-    sumG += rgba[p4 + 1];
-    sumB += rgba[p4 + 2];
+  let avgR: number;
+  let avgG: number;
+  let avgB: number;
+  if (avgRgb && avgRgb.length >= 3) {
+    avgR = avgRgb[0] / 255.0;
+    avgG = avgRgb[1] / 255.0;
+    avgB = avgRgb[2] / 255.0;
+  } else {
+    // SUTextureGetAverageColor truncates each channel's mean over all pixels to uint8.
+    let sumR = 0;
+    let sumG = 0;
+    let sumB = 0;
+    for (let i = 0; i < nPx; i++) {
+      const p4 = i * 4;
+      sumR += rgba[p4];
+      sumG += rgba[p4 + 1];
+      sumB += rgba[p4 + 2];
+    }
+    avgR = Math.floor(sumR / nPx) / 255.0;
+    avgG = Math.floor(sumG / nPx) / 255.0;
+    avgB = Math.floor(sumB / nPx) / 255.0;
   }
-  const avgR = Math.floor(sumR / nPx) / 255.0;
-  const avgG = Math.floor(sumG / nPx) / 255.0;
-  const avgB = Math.floor(sumB / nPx) / 255.0;
   const [avgH, avgL, avgS] = rgbToHlsF64(avgR, avgG, avgB);
   const [tgtH, tgtL, tgtS] = rgbToHlsF64(
     targetRgb[0] / 255.0,
@@ -821,12 +831,23 @@ export function colorizeImageU8(
   targetRgb: readonly [number, number, number],
   colorizeType: number,
   keepAlpha: boolean = true,
-  maxBlockPixels: number = MAX_COLORIZE_BLOCK_PIXELS
+  maxBlockPixels: number = MAX_COLORIZE_BLOCK_PIXELS,
+  avgRgb?: readonly [number, number, number] | null
 ): Uint8Array {
   if (width <= 0 || height <= 0) return new Uint8Array(0);
   const outChannels = keepAlpha ? 4 : 3;
   const out = new Uint8Array(width * height * outChannels);
-  colorizePixelsImpl(rgba, out, width, height, targetRgb, colorizeType, keepAlpha, maxBlockPixels);
+  colorizePixelsImpl(
+    rgba,
+    out,
+    width,
+    height,
+    targetRgb,
+    colorizeType,
+    keepAlpha,
+    maxBlockPixels,
+    avgRgb
+  );
   return out;
 }
 
@@ -852,6 +873,20 @@ function linearizeBaseColorFactor(pbr: any): any {
 
 function isColorizedMaterial(mat: any): boolean {
   return Boolean(mat?.extras?.sketchup?.colorized);
+}
+
+function readMaterialAvgRgb(mat: any): [number, number, number] | null {
+  const raw = mat?.extras?.sketchup?.avg_color;
+  if (!Array.isArray(raw) || raw.length < 3) return null;
+  const r = Number(raw[0]);
+  const g = Number(raw[1]);
+  const b = Number(raw[2]);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
+  return [
+    Math.max(0, Math.min(255, r | 0)),
+    Math.max(0, Math.min(255, g | 0)),
+    Math.max(0, Math.min(255, b | 0)),
+  ];
 }
 
 interface DecodedEntry {
@@ -937,7 +972,9 @@ export function resolveGltfTextures(
     const g = Math.max(0, Math.min(255, Math.round((bcf[1] ?? 1) * 255)));
     const b = Math.max(0, Math.min(255, Math.round((bcf[2] ?? 1) * 255)));
     const ctype = Number(m?.extras?.sketchup?.colorize_type ?? 0) | 0;
-    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}`;
+    const avgRgb = readMaterialAvgRgb(m);
+    const avgKey = avgRgb ? `${avgRgb[0]},${avgRgb[1]},${avgRgb[2]}` : '';
+    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}:${avgKey}`;
     if (!uniqueColorizeKeys.has(ckey)) {
       uniqueColorizeKeys.add(ckey);
       remainingVariants.set(texIdx, (remainingVariants.get(texIdx) ?? 0) + 1);
@@ -1070,7 +1107,9 @@ export function resolveGltfTextures(
     const g = Math.max(0, Math.min(255, Math.round((bcf[1] ?? 1) * 255)));
     const b = Math.max(0, Math.min(255, Math.round((bcf[2] ?? 1) * 255)));
     const ctype = Number(m?.extras?.sketchup?.colorize_type ?? 0) | 0;
-    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}`;
+    const avgRgb = readMaterialAvgRgb(m);
+    const avgKey = avgRgb ? `${avgRgb[0]},${avgRgb[1]},${avgRgb[2]}` : '';
+    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}:${avgKey}`;
 
     let resolved = resolvedByKey.get(ckey);
     if (resolved === undefined) {
@@ -1094,7 +1133,9 @@ export function resolveGltfTextures(
               decoded.height,
               [r, g, b],
               ctype,
-              true
+              true,
+              MAX_COLORIZE_BLOCK_PIXELS,
+              avgRgb
             );
             if (rem <= 0) decodedByTex.delete(texIdx);
             encoded = toUint8ArrayView(
@@ -1125,7 +1166,9 @@ export function resolveGltfTextures(
                 decoded.height,
                 [r, g, b],
                 ctype,
-                keepAlpha
+                keepAlpha,
+                MAX_COLORIZE_BLOCK_PIXELS,
+                avgRgb
               );
               encoded = encodePngU8(
                 rawRgba.subarray(0, nPx * outCh),
@@ -1141,7 +1184,9 @@ export function resolveGltfTextures(
                 decoded.height,
                 [r, g, b],
                 ctype,
-                keepAlpha
+                keepAlpha,
+                MAX_COLORIZE_BLOCK_PIXELS,
+                avgRgb
               );
               encoded = encodePngU8(baked, decoded.width, decoded.height, outCh);
             }
@@ -1195,6 +1240,7 @@ function stripColorizeExtras(mat: Record<string, any>): Record<string, any> {
       const nextSkp: Record<string, any> = { ...skp };
       delete nextSkp.colorized;
       delete nextSkp.colorize_type;
+      delete nextSkp.avg_color;
       if (Object.keys(nextSkp).length > 0) {
         nextExtras.sketchup = nextSkp;
       } else {
@@ -1268,7 +1314,9 @@ export function bakeSceneTextures(
     const g = Math.max(0, Math.min(255, Math.round((bcf[1] ?? 1) * 255)));
     const b = Math.max(0, Math.min(255, Math.round((bcf[2] ?? 1) * 255)));
     const ctype = Number(m?.extras?.sketchup?.colorize_type ?? 0) | 0;
-    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}`;
+    const avgRgb = readMaterialAvgRgb(m);
+    const avgKey = avgRgb ? `${avgRgb[0]},${avgRgb[1]},${avgRgb[2]}` : '';
+    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}:${avgKey}`;
     if (!uniqueColorizeKeys.has(ckey)) {
       uniqueColorizeKeys.add(ckey);
       remainingVariants.set(texIdx, (remainingVariants.get(texIdx) ?? 0) + 1);
@@ -1407,7 +1455,9 @@ export function bakeSceneTextures(
     const g = Math.max(0, Math.min(255, Math.round((bcf[1] ?? 1) * 255)));
     const b = Math.max(0, Math.min(255, Math.round((bcf[2] ?? 1) * 255)));
     const ctype = Number(m?.extras?.sketchup?.colorize_type ?? 0) | 0;
-    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}`;
+    const avgRgb = readMaterialAvgRgb(m);
+    const avgKey = avgRgb ? `${avgRgb[0]},${avgRgb[1]},${avgRgb[2]}` : '';
+    const ckey = `${texIdx}:1:${ctype}:${r},${g},${b}:${avgKey}`;
 
     let resolved = resolvedByKey.get(ckey);
     if (resolved === undefined) {
@@ -1431,7 +1481,9 @@ export function bakeSceneTextures(
               decoded.height,
               [r, g, b],
               ctype,
-              true
+              true,
+              MAX_COLORIZE_BLOCK_PIXELS,
+              avgRgb
             );
             if (rem <= 0) decodedByTex.delete(texIdx);
             encoded = toUint8ArrayView(
@@ -1462,7 +1514,9 @@ export function bakeSceneTextures(
                 decoded.height,
                 [r, g, b],
                 ctype,
-                keepAlpha
+                keepAlpha,
+                MAX_COLORIZE_BLOCK_PIXELS,
+                avgRgb
               );
               encoded = encodePngU8(
                 rawRgba.subarray(0, nPx * outCh),
@@ -1478,7 +1532,9 @@ export function bakeSceneTextures(
                 decoded.height,
                 [r, g, b],
                 ctype,
-                keepAlpha
+                keepAlpha,
+                MAX_COLORIZE_BLOCK_PIXELS,
+                avgRgb
               );
               encoded = encodePngU8(baked, decoded.width, decoded.height, outCh);
             }

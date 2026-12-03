@@ -841,19 +841,30 @@ fn compute_colorize_params(
     n_px: usize,
     target_rgb: [u8; 3],
     colorize_type: i32,
+    avg_rgb: Option<[u8; 3]>,
 ) -> ColorizeParams {
-    let mut sum_r = 0u64;
-    let mut sum_g = 0u64;
-    let mut sum_b = 0u64;
-    for px in rgba[..n_px * 4].as_chunks::<4>().0 {
-        sum_r += u64::from(px[0]);
-        sum_g += u64::from(px[1]);
-        sum_b += u64::from(px[2]);
-    }
-    let u_px = n_px as u64;
-    let avg_r = (sum_r / u_px) as f64 / 255.0;
-    let avg_g = (sum_g / u_px) as f64 / 255.0;
-    let avg_b = (sum_b / u_px) as f64 / 255.0;
+    let (avg_r, avg_g, avg_b) = if let Some([ar, ag, ab]) = avg_rgb {
+        (
+            f64::from(ar) / 255.0,
+            f64::from(ag) / 255.0,
+            f64::from(ab) / 255.0,
+        )
+    } else {
+        let mut sum_r = 0u64;
+        let mut sum_g = 0u64;
+        let mut sum_b = 0u64;
+        for px in rgba[..n_px * 4].as_chunks::<4>().0 {
+            sum_r += u64::from(px[0]);
+            sum_g += u64::from(px[1]);
+            sum_b += u64::from(px[2]);
+        }
+        let u_px = n_px as u64;
+        (
+            (sum_r / u_px) as f64 / 255.0,
+            (sum_g / u_px) as f64 / 255.0,
+            (sum_b / u_px) as f64 / 255.0,
+        )
+    };
     let (avg_h, avg_l, avg_s) = rgb_to_hls_f64(avg_r, avg_g, avg_b);
     let (tgt_h, tgt_l, tgt_s) = rgb_to_hls_f64(
         f64::from(target_rgb[0]) / 255.0,
@@ -966,6 +977,31 @@ pub fn colorize_pixels_impl(
     keep_alpha: bool,
     max_block_pixels: usize,
 ) {
+    colorize_pixels_with_avg(
+        rgba,
+        dst,
+        width,
+        height,
+        target_rgb,
+        colorize_type,
+        keep_alpha,
+        max_block_pixels,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn colorize_pixels_with_avg(
+    rgba: &[u8],
+    dst: &mut [u8],
+    width: u32,
+    height: u32,
+    target_rgb: [u8; 3],
+    colorize_type: i32,
+    keep_alpha: bool,
+    max_block_pixels: usize,
+    avg_rgb: Option<[u8; 3]>,
+) {
     if width == 0 || height == 0 {
         return;
     }
@@ -973,7 +1009,7 @@ pub fn colorize_pixels_impl(
     let h = height as usize;
     let n_px = w * h;
     let out_channels = if keep_alpha { 4 } else { 3 };
-    let params = compute_colorize_params(rgba, n_px, target_rgb, colorize_type);
+    let params = compute_colorize_params(rgba, n_px, target_rgb, colorize_type, avg_rgb);
 
     let eff_block = max_block_pixels.max(1);
     let block_rows = h.min((eff_block / w).max(1));
@@ -992,6 +1028,7 @@ pub fn colorize_pixels_impl(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn colorize_pixels_in_place(
     rgba: &mut [u8],
     width: u32,
@@ -1000,6 +1037,7 @@ fn colorize_pixels_in_place(
     colorize_type: i32,
     keep_alpha: bool,
     max_block_pixels: usize,
+    avg_rgb: Option<[u8; 3]>,
 ) {
     if width == 0 || height == 0 {
         return;
@@ -1008,7 +1046,7 @@ fn colorize_pixels_in_place(
     let h = height as usize;
     let n_px = w * h;
     let out_channels = if keep_alpha { 4 } else { 3 };
-    let params = compute_colorize_params(rgba, n_px, target_rgb, colorize_type);
+    let params = compute_colorize_params(rgba, n_px, target_rgb, colorize_type, avg_rgb);
 
     let eff_block = max_block_pixels.max(1);
     let block_rows = h.min((eff_block / w).max(1));
@@ -1038,12 +1076,35 @@ pub fn colorize_image_u8(
     keep_alpha: bool,
     max_block_pixels: usize,
 ) -> Vec<u8> {
+    colorize_image_with_avg(
+        rgba,
+        width,
+        height,
+        target_rgb,
+        colorize_type,
+        keep_alpha,
+        max_block_pixels,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn colorize_image_with_avg(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    target_rgb: [u8; 3],
+    colorize_type: i32,
+    keep_alpha: bool,
+    max_block_pixels: usize,
+    avg_rgb: Option<[u8; 3]>,
+) -> Vec<u8> {
     if width == 0 || height == 0 {
         return Vec::new();
     }
     let out_channels = if keep_alpha { 4 } else { 3 };
     let mut out = vec![0u8; (width as usize) * (height as usize) * out_channels];
-    colorize_pixels_impl(
+    colorize_pixels_with_avg(
         rgba,
         &mut out,
         width,
@@ -1052,6 +1113,7 @@ pub fn colorize_image_u8(
         colorize_type,
         keep_alpha,
         max_block_pixels,
+        avg_rgb,
     );
     out
 }
@@ -1061,6 +1123,7 @@ struct BakeKey {
     tex_idx: usize,
     colorize_type: i32,
     target_rgb: [u8; 3],
+    avg_rgb: Option<[u8; 3]>,
 }
 
 pub(crate) struct ResolvedGltfImage<'a> {
@@ -1153,6 +1216,7 @@ pub(crate) fn resolve_gltf_textures<'a>(
             tex_idx,
             colorize_type: mat.colorize_type,
             target_rgb: quantize_target_rgb(&mat.pbr_metallic_roughness.base_color_factor),
+            avg_rgb: mat.texture_avg_color,
         };
         if unique_keys.insert(key) {
             *remaining_variants.entry(tex_idx).or_insert(0) += 1;
@@ -1229,6 +1293,7 @@ pub(crate) fn resolve_gltf_textures<'a>(
             tex_idx,
             colorize_type: mat.colorize_type,
             target_rgb,
+            avg_rgb: mat.texture_avg_color,
         };
         if let Some(&hit) = baked_by_key.get(&ckey) {
             out.by_material[mat_i] = Some(hit);
@@ -1320,7 +1385,7 @@ pub(crate) fn resolve_gltf_textures<'a>(
         let encode_res: Result<Vec<u8>, String> = if tex.mime_type == "image/jpeg" {
             let (width, height, baked_rgba) = {
                 let dec = decoded_by_tex[&tex_idx].as_ref().unwrap();
-                let baked = colorize_image_u8(
+                let baked = colorize_image_with_avg(
                     &dec.rgba,
                     dec.width,
                     dec.height,
@@ -1328,6 +1393,7 @@ pub(crate) fn resolve_gltf_textures<'a>(
                     mat.colorize_type,
                     true,
                     MAX_COLORIZE_BLOCK_PIXELS,
+                    mat.texture_avg_color,
                 );
                 (dec.width, dec.height, baked)
             };
@@ -1361,6 +1427,7 @@ pub(crate) fn resolve_gltf_textures<'a>(
                 mat.colorize_type,
                 keep_alpha,
                 MAX_COLORIZE_BLOCK_PIXELS,
+                mat.texture_avg_color,
             );
             encode_png_u8(
                 &owned.rgba[..n_px * out_ch],
@@ -1377,7 +1444,7 @@ pub(crate) fn resolve_gltf_textures<'a>(
                 .iter()
                 .any(|px| px[3] < 255);
             let out_ch = if keep_alpha { 4 } else { 3 };
-            let baked = colorize_image_u8(
+            let baked = colorize_image_with_avg(
                 &dec.rgba,
                 dec.width,
                 dec.height,
@@ -1385,6 +1452,7 @@ pub(crate) fn resolve_gltf_textures<'a>(
                 mat.colorize_type,
                 keep_alpha,
                 MAX_COLORIZE_BLOCK_PIXELS,
+                mat.texture_avg_color,
             );
             encode_png_u8(&baked, dec.width, dec.height, out_ch)
         };
@@ -1473,6 +1541,7 @@ pub(crate) fn bake_scene_textures(
             tex_idx,
             colorize_type: mat.colorize_type,
             target_rgb: quantize_target_rgb(&mat.pbr_metallic_roughness.base_color_factor),
+            avg_rgb: mat.texture_avg_color,
         };
         if unique_keys.insert(key) {
             *remaining_variants.entry(tex_idx).or_insert(0) += 1;
@@ -1552,12 +1621,14 @@ pub(crate) fn bake_scene_textures(
             tex_idx,
             colorize_type: mat.colorize_type,
             target_rgb,
+            avg_rgb: mat.texture_avg_color,
         };
         if let Some(&hit) = baked_by_key.get(&ckey) {
             mat.pbr_metallic_roughness.base_color_texture = Some(hit.image_index);
             if hit.baked {
                 mat.colorized = false;
                 mat.colorize_type = 0;
+                mat.texture_avg_color = None;
             }
             continue;
         }
@@ -1653,7 +1724,7 @@ pub(crate) fn bake_scene_textures(
         let encode_res: Result<Vec<u8>, String> = if tex.mime_type == "image/jpeg" {
             let (width, height, baked_rgba) = {
                 let dec = decoded_by_tex[&tex_idx].as_ref().unwrap();
-                let baked = colorize_image_u8(
+                let baked = colorize_image_with_avg(
                     &dec.rgba,
                     dec.width,
                     dec.height,
@@ -1661,6 +1732,7 @@ pub(crate) fn bake_scene_textures(
                     mat.colorize_type,
                     true,
                     MAX_COLORIZE_BLOCK_PIXELS,
+                    mat.texture_avg_color,
                 );
                 (dec.width, dec.height, baked)
             };
@@ -1694,6 +1766,7 @@ pub(crate) fn bake_scene_textures(
                 mat.colorize_type,
                 keep_alpha,
                 MAX_COLORIZE_BLOCK_PIXELS,
+                mat.texture_avg_color,
             );
             encode_png_u8(
                 &owned.rgba[..n_px * out_ch],
@@ -1710,7 +1783,7 @@ pub(crate) fn bake_scene_textures(
                 .iter()
                 .any(|px| px[3] < 255);
             let out_ch = if keep_alpha { 4 } else { 3 };
-            let baked = colorize_image_u8(
+            let baked = colorize_image_with_avg(
                 &dec.rgba,
                 dec.width,
                 dec.height,
@@ -1718,6 +1791,7 @@ pub(crate) fn bake_scene_textures(
                 mat.colorize_type,
                 keep_alpha,
                 MAX_COLORIZE_BLOCK_PIXELS,
+                mat.texture_avg_color,
             );
             encode_png_u8(&baked, dec.width, dec.height, out_ch)
         };
@@ -1738,6 +1812,7 @@ pub(crate) fn bake_scene_textures(
                 mat.pbr_metallic_roughness.base_color_texture = Some(image_index);
                 mat.colorized = false;
                 mat.colorize_type = 0;
+                mat.texture_avg_color = None;
             }
             Err(reason) => {
                 if let Some(cb) = log {

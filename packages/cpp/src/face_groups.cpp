@@ -437,27 +437,34 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
     if (same_side && front_mat && front_mat->texture && !uv_transforms_equal(front_uv, back_uv)) {
       same_side = false;
     }
+    auto avg_rgb_for = [](const std::shared_ptr<RawMaterial>& m,
+                          bool is_col) -> std::optional<Color3> {
+      if (!is_col || !m || !m->texture || !m->texture->avg_color) return std::nullopt;
+      const auto& ac = *m->texture->avg_color;
+      return Color3{ac[0], ac[1], ac[2]};
+    };
     if (same_side) {
       const auto [tw, th] = tile_size(front_mat);
       const auto tex = ctx.texture_index_for(front_mat);
       const bool col = front_mat && tex.has_value() && front_mat->colorized;
       const int ctype = col ? front_mat->colorize_type : 0;
-      add_side({front, true, tex, false, col, ctype, front_mat ? front_mat->name : std::string{}},
+      add_side({front, true, tex, false, col, ctype, front_mat ? front_mat->name : std::string{},
+                avg_rgb_for(front_mat, col)},
                false, front_uv, tw, th);
     } else {
       const auto [ftw, fth] = tile_size(front_mat);
       const auto ftex = ctx.texture_index_for(front_mat);
       const bool fcol = front_mat && ftex.has_value() && front_mat->colorized;
       const int fctype = fcol ? front_mat->colorize_type : 0;
-      add_side(
-          {front, false, ftex, false, fcol, fctype, front_mat ? front_mat->name : std::string{}},
-          false, front_uv, ftw, fth);
+      add_side({front, false, ftex, false, fcol, fctype,
+                front_mat ? front_mat->name : std::string{}, avg_rgb_for(front_mat, fcol)},
+               false, front_uv, ftw, fth);
       const auto [btw, bth] = tile_size(back_mat);
       const auto btex = ctx.texture_index_for(back_mat);
       const bool bcol = back_mat && btex.has_value() && back_mat->colorized;
       const int bctype = bcol ? back_mat->colorize_type : 0;
       add_side({back, false, btex, !front_mat && !back_mat, bcol, bctype,
-                back_mat ? back_mat->name : std::string{}},
+                back_mat ? back_mat->name : std::string{}, avg_rgb_for(back_mat, bcol)},
                true, back_uv, btw, bth);
     }
   }

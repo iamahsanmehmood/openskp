@@ -106,11 +106,13 @@ class RawTexture {
   double xScale;
   double yScale;
   Uint8List? data;
+  (int, int, int, int)? avgColor;
   RawTexture(
       {required this.filename,
       required this.xScale,
       required this.yScale,
-      this.data});
+      this.data,
+      this.avgColor});
 }
 
 class RawMaterial {
@@ -1100,6 +1102,19 @@ class Geometry {
     var filename = texElem.getAttribute('textureFilename') ?? '';
     final xScale = double.tryParse(texElem.getAttribute('xScale') ?? '') ?? 0.0;
     final yScale = double.tryParse(texElem.getAttribute('yScale') ?? '') ?? 0.0;
+    (int, int, int, int)? avgColor;
+    final avgRaw = (texElem.getAttribute('avgColor') ?? '').trim();
+    if (avgRaw.isNotEmpty && RegExp(r'^\d+$').hasMatch(avgRaw)) {
+      final packed = int.tryParse(avgRaw);
+      if (packed != null && packed >= 0 && packed <= 0xFFFFFFFF) {
+        avgColor = (
+          packed & 0xFF,
+          (packed >> 8) & 0xFF,
+          (packed >> 16) & 0xFF,
+          (packed >> 24) & 0xFF,
+        );
+      }
+    }
 
     final lastSlash = xmlName.lastIndexOf('/');
     final folder = lastSlash >= 0 ? xmlName.substring(0, lastSlash) : '';
@@ -1153,7 +1168,11 @@ class Geometry {
     }
 
     return RawTexture(
-        filename: filename, xScale: xScale, yScale: yScale, data: data);
+        filename: filename,
+        xScale: xScale,
+        yScale: yScale,
+        data: data,
+        avgColor: avgColor);
   }
 
   /// Matches Python's str.lstrip(chars): repeatedly strips any leading

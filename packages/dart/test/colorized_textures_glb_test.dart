@@ -1391,5 +1391,133 @@ void main() {
         }
       }
     });
+
+    test(
+        'uses stored <mat:texture avgColor> when different from pixel mean and falls back when missing',
+        () {
+      const writerGroundTruth =
+          <String, ({(int, int, int) srgb, List<int> rgb})>{
+        'MosaicPlain': (
+          srgb: (120, 120, 100),
+          rgb: <int>[220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+        ),
+        'MosaicShiftStoredAvg': (
+          srgb: (40, 150, 210),
+          rgb: <int>[31, 169, 223, 179, 35, 123, 213, 210, 41, 80, 74, 170],
+        ),
+        'MosaicTintStoredAvg': (
+          srgb: (195, 110, 45),
+          rgb: <int>[220, 118, 40, 180, 100, 40, 210, 119, 50, 170, 119, 80],
+        ),
+        'MosaicIdentityStoredAvg': (
+          srgb: (165, 95, 55),
+          rgb: <int>[220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+        ),
+      };
+
+      final skp = SkpFile.open(
+        '${Directory.current.path}/test/fixtures/writer_colorized_avgcolor_2021.skp',
+      );
+      final scene = skp.buildScene();
+      final instanced = skp.buildInstancedScene();
+
+      for (final (materials, textures) in [
+        (scene.gltfMaterials, scene.textures),
+        (instanced.gltfMaterials, instanced.textures),
+      ]) {
+        final byName = <String, Map<String, dynamic>>{};
+        for (final m in materials) {
+          final pbr = m['pbrMetallicRoughness'] as Map<String, dynamic>;
+          if (pbr.containsKey('baseColorTexture')) {
+            byName[m['name'] as String] = m;
+          }
+        }
+        expect(byName.keys.toSet(), equals(writerGroundTruth.keys.toSet()));
+        for (final entry in writerGroundTruth.entries) {
+          final mat = byName[entry.key]!;
+          expect(mat.containsKey('extras'), isFalse);
+          final pbr = mat['pbrMetallicRoughness'] as Map<String, dynamic>;
+          final bcf = (pbr['baseColorFactor'] as List)
+              .cast<num>()
+              .map((e) => e.toDouble())
+              .toList();
+          expect(bcf[0], closeTo(entry.value.srgb.$1 / 255.0, 1e-4));
+          expect(bcf[1], closeTo(entry.value.srgb.$2 / 255.0, 1e-4));
+          expect(bcf[2], closeTo(entry.value.srgb.$3 / 255.0, 1e-4));
+          expect(bcf[3], closeTo(1.0, 1e-4));
+          final texIdx =
+              (pbr['baseColorTexture'] as Map<String, dynamic>)['index'] as int;
+          final dec = decodePngRgba(textures[texIdx].data);
+          expect(dec.width, equals(2));
+          expect(dec.height, equals(2));
+          for (var p = 0; p < 4; p++) {
+            for (var c = 0; c < 3; c++) {
+              expect(
+                (dec.rgba[p * 4 + c] - entry.value.rgb[p * 3 + c]).abs(),
+                lessThanOrEqualTo(1),
+              );
+            }
+          }
+        }
+      }
+
+      final srcRgba = Uint8List.fromList(<int>[
+        220, 60, 40, 255, 40, 180, 70, 255,
+        50, 80, 210, 255, 170, 160, 80, 255,
+      ]);
+      final fallbackRgb = colorizeImageU8(
+        srcRgba,
+        2,
+        2,
+        (40, 150, 210),
+        0,
+        keepAlpha: false,
+      );
+      final storedRgb = colorizeImageU8(
+        srcRgba,
+        2,
+        2,
+        (40, 150, 210),
+        0,
+        keepAlpha: false,
+        avgRgb: (210, 75, 45),
+      );
+      var maxDiff = 0;
+      for (var i = 0; i < 12; i++) {
+        final d = (storedRgb[i] - fallbackRgb[i]).abs();
+        if (d > maxDiff) maxDiff = d;
+      }
+      expect(maxDiff, greaterThan(50));
+
+      for (final glbBytes in [
+        toGlb(scene, textures: true),
+        toInstancedGlb(instanced, textures: true),
+      ]) {
+        final parsed = _parseGlb(glbBytes);
+        for (final rawM in (parsed.json['materials'] as List)) {
+          final m = rawM as Map<String, dynamic>;
+          final pbr = m['pbrMetallicRoughness'] as Map<String, dynamic>;
+          if (!pbr.containsKey('baseColorTexture')) continue;
+          final gt = writerGroundTruth[m['name'] as String]!;
+          expect(m.containsKey('extras'), isFalse);
+          final texIdx =
+              (pbr['baseColorTexture'] as Map<String, dynamic>)['index'] as int;
+          final imgIdx =
+              ((parsed.json['textures'] as List)[texIdx]
+                  as Map<String, dynamic>)['source'] as int;
+          final dec = decodePngRgba(
+            _extractGlbImageBytes(parsed.json, parsed.binary, imgIdx),
+          );
+          for (var p = 0; p < 4; p++) {
+            for (var c = 0; c < 3; c++) {
+              expect(
+                (dec.rgba[p * 4 + c] - gt.rgb[p * 3 + c]).abs(),
+                lessThanOrEqualTo(1),
+              );
+            }
+          }
+        }
+      }
+    });
   });
 }

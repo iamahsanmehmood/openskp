@@ -1124,5 +1124,100 @@ TEST(ColorizedTexturesGlb, SdkFixturesMatchSketchUpColorizedImageRepInScenesAndG
   }
 }
 
+TEST(ColorizedTexturesGlb, WriterAvgColorFixtureUsesStoredAvgColorAndFallsBackWhenMissing) {
+  struct WriterTruth {
+    std::array<int, 3> srgb;
+    std::array<int, 12> rgb;
+  };
+
+  const std::map<std::string, WriterTruth> writer_ground_truth{
+      {"MosaicPlain", {{120, 120, 100}, {220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80}}},
+      {"MosaicShiftStoredAvg",
+       {{40, 150, 210}, {31, 169, 223, 179, 35, 123, 213, 210, 41, 80, 74, 170}}},
+      {"MosaicTintStoredAvg",
+       {{195, 110, 45}, {220, 118, 40, 180, 100, 40, 210, 119, 50, 170, 119, 80}}},
+      {"MosaicIdentityStoredAvg",
+       {{165, 95, 55}, {220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80}}},
+  };
+
+  const SkpFile skp = SkpFile::open(test::fixture("writer_colorized_avgcolor_2021.skp"));
+  const Scene scene = skp.build_scene();
+  const InstancedScene instanced = skp.build_instanced_scene();
+
+  auto check_scene_mats = [&](const std::vector<GltfMaterial>& materials,
+                              const std::vector<SceneTexture>& textures) {
+    std::map<std::string, const GltfMaterial*> by_name;
+    for (const auto& m : materials) {
+      if (m.pbr_metallic_roughness.base_color_texture.has_value()) {
+        by_name[m.name] = &m;
+      }
+    }
+    ASSERT_EQ(by_name.size(), writer_ground_truth.size());
+    for (const auto& [mname, gt] : writer_ground_truth) {
+      ASSERT_TRUE(by_name.count(mname));
+      const GltfMaterial& mat = *by_name.at(mname);
+      EXPECT_FALSE(mat.colorized);
+      EXPECT_FALSE(mat.texture_avg_color.has_value());
+      const auto& bcf = mat.pbr_metallic_roughness.base_color_factor;
+      EXPECT_NEAR(bcf[0], gt.srgb[0] / 255.0, 1e-4);
+      EXPECT_NEAR(bcf[1], gt.srgb[1] / 255.0, 1e-4);
+      EXPECT_NEAR(bcf[2], gt.srgb[2] / 255.0, 1e-4);
+      EXPECT_NEAR(bcf[3], 1.0, 1e-4);
+
+      const auto dec =
+          decode_texture_rgba(textures.at(*mat.pbr_metallic_roughness.base_color_texture).data);
+      ASSERT_TRUE(dec.has_value());
+      EXPECT_EQ(dec->width, 2);
+      EXPECT_EQ(dec->height, 2);
+      const unsigned char* px = dec->pixels.get();
+      for (std::size_t p = 0; p < 4; ++p) {
+        for (std::size_t c = 0; c < 3; ++c) {
+          EXPECT_LE(std::abs(static_cast<int>(px[p * 4 + c]) - gt.rgb[p * 3 + c]), 1);
+        }
+      }
+    }
+  };
+
+  check_scene_mats(scene.gltf_materials, scene.textures);
+  check_scene_mats(instanced.gltf_materials, instanced.textures);
+
+  const std::array<std::uint8_t, 16> src_rgba{
+      220, 60, 40, 255, 40, 180, 70, 255, 50, 80, 210, 255, 170, 160, 80, 255,
+  };
+  const ByteBuffer fallback_rgb = colorize_image_u8(src_rgba.data(), 2, 2, {40, 150, 210}, 0, false,
+                                                    kMaxColorizeBlockPixels, std::nullopt);
+  const ByteBuffer stored_rgb = colorize_image_u8(src_rgba.data(), 2, 2, {40, 150, 210}, 0, false,
+                                                  kMaxColorizeBlockPixels, Color3{210, 75, 45});
+  int max_diff = 0;
+  for (std::size_t i = 0; i < 12; ++i) {
+    max_diff = std::max(
+        max_diff, std::abs(static_cast<int>(stored_rgb[i]) - static_cast<int>(fallback_rgb[i])));
+  }
+  EXPECT_GT(max_diff, 50);
+
+  for (const ByteBuffer& glb_bytes :
+       {to_glb(scene, GlbOptions{true}), to_instanced_glb(instanced, InstancedGlbOptions{true})}) {
+    const auto model = load_glb_model(glb_bytes);
+    for (const auto& mat : model.materials) {
+      if (mat.pbrMetallicRoughness.baseColorTexture.index < 0) continue;
+      const auto& gt = writer_ground_truth.at(mat.name);
+      EXPECT_FALSE(mat.extras.IsObject() && mat.extras.Has("sketchup"));
+      const int img_idx =
+          model.textures
+              .at(static_cast<std::size_t>(mat.pbrMetallicRoughness.baseColorTexture.index))
+              .source;
+      const auto dec =
+          decode_texture_rgba(extract_glb_image_bytes(model, static_cast<std::size_t>(img_idx)));
+      ASSERT_TRUE(dec.has_value());
+      const unsigned char* px = dec->pixels.get();
+      for (std::size_t p = 0; p < 4; ++p) {
+        for (std::size_t c = 0; c < 3; ++c) {
+          EXPECT_LE(std::abs(static_cast<int>(px[p * 4 + c]) - gt.rgb[p * 3 + c]), 1);
+        }
+      }
+    }
+  }
+}
+
 }  // namespace
 }  // namespace openskp

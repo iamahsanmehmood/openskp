@@ -518,6 +518,7 @@ def build_scene(
         material_name: Optional[str] = None,
         colorized: bool = False,
         colorize_type: int = 0,
+        avg_rgb: Optional[Tuple[int, int, int]] = None,
     ) -> int:
         # The texture is part of the identity, not just the color: two
         # different images can average to the same RGB (real files do
@@ -526,6 +527,7 @@ def build_scene(
         # differently named SketchUp materials stay two materials.
         effective_colorized = bool(colorized) and texture_index is not None
         effective_colorize_type = int(colorize_type) if effective_colorized else 0
+        effective_avg_rgb = avg_rgb if effective_colorized else None
         key = (
             color,
             double_sided,
@@ -534,6 +536,7 @@ def build_scene(
             material_name,
             effective_colorized,
             effective_colorize_type,
+            effective_avg_rgb,
         )
         if key in color_to_material_index:
             return color_to_material_index[key]
@@ -554,9 +557,13 @@ def build_scene(
             mat_dict["name"] = material_name
         if effective_colorized:
             # See openskp.instanced_scene's get_material_index.
-            mat_dict["extras"] = {
-                "sketchup": {"colorized": True, "colorize_type": effective_colorize_type}
+            skp_extras: Dict[str, Any] = {
+                "colorized": True,
+                "colorize_type": effective_colorize_type,
             }
+            if effective_avg_rgb is not None:
+                skp_extras["avg_color"] = list(effective_avg_rgb)
+            mat_dict["extras"] = {"sketchup": skp_extras}
         if double_sided:
             mat_dict["doubleSided"] = True
         # glTF's default alphaMode is OPAQUE, which tells a conformant
@@ -742,6 +749,7 @@ def build_scene(
                 material_index = get_material_index(
                     face_color, double_sided, tex_index, transparency,
                     material_name, group["colorized"], group["colorize_type"],
+                    group.get("avg_rgb"),
                 )
                 glb_primitives.append(
                     GlbPrimitive(

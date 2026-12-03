@@ -32,6 +32,7 @@ class LocalFaceGroup {
   final bool unpaintedBack;
   final bool colorized;
   final int colorizeType;
+  final (int, int, int)? avgRgb;
   final String? materialName;
   final List<(double, double, double)> localVerts = [];
   final List<(double, double)> localUvs = [];
@@ -49,6 +50,7 @@ class LocalFaceGroup {
     this.colorized = false,
     this.colorizeType = 0,
     this.materialName,
+    this.avgRgb,
   ]);
 }
 
@@ -234,6 +236,8 @@ Map<FaceGroupKey, LocalFaceGroup> buildLocalFaceGroups(GeometryBuilder builder, 
     final texIndex = ctx.textureIndexFor(mat?.texture, mat?.name);
     final colorized = mat != null && texIndex != null && mat.colorized;
     final colorizeType = colorized ? mat.colorizeType : 0;
+    final rawAvg = colorized ? mat.texture?.avgColor : null;
+    final avgRgb = rawAvg != null ? (rawAvg.$1, rawAvg.$2, rawAvg.$3) : null;
     final transparency = resolveTransparency(mat);
     final materialName = (mat != null && mat.name.isNotEmpty) ? mat.name : null;
     final key = (
@@ -257,6 +261,7 @@ Map<FaceGroupKey, LocalFaceGroup> buildLocalFaceGroups(GeometryBuilder builder, 
               colorized,
               colorizeType,
               materialName,
+              avgRgb,
             ));
 
     final tex = mat?.texture;

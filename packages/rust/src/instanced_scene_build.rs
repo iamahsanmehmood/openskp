@@ -166,6 +166,11 @@ fn resource_key<'a>(
                 f64_bits(tile_w),
                 f64_bits(tile_h)
             ));
+            if let Some(ac) = tex.avg_color {
+                key.push_str(&format!(":{},{},{}", ac[0], ac[1], ac[2]));
+            } else {
+                key.push_str(":-");
+            }
         }
     }
     key
@@ -230,6 +235,7 @@ impl<'a> Instancer<'a> {
         } else {
             0
         };
+        gm.texture_avg_color = if gm.colorized { mat_key.avg_rgb } else { None };
         self.gltf_materials.push(gm);
         self.material_index_by_key.insert(mat_key, idx);
         idx

@@ -294,11 +294,14 @@ export function buildInstancedSceneFromParsed(
     transparency: number = 1.0,
     colorized: boolean = false,
     colorizeType: number = 0,
-    materialName?: string
+    materialName?: string,
+    avgRgb?: [number, number, number] | null
   ) {
     const effectiveColorized = colorized && textureIndex !== null;
     const effectiveColorizeType = effectiveColorized ? colorizeType : 0;
-    const key = `${color.r},${color.g},${color.b},${doubleSided},${textureIndex ?? -1},${transparency},${effectiveColorized ? 1 : 0},${effectiveColorizeType}\0${materialName ?? ''}`;
+    const effectiveAvg = effectiveColorized && avgRgb ? avgRgb : null;
+    const avgKey = effectiveAvg ? `${effectiveAvg[0]},${effectiveAvg[1]},${effectiveAvg[2]}` : '';
+    const key = `${color.r},${color.g},${color.b},${doubleSided},${textureIndex ?? -1},${transparency},${effectiveColorized ? 1 : 0},${effectiveColorizeType},${avgKey}\0${materialName ?? ''}`;
     if (colorToMaterialIndex.has(key)) {
       return colorToMaterialIndex.get(key)!;
     }
@@ -314,9 +317,14 @@ export function buildInstancedSceneFromParsed(
     const material: any = { pbrMetallicRoughness: pbr };
     if (materialName) material.name = materialName;
     if (effectiveColorized) {
-      material.extras = {
-        sketchup: { colorized: true, colorize_type: effectiveColorizeType },
+      const skpExtras: Record<string, unknown> = {
+        colorized: true,
+        colorize_type: effectiveColorizeType,
       };
+      if (effectiveAvg) {
+        skpExtras.avg_color = [effectiveAvg[0], effectiveAvg[1], effectiveAvg[2]];
+      }
+      material.extras = { sketchup: skpExtras };
     }
     if (doubleSided) material.doubleSided = true;
     // See model.ts's getMaterialIndex for why: BLEND for genuinely
@@ -375,7 +383,9 @@ export function buildInstancedSceneFromParsed(
     const tileW = tex && tex.width > 1e-9 ? tex.width : 1;
     const tileH = tex && tex.height > 1e-9 ? tex.height : 1;
     const texDataKey = tex && tex.data && tex.data.length > 0 ? String(byteContentKey(tex.data)) : '-';
-    const texKey = tex ? `${texDataKey}:${tileW}x${tileH}` : '-';
+    const rawAvg = tex?.avgColor;
+    const avgPart = rawAvg && rawAvg.length >= 3 ? `${rawAvg[0]},${rawAvg[1]},${rawAvg[2]}` : '-';
+    const texKey = tex ? `${texDataKey}:${tileW}x${tileH}:${avgPart}` : '-';
     const matOpacity = inheritedMaterial
       ? ((inheritedMaterial.color.a ?? 255) / 255) * (inheritedMaterial.transparency ?? 1.0)
       : 1;
@@ -562,7 +572,8 @@ export function buildInstancedSceneFromParsed(
           group.transparency,
           group.colorized,
           group.colorizeType,
-          group.materialName
+          group.materialName,
+          group.avgRgb
         ),
         unpaintedBack: group.unpaintedBack,
       });
