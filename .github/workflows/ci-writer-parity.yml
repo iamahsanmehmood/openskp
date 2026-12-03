@@ -1099,6 +1099,704 @@ jobs:
               print("\nAll 6 writers passed cross-writer parity checks.")
           PY
 
+      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript)
+        env:
+          REPO_ROOT: ${{ github.workspace }}
+        run: |
+          python - <<'PY'
+          import math
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import tempfile
+          import uuid
+
+          from openskp import SkpFile, create_vff
+          from openskp._blank_document_vff import build_blank_vff
+          from openskp._vff_writer.archive import read_zip
+          from openskp._vff_writer.template import (
+              META_CONTAINERS,
+              MODEL_CONTAINERS,
+              T_COMPONENTS,
+              T_DEFINITION,
+              T_DEFINITION_CONTAINER,
+              T_DEFINITION_GUID,
+              T_DEFINITION_LIST,
+              T_DEFINITION_SECTION,
+              T_DEFINITION_TIMESTAMP,
+              T_DEFINITIONS,
+              T_ENTITIES,
+              T_GROUP,
+              T_GROUPS,
+              T_INSTANCE,
+              T_INSTANCE_GUID,
+              T_META_GUID,
+              T_META_HISTORY,
+              T_META_HISTORY_ENTRY,
+              T_META_HISTORY_INNER,
+              T_META_HISTORY_ITEM,
+              T_META_HISTORY_TIME,
+          )
+          from openskp._vff_writer.tlv import encode_records, parse_records
+          from openskp.create import Length, Point3d, Timestamp, Vector3d
+          from openskp.create_vff import VffBuilder, check_integrity
+
+          repo = pathlib.Path(os.environ["REPO_ROOT"]).resolve()
+          py_fixtures = repo / "packages/python/tests/fixtures"
+          writer_fixtures = py_fixtures / "vff_writer"
+
+          BOX_POINTS = [
+              (0.0, 0.0, 0.0),
+              (24.0, 0.0, 0.0),
+              (24.0, 18.0, 0.0),
+              (0.0, 18.0, 0.0),
+              (0.0, 0.0, 12.0),
+              (24.0, 0.0, 12.0),
+              (24.0, 18.0, 12.0),
+              (0.0, 18.0, 12.0),
+          ]
+          BOX_FACES = [
+              (0, 3, 2, 1),
+              (4, 5, 6, 7),
+              (0, 1, 5, 4),
+              (1, 2, 6, 5),
+              (2, 3, 7, 6),
+              (3, 0, 4, 7),
+          ]
+          COMP_GUID_1 = "11111111-2222-4333-8444-555555555555"
+          COMP_GUID_2 = "22222222-3333-4444-8555-666666666666"
+          COMP_GUID_3 = "33333333-4444-4555-8666-777777777777"
+
+          def build_py_1(options, seeded):
+              b = create_vff(options=options)
+              brick = b.add_material("BrickRed", (210, 45, 35))
+              glass = b.add_material("ClearBlue", (90, 160, 230), opacity=0.55)
+              back_paint = b.add_material("WarmBack", (240, 210, 170))
+              walls = b.add_layer("Walls", (180, 60, 40))
+              hidden_tag = b.add_layer("HiddenHelpers", (90, 90, 120), hidden=True)
+              for idx, quad in enumerate(BOX_FACES):
+                  b.add_face(
+                      [BOX_POINTS[i] for i in quad],
+                      material=glass if idx == 1 else brick,
+                      back_material=back_paint if idx == 0 else None,
+                      layer=walls,
+                      soft_edges=(idx == 4),
+                      smooth_edges=(idx == 4),
+                      hidden_edges=(idx == 5),
+                  )
+              b.add_face([(40, 0, 0), (50, 0, 0), (50, 10, 0), (40, 10, 0)], layer=hidden_tag, hidden=True)
+              with b.add_component_definition("Crate", guid=COMP_GUID_1 if seeded else None) as crate:
+                  for idx, quad in enumerate(BOX_FACES):
+                      crate.add_face(
+                          [(BOX_POINTS[i][0] * 0.5, BOX_POINTS[i][1] * 0.5, BOX_POINTS[i][2] * 0.5) for i in quad],
+                          material=glass if idx < 2 else brick,
+                          layer=walls,
+                      )
+              b.add_instance(crate, name="Crate_A", translation=(40, 0, 0), layer=walls)
+              b.add_instance(
+                  crate, name="Crate_B", translation=(40, 28, 0),
+                  rotation=((0, 0, 1), math.pi / 3), material=glass, layer=walls,
+              )
+              b.add_instance(crate, name="Crate_Hidden", translation=(70, 0, 0), layer=hidden_tag, hidden=True)
+              return b.to_bytes()
+
+          def build_py_2(options, seeded):
+              png_path = str(writer_fixtures / "tex.png")
+              jpg_bytes = (writer_fixtures / "tex.jpg").read_bytes()
+              b = create_vff(options=options)
+              png_mat = b.add_texture_material("PanelPNG", png_path, 12.0, 8.0, 0.9, filename="textures/panel.png")
+              jpg_mat = b.add_texture_material_bytes(
+                  "StoneJPG", jpg_bytes, 16.0, 10.0, filename="textures/stone.jpg", image_name="stone_tile.jpg"
+              )
+              tag = b.add_layer("Cladding", (40, 140, 110))
+              b.add_face(
+                  [(0, 0, 0), (48, 0, 0), (48, 0, 36), (0, 0, 36)],
+                  material=png_mat, back_material=jpg_mat, layer=tag,
+                  holes=[[(14, 0, 10), (34, 0, 10), (34, 0, 26), (14, 0, 26)]],
+                  front_uv=[((0, 0, 0), (0.0, 0.0)), ((24, 0, 0), (2.0, 0.0)), ((0, 0, 16), (0.0, 2.0))],
+                  back_uv=[((0, 0, 0), (0.0, 0.0)), ((16, 0, 0), (1.0, 0.0)), ((0, 0, 10), (0.0, 1.0))],
+              )
+              b.add_face(
+                  [(0, 20, 0), (30, 20, 0), (30, 50, 6), (0, 50, 0)],
+                  material=jpg_mat, layer=tag, auto_triangulate=True, soft_edges=True, smooth_edges=True,
+              )
+              with b.add_component_definition(
+                  "BillboardTree", always_faces_camera=True, shadows_face_sun=True, guid=COMP_GUID_2
+              ) as cutout:
+                  cutout.add_face(
+                      [(-6, 0, 0), (6, 0, 0), (6, 0, 24), (-6, 0, 24)],
+                      material=png_mat,
+                      front_uv=[((-6, 0, 0), (0, 0)), ((6, 0, 0), (1, 0)), ((-6, 0, 24), (0, 1))],
+                  )
+              with b.add_component_definition("SubShelf", guid=COMP_GUID_3 if seeded else None) as sub_part:
+                  sub_part.add_face([(0, 0, 0), (20, 0, 0), (20, 10, 0), (0, 10, 0)], material=jpg_mat)
+              with b.add_component_definition(
+                  "BayAssembly", guid="44444444-5555-4666-8777-888888888888" if seeded else None
+              ) as bay:
+                  bay.add_instance(sub_part, name="LowerShelf", translation=(0, 0, 4))
+                  bay.add_group_instance(sub_part, name="UpperShelfGroup", translation=(0, 0, 16))
+                  with bay.add_group("SidePanelGroup", translation=(20, 0, 0), layer=tag) as grp:
+                      grp.add_face([(0, 0, 0), (0, 10, 0), (0, 10, 20), (0, 0, 20)], material=png_mat)
+              b.add_instance(cutout, translation=(65, 15, 0), layer=tag)
+              b.add_instance(bay, translation=(65, 35, 0), layer=tag)
+              with b.add_group("RootPlinth", translation=(0, 65, 0), layer=tag) as grp:
+                  grp.add_face([(0, 0, 0), (30, 0, 0), (30, 20, 0), (0, 20, 0)], material=jpg_mat)
+              return b.to_bytes()
+
+          def build_py_3(options, seeded):
+              b = create_vff(options=options)
+              b.set_model_attributes(
+                  attribute_dicts=[
+                      (
+                          "openskp_project",
+                          {
+                              "title": "VFF Parity Suite",
+                              "revision": 7,
+                              "scale": 1.25,
+                              "metric": False,
+                              "notes": None,
+                              "moduleLen": Length(48.0),
+                              "origin": Point3d(10.0, 20.0, 30.0),
+                              "upAxis": Vector3d(0.0, 0.0, 1.0),
+                              "exportedAt": Timestamp(1700000500),
+                              "tags": ["structural", 2, [True, None]],
+                          },
+                      )
+                  ]
+              )
+              b.set_model_attributes({"author": "OpenSKP", "verified": True}, "openskp_audit")
+              mat = b.add_material("CurveGold", (230, 185, 45), attributes={"finish": "satin", "reflectance": 0.75})
+              curve_tag = b.add_layer("CurvesTag", (25, 120, 200), attributes={"discipline": "A-DETL"})
+              b.add_circle(
+                  (20, 20, 0), (0, 0, 1), 14.0, 12,
+                  material=mat, layer=curve_tag,
+                  holes=[[(16, 16, 0), (24, 16, 0), (24, 24, 0), (16, 24, 0)]],
+                  attributes={"radiusIn": Length(14.0)},
+              )
+              hole_curve = b.add_circle_curve((60, 20, 0), (0, 0, 1), 5.0, 12)
+              b.add_face(
+                  [(48, 8, 0), (72, 8, 0), (72, 32, 0), (48, 32, 0)],
+                  material=mat, layer=curve_tag, holes=[hole_curve],
+                  attribute_dicts=[("face_meta", {"cutout": True, "count": 1}), ("face_extra", {"code": "F-02"})],
+              )
+              b.add_arc((20, 55, 0), (0, 0, 1), 10.0, 0.0, math.pi / 2, 6, smooth_edges=True)
+              b.add_polyline([(45, 50, 0), (55, 60, 4), (68, 52, 8), (78, 62, 12)], layer=curve_tag)
+              b.add_polyline([(90, 45, 0), (104, 45, 0), (104, 59, 0), (90, 59, 0)], closed=True, layer=curve_tag)
+              b.add_polyline([(48, 8, 0), (72, 8, 0), (84, 8, 0), (84, 20, 0)], layer=curve_tag)
+              with b.add_component_definition(
+                  "ProfileUnit",
+                  guid="55555555-6666-4777-8888-999999999999" if seeded else None,
+                  attribute_dicts=[("dynamic_attributes", {"lenx": Length(12.0), "material_code": "AU-1"})],
+              ) as comp:
+                  comp.add_circle((0, 0, 0), (1, 0, 0), 6.0, 12, material=mat)
+                  comp.add_arc((0, 18, 0), (1, 0, 0), 6.0, 0.0, math.pi / 3, 6)
+                  comp.add_polyline([(0, 30, 0), (0, 38, 6), (0, 46, 0)], layer=curve_tag)
+              b.add_instance(
+                  comp, name="Profile_1", translation=(120, 10, 0), layer=curve_tag,
+                  attribute_dicts=[("dynamic_attributes", {"lenx": Length(18.0), "copies": 3})],
+              )
+              with b.add_group(
+                  "AttributedGroup", translation=(120, 45, 0),
+                  attributes={"bay": 2, "locked_spec": False, "vec": Vector3d(1, 0, 0)},
+              ) as grp:
+                  grp.add_face([(0, 0, 0), (12, 0, 0), (12, 12, 0), (0, 12, 0)], material=mat)
+              return b.to_bytes()
+
+          def build_py_4(options, seeded):
+              b = create_vff(options=options)
+              b.set_guid("ABCDEF01-2345-4678-9ABC-DEF012345678")
+              b.set_document_options(length_unit=0, length_precision=3)
+              mat = b.add_material("SlabGrey", (185, 190, 198))
+              dim_tag = b.add_layer("Dimensions", (200, 40, 40))
+              sec_tag = b.add_layer("Sections", (40, 90, 200))
+              hide_in_plan = b.add_layer("Furniture", (120, 170, 60))
+              b.add_face([(0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0)], material=mat)
+              b.add_text("North Corner", (0, 40, 0), (8, 10, 12), layer=dim_tag)
+              b.add_text("HUD Note", (0, 0, 0), (0, 0, 0), screen_position=(0.15, 0.85), display_leader=False, layer=dim_tag)
+              b.add_dimension((0, 0, 0), (60, 0, 0), (0, -10, 0), layer=dim_tag, text='Wall A (60")')
+              b.add_dimension((60, 0, 0), (60, 40, 0), 8.0, layer=dim_tag)
+              b.add_construction_line((0, 20, 0), point2=(60, 20, 0), layer=dim_tag)
+              b.add_construction_line((30, 0, 0), direction=(0, 1, 0), layer=dim_tag, hidden=True)
+              b.add_construction_point((30, 20, 6), layer=dim_tag)
+              b.add_section_plane((0, 0, 12), (0, 0, -1), name="Plan Cut", symbol="P1", layer=sec_tag)
+              b.add_section_plane(
+                  (30, 0, 0), (-1, 0, 0), name="Active Cross", symbol="S1", layer=sec_tag, active=True, locked=True
+              )
+              with b.add_component_definition(
+                  "RoomModule", guid="66666666-7777-4888-8999-AAAAAAAAAAAA" if seeded else None
+              ) as room:
+                  room.add_face([(0, 0, 0), (24, 0, 0), (24, 24, 0), (0, 24, 0)], material=mat)
+                  room.add_text("Room Origin", (0, 0, 0), (4, 4, 8), layer=dim_tag)
+                  room.add_dimension((0, 0, 0), (24, 0, 0), (0, -6, 0), layer=dim_tag, text="Stud A")
+                  room.add_construction_line((0, 12, 0), point2=(24, 12, 0), layer=dim_tag)
+                  room.add_construction_point((12, 12, 4), layer=dim_tag)
+                  room.add_section_plane((0, 12, 0), (0, 1, 0), name="Room Sec", symbol="R1", layer=sec_tag, hidden=True)
+              b.add_instance(room, translation=(80, 0, 0), layer=hide_in_plan)
+              with b.add_group("ServiceCore", translation=(80, 32, 0)) as grp:
+                  grp.add_face([(0, 0, 0), (16, 0, 0), (16, 16, 0), (0, 16, 0)], material=mat)
+                  grp.add_text("Core Tag", (8, 8, 0), (4, 4, 6))
+                  grp.add_dimension((0, 0, 0), (16, 0, 0), 5.0)
+                  grp.add_construction_line((0, 0, 0), point2=(16, 16, 0))
+                  grp.add_construction_point((8, 8, 8))
+                  grp.add_section_plane((0, 0, 6), (0, 0, 1), name="Core Cut", symbol="C1")
+              b.set_camera((130, -100, 90), (40, 20, 10), perspective=True, fov=38.0)
+              b.add_scene("Iso Overview", (130, -150, 100), (40, 20, 10), perspective=True, fov=40.0)
+              b.add_scene(
+                  "Top Plan", (40, 20, 200), (40, 20, 0),
+                  up=(0, 1, 0), perspective=False, ortho_height=140.0, hidden_layers=(hide_in_plan,),
+              )
+              return b.to_bytes()
+
+          def build_py_5(options, seeded):
+              tmpl_path = py_fixtures / "definition_attribute_dictionaries_2026.skp"
+              b = VffBuilder(tmpl_path, options=options)
+              accent = b.add_material("ExtensionTeal", (20, 155, 145))
+              ext_tag = b.add_layer("ExtensionLayer", (20, 155, 145))
+              b.add_face(
+                  [(60, 0, 0), (90, 0, 0), (90, 30, 0), (60, 30, 0)],
+                  material=accent, layer=ext_tag, attributes={"addedBy": "TypeScript"},
+              )
+              with b.add_component_definition(
+                  "ExtensionPost", guid="77777777-8888-4999-8AAA-BBBBBBBBBBBB" if seeded else None
+              ) as post:
+                  post.add_face([(0, 0, 0), (6, 0, 0), (6, 6, 0), (0, 6, 0)], material=accent)
+              b.add_instance(post, translation=(95, 0, 0), layer=ext_tag)
+              b.add_scene("Extended View", (135, -105, 90), (45, 15, 10), perspective=True, fov=35.0)
+              return b.to_bytes()
+
+          def mask_meta_dat(meta_bytes: bytes, mask_model_guid: bool) -> bytes:
+              recs = parse_records(meta_bytes, META_CONTAINERS)
+              root = recs[0]
+              guid = root.child(T_META_GUID)
+              if guid is not None and mask_model_guid:
+                  assert len(guid.payload) == 16
+                  guid.payload = b"\x00" * 16
+              history = root.child(T_META_HISTORY)
+              if history is not None:
+                  inner = history.child(T_META_HISTORY_INNER)
+                  entry = inner.child(T_META_HISTORY_ENTRY) if inner else None
+                  items = entry.children_with(T_META_HISTORY_ITEM) if entry else []
+                  if items:
+                      stamp = items[-1].child(T_META_HISTORY_TIME)
+                      if stamp is not None:
+                          assert len(stamp.payload) == 4
+                          stamp.payload = b"\x00" * 4
+              return encode_records(recs)
+
+          def mask_model_dat(model_bytes: bytes, explicit_defs: set[str], preserved_defs: set[str]) -> bytes:
+              containers = set(MODEL_CONTAINERS) | {T_DEFINITION, T_GROUP, T_INSTANCE}
+              recs = parse_records(model_bytes, containers)
+              doc = recs[0]
+
+              def mask_placements(container) -> None:
+                  if container is None or container.children is None:
+                      return
+                  comp_pool = container.child(T_COMPONENTS)
+                  if comp_pool and comp_pool.children:
+                      for inst in comp_pool.children:
+                          if inst.tag == T_INSTANCE:
+                              g = inst.child(T_INSTANCE_GUID)
+                              if g is not None:
+                                  g.payload = b"\x00" * 16
+                  grp_pool = container.child(T_GROUPS)
+                  if grp_pool and grp_pool.children:
+                      for grp in grp_pool.children:
+                          if grp.tag == T_GROUP and grp.children:
+                              inst = grp.child(T_INSTANCE)
+                              if inst is not None:
+                                  g = inst.child(T_INSTANCE_GUID)
+                                  if g is not None:
+                                      g.payload = b"\x00" * 16
+
+              f901 = doc.child(T_DEFINITIONS)
+              sec = f901.child(T_DEFINITION_SECTION) if f901 else None
+              lst = sec.child(T_DEFINITION_LIST) if sec else None
+              if lst and lst.children:
+                  for def_rec in lst.children:
+                      if def_rec.tag != T_DEFINITION or def_rec.children is None:
+                          continue
+                      name_node = next((c for c in def_rec.children if c.tag == 0x157E), None)
+                      def_name = name_node.payload.decode("utf-8") if name_node else ""
+                      if def_name in preserved_defs:
+                          continue
+                      if def_name not in explicit_defs:
+                          g = def_rec.child(T_DEFINITION_GUID)
+                          if g is not None:
+                              g.payload = b"\x00" * 16
+                      ts = def_rec.child(T_DEFINITION_TIMESTAMP)
+                      if ts is not None:
+                          ts.payload = b"\x00" * 4
+                      mask_placements(def_rec.child(T_DEFINITION_CONTAINER))
+
+              f601 = doc.child(T_ENTITIES)
+              mask_placements(f601.child(T_DEFINITION_CONTAINER) if f601 else None)
+              return encode_records(recs)
+
+          def extract_meta_guid(skp_bytes: bytes) -> bytes:
+              offset = skp_bytes.find(b"PK\x03\x04")
+              entries = {e.name: e.data for e in read_zip(skp_bytes, offset)}
+              recs = parse_records(entries["meta/meta.dat"], META_CONTAINERS)
+              return recs[0].child(T_META_GUID).payload
+
+          SCENARIOS = [
+              ("01_basic_box_and_components.skp", build_py_1, True, set(), set()),
+              ("02_textures_uvs_holes_and_nesting.skp", build_py_2, True, {"BillboardTree"}, set()),
+              ("03_curves_and_attributes.skp", build_py_3, True, set(), set()),
+              ("04_annotations_scenes_and_camera.skp", build_py_4, False, set(), set()),
+              ("05_template_extension.skp", build_py_5, True, set(), {"Box"}),
+          ]
+
+          with tempfile.TemporaryDirectory() as tmp:
+              work = pathlib.Path(tmp)
+              py_unseeded = work / "py_unseeded"
+              py_seeded = work / "py_seeded"
+              ts_unseeded = work / "ts_unseeded"
+              ts_seeded = work / "ts_seeded"
+              for d in (py_unseeded, py_seeded, ts_unseeded, ts_seeded):
+                  d.mkdir()
+
+              seed_opts = {
+                  "guid_seed": 0x12345678,
+                  "save_time": 1700000123,
+                  "definition_time": 1700000456,
+              }
+              for name, fn, *_ in SCENARIOS:
+                  (py_unseeded / name).write_bytes(fn(None, False))
+                  (py_seeded / name).write_bytes(fn(seed_opts, True))
+
+              ts_driver = work / "vff_driver.cjs"
+              ts_driver.write_text(f"""const fs = require('fs');
+          const path = require('path');
+          const {{
+            attrArray, attrBool, attrDouble, attrInt32, attrLength, attrNull,
+            attrPoint3d, attrString, attrTime, attrVector3d,
+            checkIntegrity, createVff, parseSkp,
+          }} = require({str(repo / 'packages/typescript/dist/index.js')!r});
+
+          const pyFixtures = {str(py_fixtures)!r};
+          const writerFixtures = {str(writer_fixtures)!r};
+          const BOX_POINTS = [[0,0,0],[24,0,0],[24,18,0],[0,18,0],[0,0,12],[24,0,12],[24,18,12],[0,18,12]];
+          const BOX_FACES = [[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]];
+          const COMP_GUID_1 = '11111111-2222-4333-8444-555555555555';
+          const COMP_GUID_2 = '22222222-3333-4444-8555-666666666666';
+          const COMP_GUID_3 = '33333333-4444-4555-8666-777777777777';
+
+          function build1(opts, seeded) {{
+            const b = createVff(opts);
+            const brick = b.addMaterial('BrickRed', [210, 45, 35]);
+            const glass = b.addMaterial('ClearBlue', [90, 160, 230], 0.55);
+            const backPaint = b.addMaterial('WarmBack', [240, 210, 170]);
+            const walls = b.addLayer('Walls', {{ color: [180, 60, 40] }});
+            const hiddenTag = b.addLayer('HiddenHelpers', {{ color: [90, 90, 120], hidden: true }});
+            BOX_FACES.forEach((quad, idx) => {{
+              b.addFace(quad.map((i) => BOX_POINTS[i]), {{
+                material: idx === 1 ? glass : brick,
+                backMaterial: idx === 0 ? backPaint : undefined,
+                layer: walls,
+                softEdges: idx === 4,
+                smoothEdges: idx === 4,
+                hiddenEdges: idx === 5,
+              }});
+            }});
+            b.addFace([[40,0,0],[50,0,0],[50,10,0],[40,10,0]], {{ layer: hiddenTag, hidden: true }});
+            const crate = b.addComponentDefinition('Crate', (def) => {{
+              BOX_FACES.forEach((quad, idx) => {{
+                def.addFace(quad.map((i) => [BOX_POINTS[i][0]*0.5, BOX_POINTS[i][1]*0.5, BOX_POINTS[i][2]*0.5]), {{
+                  material: idx < 2 ? glass : brick, layer: walls,
+                }});
+              }});
+            }}, seeded ? {{ guid: COMP_GUID_1 }} : {{}});
+            b.addInstance(crate, {{ name: 'Crate_A', translation: [40, 0, 0], layer: walls }});
+            b.addInstance(crate, {{
+              name: 'Crate_B', translation: [40, 28, 0],
+              rotation: {{ axis: [0, 0, 1], angleRadians: Math.PI / 3 }}, material: glass, layer: walls,
+            }});
+            b.addInstance(crate, {{ name: 'Crate_Hidden', translation: [70, 0, 0], layer: hiddenTag, hidden: true }});
+            return b.toBytes();
+          }}
+
+          function build2(opts, seeded) {{
+            const pngPath = path.join(writerFixtures, 'tex.png');
+            const jpgBytes = new Uint8Array(fs.readFileSync(path.join(writerFixtures, 'tex.jpg')));
+            const b = createVff(opts);
+            const pngMat = b.addTextureMaterial('PanelPNG', pngPath, 12.0, 8.0, 0.9, {{ filename: 'textures/panel.png' }});
+            const jpgMat = b.addTextureMaterialBytes('StoneJPG', jpgBytes, {{
+              appliedWidth: 16.0, appliedHeight: 10.0, filename: 'textures/stone.jpg', imageName: 'stone_tile.jpg',
+            }});
+            const tag = b.addLayer('Cladding', {{ color: [40, 140, 110] }});
+            b.addFace([[0,0,0],[48,0,0],[48,0,36],[0,0,36]], {{
+              material: pngMat, backMaterial: jpgMat, layer: tag,
+              holes: [[[14,0,10],[34,0,10],[34,0,26],[14,0,26]]],
+              frontUv: [[[0,0,0],[0,0]],[[24,0,0],[2,0]],[[0,0,16],[0,2]]],
+              backUv: [[[0,0,0],[0,0]],[[16,0,0],[1,0]],[[0,0,10],[0,1]]],
+            }});
+            b.addFace([[0,20,0],[30,20,0],[30,50,6],[0,50,0]], {{
+              material: jpgMat, layer: tag, autoTriangulate: true, softEdges: true, smoothEdges: true,
+            }});
+            const cutout = b.addComponentDefinition('BillboardTree', (def) => {{
+              def.addFace([[-6,0,0],[6,0,0],[6,0,24],[-6,0,24]], {{
+                material: pngMat, frontUv: [[[-6,0,0],[0,0]],[[6,0,0],[1,0]],[[-6,0,24],[0,1]]],
+              }});
+            }}, {{ alwaysFacesCamera: true, shadowsFaceSun: true, guid: COMP_GUID_2 }});
+            const subPart = b.addComponentDefinition('SubShelf', (def) => {{
+              def.addFace([[0,0,0],[20,0,0],[20,10,0],[0,10,0]], {{ material: jpgMat }});
+            }}, seeded ? {{ guid: COMP_GUID_3 }} : {{}});
+            const bay = b.addComponentDefinition('BayAssembly', (def) => {{
+              def.addInstance(subPart, {{ name: 'LowerShelf', translation: [0, 0, 4] }});
+              def.addGroupInstance(subPart, {{ name: 'UpperShelfGroup', translation: [0, 0, 16] }});
+              def.addGroup('SidePanelGroup', (grp) => {{
+                grp.addFace([[0,0,0],[0,10,0],[0,10,20],[0,0,20]], {{ material: pngMat }});
+              }}, {{ translation: [20, 0, 0], layer: tag }});
+            }}, seeded ? {{ guid: '44444444-5555-4666-8777-888888888888' }} : {{}});
+            b.addInstance(cutout, {{ translation: [65, 15, 0], layer: tag }});
+            b.addInstance(bay, {{ translation: [65, 35, 0], layer: tag }});
+            b.addGroup('RootPlinth', (grp) => {{
+              grp.addFace([[0,0,0],[30,0,0],[30,20,0],[0,20,0]], {{ material: jpgMat }});
+            }}, {{ translation: [0, 65, 0], layer: tag }});
+            return b.toBytes();
+          }}
+
+          function build3(opts, seeded) {{
+            const b = createVff({{
+              ...opts,
+              attributeDicts: [[
+                'openskp_project',
+                {{
+                  title: attrString('VFF Parity Suite'),
+                  revision: attrInt32(7),
+                  scale: attrDouble(1.25),
+                  metric: attrBool(false),
+                  notes: attrNull(),
+                  moduleLen: attrLength(48.0),
+                  origin: attrPoint3d(10.0, 20.0, 30.0),
+                  upAxis: attrVector3d(0.0, 0.0, 1.0),
+                  exportedAt: attrTime(1700000500),
+                  tags: attrArray(['structural', 2, [true, null]]),
+                }},
+              ]],
+            }});
+            b.setModelAttributes({{ author: 'OpenSKP', verified: true }}, 'openskp_audit');
+            const mat = b.addMaterial('CurveGold', [230, 185, 45], {{ attributes: {{ finish: 'satin', reflectance: 0.75 }} }});
+            const curveTag = b.addLayer('CurvesTag', {{ color: [25, 120, 200], attributes: {{ discipline: 'A-DETL' }} }});
+            b.addCircle([20, 20, 0], [0, 0, 1], 14.0, {{
+              numSegments: 12, material: mat, layer: curveTag,
+              holes: [[[16,16,0],[24,16,0],[24,24,0],[16,24,0]]],
+              attributes: {{ radiusIn: attrLength(14.0) }},
+            }});
+            const holeCurve = b.addCircleCurve([60, 20, 0], [0, 0, 1], 5.0, 12);
+            b.addFace([[48,8,0],[72,8,0],[72,32,0],[48,32,0]], {{
+              material: mat, layer: curveTag, holes: [holeCurve],
+              attributeDicts: [['face_meta', {{ cutout: true, count: 1 }}], ['face_extra', {{ code: 'F-02' }}]],
+            }});
+            b.addArc([20, 55, 0], [0, 0, 1], 10.0, 0.0, Math.PI / 2, {{ numSegments: 6, smoothEdges: true }});
+            b.addPolyline([[45,50,0],[55,60,4],[68,52,8],[78,62,12]], {{ layer: curveTag }});
+            b.addPolyline([[90,45,0],[104,45,0],[104,59,0],[90,59,0]], {{ closed: true, layer: curveTag }});
+            b.addPolyline([[48,8,0],[72,8,0],[84,8,0],[84,20,0]], {{ layer: curveTag }});
+            const comp = b.addComponentDefinition('ProfileUnit', (def) => {{
+              def.addCircle([0, 0, 0], [1, 0, 0], 6.0, {{ numSegments: 12, material: mat }});
+              def.addArc([0, 18, 0], [1, 0, 0], 6.0, 0.0, Math.PI / 3, {{ numSegments: 6 }});
+              def.addPolyline([[0,30,0],[0,38,6],[0,46,0]], {{ layer: curveTag }});
+            }}, {{
+              ...(seeded ? {{ guid: '55555555-6666-4777-8888-999999999999' }} : {{}}),
+              attributeDicts: [['dynamic_attributes', {{ lenx: attrLength(12.0), material_code: 'AU-1' }}]],
+            }});
+            b.addInstance(comp, {{
+              name: 'Profile_1', translation: [120, 10, 0], layer: curveTag,
+              attributeDicts: [['dynamic_attributes', {{ lenx: attrLength(18.0), copies: 3 }}]],
+            }});
+            b.addGroup('AttributedGroup', (grp) => {{
+              grp.addFace([[0,0,0],[12,0,0],[12,12,0],[0,12,0]], {{ material: mat }});
+            }}, {{ translation: [120, 45, 0], attributes: {{ bay: 2, locked_spec: false, vec: attrVector3d(1, 0, 0) }} }});
+            return b.toBytes();
+          }}
+
+          function build4(opts, seeded) {{
+            const b = createVff(opts);
+            b.setGuid('ABCDEF01-2345-4678-9ABC-DEF012345678');
+            b.setDocumentOptions({{ lengthUnit: 0, lengthPrecision: 3 }});
+            const mat = b.addMaterial('SlabGrey', [185, 190, 198]);
+            const dimTag = b.addLayer('Dimensions', {{ color: [200, 40, 40] }});
+            const secTag = b.addLayer('Sections', {{ color: [40, 90, 200] }});
+            const hideInPlan = b.addLayer('Furniture', {{ color: [120, 170, 60] }});
+            b.addFace([[0,0,0],[60,0,0],[60,40,0],[0,40,0]], {{ material: mat }});
+            b.addText('North Corner', [0, 40, 0], [8, 10, 12], {{ layer: dimTag }});
+            b.addText('HUD Note', [0, 0, 0], [0, 0, 0], {{ screenPosition: [0.15, 0.85], displayLeader: false, layer: dimTag }});
+            b.addDimension([0, 0, 0], [60, 0, 0], [0, -10, 0], {{ layer: dimTag, text: 'Wall A (60")' }});
+            b.addDimension([60, 0, 0], [60, 40, 0], 8.0, {{ layer: dimTag }});
+            b.addConstructionLine([0, 20, 0], {{ point2: [60, 20, 0], layer: dimTag }});
+            b.addConstructionLine([30, 0, 0], {{ direction: [0, 1, 0], layer: dimTag, hidden: true }});
+            b.addConstructionPoint([30, 20, 6], {{ layer: dimTag }});
+            b.addSectionPlane([0, 0, 12], [0, 0, -1], {{ name: 'Plan Cut', symbol: 'P1', layer: secTag }});
+            b.addSectionPlane([30, 0, 0], [-1, 0, 0], {{
+              name: 'Active Cross', symbol: 'S1', layer: secTag, active: true, locked: true,
+            }});
+            const room = b.addComponentDefinition('RoomModule', (def) => {{
+              def.addFace([[0,0,0],[24,0,0],[24,24,0],[0,24,0]], {{ material: mat }});
+              def.addText('Room Origin', [0, 0, 0], [4, 4, 8], {{ layer: dimTag }});
+              def.addDimension([0, 0, 0], [24, 0, 0], [0, -6, 0], {{ layer: dimTag, text: 'Stud A' }});
+              def.addConstructionLine([0, 12, 0], {{ point2: [24, 12, 0], layer: dimTag }});
+              def.addConstructionPoint([12, 12, 4], {{ layer: dimTag }});
+              def.addSectionPlane([0, 12, 0], [0, 1, 0], {{ name: 'Room Sec', symbol: 'R1', layer: secTag, hidden: true }});
+            }}, seeded ? {{ guid: '66666666-7777-4888-8999-AAAAAAAAAAAA' }} : {{}});
+            b.addInstance(room, {{ translation: [80, 0, 0], layer: hideInPlan }});
+            b.addGroup('ServiceCore', (grp) => {{
+              grp.addFace([[0,0,0],[16,0,0],[16,16,0],[0,16,0]], {{ material: mat }});
+              grp.addText('Core Tag', [8, 8, 0], [4, 4, 6]);
+              grp.addDimension([0, 0, 0], [16, 0, 0], 5.0);
+              grp.addConstructionLine([0, 0, 0], {{ point2: [16, 16, 0] }});
+              grp.addConstructionPoint([8, 8, 8]);
+              grp.addSectionPlane([0, 0, 6], [0, 0, 1], {{ name: 'Core Cut', symbol: 'C1' }});
+            }}, {{ translation: [80, 32, 0] }});
+            b.setCamera([130, -100, 90], [40, 20, 10], {{ perspective: true, fov: 38.0 }});
+            b.addScene('Iso Overview', [130, -150, 100], [40, 20, 10], {{ perspective: true, fov: 40.0 }});
+            b.addScene('Top Plan', [40, 20, 200], [40, 20, 0], [0, 1, 0], {{
+              perspective: false, orthoHeight: 140.0, hiddenLayers: [hideInPlan],
+            }});
+            return b.toBytes();
+          }}
+
+          function build5(opts, seeded) {{
+            const tmplPath = path.join(pyFixtures, 'definition_attribute_dictionaries_2026.skp');
+            const b = createVff(tmplPath, opts);
+            const accent = b.addMaterial('ExtensionTeal', [20, 155, 145]);
+            const extTag = b.addLayer('ExtensionLayer', {{ color: [20, 155, 145] }});
+            b.addFace([[60,0,0],[90,0,0],[90,30,0],[60,30,0]], {{
+              material: accent, layer: extTag, attributes: {{ addedBy: 'TypeScript' }},
+            }});
+            const post = b.addComponentDefinition('ExtensionPost', (def) => {{
+              def.addFace([[0,0,0],[6,0,0],[6,6,0],[0,6,0]], {{ material: accent }});
+            }}, seeded ? {{ guid: '77777777-8888-4999-8AAA-BBBBBBBBBBBB' }} : {{}});
+            b.addInstance(post, {{ translation: [95, 0, 0], layer: extTag }});
+            b.addScene('Extended View', [135, -105, 90], [45, 15, 10], {{ perspective: true, fov: 35.0 }});
+            return b.toBytes();
+          }}
+
+          const seedOpts = {{ guidSeed: 0x12345678, saveTime: 1700000123, definitionTime: 1700000456 }};
+          const scenarios = [
+            ['01_basic_box_and_components.skp', build1],
+            ['02_textures_uvs_holes_and_nesting.skp', build2],
+            ['03_curves_and_attributes.skp', build3],
+            ['04_annotations_scenes_and_camera.skp', build4],
+            ['05_template_extension.skp', build5],
+          ];
+          for (const [name, fn] of scenarios) {{
+            const unseeded = fn({{}}, false);
+            const seeded = fn(seedOpts, true);
+            const pyUnseeded = new Uint8Array(fs.readFileSync(path.join('py_unseeded', name)));
+            const pySeeded = new Uint8Array(fs.readFileSync(path.join('py_seeded', name)));
+            for (const [label, buf] of [['ts_unseeded', unseeded], ['ts_seeded', seeded], ['py_unseeded', pyUnseeded], ['py_seeded', pySeeded]]) {{
+              if (!checkIntegrity(buf)) {{
+                throw new Error(`TypeScript checkIntegrity failed on ${{label}}/${{name}}`);
+              }}
+              parseSkp(buf);
+            }}
+            fs.writeFileSync(path.join('ts_unseeded', name), Buffer.from(unseeded));
+            fs.writeFileSync(path.join('ts_seeded', name), Buffer.from(seeded));
+          }}
+          """, encoding="utf-8")
+              subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
+
+              failures = []
+
+              # Verify unseeded builders without set_guid write fresh random UUIDv4 model GUIDs.
+              blank_vff_guid = extract_meta_guid(build_blank_vff().data)
+              for prefix in ("py", "ts"):
+                  seen_guids = []
+                  for name, _fn, mask_guid, *_ in SCENARIOS:
+                      if not mask_guid:
+                          continue
+                      guid = extract_meta_guid((work / f"{prefix}_unseeded" / name).read_bytes())
+                      if guid == blank_vff_guid:
+                          failures.append(f"[{name}] {prefix} wrote static blank VFF model GUID")
+                      parsed_uuid = uuid.UUID(bytes_le=guid)
+                      if parsed_uuid.version != 4 or parsed_uuid.variant != uuid.RFC_4122:
+                          failures.append(f"[{name}] {prefix} model GUID is not RFC 4122 v4: {parsed_uuid}")
+                      seen_guids.append(guid)
+                  if len(set(seen_guids)) != len(seen_guids):
+                      failures.append(f"{prefix} reused VFF model GUID across independent create_vff() calls")
+
+              for name, _fn, mask_guid, explicit_defs, preserved_defs in SCENARIOS:
+                  # 1. Seeded comparison: 0 masked bytes (69-byte header + all uncompressed ZIP entries)
+                  py_s = (py_seeded / name).read_bytes()
+                  ts_s = (ts_seeded / name).read_bytes()
+                  if not check_integrity(py_s) or not check_integrity(ts_s):
+                      failures.append(f"[{name}] Python check_integrity failed on seeded output")
+                  if py_s[:69] != ts_s[:69]:
+                      failures.append(f"[{name}] seeded 69-byte VFF header mismatch")
+                  py_s_entries = read_zip(py_s, 69)
+                  ts_s_entries = read_zip(ts_s, 69)
+                  if [(e.name, e.flag) for e in py_s_entries] != [(e.name, e.flag) for e in ts_s_entries]:
+                      failures.append(f"[{name}] seeded ZIP entry list/flags mismatch")
+                  else:
+                      for pe, te in zip(py_s_entries, ts_s_entries):
+                          if pe.data != te.data:
+                              failures.append(
+                                  f"[{name}] seeded entry {pe.name!r} differs ({len(pe.data)} vs {len(te.data)} B)"
+                              )
+
+                  # 2. Unseeded comparison: mask only random UUIDs and u32 Unix timestamps
+                  py_u = (py_unseeded / name).read_bytes()
+                  ts_u = (ts_unseeded / name).read_bytes()
+                  if not check_integrity(py_u) or not check_integrity(ts_u):
+                      failures.append(f"[{name}] Python check_integrity failed on unseeded output")
+                  if py_u[:65] != ts_u[:65]:
+                      failures.append(f"[{name}] unseeded 65-byte VFF header prefix mismatch")
+                  py_u_entries = read_zip(py_u, 69)
+                  ts_u_entries = read_zip(ts_u, 69)
+                  if [(e.name, e.flag) for e in py_u_entries] != [(e.name, e.flag) for e in ts_u_entries]:
+                      failures.append(f"[{name}] unseeded ZIP entry list/flags mismatch")
+                  else:
+                      for pe, te in zip(py_u_entries, ts_u_entries):
+                          pd, td = pe.data, te.data
+                          if pe.name == "meta/meta.dat":
+                              pd = mask_meta_dat(pd, mask_guid)
+                              td = mask_meta_dat(td, mask_guid)
+                          elif pe.name == "model.dat":
+                              pd = mask_model_dat(pd, explicit_defs, preserved_defs)
+                              td = mask_model_dat(td, explicit_defs, preserved_defs)
+                          if pd != td:
+                              failures.append(
+                                  f"[{name}] unseeded entry {pe.name!r} differs after masking ({len(pd)} vs {len(td)} B)"
+                              )
+
+                  # 3. Parsed structure parity check
+                  mp = SkpFile.open(py_unseeded / name).parse()
+                  mt = SkpFile.open(ts_unseeded / name).parse()
+                  summary_py = (
+                      [(m.name, m.color) for m in mp.materials],
+                      [(l.name, l.hidden) for l in mp.layers],
+                      [(d.name, len(d.faces), d.is_group) for d in mp.definitions.values()],
+                      len(mp.root.faces),
+                      [(p.name, p.selected) for p in mp.pages],
+                      len(mp.root.section_planes),
+                      len(mp.root.dimensions),
+                      len(mp.root.texts),
+                  )
+                  summary_ts = (
+                      [(m.name, m.color) for m in mt.materials],
+                      [(l.name, l.hidden) for l in mt.layers],
+                      [(d.name, len(d.faces), d.is_group) for d in mt.definitions.values()],
+                      len(mt.root.faces),
+                      [(p.name, p.selected) for p in mt.pages],
+                      len(mt.root.section_planes),
+                      len(mt.root.dimensions),
+                      len(mt.root.texts),
+                  )
+                  if summary_py != summary_ts:
+                      failures.append(f"[{name}] parsed model summary mismatch: {summary_py} vs {summary_ts}")
+                  else:
+                      print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
+
+              if failures:
+                  print("\nVFF WRITER PARITY CHECK FAILED:", file=sys.stderr)
+                  for f in failures:
+                      print(f"  - {f}", file=sys.stderr)
+                  sys.exit(1)
+
+              print("\nPython and TypeScript 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
+          PY
+
   required:
     name: Writer Parity CI required
     needs: [changes, cross-writer]

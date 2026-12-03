@@ -62,15 +62,18 @@ Python writer (see [Writing](#writing) below and
   Node.js and directly in the browser from a `File`/`Blob`.
 - **Structured observability** — opt-in progress reporting and
   structured, location-carrying parse errors.
-- **Write support** — build new legacy-format `.skp` files from scratch:
-  geometry (including true, editable circular/arc curves, freeform
-  polylines, faces with holes cut out, and non-planar auto-triangulation),
-  materials (solid + PNG/JPEG textures), layers, nested component
-  definitions and groups, instance rotation/visibility, and custom
-  attribute dictionaries — or load and extend an existing file with
-  `openExisting()`. No SDK at runtime; checked byte-for-byte in CI against
-  the SDK-validated Python writer (see
-  [Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)
+- **Write support** — build new `.skp` files from scratch in either the
+  classic SketchUp 2017 (`create()`) or modern SketchUp 2021+ VFF
+  (`createVff()`) container: geometry (including true, editable circular/arc
+  curves, freeform polylines, faces with holes cut out, and non-planar
+  auto-triangulation), materials (solid + PNG/JPEG textures), layers/tags,
+  nested component definitions and groups, instance rotation/visibility,
+  annotations (texts, linear dimensions, guides, and section planes), scenes
+  and camera (`createVff()`), and custom attribute dictionaries — or load and
+  extend an existing classic file with `openExisting()` or a 2021+ VFF file
+  with `createVff(template)`. No SDK or bundled `.skp` template at runtime;
+  checked byte-for-byte in CI against the SDK-validated C++ and Python writers
+  (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)
   and [Writing](#writing) below).
 
 ## Installation
@@ -410,26 +413,30 @@ logging one warning via `onLog`.
 
 ## Writing
 
-OpenSKP can also *create* new `.skp` files from scratch — a genuine,
-from-scratch binary writer that emits a **SketchUp 2017 (`{17.0.1}`)** classic
-MFC `CArchive` file (spliced into a bundled blank-document scaffold, readable in
-SketchUp 2017+), with no SketchUp SDK involved at any point. Ports the same
-feature set as the Python package's writer, verified byte-identical to
-Python's own output on the same input: geometry, materials (solid +
-PNG/JPEG textures), layers (with color and default visibility),
-component definitions with multiple instances, groups, nested
-definitions and nested group instances, per-instance rotation and
-visibility, explicit per-side texture positioning, custom key/value
-attribute dictionaries, circular faces and partial arcs, freeform
-polyline curves, faces with holes cut out, and non-planar
-auto-triangulation. `openExisting()` loads an *existing* legacy-format
-file and rebuilds it as a new builder, so more geometry can be added
-before saving. See [`src/create.ts`](https://github.com/iamahsanmehmood/openskp/blob/main/packages/typescript/src/create.ts) for the full scope
-notes.
+OpenSKP can *create* new `.skp` files from scratch in both container
+generations — with zero bundled `.skp` templates or native SDK dependencies:
+
+- **`create()`** builds a **SketchUp 2017 (`{17.0.1}`)** classic MFC `CArchive`
+  file in code (`buildBlankV17()`), readable in SketchUp 2017 and every newer
+  release, verified byte-identical to C++ and Python in CI.
+- **`createVff()`** builds a **SketchUp 2021+ (`{25.0.571}`)** modern VFF
+  (ZIP + TLV) file in code (`buildBlankVff()`), supporting the same model-building
+  API plus `setCamera()`, `addScene()` (with `hiddenLayers`), built-in PNG and
+  JPEG textured-material average colour decoding, section-plane `name`/`symbol`/`active`,
+  extending an existing VFF `.skp` template (`createVff(template)`), and VFF
+  header integrity verification (`checkIntegrity()`), verified entry-by-entry
+  byte-identical to Python's `create_vff()` and validated against `SketchUpAPI`.
+
+`openExisting()` loads an *existing* classic-format file and rebuilds it as a
+new classic builder, so more geometry can be added before saving. See
+[`src/create.ts`](https://github.com/iamahsanmehmood/openskp/blob/main/packages/typescript/src/create.ts)
+and [`src/create-vff.ts`](https://github.com/iamahsanmehmood/openskp/blob/main/packages/typescript/src/create-vff.ts)
+for the full scope notes.
 
 ```typescript
-import { create } from 'openskp';
+import { create, createVff, checkIntegrity } from 'openskp';
 
+// Classic SketchUp 2017+ (.skp)
 const builder = create();
 
 // Materials and layers
@@ -437,9 +444,8 @@ const red = builder.addMaterial('Red', [255, 0, 0]);
 const brick = builder.addTextureMaterial('Brick', brickPngBytes); // a Uint8Array with a PNG or JPEG
 const roofLayer = builder.addLayer('Roof', { color: [180, 60, 40] });
 
-// All addComponentDefinition/addGroup calls must come before any
-// addInstance/addFace call - placing anything locks in the file's
-// internal slot numbering for everything after it
+// In classic create(), addComponentDefinition/addGroup calls come before root
+// addInstance/addFace calls (createVff() lifts this ordering constraint).
 const chair = builder.addComponentDefinition('Chair', (def) => {
   def.addFace([[0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0]]);
 });
@@ -451,7 +457,22 @@ builder.addFace(
   { material: red, layer: roofLayer }
 );
 
-builder.save('output.skp');   // Node.js only; use builder.toBytes() in the browser
+builder.save('output_classic.skp'); // Node.js only; use builder.toBytes() in the browser
+
+// Modern SketchUp 2021+ VFF (.skp)
+const vff = createVff();
+const wallTag = vff.addLayer('Walls', { color: [180, 60, 40] });
+const terracotta = vff.addMaterial('Terracotta', [200, 85, 55]);
+vff.addFace(
+  [[0, 0, 0], [120, 0, 0], [120, 80, 0], [0, 80, 0]],
+  { material: terracotta, layer: wallTag }
+);
+vff.setCamera([160, -140, 110], [60, 40, 0], { perspective: true, fov: 35 });
+vff.addScene('Overview', [160, -140, 110], [60, 40, 0], { hiddenLayers: [] });
+
+const vffBytes = vff.toBytes();
+console.assert(checkIntegrity(vffBytes));
+vff.save('output_vff.skp');
 ```
 
 ### Editing an existing file
@@ -533,7 +554,12 @@ verified numbers before parsing very large files in this package.
 | `face-groups.ts` | Local-space face grouping shared by both scene builders |
 | `instanced.ts` | Instancing-preserving scene builder (`buildInstancedScene`) |
 | `instanced-glb.ts` | GLB exporter that reuses one mesh across many nodes |
-| `index.ts` | Public entry point — `SkpFile`, `parseSkp`, `buildScene`, `buildInstancedScene`, `toGLB`, `toInstancedGLB`, `toJSON` |
+| `blank-document.ts` | Code-built classic SketchUp 2017 (`{17.0.1}`) blank document |
+| `create.ts` | Classic `.skp` binary writer (`create()`) |
+| `edit.ts` | Classic `.skp` editor (`openExisting()`) |
+| `blank-document-vff.ts` | Code-built modern SketchUp 2021+ VFF (`{25.0.571}`) blank document |
+| `create-vff.ts` | Modern 2021+ VFF `.skp` writer (`createVff()`, `checkIntegrity()`) |
+| `index.ts` | Public entry point — `SkpFile`, `parseSkp`, `buildScene`, `buildInstancedScene`, `create`, `createVff`, `toGLB`, `toInstancedGLB`, `toJSON` |
 
 ## Requirements
 
