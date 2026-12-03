@@ -128,6 +128,42 @@ export type {
   SectionPlaneOptions,
   TextOptions,
 } from './create';
+export { buildBlankVff, buildPlainPng } from './blank-document-vff';
+export type { BlankDocumentVff } from './blank-document-vff';
+export {
+  createVff,
+  VffBuilder,
+  SkpVffBuilder,
+  VffComponentDefinitionBuilder,
+  VffGroupBuilder,
+  VffCurveHandle,
+  DEFAULT_VFF_TEMPLATE,
+  checkIntegrity,
+  computeIntegrityWord,
+  readStoredIntegrityWord,
+} from './create-vff';
+export type {
+  VffTemplateSource,
+  CreateVffOptions,
+  VffAttributeValue,
+  VffAttributeDict,
+  VffAttributeEntryList,
+  VffAddMaterialOptions,
+  VffAddTextureMaterialOptions,
+  VffAddLayerOptions,
+  VffHoleInput,
+  VffAddFaceOptions,
+  VffAddCircleOptions,
+  VffAddCircleCurveOptions,
+  VffAddComponentDefinitionOptions,
+  VffAddInstanceOptions,
+  VffAddGroupInstanceOptions,
+  VffAddGroupOptions,
+  VffDimensionOptions,
+  VffSectionPlaneOptions,
+  SetCameraOptions,
+  AddSceneOptions,
+} from './create-vff';
 export { openExisting } from './edit';
 
 declare const process: any;

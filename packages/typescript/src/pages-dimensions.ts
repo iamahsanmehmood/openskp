@@ -406,9 +406,15 @@ function parseOne5Bcc(
   let layer = '';
   let materialId: number | null = null;
   let hidden = false;
+  let textStr = '';
   const baseB = tlvFindInt(body, 0x59d8);
   if (baseB !== null) {
-    const drawB = tlvFindInt(tlvItemsInt(baseB), 0x07d0);
+    const baseItems = tlvItemsInt(baseB);
+    const textB = tlvFindInt(baseItems, 0x59d9);
+    if (textB !== null && textB.length > 0) {
+      textStr = new TextDecoder('utf-8').decode(textB);
+    }
+    const drawB = tlvFindInt(baseItems, 0x07d0);
     if (drawB !== null) {
       const props = tlvItemsInt(drawB);
       materialId = drawingMaterial(props);
@@ -467,7 +473,7 @@ function parseOne5Bcc(
     layer,
     materialId,
     hidden,
-    text: '',
+    text: textStr,
   };
 }
 
