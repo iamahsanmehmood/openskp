@@ -1269,18 +1269,18 @@ jobs:
               mat = b.add_material("CurveGold", (230, 185, 45), attributes={"finish": "satin", "reflectance": 0.75})
               curve_tag = b.add_layer("CurvesTag", (25, 120, 200), attributes={"discipline": "A-DETL"})
               b.add_circle(
-                  (20, 20, 0), (0, 0, 1), 14.0, 12,
+                  (20, 20, 0), (0, 0, 1), 14.0, 7,
                   material=mat, layer=curve_tag,
                   holes=[[(16, 16, 0), (24, 16, 0), (24, 24, 0), (16, 24, 0)]],
                   attributes={"radiusIn": Length(14.0)},
               )
-              hole_curve = b.add_circle_curve((60, 20, 0), (0, 0, 1), 5.0, 12)
+              hole_curve = b.add_circle_curve((60, 20, 0), (0, 0, 1), 5.0, 7)
               b.add_face(
                   [(48, 8, 0), (72, 8, 0), (72, 32, 0), (48, 32, 0)],
                   material=mat, layer=curve_tag, holes=[hole_curve],
                   attribute_dicts=[("face_meta", {"cutout": True, "count": 1}), ("face_extra", {"code": "F-02"})],
               )
-              b.add_arc((20, 55, 0), (0, 0, 1), 10.0, 0.0, math.pi / 2, 6, smooth_edges=True)
+              b.add_arc((20, 55, 0), (0, 0, 1), 10.0, 0.0, math.pi / 2, 5, smooth_edges=True)
               b.add_polyline([(45, 50, 0), (55, 60, 4), (68, 52, 8), (78, 62, 12)], layer=curve_tag)
               b.add_polyline([(90, 45, 0), (104, 45, 0), (104, 59, 0), (90, 59, 0)], closed=True, layer=curve_tag)
               b.add_polyline([(48, 8, 0), (72, 8, 0), (84, 8, 0), (84, 20, 0)], layer=curve_tag)
@@ -1289,7 +1289,7 @@ jobs:
                   guid="55555555-6666-4777-8888-999999999999" if seeded else None,
                   attribute_dicts=[("dynamic_attributes", {"lenx": Length(12.0), "material_code": "AU-1"})],
               ) as comp:
-                  comp.add_circle((0, 0, 0), (1, 0, 0), 6.0, 12, material=mat)
+                  comp.add_circle((0, 0, 0), (1, 0, 0), 6.0, 7, material=mat)
                   comp.add_arc((0, 18, 0), (1, 0, 0), 6.0, 0.0, math.pi / 3, 6)
                   comp.add_polyline([(0, 30, 0), (0, 38, 6), (0, 46, 0)], layer=curve_tag)
               b.add_instance(
@@ -1580,21 +1580,21 @@ jobs:
             const mat = b.addMaterial('CurveGold', [230, 185, 45], {{ attributes: {{ finish: 'satin', reflectance: 0.75 }} }});
             const curveTag = b.addLayer('CurvesTag', {{ color: [25, 120, 200], attributes: {{ discipline: 'A-DETL' }} }});
             b.addCircle([20, 20, 0], [0, 0, 1], 14.0, {{
-              numSegments: 12, material: mat, layer: curveTag,
+              numSegments: 7, material: mat, layer: curveTag,
               holes: [[[16,16,0],[24,16,0],[24,24,0],[16,24,0]]],
               attributes: {{ radiusIn: attrLength(14.0) }},
             }});
-            const holeCurve = b.addCircleCurve([60, 20, 0], [0, 0, 1], 5.0, 12);
+            const holeCurve = b.addCircleCurve([60, 20, 0], [0, 0, 1], 5.0, 7);
             b.addFace([[48,8,0],[72,8,0],[72,32,0],[48,32,0]], {{
               material: mat, layer: curveTag, holes: [holeCurve],
               attributeDicts: [['face_meta', {{ cutout: true, count: 1 }}], ['face_extra', {{ code: 'F-02' }}]],
             }});
-            b.addArc([20, 55, 0], [0, 0, 1], 10.0, 0.0, Math.PI / 2, {{ numSegments: 6, smoothEdges: true }});
+            b.addArc([20, 55, 0], [0, 0, 1], 10.0, 0.0, Math.PI / 2, {{ numSegments: 5, smoothEdges: true }});
             b.addPolyline([[45,50,0],[55,60,4],[68,52,8],[78,62,12]], {{ layer: curveTag }});
             b.addPolyline([[90,45,0],[104,45,0],[104,59,0],[90,59,0]], {{ closed: true, layer: curveTag }});
             b.addPolyline([[48,8,0],[72,8,0],[84,8,0],[84,20,0]], {{ layer: curveTag }});
             const comp = b.addComponentDefinition('ProfileUnit', (def) => {{
-              def.addCircle([0, 0, 0], [1, 0, 0], 6.0, {{ numSegments: 12, material: mat }});
+              def.addCircle([0, 0, 0], [1, 0, 0], 6.0, {{ numSegments: 7, material: mat }});
               def.addArc([0, 18, 0], [1, 0, 0], 6.0, 0.0, Math.PI / 3, {{ numSegments: 6 }});
               def.addPolyline([[0,30,0],[0,38,6],[0,46,0]], {{ layer: curveTag }});
             }}, {{
