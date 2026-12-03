@@ -70,7 +70,8 @@ describe('openskp info', () => {
 describe('openskp convert', () => {
   it.each(SUPPORTED_FORMATS)('writes %s', (ext) => {
     const dst = path.join(tmp, `chair_and_table${ext}`);
-    expect(main(['convert', CHAIR_AND_TABLE, dst])).toBe(0);
+    const placement = ext === '.kmz' ? ['--latitude', '40.0', '--longitude', '-105.2'] : [];
+    expect(main(['convert', CHAIR_AND_TABLE, dst, ...placement])).toBe(0);
     expect(err).toEqual([]);
     expect(out).toEqual([`Converted ${CHAIR_AND_TABLE} -> ${dst}`]);
     expect(fs.statSync(dst).size).toBeGreaterThan(0);
@@ -83,6 +84,10 @@ describe('openskp convert', () => {
       expect(payload.scene_hierarchy).not.toBeNull();
     } else if (ext === '.obj') {
       expect(fs.existsSync(path.join(tmp, 'chair_and_table.mtl'))).toBe(true);
+    } else if (ext === '.dae') {
+      expect(fs.readFileSync(dst).subarray(0, 200).toString('utf8')).toContain('<COLLADA');
+    } else if (ext === '.kmz') {
+      expect(fs.readFileSync(dst).subarray(0, 2).toString('latin1')).toBe('PK');
     }
   });
 

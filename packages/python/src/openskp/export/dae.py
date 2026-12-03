@@ -34,6 +34,49 @@ PrimitiveFilter = Callable[[GlbPrimitive, Optional[MeshMetadata]], bool]
 _EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg"}
 # XML 1.0 forbids most C0 control characters even when escaped.
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_FIXED_TIMESTAMP = "1970-01-01T00:00:00Z"
+
+# XML Schema 1.0 xs:NCName safe BMP character ranges (XML 1.0 2nd/4th-ed subset
+# of BaseChar | Ideographic, deterministic across all six OpenSKP languages).
+_NCNAME_START = (
+    (0x41, 0x5A),      # A-Z
+    (0x5F, 0x5F),      # _
+    (0x61, 0x7A),      # a-z
+    (0xC0, 0xD6),      # Latin-1 letters
+    (0xD8, 0xF6),
+    (0xF8, 0xFF),
+    (0x0401, 0x040C),  # Cyrillic
+    (0x040E, 0x044F),
+    (0x0451, 0x045C),
+    (0x045E, 0x045F),
+    (0x3041, 0x3094),  # Hiragana
+    (0x30A1, 0x30FA),  # Katakana
+    (0x4E00, 0x9FA5),  # CJK Unified Ideographs
+    (0xAC00, 0xD7A3),  # Hangul Syllables
+)
+_NCNAME_CONT_EXTRA = (
+    (0x2D, 0x2E),      # - .
+    (0x30, 0x39),      # 0-9
+    (0xB7, 0xB7),      # middle dot
+    (0x30FC, 0x30FE),  # Katakana-Hiragana prolonged sound / iteration marks
+)
+
+
+def _in_ranges(cp: int, ranges: Tuple[Tuple[int, int], ...]) -> bool:
+    return any(lo <= cp <= hi for lo, hi in ranges)
+
+
+def _ncname(value: object, fallback: str = "_") -> str:
+    text = _INVALID_XML.sub("", str(value))
+    if not text:
+        return fallback
+    chars = [
+        ch if (_in_ranges(ord(ch), _NCNAME_START) or _in_ranges(ord(ch), _NCNAME_CONT_EXTRA)) else "_"
+        for ch in text
+    ]
+    if not _in_ranges(ord(chars[0]), _NCNAME_START):
+        chars.insert(0, "_")
+    return "".join(chars)
 
 
 @dataclass
@@ -71,8 +114,15 @@ def _xml_attr(value: object) -> str:
     )
 
 
+def _fmt_float(v: float) -> str:
+    if not v:
+        return "0"
+    s = f"{v:.6f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
 def _floats(values: List[float]) -> str:
-    return " ".join(f"{v:.6f}".rstrip("0").rstrip(".") if v else "0" for v in values)
+    return " ".join(_fmt_float(v) for v in values)
 
 
 def _effect(mid: str, mat: dict, image_id: Optional[str]) -> str:
@@ -172,7 +222,7 @@ def to_dae(
         group = groups[mi]
         mat = scene.gltf_materials[mi] if mi < len(scene.gltf_materials) else {}
         mid = f"material{mi}"
-        label = _xml_attr(mat.get("name") or mid)
+        label = _ncname(mat.get("name") or mid, mid)
         tex = mat.get("pbrMetallicRoughness", {}).get("baseColorTexture")
         image_id = None
         if tex is not None and 0 <= tex.get("index", -1) < len(scene.textures):
@@ -238,18 +288,28 @@ def to_dae(
             "</technique_common></bind_material></instance_geometry></node>"
         )
 
+    images_xml = (
+        f"<library_images>{''.join(images[k] for k in sorted(images))}</library_images>"
+        if images
+        else ""
+    )
+    scene_body = (
+        f"<library_effects>{''.join(effects)}</library_effects>"
+        f"<library_materials>{''.join(materials)}</library_materials>"
+        f"<library_geometries>{''.join(geometries)}</library_geometries>"
+        f'<library_visual_scenes><visual_scene id="scene" name="{_ncname(name)}">'
+        f"{''.join(nodes)}</visual_scene></library_visual_scenes>"
+        '<scene><instance_visual_scene url="#scene"/></scene>'
+        if nodes
+        else ""
+    )
     xml = (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">'
         "<asset><contributor><authoring_tool>OpenSKP</authoring_tool></contributor>"
+        f"<created>{_FIXED_TIMESTAMP}</created><modified>{_FIXED_TIMESTAMP}</modified>"
         '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>'
-        f"<library_images>{''.join(images[k] for k in sorted(images))}</library_images>"
-        f"<library_effects>{''.join(effects)}</library_effects>"
-        f"<library_materials>{''.join(materials)}</library_materials>"
-        f"<library_geometries>{''.join(geometries)}</library_geometries>"
-        f'<library_visual_scenes><visual_scene id="scene" name="{_xml_attr(name)}">'
-        f"{''.join(nodes)}</visual_scene></library_visual_scenes>"
-        '<scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n'
+        f"{images_xml}{scene_body}</COLLADA>\n"
     )
     bounds = (tuple(lo), tuple(hi)) if triangles else None
     return DaeDocument(xml=xml, textures=textures, triangle_count=triangles, bounds=bounds)  # type: ignore[arg-type]

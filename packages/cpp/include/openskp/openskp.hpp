@@ -2,6 +2,7 @@
 
 #include <openskp/codegen.hpp>
 #include <openskp/create.hpp>
+#include <openskp/dae_export.hpp>
 #include <openskp/dxf_export.hpp>
 #include <openskp/edit.hpp>
 #include <openskp/errors.hpp>
@@ -11,6 +12,7 @@
 #include <openskp/instanced_glb.hpp>
 #include <openskp/instanced_scene.hpp>
 #include <openskp/json_export.hpp>
+#include <openskp/kmz_export.hpp>
 #include <openskp/model.hpp>
 #include <openskp/obj_export.hpp>
 #include <openskp/observability.hpp>

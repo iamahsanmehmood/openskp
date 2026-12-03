@@ -9,7 +9,20 @@
 
 // Everything from './index' (the build keeps it as require('./index'), so
 // dist/cli.js loads dist/index.js instead of carrying a second copy).
-import { SkpFile, toGLB, toInstancedGLB, toJSON, exportOBJ, exportSTL, exportPLY, exportDXF, exportIFC } from './index';
+import {
+  SkpFile,
+  GeoLocation,
+  toGLB,
+  toInstancedGLB,
+  toJSON,
+  exportOBJ,
+  exportSTL,
+  exportPLY,
+  exportDXF,
+  exportIFC,
+  exportDAE,
+  exportKMZ,
+} from './index';
 import { nodeFs, nodePath } from './node-builtins';
 
 declare const process: any;
@@ -18,7 +31,17 @@ declare const module: any;
 declare const __dirname: string | undefined;
 
 /** Output extensions `openskp convert` understands, matching Python's. */
-export const SUPPORTED_FORMATS: readonly string[] = ['.glb', '.obj', '.stl', '.ply', '.dxf', '.ifc', '.json'];
+export const SUPPORTED_FORMATS: readonly string[] = [
+  '.glb',
+  '.obj',
+  '.stl',
+  '.ply',
+  '.dxf',
+  '.ifc',
+  '.json',
+  '.dae',
+  '.kmz',
+];
 
 const USAGE = `usage: openskp [-h] [--version] COMMAND ...
 
@@ -36,6 +59,9 @@ commands:
 options:
   -h, --help           show this help message and exit
   --version            show program's version number and exit
+  --latitude DEG       Latitude of the model origin, degrees (.kmz only)
+  --longitude DEG      Longitude of the model origin, degrees (.kmz only)
+  --heading DEG        Degrees clockwise from true north for +Y axis (.kmz only, default 0)
 
 "openskp FILE" is short for "openskp info FILE".`;
 
@@ -84,12 +110,15 @@ function writeFile(outputPath: string, data: Uint8Array | string): void {
   fs.writeFileSync(outputPath, data);
 }
 
-interface GlbFlags {
+interface ConvertOptions {
   textures?: boolean;
   instanced?: boolean;
+  latitude?: number;
+  longitude?: number;
+  heading?: number;
 }
 
-function cmdConvert(file: string, output: string, flags: GlbFlags = {}): number {
+function cmdConvert(file: string, output: string, opts: ConvertOptions = {}): number {
   const ext = nodePath().extname(output).toLowerCase();
   const supported = SUPPORTED_FORMATS.join(', ');
   if (!ext) {
@@ -100,32 +129,84 @@ function cmdConvert(file: string, output: string, flags: GlbFlags = {}): number 
     console.error(`Error: Unsupported output format '${ext}'. Supported formats: ${supported}`);
     return 1;
   }
-  if (ext !== '.glb' && (flags.textures || flags.instanced)) {
+  if (ext !== '.glb' && (opts.textures || opts.instanced)) {
     console.error('Error: --textures/--instanced only apply to .glb output');
     return 1;
   }
+  if (ext !== '.kmz' && (opts.latitude !== undefined || opts.longitude !== undefined || opts.heading !== undefined)) {
+    console.error('Error: --latitude/--longitude/--heading only apply to .kmz output');
+    return 1;
+  }
+  if ((opts.latitude === undefined) !== (opts.longitude === undefined)) {
+    console.error('Error: pass both --latitude and --longitude');
+    return 1;
+  }
 
-  const skp = SkpFile.open(file);
-  if (ext === '.json') {
-    writeFile(output, JSON.stringify(toJSON(skp.parse(), skp.buildScene()), null, 2));
-  } else if (ext === '.glb') {
-    const textures = Boolean(flags.textures);
-    writeFile(
-      output,
-      flags.instanced
-        ? toInstancedGLB(skp.buildInstancedScene(), { textures })
-        : toGLB(skp.buildScene(), { textures })
-    );
+  if (ext === '.kmz') {
+    let location: GeoLocation | undefined;
+    if (opts.latitude !== undefined && opts.longitude !== undefined) {
+      location = new GeoLocation(opts.latitude, opts.longitude, opts.heading ?? 0.0);
+    } else if (opts.heading !== undefined) {
+      console.error('Error: --heading needs --latitude and --longitude');
+      return 1;
+    }
+    exportKMZ(SkpFile.open(file), output, location ? { location } : undefined);
+  } else if (ext === '.dae') {
+    exportDAE(SkpFile.open(file).buildScene(), output);
   } else {
-    const scene = skp.buildScene();
-    if (ext === '.obj') exportOBJ(scene, output);
-    else if (ext === '.stl') exportSTL(scene, output);
-    else if (ext === '.ply') exportPLY(scene, output);
-    else if (ext === '.dxf') exportDXF(scene, output);
-    else exportIFC(scene, output);
+    const skp = SkpFile.open(file);
+    if (ext === '.json') {
+      writeFile(output, JSON.stringify(toJSON(skp.parse(), skp.buildScene()), null, 2));
+    } else if (ext === '.glb') {
+      const textures = Boolean(opts.textures);
+      writeFile(
+        output,
+        opts.instanced
+          ? toInstancedGLB(skp.buildInstancedScene(), { textures })
+          : toGLB(skp.buildScene(), { textures })
+      );
+    } else {
+      const scene = skp.buildScene();
+      if (ext === '.obj') exportOBJ(scene, output);
+      else if (ext === '.stl') exportSTL(scene, output);
+      else if (ext === '.ply') exportPLY(scene, output);
+      else if (ext === '.dxf') exportDXF(scene, output);
+      else exportIFC(scene, output);
+    }
   }
   console.log(`Converted ${file} -> ${output}`);
   return 0;
+}
+
+function parseFloatFlag(flag: string, raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error(`invalid float value for --${flag}: '${raw}'`);
+  }
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) {
+    throw new Error(`invalid float value for --${flag}: '${raw}'`);
+  }
+  return n;
+}
+
+function normalizeGeoArgs(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const cur = argv[i];
+    if (
+      (cur === '--latitude' || cur === '--longitude' || cur === '--heading') &&
+      i + 1 < argv.length &&
+      /^-[0-9.]/.test(argv[i + 1])
+    ) {
+      out.push(`${cur}=${argv[i + 1]}`);
+      i++;
+    } else {
+      out.push(cur);
+    }
+  }
+  return out;
 }
 
 /**
@@ -135,19 +216,38 @@ function cmdConvert(file: string, output: string, flags: GlbFlags = {}): number 
  */
 export function main(argv: readonly string[] = process.argv.slice(2)): number {
   const { parseArgs } = process.getBuiltinModule('node:util');
-  let values: { help?: boolean; version?: boolean; textures?: boolean; instanced?: boolean };
+  let values: {
+    help?: boolean;
+    version?: boolean;
+    textures?: boolean;
+    instanced?: boolean;
+    latitude?: string;
+    longitude?: string;
+    heading?: string;
+  };
   let positionals: string[];
+  let opts: ConvertOptions;
   try {
     ({ values, positionals } = parseArgs({
-      args: [...argv],
+      args: normalizeGeoArgs(argv),
       options: {
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean' },
         textures: { type: 'boolean' },
         instanced: { type: 'boolean' },
+        latitude: { type: 'string' },
+        longitude: { type: 'string' },
+        heading: { type: 'string' },
       },
       allowPositionals: true,
     }));
+    opts = {
+      textures: values.textures,
+      instanced: values.instanced,
+      latitude: parseFloatFlag('latitude', values.latitude),
+      longitude: parseFloatFlag('longitude', values.longitude),
+      heading: parseFloatFlag('heading', values.heading),
+    };
   } catch (err) {
     console.error(`${USAGE}\n\nError: ${(err as Error).message}`);
     return 2;
@@ -183,15 +283,20 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     return 2;
   }
 
+  if (command === 'info' && (opts.latitude !== undefined || opts.longitude !== undefined || opts.heading !== undefined)) {
+    console.error(`${USAGE}\n\nError: --latitude/--longitude/--heading only apply to convert`);
+    return 2;
+  }
+
   try {
     if (command === 'info') {
-      if (values.textures || values.instanced) {
+      if (opts.textures || opts.instanced) {
         console.error('Error: --textures/--instanced only apply to convert');
         return 2;
       }
       return cmdInfo(rest[0]);
     }
-    return cmdConvert(rest[0], rest[1], { textures: values.textures, instanced: values.instanced });
+    return cmdConvert(rest[0], rest[1], opts);
   } catch (err) {
     console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
     return 1;

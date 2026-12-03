@@ -129,6 +129,7 @@ set(
   src/core.cpp
   src/create.cpp
   src/curves.cpp
+  src/dae_export.cpp
   src/dxf_export.cpp
   src/earcut.cpp
   src/edit.cpp
@@ -142,6 +143,7 @@ set(
   src/instanced_glb.cpp
   src/instanced_scene.cpp
   src/json_export.cpp
+  src/kmz_export.cpp
   src/legacy.cpp
   src/model.cpp
   src/obj_export.cpp

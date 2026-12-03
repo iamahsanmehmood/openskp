@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — TypeScript, .NET, Dart, C++ and Rust: COLLADA 1.4.1 (`.dae`) and Google Earth KMZ export (#285)
+
+- Ported COLLADA 1.4.1 (`.dae`) and Google Earth `.kmz` export (#752) from Python to TypeScript (`packages/typescript/src/dae.ts`, `kmz.ts`, and `openskp convert` `.dae`/`.kmz` CLI support with `--latitude`/`--longitude`/`--heading`), .NET (`OpenSkp/DaeExport.cs`, `KmzExport.cs`), Dart (`lib/src/dae_export.dart`, `kmz_export.dart`), C++ (`include/openskp/dae_export.hpp`, `kmz_export.hpp`, `src/dae_export.cpp`, `kmz_export.cpp`), and Rust (`src/dae_export.rs`, `kmz_export.rs`, `zip.rs`).
+- All six languages share the same COLLADA 1.4.1 output: one `<geometry>` per material, Z-up in metres (`(x, y, z) -> (x, -z, y)` preserving winding), per-vertex normals, UVs and `<image>` references under `texture_dir`, Lambert effects with `A_ONE` transparency and `GOOGLEEARTH/double_sided` extras, and optional primitive filtering.
+- All six languages implement Google Earth KMZ placement (`GeoLocation`, `location_from_attributes` / `location_from_model` gated on `UsesGeoReferencing`, `360 - GeoReferenceNorthAngle` heading, `default_include` skipping imported location terrain/snapshot and hidden tags, `to_kml`, `to_kmz_bytes`, `export`), writing `doc.kml` as the first ZIP entry followed by `models/model.dae` and `models/<texture>`.
+- Fixed four COLLADA 1.4.1 XSD conformance issues in Python's `openskp.export.dae` (and matched across all five ports): deterministic `<created>`/`<modified>` (`1970-01-01T00:00:00Z`) in `<asset>`, omitting empty `<library_images>` / empty scene libraries, `xs:NCName`-sanitizing `name` attributes on `<material>`, `<geometry>`, `<node>`, and `<visual_scene>`, and formatting `-0` as `0`.
+- **Changed results (Python `openskp.export.dae`):** `.dae` output now includes `<created>`/`<modified>` inside `<asset>`, omits empty `<library_*>` / `<scene>` elements, sanitizes non-`NCName` characters (such as spaces or brackets) in `name` attributes to `_`, and normalizes `-0` to `0` so every exported file validates against the COLLADA 1.4.1 XSD schema.
+
 ### Added — Python: streaming purge of unused definitions, materials, and thumbnails (`openskp.purge` and `openskp purge`) (#825, #731)
 
 - Added `openskp.purge(src, dst=None, *, dry_run=False)` (`PurgeResult`) and the `openskp purge INPUT [OUTPUT] [--dry-run] [--json]` CLI subcommand for SketchUp 2021+ (VFF) `.skp` files, documented in `docs/PURGE.md`:
