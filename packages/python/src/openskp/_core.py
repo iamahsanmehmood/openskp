@@ -3258,6 +3258,18 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
     except ValueError:
         y_scale = 0.0
 
+    avg_color = None
+    avg_color_raw = (tex_elem.get('avgColor') or '').strip()
+    if avg_color_raw.isdigit():
+        packed_avg = int(avg_color_raw)
+        if 0 <= packed_avg <= 0xFFFFFFFF:
+            avg_color = (
+                packed_avg & 0xFF,
+                (packed_avg >> 8) & 0xFF,
+                (packed_avg >> 16) & 0xFF,
+                (packed_avg >> 24) & 0xFF,
+            )
+
     folder = xml_name.rsplit('/', 1)[0]
     data = None
     candidate = folder + '/' + filename if filename else None
@@ -3290,8 +3302,11 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
                 if not filename:
                     filename = cand.rsplit('/', 1)[-1]
                 break
-    return {'filename': filename, 'x_scale': x_scale, 'y_scale': y_scale,
-            'data': data}
+    res = {'filename': filename, 'x_scale': x_scale, 'y_scale': y_scale,
+           'data': data}
+    if avg_color is not None:
+        res['avg_color'] = avg_color
+    return res
 
 
 # ── Full parse pipeline ──────────────────────────────────────────────────

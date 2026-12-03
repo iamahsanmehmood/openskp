@@ -1191,6 +1191,7 @@ export function parseMaterialXml(xmlText: string): {
   textureFilename: string;
   xScale: number;
   yScale: number;
+  avgColor: [number, number, number, number] | null;
   imagePath: string;
 } | null {
   const match = xmlText.match(/<(?:[a-zA-Z0-9_]+:)?material\b([^>]*)\/?>/);
@@ -1235,6 +1236,7 @@ export function parseMaterialXml(xmlText: string): {
   let textureFilename = '';
   let xScale = 0.0;
   let yScale = 0.0;
+  let avgColor: [number, number, number, number] | null = null;
   if (textureMatch) {
     hasTexture = true;
     const texAttrs = textureMatch[1];
@@ -1249,6 +1251,19 @@ export function parseMaterialXml(xmlText: string): {
     xScale = Number.isNaN(xs) ? 0.0 : xs;
     const ys = parseFloat(getTexAttr('yScale') || '0');
     yScale = Number.isNaN(ys) ? 0.0 : ys;
+    const avgAttr = (getTexAttr('avgColor') || '').trim();
+    if (/^\d+$/.test(avgAttr)) {
+      const packed = BigInt(avgAttr);
+      if (packed >= 0n && packed <= 0xffffffffn) {
+        const u32 = Number(packed);
+        avgColor = [
+          u32 & 0xff,
+          (u32 >>> 8) & 0xff,
+          (u32 >>> 16) & 0xff,
+          (u32 >>> 24) & 0xff,
+        ];
+      }
+    }
   }
 
   // <mat:images>/<mat:image path="..."> - colourized copies keep no image
@@ -1270,6 +1285,7 @@ export function parseMaterialXml(xmlText: string): {
     textureFilename,
     xScale,
     yScale,
+    avgColor,
     imagePath,
   };
 }

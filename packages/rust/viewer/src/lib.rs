@@ -184,7 +184,11 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
             j.push(',');
         }
         let pbr = &m.pbr_metallic_roughness;
-        let c = pbr.base_color_factor;
+        let c = if pbr.base_color_texture.is_some() && !m.colorized {
+            [1.0, 1.0, 1.0, pbr.base_color_factor[3]]
+        } else {
+            pbr.base_color_factor
+        };
         j.push_str("{\"name\":");
         push_str(&mut j, &m.name);
         let _ = write!(

@@ -186,15 +186,22 @@ fn end_to_end_colorized_and_plain_fixture_in_baked_and_instanced_glb() {
         "to_instanced_glb must never mutate InstancedScene"
     );
 
-    for (label, glb, mats) in [
-        ("baked", &glb_baked, &scene.gltf_materials),
-        ("instanced", &glb_inst, &inst.gltf_materials),
+    for (label, glb, mats, texs) in [
+        ("baked", &glb_baked, &scene.gltf_materials, &scene.textures),
+        ("instanced", &glb_inst, &inst.gltf_materials, &inst.textures),
     ] {
+        assert_eq!(texs.len(), 2, "{label}: scene textures");
+        assert_ne!(
+            texs[0].data, texs[1].data,
+            "{label}: baked scene PNG must differ"
+        );
         assert_eq!(glb.list("images").len(), 2, "{label}: images");
         assert_eq!(glb.list("textures").len(), 2, "{label}: textures");
 
-        let plain_idx = mats.iter().position(|m| !m.colorized).unwrap();
-        let tinted_idx = mats.iter().position(|m| m.colorized).unwrap();
+        let plain_idx = mats.iter().position(|m| m.name == "PlainTile").unwrap();
+        let tinted_idx = mats.iter().position(|m| m.name == "TintedTile").unwrap();
+        assert!(!mats[plain_idx].colorized);
+        assert!(!mats[tinted_idx].colorized);
         let (plain_mat, plain_bytes) = material_image_bytes(glb, plain_idx);
         let (tinted_mat, tinted_bytes) = material_image_bytes(glb, tinted_idx);
 
@@ -208,8 +215,8 @@ fn end_to_end_colorized_and_plain_fixture_in_baked_and_instanced_glb() {
         assert_eq!(plain_dec.height, tinted_dec.height);
         assert_ne!(plain_dec.rgba, tinted_dec.rgba);
 
-        let skp_ext = tinted_mat.find("extras").unwrap().find("sketchup").unwrap();
-        assert_eq!(skp_ext.find("colorized").unwrap().as_bool(), Some(true));
+        assert!(plain_mat.find("extras").is_none());
+        assert!(tinted_mat.find("extras").is_none());
     }
 }
 
@@ -254,6 +261,7 @@ fn bakes_2017_fixture_materials_and_matches_sketchup_ground_truth() {
                 double_sided: true,
                 colorized: m.colorized,
                 colorize_type: m.colorize_type,
+                ..Default::default()
             }
         })
         .collect();
@@ -434,6 +442,7 @@ fn shares_baked_variant_across_different_opacities_and_preserves_png_alpha() {
         double_sided: true,
         colorized: true,
         colorize_type: 0, // shift
+        ..Default::default()
     };
 
     let scene = Scene {
@@ -640,6 +649,7 @@ fn jpeg_exif_strip_no_codec_fallback_and_custom_image_codec_baking() {
         double_sided: true,
         colorized: true,
         colorize_type: mode,
+        ..Default::default()
     };
 
     let materials = vec![
@@ -893,6 +903,7 @@ fn enforces_header_pixel_limit_before_decode_and_handles_corrupt_images() {
         double_sided: true,
         colorized: true,
         colorize_type: 1,
+        ..Default::default()
     };
 
     let scene = Scene {
@@ -976,5 +987,298 @@ fn enforces_header_pixel_limit_before_decode_and_handles_corrupt_images() {
         assert!((f[1] - 0.6).abs() < 1e-6);
         assert!((f[2] - 0.8).abs() < 1e-6);
         assert!((f[3] - 1.0).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn sdk_fixtures_match_sketchup_colorized_image_rep_in_scenes_and_glb() {
+    let sdk_ground_truth: [(&str, [u8; 3], f64, [u8; 24]); 4] = [
+        (
+            "Tile Plain",
+            [132, 115, 115],
+            1.0,
+            [
+                220, 50, 40, 40, 190, 70, 50, 70, 220, 210, 190, 40, 0, 0, 0, 120, 120, 120, 240,
+                240, 240, 180, 60, 190,
+            ],
+        ),
+        (
+            "Tile Shift",
+            [210, 95, 30],
+            1.0,
+            [
+                252, 105, 0, 0, 223, 125, 68, 7, 255, 183, 242, 0, 4, 2, 0, 195, 91, 37, 249, 232,
+                223, 242, 0, 173,
+            ],
+        ),
+        (
+            "Tile Tint",
+            [35, 165, 90],
+            1.0,
+            [
+                0, 213, 90, 0, 183, 77, 0, 223, 94, 0, 203, 85, 1, 4, 2, 40, 152, 87, 194, 238,
+                213, 0, 203, 85,
+            ],
+        ),
+        (
+            "Tile Shift Glass",
+            [50, 110, 220],
+            0.6,
+            [
+                27, 95, 255, 253, 0, 38, 140, 255, 37, 143, 17, 255, 4, 9, 18, 52, 110, 210, 249,
+                250, 253, 17, 255, 153,
+            ],
+        ),
+    ];
+
+    for fixture_name in [
+        "sdk_colorized_textures_2018.skp",
+        "sdk_colorized_textures_2021.skp",
+    ] {
+        let skp = SkpFile::open(fixture(fixture_name)).unwrap();
+        let scene = skp.build_scene(&ParseOptions::default()).unwrap();
+        let instanced = skp.build_instanced_scene(&ParseOptions::default()).unwrap();
+
+        for (materials, textures) in [
+            (&scene.gltf_materials, &scene.textures),
+            (&instanced.gltf_materials, &instanced.textures),
+        ] {
+            assert_eq!(textures.len(), 4, "{fixture_name}");
+            let by_name: BTreeMap<&str, &GltfMaterial> = materials
+                .iter()
+                .filter(|m| m.pbr_metallic_roughness.base_color_texture.is_some())
+                .map(|m| (m.name.as_str(), m))
+                .collect();
+            assert_eq!(by_name.len(), sdk_ground_truth.len(), "{fixture_name}");
+            let mut seen_tex = std::collections::BTreeSet::new();
+
+            for (mname, srgb, opacity, exp_rgb) in sdk_ground_truth {
+                let mat = by_name[mname];
+                assert!(!mat.colorized, "{fixture_name}/{mname}");
+                assert_eq!(mat.colorize_type, 0, "{fixture_name}/{mname}");
+                let bcf = mat.pbr_metallic_roughness.base_color_factor;
+                assert!((bcf[0] - f64::from(srgb[0]) / 255.0).abs() < 1e-4);
+                assert!((bcf[1] - f64::from(srgb[1]) / 255.0).abs() < 1e-4);
+                assert!((bcf[2] - f64::from(srgb[2]) / 255.0).abs() < 1e-4);
+                assert!((bcf[3] - opacity).abs() < 1e-4);
+
+                let tex_idx = mat.pbr_metallic_roughness.base_color_texture.unwrap();
+                seen_tex.insert(tex_idx);
+                let tex = &textures[tex_idx];
+                assert_eq!(tex.mime_type, "image/png");
+                let dec = decode_png_rgba(&tex.data).unwrap();
+                assert_eq!((dec.width, dec.height), (4, 2));
+                for p in 0..8 {
+                    assert_eq!(dec.rgba[p * 4 + 3], 255);
+                    for c in 0..3 {
+                        assert!(
+                            dec.rgba[p * 4 + c].abs_diff(exp_rgb[p * 3 + c]) <= 1,
+                            "{fixture_name}/{mname} px {p} ch {c}: got {}, want {}",
+                            dec.rgba[p * 4 + c],
+                            exp_rgb[p * 3 + c]
+                        );
+                    }
+                }
+            }
+            assert_eq!(
+                seen_tex,
+                std::collections::BTreeSet::from([0usize, 1, 2, 3])
+            );
+        }
+
+        assert_eq!(scene.glb_primitives.len(), 7);
+        assert_eq!(instanced.mesh_resources.len(), 3);
+
+        for glb_bytes in [
+            to_glb(&scene, &GlbOptions::new().with_textures(true)).unwrap(),
+            to_instanced_glb(&instanced, &InstancedGlbOptions::new().with_textures(true)).unwrap(),
+        ] {
+            let glb = load_glb(&glb_bytes);
+            assert_eq!(glb.list("images").len(), 4);
+            let mats = glb.list("materials");
+            for (mname, _, opacity, exp_rgb) in sdk_ground_truth {
+                let mat_idx = mats
+                    .iter()
+                    .position(|m| m.find("name").and_then(|v| v.as_str()) == Some(mname))
+                    .unwrap();
+                let (mat, raw_img) = material_image_bytes(&glb, mat_idx);
+                assert!(mat.find("extras").is_none());
+                let f = factor_of(mat);
+                assert!((f[0] - 1.0).abs() < 1e-6);
+                assert!((f[1] - 1.0).abs() < 1e-6);
+                assert!((f[2] - 1.0).abs() < 1e-6);
+                assert!((f[3] - opacity).abs() < 1e-4);
+                let dec = decode_png_rgba(raw_img).unwrap();
+                assert_eq!((dec.width, dec.height), (4, 2));
+                for p in 0..8 {
+                    for c in 0..3 {
+                        assert!(
+                            dec.rgba[p * 4 + c].abs_diff(exp_rgb[p * 3 + c]) <= 1,
+                            "{fixture_name}/{mname} glb px {p} ch {c}: got {}, want {}",
+                            dec.rgba[p * 4 + c],
+                            exp_rgb[p * 3 + c]
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn writer_avgcolor_fixture_uses_stored_avgcolor_and_falls_back_when_missing() {
+    let writer_ground_truth: [(&str, [u8; 3], [u8; 12]); 4] = [
+        (
+            "MosaicPlain",
+            [120, 120, 100],
+            [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+        ),
+        (
+            "MosaicShiftStoredAvg",
+            [40, 150, 210],
+            [31, 169, 223, 179, 35, 123, 213, 210, 41, 80, 74, 170],
+        ),
+        (
+            "MosaicTintStoredAvg",
+            [195, 110, 45],
+            [220, 118, 40, 180, 100, 40, 210, 119, 50, 170, 119, 80],
+        ),
+        (
+            "MosaicIdentityStoredAvg",
+            [165, 95, 55],
+            [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+        ),
+    ];
+
+    let skp = SkpFile::open(fixture("writer_colorized_avgcolor_2021.skp")).unwrap();
+    let scene = skp.build_scene(&ParseOptions::default()).unwrap();
+    let instanced = skp.build_instanced_scene(&ParseOptions::default()).unwrap();
+
+    for (materials, textures) in [
+        (&scene.gltf_materials, &scene.textures),
+        (&instanced.gltf_materials, &instanced.textures),
+    ] {
+        let by_name: BTreeMap<&str, &GltfMaterial> = materials
+            .iter()
+            .filter(|m| m.pbr_metallic_roughness.base_color_texture.is_some())
+            .map(|m| (m.name.as_str(), m))
+            .collect();
+        assert_eq!(by_name.len(), writer_ground_truth.len());
+        for (mname, srgb, exp_rgb) in writer_ground_truth {
+            let mat = by_name[mname];
+            assert!(!mat.colorized);
+            assert!(mat.texture_avg_color.is_none());
+            let bcf = mat.pbr_metallic_roughness.base_color_factor;
+            assert!((bcf[0] - f64::from(srgb[0]) / 255.0).abs() < 1e-4);
+            assert!((bcf[1] - f64::from(srgb[1]) / 255.0).abs() < 1e-4);
+            assert!((bcf[2] - f64::from(srgb[2]) / 255.0).abs() < 1e-4);
+            assert!((bcf[3] - 1.0).abs() < 1e-4);
+
+            let tex_idx = mat.pbr_metallic_roughness.base_color_texture.unwrap();
+            let dec = decode_png_rgba(&textures[tex_idx].data).unwrap();
+            assert_eq!((dec.width, dec.height), (2, 2));
+            for p in 0..4 {
+                for c in 0..3 {
+                    assert!(dec.rgba[p * 4 + c].abs_diff(exp_rgb[p * 3 + c]) <= 1);
+                }
+            }
+        }
+    }
+
+    // Missing texture_avg_color on GltfMaterial falls back to decoded pixel mean.
+    let src_rgba: [u8; 16] = [
+        220, 60, 40, 255, 40, 180, 70, 255, 50, 80, 210, 255, 170, 160, 80, 255,
+    ];
+    let png = encode_png_u8(&src_rgba, 2, 2, 4).unwrap();
+    let mut manual_scene = Scene {
+        gltf_materials: vec![
+            GltfMaterial {
+                name: "FallbackMean".into(),
+                pbr_metallic_roughness: PbrMetallicRoughness {
+                    base_color_factor: [40.0 / 255.0, 150.0 / 255.0, 210.0 / 255.0, 1.0],
+                    base_color_texture: Some(0),
+                    ..Default::default()
+                },
+                colorized: true,
+                colorize_type: 0,
+                texture_avg_color: None,
+                ..Default::default()
+            },
+            GltfMaterial {
+                name: "StoredAvg".into(),
+                pbr_metallic_roughness: PbrMetallicRoughness {
+                    base_color_factor: [40.0 / 255.0, 150.0 / 255.0, 210.0 / 255.0, 1.0],
+                    base_color_texture: Some(0),
+                    ..Default::default()
+                },
+                colorized: true,
+                colorize_type: 0,
+                texture_avg_color: Some([210, 75, 45]),
+                ..Default::default()
+            },
+        ],
+        textures: vec![SceneTexture {
+            data: png,
+            mime_type: "image/png".into(),
+            filename: "c.png".into(),
+        }],
+        glb_primitives: vec![
+            GlbPrimitive {
+                positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                normals: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                indices: vec![0, 1, 2],
+                material_index: 0,
+                geom_name: "t0".into(),
+                ..Default::default()
+            },
+            GlbPrimitive {
+                positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                normals: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+                indices: vec![0, 1, 2],
+                material_index: 1,
+                geom_name: "t1".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let manual_glb =
+        load_glb(&to_glb(&manual_scene, &GlbOptions::new().with_textures(true)).unwrap());
+    let (_, raw_fb) = material_image_bytes(&manual_glb, 0);
+    let (_, raw_st) = material_image_bytes(&manual_glb, 1);
+    let dec_fb = decode_png_rgba(raw_fb).unwrap();
+    let dec_st = decode_png_rgba(raw_st).unwrap();
+    let max_diff = dec_fb
+        .rgba
+        .iter()
+        .zip(&dec_st.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert!(max_diff > 50);
+    let _ = &mut manual_scene;
+
+    for glb_bytes in [
+        to_glb(&scene, &GlbOptions::new().with_textures(true)).unwrap(),
+        to_instanced_glb(&instanced, &InstancedGlbOptions::new().with_textures(true)).unwrap(),
+    ] {
+        let glb = load_glb(&glb_bytes);
+        let mats = glb.list("materials");
+        for (mname, _, exp_rgb) in writer_ground_truth {
+            let mat_idx = mats
+                .iter()
+                .position(|m| m.find("name").and_then(|v| v.as_str()) == Some(mname))
+                .unwrap();
+            let (mat, raw_img) = material_image_bytes(&glb, mat_idx);
+            assert!(mat.find("extras").is_none());
+            let dec = decode_png_rgba(raw_img).unwrap();
+            for p in 0..4 {
+                for c in 0..3 {
+                    assert!(dec.rgba[p * 4 + c].abs_diff(exp_rgb[p * 3 + c]) <= 1);
+                }
+            }
+        }
     }
 }

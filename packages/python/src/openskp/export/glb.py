@@ -134,6 +134,7 @@ class _RawGltfImage:
 
 
 _MAX_COLORIZE_BLOCK_PIXELS = 262_144
+_MAX_DECODE_TEXTURE_PIXELS = 178_956_970
 
 
 def _colorize_image_u8(
@@ -141,12 +142,14 @@ def _colorize_image_u8(
     target_rgb: Tuple[int, int, int],
     colorize_type: int,
     *,
+    avg_rgb: Optional[Tuple[int, int, int]] = None,
     keep_alpha: bool = True,
     max_block_pixels: int = _MAX_COLORIZE_BLOCK_PIXELS,
 ):
     """Apply SketchUp's HLS colorize rules (``colorize_type`` 0 = shift, 1 = tint)
-    in ``float32`` row blocks of at most *max_block_pixels*, computing the whole-image
-    channel averages first so memory stays bounded on 4K+ textures while matching
+    in ``float32`` row blocks of at most *max_block_pixels*, using *avg_rgb* when
+    present (2021+ ``<mat:texture avgColor="...">``) and falling back to the
+    whole-image channel averages otherwise, matching
     ``SUTextureGetColorizedImageRep`` within ``1/255``."""
     import colorsys
     import numpy as np
@@ -158,11 +161,16 @@ def _colorize_image_u8(
 
     h_px, w_px = arr.shape[:2]
     n_px = h_px * w_px
-    rgb_u8 = arr[..., :3]
-    # SUTextureGetAverageColor truncates each channel's mean over all pixels to uint8.
-    avg_r = (int(rgb_u8[..., 0].sum(dtype=np.uint64)) // n_px) / 255.0
-    avg_g = (int(rgb_u8[..., 1].sum(dtype=np.uint64)) // n_px) / 255.0
-    avg_b = (int(rgb_u8[..., 2].sum(dtype=np.uint64)) // n_px) / 255.0
+    if avg_rgb is not None:
+        avg_r = int(avg_rgb[0]) / 255.0
+        avg_g = int(avg_rgb[1]) / 255.0
+        avg_b = int(avg_rgb[2]) / 255.0
+    else:
+        rgb_u8 = arr[..., :3]
+        # SUTextureGetAverageColor truncates each channel's mean over all pixels to uint8.
+        avg_r = (int(rgb_u8[..., 0].sum(dtype=np.uint64)) // n_px) / 255.0
+        avg_g = (int(rgb_u8[..., 1].sum(dtype=np.uint64)) // n_px) / 255.0
+        avg_b = (int(rgb_u8[..., 2].sum(dtype=np.uint64)) // n_px) / 255.0
     avg_h, avg_l, avg_s = colorsys.rgb_to_hls(avg_r, avg_g, avg_b)
     tgt_h, tgt_l, tgt_s = colorsys.rgb_to_hls(
         target_rgb[0] / 255.0, target_rgb[1] / 255.0, target_rgb[2] / 255.0
@@ -328,12 +336,18 @@ def _colorize_rgba_u8(
     target_rgb: Tuple[int, int, int],
     colorize_type: int,
     *,
+    avg_rgb: Optional[Tuple[int, int, int]] = None,
     max_block_pixels: int = _MAX_COLORIZE_BLOCK_PIXELS,
 ):
     """Apply SketchUp's HLS colorize rules (``colorize_type`` 0 = shift, 1 = tint)
     to an ``(H, W, 4)`` ``uint8`` RGBA array, matching ``SUTextureGetColorizedImageRep``."""
     return _colorize_image_u8(
-        rgba_u8, target_rgb, colorize_type, keep_alpha=True, max_block_pixels=max_block_pixels
+        rgba_u8,
+        target_rgb,
+        colorize_type,
+        avg_rgb=avg_rgb,
+        keep_alpha=True,
+        max_block_pixels=max_block_pixels,
     )
 
 
@@ -352,6 +366,197 @@ def _encode_baked_pil(pil_image_mod, pixels_u8, output_mime: str) -> bytes:
     return buf.getvalue()
 
 
+def _extract_avg_rgb(sketchup_extras: Any) -> Optional[Tuple[int, int, int]]:
+    if not isinstance(sketchup_extras, dict):
+        return None
+    raw = sketchup_extras.get("avg_color")
+    if isinstance(raw, (list, tuple)) and len(raw) >= 3:
+        try:
+            return (
+                int(max(0, min(255, int(raw[0])))),
+                int(max(0, min(255, int(raw[1])))),
+                int(max(0, min(255, int(raw[2])))),
+            )
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _strip_colorize_extras(mat: Dict[str, Any]) -> Dict[str, Any]:
+    new_mat = dict(mat)
+    extras = new_mat.get("extras")
+    if isinstance(extras, dict):
+        new_extras = dict(extras)
+        skp = new_extras.get("sketchup")
+        if isinstance(skp, dict):
+            new_skp = {
+                k: v
+                for k, v in skp.items()
+                if k not in ("colorized", "colorize_type", "avg_color")
+            }
+            if new_skp:
+                new_extras["sketchup"] = new_skp
+            else:
+                new_extras.pop("sketchup", None)
+        if new_extras:
+            new_mat["extras"] = new_extras
+        else:
+            new_mat.pop("extras", None)
+    return new_mat
+
+
+def _bake_scene_textures(
+    raw_textures: List[Any],
+    raw_materials: List[Dict[str, Any]],
+    *,
+    log: logging.Logger = logger,
+) -> Tuple[List[Any], List[Dict[str, Any]]]:
+    """Bake SketchUp colorized textures directly into ``Scene.textures`` /
+    ``InstancedScene.textures`` once per unique ``(texture, colorize_type, target_rgb)``,
+    keeping sRGB ``baseColorFactor`` on the scene materials and clearing
+    ``extras.sketchup.colorized`` on baked entries."""
+    if not raw_textures or not any(
+        bool(m.get("extras", {}).get("sketchup", {}).get("colorized"))
+        and isinstance(m.get("pbrMetallicRoughness", {}).get("baseColorTexture"), dict)
+        for m in raw_materials
+    ):
+        return raw_textures, raw_materials
+
+    try:
+        from PIL import Image as pil_image
+    except ImportError:
+        log.warning(
+            "Pillow is not installed; colorized textures in scene stay untinted "
+            "with their material factor (install pillow to bake colorized textures)."
+        )
+        return raw_textures, raw_materials
+
+    import io
+    import numpy as np
+
+    out_textures: List[Any] = []
+    plain_by_tex: Dict[int, int] = {}
+    baked_by_key: Dict[
+        Tuple[int, int, Tuple[int, int, int], Optional[Tuple[int, int, int]]], Tuple[int, bool]
+    ] = {}
+    rgba_by_tex: Dict[int, Any] = {}
+
+    def get_plain_idx(tex_idx: int) -> int:
+        cached_idx = plain_by_tex.get(tex_idx)
+        if cached_idx is not None:
+            return cached_idx
+        new_idx = len(out_textures)
+        out_textures.append(raw_textures[tex_idx])
+        plain_by_tex[tex_idx] = new_idx
+        return new_idx
+
+    def decode_rgba(tex_idx: int):
+        if tex_idx in rgba_by_tex:
+            return rgba_by_tex[tex_idx]
+        tex = raw_textures[tex_idx]
+        try:
+            with pil_image.open(io.BytesIO(tex.data)) as im:
+                w, h = im.size
+                if w <= 0 or h <= 0 or w * h > _MAX_DECODE_TEXTURE_PIXELS:
+                    raise ValueError(
+                        f"image dimensions {w}x{h} ({w * h} pixels) exceed maximum of "
+                        f"{_MAX_DECODE_TEXTURE_PIXELS} pixels"
+                    )
+                rgba = np.asarray(im.convert("RGBA"), dtype=np.uint8)
+        except Exception as exc:
+            log.warning(
+                "Failed to decode texture %d (%r) for scene baking: %s",
+                tex_idx,
+                getattr(tex, "filename", ""),
+                exc,
+            )
+            rgba = None
+        rgba_by_tex[tex_idx] = rgba
+        return rgba
+
+    out_materials: List[Dict[str, Any]] = []
+    for mat in raw_materials:
+        pbr = mat.get("pbrMetallicRoughness")
+        tex_ref = pbr.get("baseColorTexture") if isinstance(pbr, dict) else None
+        tex_idx = tex_ref.get("index") if isinstance(tex_ref, dict) else None
+        if not isinstance(tex_idx, int) or tex_idx < 0 or tex_idx >= len(raw_textures):
+            out_materials.append(mat)
+            continue
+
+        sketchup_extras = mat.get("extras", {}).get("sketchup", {})
+        is_colorized = bool(sketchup_extras.get("colorized"))
+        if not is_colorized:
+            mapped = get_plain_idx(tex_idx)
+            if mapped == tex_idx:
+                out_materials.append(mat)
+            else:
+                new_pbr = dict(pbr)
+                new_pbr["baseColorTexture"] = {**tex_ref, "index": mapped}
+                out_materials.append({**mat, "pbrMetallicRoughness": new_pbr})
+            continue
+
+        colorize_type = int(sketchup_extras.get("colorize_type", 0) or 0)
+        avg_rgb = _extract_avg_rgb(sketchup_extras)
+        raw_factor = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
+        target_rgb = (
+            int(max(0, min(255, round(raw_factor[0] * 255.0)))),
+            int(max(0, min(255, round(raw_factor[1] * 255.0)))),
+            int(max(0, min(255, round(raw_factor[2] * 255.0)))),
+        )
+        ckey = (tex_idx, colorize_type, target_rgb, avg_rgb)
+        resolved = baked_by_key.get(ckey)
+        if resolved is None:
+            rgba = decode_rgba(tex_idx)
+            if rgba is None:
+                resolved = (get_plain_idx(tex_idx), False)
+            else:
+                tex = raw_textures[tex_idx]
+                try:
+                    output_mime = "image/jpeg" if tex.mime_type == "image/jpeg" else "image/png"
+                    keep_alpha = output_mime == "image/png" and bool(np.any(rgba[..., 3] < 255))
+                    baked_px = _colorize_image_u8(
+                        rgba, target_rgb, colorize_type, avg_rgb=avg_rgb, keep_alpha=keep_alpha
+                    )
+                    encoded = _encode_baked_pil(pil_image, baked_px, output_mime)
+                    new_idx = len(out_textures)
+                    out_textures.append(
+                        type(tex)(
+                            data=encoded,
+                            mime_type=output_mime,
+                            filename=getattr(tex, "filename", ""),
+                        )
+                    )
+                    resolved = (new_idx, True)
+                except Exception as exc:
+                    log.warning(
+                        "Failed to encode baked texture %d (%r) for scene baking: %s",
+                        tex_idx,
+                        getattr(tex, "filename", ""),
+                        exc,
+                    )
+                    resolved = (get_plain_idx(tex_idx), False)
+            baked_by_key[ckey] = resolved
+
+        resolved_idx, was_baked = resolved
+        if not was_baked:
+            if resolved_idx == tex_idx:
+                out_materials.append(mat)
+            else:
+                new_pbr = dict(pbr)
+                new_pbr["baseColorTexture"] = {**tex_ref, "index": resolved_idx}
+                out_materials.append({**mat, "pbrMetallicRoughness": new_pbr})
+            continue
+
+        new_mat = _strip_colorize_extras(mat)
+        new_pbr = dict(pbr)
+        if resolved_idx != tex_idx:
+            new_pbr["baseColorTexture"] = {**tex_ref, "index": resolved_idx}
+        new_mat["pbrMetallicRoughness"] = new_pbr
+        out_materials.append(new_mat)
+
+    return out_textures, out_materials
+
+
 class _GltfMaterialCache:
     """Per-export cache building one ``PBRMaterial`` per scene material index and
     baking colorized textures once per unique ``(texture, colorize_type, target_rgb)``."""
@@ -362,11 +567,14 @@ class _GltfMaterialCache:
         scene_textures: List[Any],
         embed_textures: bool,
         log: logging.Logger = logger,
+        *,
+        bake_colorized: bool = True,
     ) -> None:
         self._materials = materials
         self._scene_textures = scene_textures
         self._embed_textures = embed_textures
         self._log = log
+        self._bake_colorized = bake_colorized
         self._pbr_by_mat_idx: Dict[int, Any] = {}
         self._rgba_by_tex_idx: Dict[int, Any] = {}
         self._image_by_key: Dict[Tuple[Any, ...], Optional[_RawGltfImage]] = {}
@@ -403,6 +611,12 @@ class _GltfMaterialCache:
         tex = self._scene_textures[tex_idx]
         try:
             with pil_image.open(io.BytesIO(tex.data)) as im:
+                w, h = im.size
+                if w <= 0 or h <= 0 or w * h > _MAX_DECODE_TEXTURE_PIXELS:
+                    raise ValueError(
+                        f"image dimensions {w}x{h} ({w * h} pixels) exceed maximum of "
+                        f"{_MAX_DECODE_TEXTURE_PIXELS} pixels"
+                    )
                 rgba = np.asarray(im.convert("RGBA"), dtype=np.uint8)
         except Exception as exc:
             self._log.warning(
@@ -421,6 +635,7 @@ class _GltfMaterialCache:
         is_colorized: bool,
         colorize_type: int,
         target_rgb: Tuple[int, int, int],
+        avg_rgb: Optional[Tuple[int, int, int]] = None,
     ) -> Tuple[Optional[_RawGltfImage], bool]:
         tex = self._scene_textures[tex_idx]
         is_gltf_native = tex.mime_type in ("image/png", "image/jpeg")
@@ -445,6 +660,14 @@ class _GltfMaterialCache:
             self._image_by_key[key] = img
             return img, False
 
+        if not self._bake_colorized:
+            key = (tex_idx, False)
+            if key not in self._image_by_key:
+                self._image_by_key[key] = (
+                    _RawGltfImage(tex.data, tex.mime_type) if is_gltf_native else None
+                )
+            return self._image_by_key[key], False
+
         pil_image = self._get_pil_image()
         if pil_image is None:
             key = (tex_idx, False)
@@ -454,7 +677,7 @@ class _GltfMaterialCache:
                 )
             return self._image_by_key[key], False
 
-        ckey: Tuple[Any, ...] = (tex_idx, True, colorize_type, target_rgb)
+        ckey: Tuple[Any, ...] = (tex_idx, True, colorize_type, target_rgb, avg_rgb)
         if ckey in self._image_by_key:
             cached = self._image_by_key[ckey]
             return cached, cached is not None
@@ -468,7 +691,9 @@ class _GltfMaterialCache:
 
         output_mime = "image/jpeg" if tex.mime_type == "image/jpeg" else "image/png"
         keep_alpha = output_mime == "image/png" and bool(np.any(rgba[..., 3] < 255))
-        baked = _colorize_image_u8(rgba, target_rgb, colorize_type, keep_alpha=keep_alpha)
+        baked = _colorize_image_u8(
+            rgba, target_rgb, colorize_type, avg_rgb=avg_rgb, keep_alpha=keep_alpha
+        )
         encoded = _encode_baked_pil(pil_image, baked, output_mime)
         img = _RawGltfImage(encoded, output_mime, strip_exif=False)
         self._image_by_key[ckey] = img
@@ -488,6 +713,7 @@ class _GltfMaterialCache:
         sketchup_extras = mat.get("extras", {}).get("sketchup", {})
         is_colorized = bool(sketchup_extras.get("colorized"))
         colorize_type = int(sketchup_extras.get("colorize_type", 0) or 0)
+        avg_rgb = _extract_avg_rgb(sketchup_extras)
 
         base_color_texture = None
         colorize_baked = False
@@ -499,7 +725,7 @@ class _GltfMaterialCache:
                 int(max(0, min(255, round(raw_factor[2] * 255.0)))),
             )
             base_color_texture, colorize_baked = self._resolve_texture(
-                tex_ref["index"], is_colorized, colorize_type, target_rgb
+                tex_ref["index"], is_colorized, colorize_type, target_rgb, avg_rgb
             )
 
         if base_color_texture is None:
@@ -685,12 +911,19 @@ def export(
     # texture as well as a PNG or JPEG one, so keep those in the scene (it would
     # otherwise drop them) and let the GLB carry them re-encoded.
     scene_obj = _scene_mod.build_scene(
-        parsed, original_textures=textures, unpainted_faces=unpainted_faces
+        parsed,
+        original_textures=textures,
+        unpainted_faces=unpainted_faces,
+        _bake_colorized_textures=textures,
     )
 
     trimesh_scene = trimesh.Scene()
     material_cache = _GltfMaterialCache(
-        scene_obj.gltf_materials, scene_obj.textures, textures, log=logger
+        scene_obj.gltf_materials,
+        scene_obj.textures,
+        textures,
+        log=logger,
+        bake_colorized=False,
     )
     for prim in scene_obj.glb_primitives:
         mesh = _primitive_to_trimesh(

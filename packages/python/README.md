@@ -144,16 +144,19 @@ painted differently on each side; STL does not carry colour. GLB and the
 colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
 painted sides.
 
-### Colorized textures in GLB
+### Colorized textures in scenes and GLB
 
-When `textures=True` (the default) is passed to `glb.export()` / `glb.to_glb()`
-or `instanced_glb.export()` / `instanced_glb.to_instanced_glb()` with
-`openskp[textures]` (`Pillow`) installed, colorized PNG and JPEG textures are
-baked with SketchUp's hue shift or tint (within 1/255 of SketchUp's own result)
-and paired with a white material factor, while JPEG EXIF `APP1` orientation
-blocks are stripped without re-encoding. Without `Pillow`, PNG and JPEG textures
-are still embedded and colorized ones keep their material tint factor, logging
-one warning.
+With `openskp[textures]` (`Pillow`) installed, `SkpFile.build_scene()` and
+`SkpFile.build_instanced_scene()` bake colorized textures directly into
+`Scene.textures` / `InstancedScene.textures` with SketchUp's hue shift or tint
+(within 1/255 of `SUTextureGetColorizedImageRep`), keeping sRGB
+`baseColorFactor` on scene materials for single-colour exporters while omitting
+`extras.sketchup.colorized` on baked entries. When `textures=True` (the default)
+is passed to `glb.export()` / `glb.to_glb()` or `instanced_glb.export()` /
+`instanced_glb.to_instanced_glb()`, baked textures are embedded with a white
+material factor `[1, 1, 1, alpha]` and JPEG EXIF `APP1` orientation blocks are
+stripped without re-encoding. Without `Pillow`, PNG and JPEG textures stay
+untinted with their material tint factor, logging one warning.
 
 ## CLI
 
@@ -392,7 +395,7 @@ starting code, or for a diffable, reviewable text representation of a
 - `mapbox_earcut >= 1.0` (prebuilt wheel)
 
 Optional extras:
-- `openskp[textures]`: `pillow >= 12.3.0` (bakes colorized PNG/JPEG textures in GLB exports)
+- `openskp[textures]`: `pillow >= 12.3.0` (bakes colorized textures in scenes and GLB exports)
 - `openskp[fragments]`: `flatbuffers >= 24.0`
 - `openskp[parquet]`: `pyarrow >= 14.0` (writes `models.parquet` alongside `models.jsonl` in `openskp.dataset.build`)
 

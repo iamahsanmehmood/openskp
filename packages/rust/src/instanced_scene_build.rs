@@ -166,6 +166,11 @@ fn resource_key<'a>(
                 f64_bits(tile_w),
                 f64_bits(tile_h)
             ));
+            if let Some(ac) = tex.avg_color {
+                key.push_str(&format!(":{},{},{}", ac[0], ac[1], ac[2]));
+            } else {
+                key.push_str(":-");
+            }
         }
     }
     key
@@ -230,6 +235,7 @@ impl<'a> Instancer<'a> {
         } else {
             0
         };
+        gm.texture_avg_color = if gm.colorized { mat_key.avg_rgb } else { None };
         self.gltf_materials.push(gm);
         self.material_index_by_key.insert(mat_key, idx);
         idx
@@ -629,6 +635,16 @@ pub fn build_instanced_scene_raw(
         ..
     } = inst;
 
+    let mut scene_textures = textures.textures;
+    let mut gltf_materials = gltf_materials;
+    crate::glb_textures::bake_scene_textures(
+        &mut scene_textures,
+        &mut gltf_materials,
+        o.log.as_ref(),
+        o.image_codec.as_ref(),
+        None,
+    );
+
     let bounds = scene_bounds(&scene_hierarchy, &mesh_resources);
 
     emit_log(
@@ -645,7 +661,7 @@ pub fn build_instanced_scene_raw(
         scene_hierarchy,
         mesh_resources,
         gltf_materials,
-        textures: textures.textures,
+        textures: scene_textures,
         layer_hidden,
         curve_resources,
         unread_root_entities: p.unread_root_entities,

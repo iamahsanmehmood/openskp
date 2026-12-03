@@ -293,6 +293,8 @@ def build_instanced_scene(
     unpainted_faces: str = "style",
     include_curve_sets: bool = True,
     include_hidden: bool = False,
+    *,
+    _bake_colorized_textures: bool = True,
 ) -> InstancedScene:
     """Build an instanced scene from already-parsed raw data.
 
@@ -374,9 +376,11 @@ def build_instanced_scene(
         material_name: Optional[str] = None,
         colorized: bool = False,
         colorize_type: int = 0,
+        avg_rgb: Optional[Tuple[int, int, int]] = None,
     ) -> int:
         effective_colorized = bool(colorized) and texture_index is not None
         effective_colorize_type = int(colorize_type) if effective_colorized else 0
+        effective_avg_rgb = avg_rgb if effective_colorized else None
         key = (
             color,
             double_sided,
@@ -385,6 +389,7 @@ def build_instanced_scene(
             material_name,
             effective_colorized,
             effective_colorize_type,
+            effective_avg_rgb,
         )
         if key in color_to_material_index:
             return color_to_material_index[key]
@@ -404,9 +409,13 @@ def build_instanced_scene(
             # A colourized copy shares its source material's image untinted;
             # baseColorFactor is the target colour to re-tint it toward
             # (colorize_type 0 = hue shift, 1 = greyscale then tint).
-            mat_dict["extras"] = {
-                "sketchup": {"colorized": True, "colorize_type": effective_colorize_type}
+            skp_extras: Dict[str, Any] = {
+                "colorized": True,
+                "colorize_type": effective_colorize_type,
             }
+            if effective_avg_rgb is not None:
+                skp_extras["avg_color"] = list(effective_avg_rgb)
+            mat_dict["extras"] = {"sketchup": skp_extras}
         if double_sided:
             mat_dict["doubleSided"] = True
         # See scene.py's get_material_index for why: BLEND for genuinely
@@ -528,7 +537,13 @@ def build_instanced_scene(
                 th = tex.get("y_scale")
                 tile_w = tw if tw and tw > 1e-9 else 1.0
                 tile_h = th if th and th > 1e-9 else 1.0
-                tex_part = f"{data_key}:{tile_w!r}x{tile_h!r}"
+                raw_avg = tex.get("avg_color")
+                avg_part = (
+                    f"{int(raw_avg[0])},{int(raw_avg[1])},{int(raw_avg[2])}"
+                    if raw_avg is not None and len(raw_avg) >= 3
+                    else "-"
+                )
+                tex_part = f"{data_key}:{tile_w!r}x{tile_h!r}:{avg_part}"
             else:
                 tex_part = "-"
             colorized_flag = 1 if inherited_material.get("colorized") else 0
@@ -615,6 +630,7 @@ def build_instanced_scene(
                     material_index=get_material_index(
                         color, double_sided, tex_index, transparency,
                         material_name, group["colorized"], group["colorize_type"],
+                        group.get("avg_rgb"),
                     ),
                     unpainted_back=unpainted_back,
                 )
@@ -941,6 +957,13 @@ def build_instanced_scene(
             max=(b_max[0], b_max[1], b_max[2]),
             size=(b_max[0] - b_min[0], b_max[1] - b_min[1], b_max[2] - b_min[2]),
             center=((b_min[0] + b_max[0]) / 2, (b_min[1] + b_max[1]) / 2, (b_min[2] + b_max[2]) / 2),
+        )
+
+    if _bake_colorized_textures and textures:
+        from .export import glb as _glb_mod
+
+        textures, gltf_materials = _glb_mod._bake_scene_textures(
+            textures, gltf_materials, log=logger
         )
 
     logger.info(

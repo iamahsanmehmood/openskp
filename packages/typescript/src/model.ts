@@ -8,6 +8,7 @@ import {
   type UnpaintedFacesMode,
 } from './face-groups';
 import { SkpParseError } from './errors';
+import { bakeSceneTextures, type ImageCodec } from './glb-textures';
 import { ParseOptions, PROGRESS_INTERVAL, emitLog, emitProgress } from './observability';
 import { RawPage, RawDimension } from './pages-dimensions';
 import {
@@ -562,6 +563,8 @@ export interface Texture {
   width: number;
   height: number;
   data: Uint8Array | null;
+  /** Stored `<mat:texture avgColor="...">` RGBA `(0..255)` in 2021+ files when present. */
+  avgColor?: [number, number, number, number] | null;
 }
 
 /** One `<sty:item>` of a style (`style.xml` or classic `CSkpStyle`). */
@@ -827,6 +830,12 @@ export interface SceneOptions {
    * PNG and JPEG.
    */
   originalTextures?: boolean;
+  /**
+   * Optional synchronous codec for decoding and re-encoding colorized JPEG
+   * textures during scene building (colorized PNG textures are baked out of
+   * the box via `fflate`).
+   */
+  imageCodec?: ImageCodec;
 }
 
 export type { UnpaintedFacesMode };
@@ -1308,7 +1317,8 @@ export function buildSceneFromParsed(
     transparency: number = 1.0,
     colorized: boolean = false,
     colorizeType: number = 0,
-    materialName?: string
+    materialName?: string,
+    avgRgb?: [number, number, number] | null
   ) {
     // The texture is part of the identity, not just the colour: two different
     // images can average to the same RGB (real files do this - two fabrics
@@ -1316,7 +1326,9 @@ export function buildSceneFromParsed(
     // them into one material and lose one of the images.
     const effectiveColorized = colorized && textureIndex !== null;
     const effectiveColorizeType = effectiveColorized ? colorizeType : 0;
-    const key = `${color.r},${color.g},${color.b},${doubleSided},${textureIndex ?? -1},${transparency},${effectiveColorized ? 1 : 0},${effectiveColorizeType}\0${materialName ?? ''}`;
+    const effectiveAvg = effectiveColorized && avgRgb ? avgRgb : null;
+    const avgKey = effectiveAvg ? `${effectiveAvg[0]},${effectiveAvg[1]},${effectiveAvg[2]}` : '';
+    const key = `${color.r},${color.g},${color.b},${doubleSided},${textureIndex ?? -1},${transparency},${effectiveColorized ? 1 : 0},${effectiveColorizeType},${avgKey}\0${materialName ?? ''}`;
     if (colorToMaterialIndex.has(key)) {
       return colorToMaterialIndex.get(key)!;
     }
@@ -1336,9 +1348,14 @@ export function buildSceneFromParsed(
     const material: any = { pbrMetallicRoughness: pbr };
     if (materialName) material.name = materialName;
     if (effectiveColorized) {
-      material.extras = {
-        sketchup: { colorized: true, colorize_type: effectiveColorizeType },
+      const skpExtras: Record<string, unknown> = {
+        colorized: true,
+        colorize_type: effectiveColorizeType,
       };
+      if (effectiveAvg) {
+        skpExtras.avg_color = [effectiveAvg[0], effectiveAvg[1], effectiveAvg[2]];
+      }
+      material.extras = { sketchup: skpExtras };
     }
     if (doubleSided) material.doubleSided = true;
     // glTF's default alphaMode is OPAQUE, which tells a conformant renderer
@@ -1545,7 +1562,8 @@ export function buildSceneFromParsed(
           group.transparency,
           group.colorized,
           group.colorizeType,
-          group.materialName
+          group.materialName,
+          group.avgRgb
         );
 
         glbPrimitives.push({
@@ -1828,6 +1846,13 @@ export function buildSceneFromParsed(
     children: rootChildren,
   };
 
+  const bakedSceneTextures = bakeSceneTextures(
+    textures,
+    gltfMaterials,
+    options?.onLog,
+    options?.imageCodec
+  );
+
   emitLog(
     options,
     'info',
@@ -1858,8 +1883,8 @@ export function buildSceneFromParsed(
     glbPrimitives,
     curveSets,
     surfacePrimitives: glbPrimitives.filter((p) => !p.unpaintedBack),
-    gltfMaterials,
-    textures,
+    gltfMaterials: bakedSceneTextures.materials,
+    textures: bakedSceneTextures.textures,
     bounds,
     unreadRootEntities: parsed.unreadRootEntities ?? 0,
     pages: buildPagesFromRaw(parsed),

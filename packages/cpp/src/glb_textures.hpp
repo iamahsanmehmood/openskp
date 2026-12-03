@@ -63,7 +63,8 @@ std::optional<DecodedRgbaImage> decode_texture_rgba(const ByteBuffer& data,
 /// SUTextureGetColorizedImageRep within 1/255.
 ByteBuffer colorize_image_u8(const std::uint8_t* rgba, int width, int height, Color3 target_rgb,
                              int colorize_type, bool keep_alpha = true,
-                             std::size_t max_block_pixels = kMaxColorizeBlockPixels);
+                             std::size_t max_block_pixels = kMaxColorizeBlockPixels,
+                             std::optional<Color3> avg_rgb = std::nullopt);
 
 /// Encode 8-bit RGB (channels = 3) or RGBA (channels = 4) pixels to PNG bytes.
 ByteBuffer encode_png_u8(const std::uint8_t* pixels, int width, int height, int channels);
@@ -80,5 +81,13 @@ ResolvedGltfTextures resolve_gltf_textures(
     const std::vector<SceneTexture>& raw_textures, const std::vector<GltfMaterial>& materials,
     bool embed, const std::function<void(LogLevel, std::string_view)>& log,
     GltfTextureBakeStats* stats = nullptr);
+
+/// Bake SketchUp colorized textures directly into Scene::textures /
+/// InstancedScene::textures once per unique (texture_index, colorize_type,
+/// target_rgb), keeping sRGB base_color_factor on scene materials and clearing
+/// GltfMaterial::colorized on baked entries.
+void bake_scene_textures(std::vector<SceneTexture>& textures, std::vector<GltfMaterial>& materials,
+                         const std::function<void(LogLevel, std::string_view)>& log,
+                         GltfTextureBakeStats* stats = nullptr);
 
 }  // namespace openskp

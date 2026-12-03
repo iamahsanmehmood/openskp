@@ -15,6 +15,18 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   (**Changed results** for `0x34..0x43` on newly created files and `-36` bytes
   when both a component definition and the root model contain dimensions or
   texts) (#285).
+- **Colorized textures baked in `Scene` and `InstancedScene`:** `buildScene()`
+  and `buildInstancedScene()` now bake colorized PNG textures natively via
+  `package:archive` (and colorized JPEG textures at quality 95 when the new
+  optional `ParseOptions(imageCodec: ...)` is provided) directly into
+  `Scene.textures` and `InstancedScene.textures` once per unique `(texture,
+  colorizeType, color, avgColor)`, using `<mat:texture avgColor>` in 2021+ VFF
+  files (falling back to the decoded pixel mean only when `avgColor` is absent),
+  matching `SUTextureGetColorizedImageRep` within `1/255`, keeping sRGB
+  `baseColorFactor`, and clearing `extras.sketchup.colorized` so `toGlb` /
+  `toInstancedGlb` embed the baked image without re-decoding (**Changed results**
+  for `Scene.textures`, `InstancedScene.textures`, and `gltfMaterials` `extras`
+  on colorized materials) (#285).
 - **Material of text labels and dimensions:** `TextEntity.materialId` and
   `Dimension.materialId` (`int?`) are now populated across classic (pre-2021
   MFC `CDrawingElement` material slot) and 2021+ VFF (`07D0 > 07D1`, including

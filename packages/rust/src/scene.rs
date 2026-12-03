@@ -99,6 +99,7 @@ pub struct GltfMaterial {
     pub double_sided: bool,
     pub colorized: bool,
     pub colorize_type: i32,
+    pub texture_avg_color: Option<[u8; 3]>,
 }
 
 /// One texture image referenced by the scene's glTF materials.

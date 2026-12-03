@@ -489,6 +489,7 @@ impl<'a> Baker<'a> {
                     } else {
                         0
                     };
+                    gm.texture_avg_color = if gm.colorized { mat_key.avg_rgb } else { None };
                     self.scene.gltf_materials.push(gm);
                     self.materials.insert(mat_key, idx);
                     idx
@@ -723,6 +724,13 @@ pub fn build_scene_raw(mut p: RawParsed, o: &ParseOptions) -> Result<Scene, SkpP
     } = baker;
     scene.scene_hierarchy.children = children;
     scene.textures = textures.textures;
+    crate::glb_textures::bake_scene_textures(
+        &mut scene.textures,
+        &mut scene.gltf_materials,
+        o.log.as_ref(),
+        o.image_codec.as_ref(),
+        None,
+    );
 
     // Apply the deferred backfill now that every instance has been walked.
     for meta in scene.mesh_index.values_mut() {

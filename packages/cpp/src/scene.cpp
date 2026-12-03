@@ -8,6 +8,7 @@
 
 #include "curves.hpp"
 #include "face_groups.hpp"
+#include "glb_textures.hpp"
 #include "internal.hpp"
 
 namespace openskp {
@@ -195,6 +196,7 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
         gm.double_sided = kv.first.double_sided;
         gm.colorized = kv.first.colorized && kv.first.texture_index.has_value();
         gm.colorize_type = gm.colorized ? kv.first.colorize_type : 0;
+        gm.texture_avg_color = gm.colorized ? kv.first.avg_rgb : std::nullopt;
         scene.gltf_materials.push_back(gm);
         mi = materials.emplace(mat_key, idx).first;
       }
@@ -369,6 +371,8 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
       std::tie(meta.properties, meta.name, meta.attribute_dictionaries) = found->second;
     }
   }
+
+  bake_scene_textures(scene.textures, scene.gltf_materials, o.log);
 
   emit_log(o, LogLevel::information,
            "Scene build complete: " + std::to_string(instance_counter) + " instances, " +

@@ -143,6 +143,7 @@ struct RawTexture {
   double x_scale{};
   double y_scale{};
   std::optional<ByteBuffer> data;
+  std::optional<Color4> avg_color;
 };
 
 struct RawMaterial {

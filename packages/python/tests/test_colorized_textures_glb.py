@@ -128,9 +128,10 @@ def test_colorized_glb_bakes_shift_tint_and_opacity_without_mutating_scene(tmp_p
     inst_before = skp.build_instanced_scene()
     expected_scene_mats = [json.loads(json.dumps(m)) for m in scene_before.gltf_materials]
     expected_inst_mats = [json.loads(json.dumps(m)) for m in inst_before.gltf_materials]
-    assert len(scene_before.textures) == 1
-    assert len(inst_before.textures) == 1
-    orig_tex_bytes = scene_before.textures[0].data
+    assert len(scene_before.textures) == 4
+    assert len(inst_before.textures) == 4
+    orig_scene_tex_bytes = [t.data for t in scene_before.textures]
+    orig_inst_tex_bytes = [t.data for t in inst_before.textures]
 
     out_glb = tmp_path / "colorized.glb"
     exporter_mod.export(skp, str(out_glb), textures=True)
@@ -140,8 +141,8 @@ def test_colorized_glb_bakes_shift_tint_and_opacity_without_mutating_scene(tmp_p
     inst_after = skp.build_instanced_scene()
     assert scene_after.gltf_materials == expected_scene_mats
     assert inst_after.gltf_materials == expected_inst_mats
-    assert [t.data for t in scene_after.textures] == [orig_tex_bytes]
-    assert [t.data for t in inst_after.textures] == [orig_tex_bytes]
+    assert [t.data for t in scene_after.textures] == orig_scene_tex_bytes
+    assert [t.data for t in inst_after.textures] == orig_inst_tex_bytes
 
     tree, bin_chunk = _read_glb(out_glb)
     textured_mats = [
@@ -313,8 +314,13 @@ def test_colorized_jpeg_stays_jpeg_and_exif_orientation_is_stripped(
     out_glb = tmp_path / "with_pil.glb"
     exporter_mod.export(skp, str(out_glb), textures=True)
 
-    # Scene.textures retains the exact original bytes (including APP1).
-    assert skp.build_scene().textures[0].data == exif_jpeg
+    # Plain texture retains the exact original bytes (including APP1), while the two
+    # colorized variants are baked into distinct JPEG SceneTextures without APP1.
+    built_exif_scene = skp.build_scene()
+    assert len(built_exif_scene.textures) == 3
+    assert built_exif_scene.textures[0].data == exif_jpeg
+    assert b"Exif\x00\x00" not in built_exif_scene.textures[1].data
+    assert b"Exif\x00\x00" not in built_exif_scene.textures[2].data
 
     tree, bin_chunk = _read_glb(out_glb)
     assert len(tree["images"]) == 3
@@ -608,3 +614,172 @@ def test_pixel_comparison_against_sketchup_sdk_library(tmp_path, exporter_mod):
             su.SUModelRelease(byref(model))
     finally:
         su.SUTerminate()
+
+
+# Ground-truth RGB (4x2 row-major = 24 bytes), SUMaterialGetColor sRGB, and opacity
+# from SUTextureGetColorizedImageRep on sdk_colorized_textures_{2018,2021}.skp.
+SDK_FIXTURE_GROUND_TRUTH: Dict[str, Tuple[Tuple[int, int, int], float, List[int]]] = {
+    "Tile Plain": (
+        (132, 115, 115),
+        1.0,
+        [220, 50, 40, 40, 190, 70, 50, 70, 220, 210, 190, 40, 0, 0, 0, 120, 120, 120, 240, 240, 240, 180, 60, 190],
+    ),
+    "Tile Shift": (
+        (210, 95, 30),
+        1.0,
+        [252, 105, 0, 0, 223, 125, 68, 7, 255, 183, 242, 0, 4, 2, 0, 195, 91, 37, 249, 232, 223, 242, 0, 173],
+    ),
+    "Tile Tint": (
+        (35, 165, 90),
+        1.0,
+        [0, 213, 90, 0, 183, 77, 0, 223, 94, 0, 203, 85, 1, 4, 2, 40, 152, 87, 194, 238, 213, 0, 203, 85],
+    ),
+    "Tile Shift Glass": (
+        (50, 110, 220),
+        0.6,
+        [27, 95, 255, 253, 0, 38, 140, 255, 37, 143, 17, 255, 4, 9, 18, 52, 110, 210, 249, 250, 253, 17, 255, 153],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "fixture_name",
+    ["sdk_colorized_textures_2018.skp", "sdk_colorized_textures_2021.skp"],
+)
+def test_sdk_fixtures_scene_and_glb_match_sketchup_ground_truth(tmp_path, fixture_name):
+    PIL_Image = pytest.importorskip("PIL.Image")
+
+    skp = SkpFile.open(str(FIXTURES / fixture_name))
+    skp.parse()
+    scene = skp.build_scene()
+    instanced = skp.build_instanced_scene()
+
+    for built in (scene, instanced):
+        assert len(built.textures) == 4
+        by_name = {
+            m["name"]: m
+            for m in built.gltf_materials
+            if "baseColorTexture" in m.get("pbrMetallicRoughness", {})
+        }
+        assert set(by_name.keys()) == set(SDK_FIXTURE_GROUND_TRUTH.keys())
+        seen_tex_indices = set()
+        for mname, (srgb, opacity, exp_rgb) in SDK_FIXTURE_GROUND_TRUTH.items():
+            mat = by_name[mname]
+            assert "extras" not in mat
+            pbr = mat["pbrMetallicRoughness"]
+            assert pbr["baseColorFactor"] == pytest.approx(
+                [srgb[0] / 255.0, srgb[1] / 255.0, srgb[2] / 255.0, opacity], abs=1e-4
+            )
+            tex_idx = pbr["baseColorTexture"]["index"]
+            seen_tex_indices.add(tex_idx)
+            tex = built.textures[tex_idx]
+            assert tex.mime_type == "image/png"
+            with PIL_Image.open(io.BytesIO(tex.data)) as im:
+                rgba = np.asarray(im.convert("RGBA"), dtype=np.uint8)
+            assert rgba.shape == (2, 4, 4)
+            assert np.all(rgba[..., 3] == 255)
+            got_rgb = rgba[..., :3].reshape(-1).astype(int)
+            assert int(np.max(np.abs(got_rgb - np.asarray(exp_rgb, dtype=int)))) <= 1
+        assert seen_tex_indices == {0, 1, 2, 3}
+
+    # 4 root front quads + 1 shared unpainted root back-side primitive + 2 painted instances.
+    assert len(scene.glb_primitives) == 7
+    assert len(instanced.mesh_resources) == 3
+
+    for mod_label, exporter_mod in (("baked", glb), ("instanced", instanced_glb)):
+        out_glb = tmp_path / f"{fixture_name}_{mod_label}.glb"
+        exporter_mod.export(skp, str(out_glb), textures=True)
+        tree, bin_chunk = _read_glb(out_glb)
+        # trimesh deduplicates shared _RawGltfImage blobs at the bufferView level (4 baked/plain PNGs).
+        assert len({img["bufferView"] for img in tree["images"]}) == 4
+        textured_glb_mats = [
+            m for m in tree["materials"] if "baseColorTexture" in m.get("pbrMetallicRoughness", {})
+        ]
+        assert {m["name"] for m in textured_glb_mats} == set(SDK_FIXTURE_GROUND_TRUTH.keys())
+        for mat in textured_glb_mats:
+            _, opacity, exp_rgb = SDK_FIXTURE_GROUND_TRUTH[mat["name"]]
+            assert "extras" not in mat
+            pbr = mat["pbrMetallicRoughness"]
+            factor = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
+            assert factor == pytest.approx([1.0, 1.0, 1.0, opacity], abs=1e-4)
+            img_idx = tree["textures"][pbr["baseColorTexture"]["index"]]["source"]
+            assert tree["images"][img_idx]["mimeType"] == "image/png"
+            raw = _extract_glb_image_bytes(tree, bin_chunk, img_idx)
+            with PIL_Image.open(io.BytesIO(raw)) as im:
+                rgba = np.asarray(im.convert("RGBA"), dtype=np.uint8)
+            assert rgba.shape == (2, 4, 4)
+            got_rgb = rgba[..., :3].reshape(-1).astype(int)
+            assert int(np.max(np.abs(got_rgb - np.asarray(exp_rgb, dtype=int)))) <= 1
+
+
+WRITER_AVGCOLOR_GROUND_TRUTH: Dict[str, Tuple[Tuple[int, int, int], List[int]]] = {
+    "MosaicPlain": (
+        (120, 120, 100),
+        [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+    ),
+    "MosaicShiftStoredAvg": (
+        (40, 150, 210),
+        [31, 169, 223, 179, 35, 123, 213, 210, 41, 80, 74, 170],
+    ),
+    "MosaicTintStoredAvg": (
+        (195, 110, 45),
+        [220, 118, 40, 180, 100, 40, 210, 119, 50, 170, 119, 80],
+    ),
+    "MosaicIdentityStoredAvg": (
+        (165, 95, 55),
+        [220, 60, 40, 40, 180, 70, 50, 80, 210, 170, 160, 80],
+    ),
+}
+
+
+def test_writer_avgcolor_fixture_uses_stored_avgcolor_and_falls_back_when_missing(tmp_path):
+    PIL_Image = pytest.importorskip("PIL.Image")
+
+    skp = SkpFile.open(str(FIXTURES / "writer_colorized_avgcolor_2021.skp"))
+    skp.parse()
+    scene = skp.build_scene()
+    instanced = skp.build_instanced_scene()
+
+    for built in (scene, instanced):
+        by_name = {
+            m["name"]: m
+            for m in built.gltf_materials
+            if "baseColorTexture" in m.get("pbrMetallicRoughness", {})
+        }
+        assert set(by_name.keys()) == set(WRITER_AVGCOLOR_GROUND_TRUTH.keys())
+        for mname, (srgb, exp_rgb) in WRITER_AVGCOLOR_GROUND_TRUTH.items():
+            mat = by_name[mname]
+            assert "extras" not in mat
+            pbr = mat["pbrMetallicRoughness"]
+            assert pbr["baseColorFactor"] == pytest.approx(
+                [srgb[0] / 255.0, srgb[1] / 255.0, srgb[2] / 255.0, 1.0], abs=1e-4
+            )
+            tex = built.textures[pbr["baseColorTexture"]["index"]]
+            with PIL_Image.open(io.BytesIO(tex.data)) as im:
+                got_rgb = np.asarray(im.convert("RGB"), dtype=np.uint8).reshape(-1).astype(int)
+            assert int(np.max(np.abs(got_rgb - np.asarray(exp_rgb, dtype=int)))) <= 1
+
+    # Missing avg_color in extras falls back to the decoded pixel mean (120, 120, 100).
+    px = np.array(
+        [[[220, 60, 40, 255], [40, 180, 70, 255]], [[50, 80, 210, 255], [170, 160, 80, 255]]],
+        dtype=np.uint8,
+    )
+    fallback_px = glb._colorize_rgba_u8(px, (40, 150, 210), 0, avg_rgb=None)[..., :3].reshape(-1)
+    stored_px = glb._colorize_rgba_u8(px, (40, 150, 210), 0, avg_rgb=(210, 75, 45))[..., :3].reshape(-1)
+    assert int(np.max(np.abs(stored_px.astype(int) - fallback_px.astype(int)))) > 50
+
+    for mod_label, exporter_mod in (("baked", glb), ("instanced", instanced_glb)):
+        out_glb = tmp_path / f"writer_avgcolor_{mod_label}.glb"
+        exporter_mod.export(skp, str(out_glb), textures=True)
+        tree, bin_chunk = _read_glb(out_glb)
+        for mat in tree["materials"]:
+            pbr = mat.get("pbrMetallicRoughness", {})
+            if "baseColorTexture" not in pbr:
+                continue
+            _, exp_rgb = WRITER_AVGCOLOR_GROUND_TRUTH[mat["name"]]
+            assert "extras" not in mat
+            img_idx = tree["textures"][pbr["baseColorTexture"]["index"]]["source"]
+            raw = _extract_glb_image_bytes(tree, bin_chunk, img_idx)
+            with PIL_Image.open(io.BytesIO(raw)) as im:
+                got_rgb = np.asarray(im.convert("RGB"), dtype=np.uint8).reshape(-1).astype(int)
+            assert int(np.max(np.abs(got_rgb - np.asarray(exp_rgb, dtype=int)))) <= 1

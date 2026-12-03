@@ -1109,6 +1109,7 @@ fn material(v: &LegacyValue, slots: &HashMap<u64, LegacySlotEntry>) -> RawMateri
             x_scale: v.tw,
             y_scale: v.th,
             data: None,
+            avg_color: None,
         };
         if v.inline_tex {
             t.data = Some(v.blob.clone());

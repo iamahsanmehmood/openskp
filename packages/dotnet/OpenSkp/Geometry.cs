@@ -1075,6 +1075,7 @@ namespace OpenSkp
             public double XScale;
             public double YScale;
             public byte[]? Data;
+            public (byte R, byte G, byte B, byte A)? AvgColor;
         }
 
         internal sealed class RawMaterial
@@ -1225,6 +1226,16 @@ namespace OpenSkp
             string filename = (string?)texElem.Attribute("textureFilename") ?? "";
             double xScale = ParseDoubleOr((string?)texElem.Attribute("xScale"), 0.0);
             double yScale = ParseDoubleOr((string?)texElem.Attribute("yScale"), 0.0);
+            (byte R, byte G, byte B, byte A)? avgColor = null;
+            string avgRaw = ((string?)texElem.Attribute("avgColor") ?? "").Trim();
+            if (avgRaw.Length > 0 && uint.TryParse(avgRaw, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out uint packedAvg))
+            {
+                avgColor = (
+                    (byte)(packedAvg & 0xFFu),
+                    (byte)((packedAvg >> 8) & 0xFFu),
+                    (byte)((packedAvg >> 16) & 0xFFu),
+                    (byte)((packedAvg >> 24) & 0xFFu));
+            }
 
             int lastSlash = xmlName.LastIndexOf('/');
             string folder = lastSlash >= 0 ? xmlName.Substring(0, lastSlash) : "";
@@ -1276,7 +1287,7 @@ namespace OpenSkp
                 }
             }
 
-            return new RawTexture { Filename = filename, XScale = xScale, YScale = yScale, Data = data };
+            return new RawTexture { Filename = filename, XScale = xScale, YScale = yScale, Data = data, AvgColor = avgColor };
         }
 
         /// <summary>Matches Python's str.lstrip(chars): repeatedly strips any

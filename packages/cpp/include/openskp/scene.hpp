@@ -85,6 +85,7 @@ struct GltfMaterial {
   bool double_sided{};
   bool colorized{};
   int colorize_type{};
+  std::optional<Color3> texture_avg_color;
 };
 
 /// One texture image referenced by Scene::gltf_materials.

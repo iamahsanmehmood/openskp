@@ -147,13 +147,15 @@ painted differently on each side; STL does not carry colour. GLB and the
 colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
 painted sides.
 
-### 2. Colorized Textures in GLB
+### 2. Colorized Textures in Scenes and GLB
 
-When `Textures = true` is passed to `GlbExport.ToGlb` / `ExportGlb` or
-`InstancedGlbExport.ToInstancedGlb` / `ExportInstancedGlb`, colorized PNG
-textures are baked natively with zero external dependencies (matching
-SketchUp's own shift and tint modes within 1/255). To also bake colorized JPEG
-textures, pass an optional `ISkpImageCodec` — for example using
+`SkpFile.BuildScene` and `SkpFile.BuildInstancedScene`, as well as
+`GlbExport.ToGlb` / `ExportGlb` and `InstancedGlbExport.ToInstancedGlb` /
+`ExportInstancedGlb` with `Textures = true`, bake colorized PNG textures
+natively with zero external dependencies (matching SketchUp's own shift and tint
+modes within 1/255). To also bake colorized JPEG textures in scenes or GLB
+exports, pass an optional `ISkpImageCodec` on `SkpParseOptions` or `GlbOptions`
+— for example using
 [`StbImageSharp`](https://www.nuget.org/packages/StbImageSharp) and
 [`StbImageWriteSharp`](https://www.nuget.org/packages/StbImageWriteSharp)
 (neither is a dependency of `OpenSkp`):

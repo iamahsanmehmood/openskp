@@ -12,6 +12,7 @@
 
 #include "curves.hpp"
 #include "face_groups.hpp"
+#include "glb_textures.hpp"
 #include "internal.hpp"
 
 namespace openskp {
@@ -159,6 +160,13 @@ std::string resource_key(std::optional<EntityId> defid, const FaceColorKey& colo
       const double tile_w = tex.x_scale > 1e-9 ? tex.x_scale : 1.0;
       const double tile_h = tex.y_scale > 1e-9 ? tex.y_scale : 1.0;
       key += ':' + std::to_string(double_bits(tile_w)) + 'x' + std::to_string(double_bits(tile_h));
+      if (tex.avg_color) {
+        const auto& ac = *tex.avg_color;
+        key +=
+            ':' + std::to_string(ac[0]) + ',' + std::to_string(ac[1]) + ',' + std::to_string(ac[2]);
+      } else {
+        key += ":-";
+      }
     } else {
       key += '-';
     }
@@ -198,6 +206,7 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
     gm.double_sided = key.double_sided;
     gm.colorized = key.colorized && key.texture_index.has_value();
     gm.colorize_type = gm.colorized ? key.colorize_type : 0;
+    gm.texture_avg_color = gm.colorized ? key.avg_rgb : std::nullopt;
     scene.gltf_materials.push_back(gm);
     material_index_by_key.emplace(mat_key, idx);
     return idx;
@@ -608,6 +617,8 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
                      (b_min[2] + b_max[2]) / 2};
     scene.bounds = bounds;
   }
+
+  bake_scene_textures(scene.textures, scene.gltf_materials, o.log);
 
   emit_log(o, LogLevel::information,
            "Instanced scene build complete: " + std::to_string(instance_counter) + " instances, " +

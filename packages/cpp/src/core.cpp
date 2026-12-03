@@ -196,6 +196,35 @@ std::shared_ptr<RawMaterial> material_xml(Zip& zip, const std::string& path,
     t.filename = attr(ta, "textureFilename");
     t.x_scale = number(attr(ta, "xScale"), 0);
     t.y_scale = number(attr(ta, "yScale"), 0);
+    {
+      auto ac_str = attr(ta, "avgColor");
+      std::size_t s0 = 0;
+      std::size_t s1 = ac_str.size();
+      while (s0 < s1 && std::isspace(static_cast<unsigned char>(ac_str[s0]))) ++s0;
+      while (s1 > s0 && std::isspace(static_cast<unsigned char>(ac_str[s1 - 1]))) --s1;
+      if (s0 < s1) {
+        bool all_digits = true;
+        std::uint64_t val = 0;
+        for (std::size_t i = s0; i < s1; ++i) {
+          const char ch = ac_str[i];
+          if (ch < '0' || ch > '9') {
+            all_digits = false;
+            break;
+          }
+          val = val * 10u + static_cast<std::uint64_t>(ch - '0');
+          if (val > 0xFFFFFFFFULL) {
+            all_digits = false;
+            break;
+          }
+        }
+        if (all_digits) {
+          t.avg_color = Color4{static_cast<std::uint8_t>(val & 0xFFu),
+                               static_cast<std::uint8_t>((val >> 8) & 0xFFu),
+                               static_cast<std::uint8_t>((val >> 16) & 0xFFu),
+                               static_cast<std::uint8_t>((val >> 24) & 0xFFu)};
+        }
+      }
+    }
     auto slash = path.find_last_of('/');
     auto folder = slash == std::string::npos ? std::string{} : path.substr(0, slash);
     auto candidate = folder + "/" + t.filename;

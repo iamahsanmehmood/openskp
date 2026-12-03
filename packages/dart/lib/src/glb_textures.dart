@@ -15,8 +15,8 @@ const int maxDecodeTexturePixels = 178956970;
 final BigInt _maxDecodeTexturePixelsBig = BigInt.from(maxDecodeTexturePixels);
 
 /// Synchronous image codec used to decode and re-encode colorized JPEG textures
-/// during GLB export (PNG textures are decoded and encoded natively via
-/// `package:archive`).
+/// during scene building and GLB export (PNG textures are decoded and encoded
+/// natively via `package:archive`).
 class SkpImageCodec {
   /// Decodes compressed image bytes (such as `'image/jpeg'`) into row-major
   /// 8-bit RGBA pixels (`width * height * 4` bytes), or returns `null` when
@@ -721,23 +721,33 @@ void colorizePixelsImpl(
   int colorizeType,
   bool keepAlpha, [
   int maxBlockPixels = maxColorizeBlockPixels,
+  (int, int, int)? avgRgb,
 ]) {
   if (width <= 0 || height <= 0) return;
   final nPx = width * height;
   final outChannels = keepAlpha ? 4 : 3;
 
-  var sumR = 0;
-  var sumG = 0;
-  var sumB = 0;
-  for (var i = 0; i < nPx; i++) {
-    final p4 = i * 4;
-    sumR += rgba[p4];
-    sumG += rgba[p4 + 1];
-    sumB += rgba[p4 + 2];
+  final double avgR;
+  final double avgG;
+  final double avgB;
+  if (avgRgb != null) {
+    avgR = avgRgb.$1 / 255.0;
+    avgG = avgRgb.$2 / 255.0;
+    avgB = avgRgb.$3 / 255.0;
+  } else {
+    var sumR = 0;
+    var sumG = 0;
+    var sumB = 0;
+    for (var i = 0; i < nPx; i++) {
+      final p4 = i * 4;
+      sumR += rgba[p4];
+      sumG += rgba[p4 + 1];
+      sumB += rgba[p4 + 2];
+    }
+    avgR = (sumR ~/ nPx) / 255.0;
+    avgG = (sumG ~/ nPx) / 255.0;
+    avgB = (sumB ~/ nPx) / 255.0;
   }
-  final avgR = (sumR ~/ nPx) / 255.0;
-  final avgG = (sumG ~/ nPx) / 255.0;
-  final avgB = (sumB ~/ nPx) / 255.0;
   final (avgH, avgL, avgS) = _rgbToHlsF64(avgR, avgG, avgB);
   final (tgtH, tgtL, tgtS) = _rgbToHlsF64(
     targetRgb.$1 / 255.0,
@@ -881,6 +891,7 @@ Uint8List colorizeImageU8(
   int colorizeType, {
   bool keepAlpha = true,
   int maxBlockPixels = maxColorizeBlockPixels,
+  (int, int, int)? avgRgb,
 }) {
   if (width <= 0 || height <= 0) return Uint8List(0);
   final outChannels = keepAlpha ? 4 : 3;
@@ -894,6 +905,7 @@ Uint8List colorizeImageU8(
     colorizeType,
     keepAlpha,
     maxBlockPixels,
+    avgRgb,
   );
   return out;
 }
@@ -922,14 +934,28 @@ Map<String, dynamic> _linearizePbr(
   return newPbr;
 }
 
-(bool, int) _readColorizeInfo(Map<String, dynamic> mat) {
+(bool, int, (int, int, int)?) _readColorizeInfo(Map<String, dynamic> mat) {
   final extras = mat['extras'];
   final sketchup = extras is Map ? extras['sketchup'] : null;
   if (sketchup is! Map || sketchup['colorized'] != true) {
-    return (false, 0);
+    return (false, 0, null);
   }
   final ct = sketchup['colorize_type'];
-  return (true, ct is num ? ct.toInt() : 0);
+  (int, int, int)? avgRgb;
+  final rawAvg = sketchup['avg_color'];
+  if (rawAvg is List && rawAvg.length >= 3) {
+    final a0 = rawAvg[0];
+    final a1 = rawAvg[1];
+    final a2 = rawAvg[2];
+    if (a0 is num && a1 is num && a2 is num) {
+      avgRgb = (
+        _clampByte(a0.toInt()),
+        _clampByte(a1.toInt()),
+        _clampByte(a2.toInt()),
+      );
+    }
+  }
+  return (true, ct is num ? ct.toInt() : 0, avgRgb);
 }
 
 int _clampByte(int v) => v < 0 ? 0 : (v > 255 ? 255 : v);
@@ -999,7 +1025,7 @@ class _DecodedEntry {
     }
   }
 
-  final uniqueColorizeKeys = <(int, int, int, int, int)>{};
+  final uniqueColorizeKeys = <(int, int, int, int, int, (int, int, int)?)>{};
   final remainingVariants = <int, int>{};
   for (final rawMat in rawMaterials) {
     final pbr = rawMat['pbrMetallicRoughness'] as Map<String, dynamic>?;
@@ -1015,17 +1041,18 @@ class _DecodedEntry {
     final tex = rawTextures[texIdx];
     if (tex.mimeType != 'image/png' && tex.mimeType != 'image/jpeg') continue;
     if (tex.mimeType == 'image/jpeg' && imageCodec == null) continue;
-    final (isCol, ctype) = _readColorizeInfo(rawMat);
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(rawMat);
     if (!isCol) continue;
     final (r, g, b) = _quantizeTargetRgb(pbr);
-    if (uniqueColorizeKeys.add((texIdx, ctype, r, g, b))) {
+    if (uniqueColorizeKeys.add((texIdx, ctype, r, g, b, avgRgb))) {
       remainingVariants[texIdx] = (remainingVariants[texIdx] ?? 0) + 1;
     }
   }
 
   final outTextures = <SceneTexture>[];
   final plainByTex = <int, int>{};
-  final bakedByKey = <(int, int, int, int, int), (int, bool)>{};
+  final bakedByKey =
+      <(int, int, int, int, int, (int, int, int)?), (int, bool)>{};
   final decodedByTex = <int, _DecodedEntry?>{};
   var warnedNoJpegCodec = false;
 
@@ -1122,7 +1149,7 @@ class _DecodedEntry {
     final alpha =
         (bcf is List && bcf.length > 3) ? (bcf[3] as num).toDouble() : 1.0;
 
-    final (isCol, ctype) = _readColorizeInfo(m);
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(m);
     if (!isCol) {
       final mapped = getPlainTextureIndex(texIdx);
       final newPbr = Map<String, dynamic>.from(pbr)
@@ -1151,7 +1178,7 @@ class _DecodedEntry {
     }
 
     final (r, g, b) = _quantizeTargetRgb(pbr);
-    final ckey = (texIdx, ctype, r, g, b);
+    final ckey = (texIdx, ctype, r, g, b, avgRgb);
     var resolved = bakedByKey[ckey];
     if (resolved == null) {
       final rem = (remainingVariants[texIdx] ?? 1) - 1;
@@ -1174,6 +1201,7 @@ class _DecodedEntry {
               (r, g, b),
               ctype,
               keepAlpha: true,
+              avgRgb: avgRgb,
             );
             if (rem <= 0) decodedByTex.remove(texIdx);
             encoded = imageCodec!.encode(
@@ -1207,6 +1235,8 @@ class _DecodedEntry {
                 (r, g, b),
                 ctype,
                 keepAlpha,
+                maxColorizeBlockPixels,
+                avgRgb,
               );
               encoded = encodePngU8(
                 Uint8List.sublistView(rawRgba, 0, nPx * outCh),
@@ -1223,6 +1253,7 @@ class _DecodedEntry {
                 (r, g, b),
                 ctype,
                 keepAlpha: keepAlpha,
+                avgRgb: avgRgb,
               );
               encoded =
                   encodePngU8(baked, decoded.width, decoded.height, outCh);
@@ -1269,6 +1300,354 @@ class _DecodedEntry {
         ..['index'] = mappedIdx;
     }
     return Map<String, dynamic>.from(m)..['pbrMetallicRoughness'] = bakedPbr;
+  }).toList();
+
+  return (outTextures, materials);
+}
+
+Map<String, dynamic> _stripColorizeExtras(Map<String, dynamic> m) {
+  final nextMat = Map<String, dynamic>.from(m);
+  final extras = nextMat['extras'];
+  if (extras is Map) {
+    final nextExtras = Map<String, dynamic>.from(extras);
+    final skp = nextExtras['sketchup'];
+    if (skp is Map) {
+      final nextSkp = Map<String, dynamic>.from(skp)
+        ..remove('colorized')
+        ..remove('colorize_type')
+        ..remove('avg_color');
+      if (nextSkp.isNotEmpty) {
+        nextExtras['sketchup'] = nextSkp;
+      } else {
+        nextExtras.remove('sketchup');
+      }
+    }
+    if (nextExtras.isNotEmpty) {
+      nextMat['extras'] = nextExtras;
+    } else {
+      nextMat.remove('extras');
+    }
+  }
+  return nextMat;
+}
+
+/// Bakes SketchUp colorized textures directly into `Scene.textures` /
+/// `InstancedScene.textures` once per unique `(texture, colorizeType, rgb)`,
+/// preserving sRGB `baseColorFactor` on scene materials and clearing
+/// `extras.sketchup.colorized` on baked entries.
+(List<SceneTexture>, List<Map<String, dynamic>>) bakeSceneTextures(
+  List<SceneTexture> rawTextures,
+  List<Map<String, dynamic>> rawMaterials,
+  void Function(SkpLogLevel level, String message)? onLog, [
+  SkpImageCodec? imageCodec,
+  GltfTextureBakeStats? stats,
+]) {
+  if (rawTextures.isEmpty) {
+    return (rawTextures, rawMaterials);
+  }
+
+  var hasColorized = false;
+  for (final rawMat in rawMaterials) {
+    final pbr = rawMat['pbrMetallicRoughness'] as Map<String, dynamic>?;
+    if (pbr == null) continue;
+    final texRef = pbr['baseColorTexture'] as Map<String, dynamic>?;
+    final texIdx = texRef?['index'];
+    if (texRef == null ||
+        texIdx is! int ||
+        texIdx < 0 ||
+        texIdx >= rawTextures.length) {
+      continue;
+    }
+    final (isCol, _, _) = _readColorizeInfo(rawMat);
+    if (isCol) {
+      hasColorized = true;
+      break;
+    }
+  }
+  if (!hasColorized) {
+    return (rawTextures, rawMaterials);
+  }
+
+  final uniqueColorizeKeys = <(int, int, int, int, int, (int, int, int)?)>{};
+  final remainingVariants = <int, int>{};
+  var sawUnbakedJpegWithoutCodec = false;
+  for (final rawMat in rawMaterials) {
+    final pbr = rawMat['pbrMetallicRoughness'] as Map<String, dynamic>?;
+    if (pbr == null) continue;
+    final texRef = pbr['baseColorTexture'] as Map<String, dynamic>?;
+    final texIdx = texRef?['index'];
+    if (texRef == null ||
+        texIdx is! int ||
+        texIdx < 0 ||
+        texIdx >= rawTextures.length) {
+      continue;
+    }
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(rawMat);
+    if (!isCol) continue;
+    final tex = rawTextures[texIdx];
+    if (tex.mimeType != 'image/png' && tex.mimeType != 'image/jpeg') continue;
+    if (tex.mimeType == 'image/jpeg' && imageCodec == null) {
+      sawUnbakedJpegWithoutCodec = true;
+      continue;
+    }
+    final (r, g, b) = _quantizeTargetRgb(pbr);
+    if (uniqueColorizeKeys.add((texIdx, ctype, r, g, b, avgRgb))) {
+      remainingVariants[texIdx] = (remainingVariants[texIdx] ?? 0) + 1;
+    }
+  }
+
+  if (uniqueColorizeKeys.isEmpty) {
+    if (sawUnbakedJpegWithoutCodec) {
+      onLog?.call(
+        SkpLogLevel.warning,
+        'No imageCodec provided; colorized JPEG textures in scene stay untinted with their material factor (pass imageCodec in ParseOptions to bake colorized JPEGs).',
+      );
+    }
+    return (rawTextures, rawMaterials);
+  }
+
+  final outTextures = <SceneTexture>[];
+  final plainByTex = <int, int>{};
+  final bakedByKey =
+      <(int, int, int, int, int, (int, int, int)?), (int, bool)>{};
+  final decodedByTex = <int, _DecodedEntry?>{};
+  var warnedNoJpegCodec = false;
+
+  int getPlainTextureIndex(int texIdx) {
+    final cached = plainByTex[texIdx];
+    if (cached != null) return cached;
+    final gltfIdx = outTextures.length;
+    outTextures.add(rawTextures[texIdx]);
+    plainByTex[texIdx] = gltfIdx;
+    return gltfIdx;
+  }
+
+  _DecodedEntry? getDecoded(int texIdx) {
+    if (decodedByTex.containsKey(texIdx)) {
+      return decodedByTex[texIdx];
+    }
+    if (stats != null) stats.decodeCalls++;
+    final tex = rawTextures[texIdx];
+    _DecodedEntry? entry;
+    try {
+      if (tex.mimeType == 'image/png') {
+        final dec = decodePngRgba(tex.data);
+        entry = _DecodedEntry(
+          width: dec.width,
+          height: dec.height,
+          rgba: dec.rgba,
+          ownedBuffer: true,
+        );
+      } else {
+        final dims = readJpegDimensions(tex.data);
+        if (dims == null) {
+          throw const FormatException('missing or corrupt JPEG SOF header');
+        }
+        _checkPixelLimit(dims.width, dims.height);
+        final dec = imageCodec!.decode(_asUint8List(tex.data), tex.mimeType);
+        if (dec == null) {
+          throw const FormatException('imageCodec.decode returned null');
+        }
+        _checkPixelLimit(dec.width, dec.height);
+        final expectedLen = dec.width * dec.height * 4;
+        if (dec.rgba.length < expectedLen) {
+          throw FormatException(
+            'imageCodec.decode returned ${dec.rgba.length} bytes for ${dec.width}x${dec.height} RGBA (expected $expectedLen)',
+          );
+        }
+        entry = _DecodedEntry(
+          width: dec.width,
+          height: dec.height,
+          rgba: dec.rgba.length == expectedLen
+              ? dec.rgba
+              : Uint8List.sublistView(dec.rgba, 0, expectedLen),
+          ownedBuffer: false,
+        );
+      }
+    } catch (err) {
+      final namePart = tex.filename.isNotEmpty ? " ('${tex.filename}')" : '';
+      onLog?.call(
+        SkpLogLevel.warning,
+        'Failed to decode texture $texIdx$namePart for scene baking: $err',
+      );
+      entry = null;
+    }
+    decodedByTex[texIdx] = entry;
+    return entry;
+  }
+
+  final materials = rawMaterials.map((m) {
+    final pbr = m['pbrMetallicRoughness'] as Map<String, dynamic>?;
+    if (pbr == null) return m;
+    final texRef = pbr['baseColorTexture'] as Map<String, dynamic>?;
+    final texIdx = texRef?['index'];
+    if (texRef == null ||
+        texIdx is! int ||
+        texIdx < 0 ||
+        texIdx >= rawTextures.length) {
+      return m;
+    }
+    final tex = rawTextures[texIdx];
+
+    final (isCol, ctype, avgRgb) = _readColorizeInfo(m);
+    if (!isCol) {
+      final mapped = getPlainTextureIndex(texIdx);
+      if (mapped == texIdx) return m;
+      final newPbr = Map<String, dynamic>.from(pbr)
+        ..['baseColorTexture'] =
+            (Map<String, dynamic>.from(texRef)..['index'] = mapped);
+      return Map<String, dynamic>.from(m)..['pbrMetallicRoughness'] = newPbr;
+    }
+
+    if (tex.mimeType != 'image/png' && tex.mimeType != 'image/jpeg') {
+      final mapped = getPlainTextureIndex(texIdx);
+      if (mapped == texIdx) return m;
+      final newPbr = Map<String, dynamic>.from(pbr)
+        ..['baseColorTexture'] =
+            (Map<String, dynamic>.from(texRef)..['index'] = mapped);
+      return Map<String, dynamic>.from(m)..['pbrMetallicRoughness'] = newPbr;
+    }
+
+    if (tex.mimeType == 'image/jpeg' && imageCodec == null) {
+      if (!warnedNoJpegCodec) {
+        warnedNoJpegCodec = true;
+        onLog?.call(
+          SkpLogLevel.warning,
+          'No imageCodec provided; colorized JPEG textures in scene stay untinted with their material factor (pass imageCodec in ParseOptions to bake colorized JPEGs).',
+        );
+      }
+      final mapped = getPlainTextureIndex(texIdx);
+      if (mapped == texIdx) return m;
+      final newPbr = Map<String, dynamic>.from(pbr)
+        ..['baseColorTexture'] =
+            (Map<String, dynamic>.from(texRef)..['index'] = mapped);
+      return Map<String, dynamic>.from(m)..['pbrMetallicRoughness'] = newPbr;
+    }
+
+    final (r, g, b) = _quantizeTargetRgb(pbr);
+    final ckey = (texIdx, ctype, r, g, b, avgRgb);
+    var resolved = bakedByKey[ckey];
+    if (resolved == null) {
+      final rem = (remainingVariants[texIdx] ?? 1) - 1;
+      remainingVariants[texIdx] = max(0, rem);
+
+      final decoded = getDecoded(texIdx);
+      if (decoded == null) {
+        resolved = (getPlainTextureIndex(texIdx), false);
+        bakedByKey[ckey] = resolved;
+      } else {
+        try {
+          if (stats != null) stats.colorizeCalls++;
+          final nPx = decoded.width * decoded.height;
+          final Uint8List encoded;
+          if (tex.mimeType == 'image/jpeg') {
+            final bakedRgba = colorizeImageU8(
+              decoded.rgba,
+              decoded.width,
+              decoded.height,
+              (r, g, b),
+              ctype,
+              keepAlpha: true,
+              avgRgb: avgRgb,
+            );
+            if (rem <= 0) decodedByTex.remove(texIdx);
+            encoded = imageCodec!.encode(
+              bakedRgba,
+              decoded.width,
+              decoded.height,
+              'image/jpeg',
+              quality: 95,
+            );
+            if (encoded.isEmpty) {
+              throw const FormatException(
+                'imageCodec.encode returned empty output',
+              );
+            }
+          } else {
+            var keepAlpha = false;
+            final rawRgba = decoded.rgba;
+            for (var p = 0; p < nPx; p++) {
+              if (rawRgba[p * 4 + 3] < 255) {
+                keepAlpha = true;
+                break;
+              }
+            }
+            final outCh = keepAlpha ? 4 : 3;
+            if (rem <= 0 && decoded.ownedBuffer) {
+              colorizePixelsImpl(
+                rawRgba,
+                rawRgba,
+                decoded.width,
+                decoded.height,
+                (r, g, b),
+                ctype,
+                keepAlpha,
+                maxColorizeBlockPixels,
+                avgRgb,
+              );
+              encoded = encodePngU8(
+                Uint8List.sublistView(rawRgba, 0, nPx * outCh),
+                decoded.width,
+                decoded.height,
+                outCh,
+              );
+              decodedByTex.remove(texIdx);
+            } else {
+              final baked = colorizeImageU8(
+                rawRgba,
+                decoded.width,
+                decoded.height,
+                (r, g, b),
+                ctype,
+                keepAlpha: keepAlpha,
+                avgRgb: avgRgb,
+              );
+              encoded =
+                  encodePngU8(baked, decoded.width, decoded.height, outCh);
+            }
+          }
+
+          final gltfIdx = outTextures.length;
+          outTextures.add(
+            SceneTexture(
+              data: encoded,
+              mimeType: tex.mimeType,
+              filename: tex.filename,
+            ),
+          );
+          resolved = (gltfIdx, true);
+          bakedByKey[ckey] = resolved;
+        } catch (err) {
+          final namePart =
+              tex.filename.isNotEmpty ? " ('${tex.filename}')" : '';
+          onLog?.call(
+            SkpLogLevel.warning,
+            'Failed to encode baked texture $texIdx$namePart for scene baking: $err',
+          );
+          resolved = (getPlainTextureIndex(texIdx), false);
+          bakedByKey[ckey] = resolved;
+        }
+      }
+    }
+
+    final (mappedIdx, isBaked) = resolved;
+    if (!isBaked) {
+      if (mappedIdx == texIdx) return m;
+      final fallbackPbr = Map<String, dynamic>.from(pbr)
+        ..['baseColorTexture'] =
+            (Map<String, dynamic>.from(texRef)..['index'] = mappedIdx);
+      return Map<String, dynamic>.from(m)
+        ..['pbrMetallicRoughness'] = fallbackPbr;
+    }
+
+    final stripped = _stripColorizeExtras(m);
+    final bakedPbr = Map<String, dynamic>.from(pbr);
+    if (mappedIdx != texIdx) {
+      bakedPbr['baseColorTexture'] = Map<String, dynamic>.from(texRef)
+        ..['index'] = mappedIdx;
+    }
+    stripped['pbrMetallicRoughness'] = bakedPbr;
+    return stripped;
   }).toList();
 
   return (outTextures, materials);

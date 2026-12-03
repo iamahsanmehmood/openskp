@@ -5,8 +5,9 @@
   painted with a wood-floor texture or a translucent glass imported as a flat opaque colour before.
 - Two differently named materials that share a colour stay two scene materials, each carrying its
   SketchUp name (glTF ``name``), instead of being merged into one anonymous material.
-- A colorized texture (SketchUp's ``[Name]1`` copies) is flagged in the glTF material's
-  ``extras.sketchup`` so a consumer can re-tint the shared image toward ``baseColorFactor``.
+- A colorized texture (SketchUp's ``[Name]1`` copies) is baked directly into the scene's
+  ``textures`` list by default (with ``extras.sketchup`` omitted once baked), while still flagging
+  ``extras.sketchup`` if scene baking is disabled or unavailable.
 
 Fixture ``capilla_quiroz_v17.skp`` carries real textured and translucent library materials
 ("[Polished Concrete New]", "[Translucent Glass Blue]", ...). No committed fixture paints geometry with
@@ -122,11 +123,27 @@ def test_scene_materials_carry_their_sketchup_names():
         assert {"[Polished Concrete New]", "[Translucent Glass Safety]", "[Translucent Glass Blue]"} <= names
 
 
-def test_scene_materials_flag_a_colorized_texture():
+def test_scene_materials_bake_or_flag_a_colorized_texture():
     parsed = _core.full_parse(str(CAPILLA))
-    parsed["materials"]["[Polished Concrete New]"].update(colorized=True, colorize_type=0)
+    raw_bytes = bytes(parsed["materials"]["[Polished Concrete New]"]["texture"]["data"])
+    parsed["materials"]["[Polished Concrete New]"].update(
+        color={"r": 210, "g": 95, "b": 30},
+        colorized=True,
+        colorize_type=0,
+    )
     for built in _scenes(parsed):
         got = {m.get("name"): m for m in built.gltf_materials}
+        mat = got["[Polished Concrete New]"]
+        assert "extras" not in mat
+        tex_idx = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        assert built.textures[tex_idx].data != raw_bytes
+        assert "extras" not in got["[Translucent Glass Blue]"]
+
+    for unbaked in (
+        instanced_scene.build_instanced_scene(parsed, _bake_colorized_textures=False),
+        scene.build_scene(parsed, _bake_colorized_textures=False),
+    ):
+        got = {m.get("name"): m for m in unbaked.gltf_materials}
         assert got["[Polished Concrete New]"]["extras"] == {"sketchup": {"colorized": True, "colorize_type": 0}}
         assert "extras" not in got["[Translucent Glass Blue]"]
 

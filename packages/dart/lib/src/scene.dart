@@ -5,6 +5,7 @@ import 'curves.dart';
 import 'errors.dart';
 import 'face_groups.dart';
 import 'geometry.dart';
+import 'glb_textures.dart' show bakeSceneTextures;
 import 'model.dart' show Page;
 import 'observability.dart';
 import 'parser.dart' show buildPagesFromRaw;
@@ -534,8 +535,18 @@ class SceneBuilder {
     final textures = <SceneTexture>[];
     final textureIndexFor = createTextureIndexFor(textures, options);
 
-    final colorToMaterialIndex =
-        <((int, int, int), bool, int?, double, bool, int, String?), int>{};
+    final colorToMaterialIndex = <
+        (
+          (int, int, int),
+          bool,
+          int?,
+          double,
+          bool,
+          int,
+          (int, int, int)?,
+          String?,
+        ),
+        int>{};
     final gltfMaterials = <Map<String, dynamic>>[];
     final curveSets = <CurveSetMetadata>[];
     final curveSeq = <String, int>{};
@@ -560,6 +571,7 @@ class SceneBuilder {
       bool colorized = false,
       int colorizeType = 0,
       String? materialName,
+      (int, int, int)? avgRgb,
     ]) {
       // The texture is part of the identity, not just the color: two
       // different images can average to the same RGB (real files do
@@ -567,6 +579,7 @@ class SceneBuilder {
       // material and lose one of the images.
       final effectiveColorized = colorized && textureIndex != null;
       final effectiveColorizeType = effectiveColorized ? colorizeType : 0;
+      final effectiveAvgRgb = effectiveColorized ? avgRgb : null;
       final normalizedName =
           (materialName != null && materialName.isNotEmpty) ? materialName : null;
       final key = (
@@ -576,6 +589,7 @@ class SceneBuilder {
         transparency,
         effectiveColorized,
         effectiveColorizeType,
+        effectiveAvgRgb,
         normalizedName,
       );
       final existing = colorToMaterialIndex[key];
@@ -598,12 +612,18 @@ class SceneBuilder {
         material['name'] = normalizedName;
       }
       if (effectiveColorized) {
-        material['extras'] = <String, dynamic>{
-          'sketchup': <String, dynamic>{
-            'colorized': true,
-            'colorize_type': effectiveColorizeType,
-          },
+        final skpExtras = <String, dynamic>{
+          'colorized': true,
+          'colorize_type': effectiveColorizeType,
         };
+        if (effectiveAvgRgb != null) {
+          skpExtras['avg_color'] = <int>[
+            effectiveAvgRgb.$1,
+            effectiveAvgRgb.$2,
+            effectiveAvgRgb.$3,
+          ];
+        }
+        material['extras'] = <String, dynamic>{'sketchup': skpExtras};
       }
       if (doubleSided) material['doubleSided'] = true;
       // glTF's default alphaMode is OPAQUE, which tells a conformant
@@ -820,6 +840,7 @@ class SceneBuilder {
             group.colorized,
             group.colorizeType,
             group.materialName,
+            group.avgRgb,
           );
           glbPrimitives.add(GlbPrimitive(
             positions: positions,
@@ -1100,6 +1121,13 @@ class SceneBuilder {
       children: rootChildren,
     );
 
+    final (bakedTextures, bakedMaterials) = bakeSceneTextures(
+      textures,
+      gltfMaterials,
+      options?.onLog,
+      options?.imageCodec,
+    );
+
     emitLog(
       options, SkpLogLevel.info,
       'Scene build complete: $instanceCounter instances, ${meshIndex.length} meshes, '
@@ -1111,8 +1139,8 @@ class SceneBuilder {
       meshIndex: meshIndex,
       glbPrimitives: glbPrimitives,
       curveSets: curveSets,
-      gltfMaterials: gltfMaterials,
-      textures: textures,
+      gltfMaterials: bakedMaterials,
+      textures: bakedTextures,
       unreadRootEntities: parsed.unreadRootEntities,
       pages: buildPagesFromRaw(parsed),
       layerHidden: Map<String, bool>.from(parsed.layerHidden),

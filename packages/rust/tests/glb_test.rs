@@ -519,19 +519,28 @@ fn converts_srgb_base_color_factor_to_linear_in_baked_and_instanced_exports() {
     let both_skp = SkpFile::open(&cpp_fixture).unwrap();
     let both_baked = both_skp.build_scene(&Default::default()).unwrap();
     let both_inst = both_skp.build_instanced_scene(&Default::default()).unwrap();
+    assert_eq!(both_baked.textures.len(), 2);
+    assert_eq!(both_inst.textures.len(), 2);
+    assert_ne!(both_baked.textures[0].data, both_baked.textures[1].data);
     for mats in [&both_baked.gltf_materials, &both_inst.gltf_materials] {
         assert_eq!(mats.len(), 2);
-        let plain_count = mats
+        let names: std::collections::BTreeSet<&str> =
+            mats.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(
+            names,
+            std::collections::BTreeSet::from(["PlainTile", "TintedTile"])
+        );
+        let tex_indices: std::collections::BTreeSet<Option<usize>> = mats
             .iter()
-            .filter(|m| !m.colorized && m.colorize_type == 0)
-            .count();
-        let col_count = mats
-            .iter()
-            .filter(|m| m.colorized && m.colorize_type == 1)
-            .count();
-        assert_eq!(plain_count, 1);
-        assert_eq!(col_count, 1);
+            .map(|m| m.pbr_metallic_roughness.base_color_texture)
+            .collect();
+        assert_eq!(
+            tex_indices,
+            std::collections::BTreeSet::from([Some(0), Some(1)])
+        );
         for m in mats {
+            assert!(!m.colorized);
+            assert_eq!(m.colorize_type, 0);
             assert_eq!(
                 m.pbr_metallic_roughness.base_color_factor,
                 [200.0 / 255.0, 80.0 / 255.0, 60.0 / 255.0, 1.0]
@@ -556,17 +565,18 @@ fn converts_srgb_base_color_factor_to_linear_in_baked_and_instanced_exports() {
             let pbr = gm.find("pbrMetallicRoughness").unwrap();
             let tex_idx = int(pbr.find("baseColorTexture").unwrap(), "index");
             assert!((0..=1).contains(&tex_idx));
-            if let Some(extras) = gm.find("extras") {
-                let skp = extras.find("sketchup").unwrap();
-                assert_eq!(skp.find("colorized"), Some(&openskp::JsonValue::Bool(true)));
-                assert_eq!(int(skp, "colorize_type"), 1);
-                assert_eq!(factor_of(gm), vec![1.0, 1.0, 1.0, 1.0]);
-                col_tex_idx = tex_idx;
-                saw_col += 1;
-            } else {
-                assert_eq!(factor_of(gm), vec![1.0, 1.0, 1.0, 1.0]);
-                plain_tex_idx = tex_idx;
-                saw_plain += 1;
+            assert!(gm.find("extras").is_none());
+            assert_eq!(factor_of(gm), vec![1.0, 1.0, 1.0, 1.0]);
+            match string(gm, "name") {
+                "TintedTile" => {
+                    col_tex_idx = tex_idx;
+                    saw_col += 1;
+                }
+                "PlainTile" => {
+                    plain_tex_idx = tex_idx;
+                    saw_plain += 1;
+                }
+                other => panic!("unexpected material name {other}"),
             }
         }
         assert_eq!(saw_plain, 1);
