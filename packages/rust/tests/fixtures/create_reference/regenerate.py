@@ -16,10 +16,9 @@ What it does:
      with the v4 version/variant bits applied, and `std::time(nullptr)` becomes 1700000000.
      Each patch must match exactly once, so if create.cpp changes shape the script stops instead
      of writing non-reproducible files.
-  2. Adds an `openskp/export.hpp` defining an empty OPENSKP_EXPORT (CMake generates the real one).
-  3. Builds the patched create.cpp with oracle_driver.cpp. On Windows it uses MSVC (found with
-     vswhere); elsewhere `c++`. `--cxx` picks a compiler explicitly (g++, clang++ or cl).
-  4. Runs the driver from packages/rust (texture paths are relative and embedded verbatim in the
+  2. Builds OpenSkp via CMake with `src/create.cpp` swapped for the patched copy, and links it
+     into `oracle_driver`. `--cxx` picks a C++ compiler explicitly.
+  3. Runs the driver from packages/rust (texture paths are relative and embedded verbatim in the
      files) and writes the files here. Any scenario that fails makes the script fail.
 
 Only the standard library is used. Pass `--out DIR` to write somewhere else and compare.
@@ -29,9 +28,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -82,55 +79,58 @@ def patch_create_cpp(source: str) -> str:
     return source
 
 
-def find_vcvars() -> Path | None:
-    roots = [os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")]
-    for root in filter(None, roots):
-        vswhere = Path(root) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
-        if vswhere.is_file():
-            out = subprocess.run(
-                [str(vswhere), "-latest", "-products", "*", "-property", "installationPath"],
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-            if out:
-                vcvars = Path(out) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
-                if vcvars.is_file():
-                    return vcvars
-    return None
-
-
 def build(work: Path, create_cpp: Path, cxx: str | None) -> Path:
     driver = HERE / "oracle_driver.cpp"
-    gen_include = work / "include"
-    includes = [gen_include, CPP / "include", CPP / "src"]
-    if cxx is None:
-        cxx = "cl" if sys.platform == "win32" else "c++"
-
-    if Path(cxx).stem.lower() == "cl":
-        exe = work / "oracle_driver.exe"
-        flags = ["/nologo", "/std:c++17", "/EHsc", "/O2", "/utf-8"]
-        flags += [f"/I{p}" for p in includes]
-        cmd = [cxx, *flags, str(create_cpp), str(driver), f"/Fe{exe}"]  # objects go to cwd
-        if shutil.which(cxx) is None:
-            vcvars = find_vcvars()
-            if vcvars is None:
-                sys.exit("regenerate.py: no MSVC found (cl is not on PATH and vswhere found no "
-                         "Visual Studio with C++ tools). Use --cxx to pick another compiler.")
-            line = subprocess.list2cmdline(cmd)
-            # A string, not a list: cmd.exe must see the quotes as written (/s strips the outer
-            # pair only).
-            result = subprocess.run(f'cmd /d /s /c "call "{vcvars}" >nul && {line}"', cwd=work)
-        else:
-            result = subprocess.run(cmd, cwd=work)
-    else:
-        exe = work / ("oracle_driver.exe" if sys.platform == "win32" else "oracle_driver")
-        cmd = [cxx, "-std=c++17", "-O2", *[f"-I{p}" for p in includes],
-               str(create_cpp), str(driver), "-o", str(exe)]
-        result = subprocess.run(cmd, cwd=work)
-
-    if result.returncode != 0 or not exe.is_file():
+    (work / "CMakeLists.txt").write_text(
+        f"""cmake_minimum_required(VERSION 3.21)
+project(openskp_oracle LANGUAGES C CXX)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-ffp-contract=off)
+endif()
+add_subdirectory("{CPP.as_posix()}" openskp_build)
+get_target_property(_srcs OpenSkp SOURCES)
+list(TRANSFORM _srcs REPLACE "(^|/)src/create\\\\.cpp$" "{create_cpp.as_posix()}")
+set_target_properties(OpenSkp PROPERTIES SOURCES "${{_srcs}}")
+add_executable(oracle_driver "{driver.as_posix()}")
+target_link_libraries(oracle_driver PRIVATE OpenSkp::OpenSkp)
+""",
+        encoding="utf-8",
+    )
+    build_dir = work / "build"
+    cfg_cmd = [
+        "cmake",
+        "-S",
+        str(work),
+        "-B",
+        str(build_dir),
+        "-DOPENSKP_BUILD_TESTS=OFF",
+        "-DCMAKE_BUILD_TYPE=Release",
+    ]
+    if cxx is not None:
+        cfg_cmd.append(f"-DCMAKE_CXX_COMPILER={cxx}")
+    if subprocess.run(cfg_cmd).returncode != 0:
+        sys.exit("regenerate.py: CMake configure failed")
+    build_cmd = [
+        "cmake",
+        "--build",
+        str(build_dir),
+        "--config",
+        "Release",
+        "--target",
+        "oracle_driver",
+        "--parallel",
+        "2",
+    ]
+    if subprocess.run(build_cmd).returncode != 0:
         sys.exit("regenerate.py: building the oracle driver failed")
-    return exe
+    for candidate in (
+        build_dir / "oracle_driver",
+        build_dir / "oracle_driver.exe",
+        build_dir / "Release" / "oracle_driver.exe",
+    ):
+        if candidate.is_file():
+            return candidate
+    sys.exit("regenerate.py: oracle_driver binary not found after build")
 
 
 def digests(folder: Path) -> dict[str, str]:
@@ -153,9 +153,6 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory(prefix="openskp-oracle-") as tmp:
         work = Path(tmp)
-        (work / "include" / "openskp").mkdir(parents=True)
-        (work / "include" / "openskp" / "export.hpp").write_text(
-            "#pragma once\n#define OPENSKP_EXPORT\n", encoding="utf-8")
         create_cpp = work / "create.cpp"
         source = (CPP / "src" / "create.cpp").read_text(encoding="utf-8")
         create_cpp.write_text(patch_create_cpp(source), encoding="utf-8", newline="\n")

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:openskp/openskp.dart';
@@ -179,6 +180,47 @@ void main() {
       expect(Geometry.stringifyVffAttrValue(true), equals('1'));
       expect(Geometry.stringifyVffAttrValue(false), equals('0'));
       expect(defsDict[2]?.attributeDictionaries, isEmpty);
+    });
+
+    test('model GUID is unique per builder and stable across writes', () {
+      const defaultBlank = [
+        0xBC, 0x4B, 0x77, 0x76, 0xDE, 0x1C, 0xBA, 0x5F,
+        0xB9, 0xBA, 0x69, 0x14, 0xFE, 0x7E, 0x4B, 0xDA,
+      ];
+      final first = create();
+      final second = create();
+      first.addFace(_squarePts);
+      second.addFace(_squarePts);
+      final a = first.toBytes();
+      final b = second.toBytes();
+      final again = first.toBytes();
+      expect(a.length, greaterThanOrEqualTo(68));
+      expect(b.length, greaterThanOrEqualTo(68));
+      expect(again.length, greaterThanOrEqualTo(68));
+      final guid = a.sublist(52, 68);
+      expect(guid, isNot(equals(defaultBlank)));
+      expect(guid, isNot(equals(b.sublist(52, 68))));
+      expect(guid, equals(again.sublist(52, 68)));
+      expect(guid[7] & 0xF0, equals(0x40));
+      expect(guid[8] & 0xC0, equals(0x80));
+    });
+
+    test('openExisting preserves the source model GUID', () {
+      const native = [
+        0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x46,
+        0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+      ];
+      final dir = Directory.systemTemp.createTempSync('openskp_guid_');
+      try {
+        final path = '${dir.path}/src_guid.skp';
+        final builder = create()..setGuid('00112233-4455-4677-8899-aabbccddeeff');
+        builder.addFace(_squarePts);
+        builder.save(path);
+        final reopened = openExisting(path);
+        expect(reopened.builder.toBytes().sublist(52, 68), equals(native));
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
     });
 
     test('explicit model GUID uses native Windows byte order', () {

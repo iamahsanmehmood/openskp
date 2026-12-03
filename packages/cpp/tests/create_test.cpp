@@ -1454,6 +1454,8 @@ TEST(Create, NestedDefinitionConstructionRoundTrips) {
 }
 
 TEST(Create, ModelGuidIsUniquePerBuilderAndStableAcrossWrites) {
+  const ByteBuffer default_blank{0xbc, 0x4b, 0x77, 0x76, 0xde, 0x1c, 0xba, 0x5f,
+                                 0xb9, 0xba, 0x69, 0x14, 0xfe, 0x7e, 0x4b, 0xda};
   auto first = create();
   auto second = create();
   first->add_face(square_pts());
@@ -1463,11 +1465,29 @@ TEST(Create, ModelGuidIsUniquePerBuilderAndStableAcrossWrites) {
   ASSERT_GE(b.size(), 68u);
   ASSERT_GE(again.size(), 68u);
   const ByteBuffer guid(a.begin() + 52, a.begin() + 68);
+  EXPECT_NE(guid, default_blank);
   EXPECT_NE(guid, ByteBuffer(b.begin() + 52, b.begin() + 68));
   EXPECT_EQ(guid, ByteBuffer(again.begin() + 52, again.begin() + 68));
   // Version/variant bits in Windows GUID order.
   EXPECT_EQ(guid[7] & 0xf0, 0x40);
   EXPECT_EQ(guid[8] & 0xc0, 0x80);
+}
+
+TEST(Create, OpenExistingPreservesModelGuid) {
+  const ByteBuffer native{0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x46,
+                          0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+  const auto tmp = std::filesystem::temp_directory_path() / "openskp_preserve_model_guid_test.skp";
+  {
+    auto builder = create();
+    builder->set_guid("00112233-4455-4677-8899-aabbccddeeff");
+    builder->add_face(square_pts());
+    builder->save(tmp);
+  }
+  const auto reopened = open_existing(tmp);
+  const auto rebuilt = reopened.builder->to_bytes();
+  std::filesystem::remove(tmp);
+  ASSERT_GE(rebuilt.size(), 68u);
+  EXPECT_EQ(ByteBuffer(rebuilt.begin() + 52, rebuilt.begin() + 68), native);
 }
 
 TEST(Create, ExplicitModelGuidUsesNativeByteOrder) {
@@ -2244,6 +2264,45 @@ TEST(Create, TexturedMaterialAverageColorPngJpegAndTiffFallback) {
 
   const ByteBuffer needle{100, 175, 120, 127, 0, 100, 175, 120, 255};
   EXPECT_NE(std::search(raw.begin(), raw.end(), needle.begin(), needle.end()), raw.end());
+}
+
+TEST(Create, ComponentAndRootAnnotationsShareSingleSkFont) {
+  auto b = create();
+  auto& room = b->add_component_definition("Room");
+  room.add_face(square_pts());
+  DimensionOptions room_dim;
+  room_dim.text = "Stud A";
+  room.add_dimension({0.0, 0.0, 0.0}, {100.0, 0.0, 0.0}, Point3{0.0, -8.0, 0.0}, room_dim);
+  room.add_text("In definition", {0.0, 0.0, 0.0}, {15.0, 15.0, 15.0});
+  room.close();
+  b->add_instance(room);
+  b->add_face(square_pts());
+  DimensionOptions root_dim;
+  root_dim.text = "Wall A";
+  b->add_dimension({0.0, 0.0, 0.0}, {100.0, 0.0, 0.0}, Point3{0.0, -12.0, 0.0}, root_dim);
+  b->add_text("At root", {50.0, 50.0, 0.0});
+
+  const ByteBuffer raw = b->to_bytes();
+  const ByteBuffer verdana_utf16{'V', 0, 'e', 0, 'r', 0, 'd', 0, 'a', 0, 'n', 0, 'a', 0};
+  int verdana_count = 0;
+  for (auto it = raw.begin();;) {
+    it = std::search(it, raw.end(), verdana_utf16.begin(), verdana_utf16.end());
+    if (it == raw.end()) break;
+    ++verdana_count;
+    it += static_cast<std::ptrdiff_t>(verdana_utf16.size());
+  }
+  EXPECT_EQ(verdana_count, 3);
+
+  const SkpModel model = SkpFile::from_buffer(raw).parse();
+  const auto& room_def = model.definitions.at(room.slot());
+  ASSERT_EQ(room_def.dimensions.size(), 1u);
+  EXPECT_EQ(room_def.dimensions[0].text, "Stud A");
+  ASSERT_EQ(room_def.texts.size(), 1u);
+  EXPECT_EQ(room_def.texts[0].text, "In definition");
+  ASSERT_EQ(model.root().dimensions.size(), 1u);
+  EXPECT_EQ(model.root().dimensions[0].text, "Wall A");
+  ASSERT_EQ(model.root().texts.size(), 1u);
+  EXPECT_EQ(model.root().texts[0].text, "At root");
 }
 
 }  // namespace

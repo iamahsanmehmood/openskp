@@ -1717,5 +1717,42 @@ namespace OpenSkp.Tests
             bad.AddFace(Square());
             Assert.Throws<SkpWriteException>(() => bad.AddSectionPlane((0, 0, 0), (0, 0, 1), new SectionPlaneOptions { Layer = 42 }));
         }
+
+        [Fact]
+        public void ComponentAndRootAnnotationsShareSingleSkFont()
+        {
+            var b = SkpCreate.NewFile();
+            ComponentDefinitionBuilder room;
+            using (room = b.AddComponentDefinition("Room"))
+            {
+                room.AddFace(Square());
+                room.AddDimension((0, 0, 0), (100, 0, 0), (0.0, -8.0, 0.0), text: "Stud A");
+                room.AddText("In definition", (0, 0, 0));
+            }
+            b.AddInstance(room);
+            b.AddFace(Square());
+            b.AddDimension((0, 0, 0), (100, 0, 0), (0.0, -12.0, 0.0), text: "Wall A");
+            b.AddText("At root", (50, 50, 0));
+
+            byte[] raw = b.ToBytes();
+            byte[] verdanaUtf16 = System.Text.Encoding.Unicode.GetBytes("Verdana");
+            int verdanaCount = 0;
+            for (int i = 0; i <= raw.Length - verdanaUtf16.Length; i++)
+            {
+                if (raw.AsSpan(i, verdanaUtf16.Length).SequenceEqual(verdanaUtf16))
+                {
+                    verdanaCount++;
+                    i += verdanaUtf16.Length - 1;
+                }
+            }
+            Assert.Equal(3, verdanaCount);
+
+            var model = SkpFile.Parse(raw);
+            var roomDef = model.Definitions.Values.First(d => d.Name == "Room");
+            Assert.Equal(new[] { "Stud A" }, roomDef.Dimensions.Select(d => d.Text).ToArray());
+            Assert.Equal(new[] { "In definition" }, roomDef.Texts.Select(t => t.Text).ToArray());
+            Assert.Equal(new[] { "Wall A" }, model.Root.Dimensions.Select(d => d.Text).ToArray());
+            Assert.Equal(new[] { "At root" }, model.Root.Texts.Select(t => t.Text).ToArray());
+        }
     }
 }

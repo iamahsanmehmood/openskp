@@ -5,6 +5,16 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Unified classic writer baseline, per-builder model GUID, and shared `CSkFont`:**
+  `create()` now assigns each `SkpBuilder` a fresh random UUIDv4 model GUID at
+  `0x34..0x43` (stable across repeated `toBytes()` calls, replaceable via
+  `setGuid()`, and preserved from the source file by `openExisting()`), matching
+  C++, Rust, and `SUModelCreate`, and `_ensureGeometryWriter()` now reuses
+  `_definitionWriter`'s `_dimFontSlot` so component and root dimensions/texts
+  share a single `CSkFont` object per file across all six classic writers
+  (**Changed results** for `0x34..0x43` on newly created files and `-36` bytes
+  when both a component definition and the root model contain dimensions or
+  texts) (#285).
 - **Material of text labels and dimensions:** `TextEntity.materialId` and
   `Dimension.materialId` (`int?`) are now populated across classic (pre-2021
   MFC `CDrawingElement` material slot) and 2021+ VFF (`07D0 > 07D1`, including

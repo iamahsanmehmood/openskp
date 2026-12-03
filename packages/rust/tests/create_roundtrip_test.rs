@@ -15,7 +15,7 @@ use openskp::create::{
     TextOptions, TextureMaterialOptions, UvCorrespondence, DEFAULT_DIMENSION_OFFSET,
     DEFAULT_TEXT_LEADER,
 };
-use openskp::{AttributeKind, Definition, ParseOptions, SkpFile, SkpModel};
+use openskp::{open_existing, AttributeKind, Definition, ParseOptions, SkpFile, SkpModel};
 
 const PNG: &str = "tests/fixtures/create_reference/fake.png";
 
@@ -1629,6 +1629,10 @@ fn opaque_textured_material_uses_alpha_255_and_single_quad_counter_15() {
 
 #[test]
 fn model_guid_is_unique_per_builder_and_stable_across_writes() {
+    let default_blank = [
+        0xbc, 0x4b, 0x77, 0x76, 0xde, 0x1c, 0xba, 0x5f, 0xb9, 0xba, 0x69, 0x14, 0xfe, 0x7e, 0x4b,
+        0xda,
+    ];
     let mut first = create();
     let mut second = create();
     first.add_face(&square(), &FaceOptions::default()).unwrap();
@@ -1640,10 +1644,32 @@ fn model_guid_is_unique_per_builder_and_stable_across_writes() {
     assert!(b.len() >= 68);
     assert!(again.len() >= 68);
     let guid = &a[52..68];
+    assert_ne!(guid, &default_blank);
     assert_ne!(guid, &b[52..68]);
     assert_eq!(guid, &again[52..68]);
     assert_eq!(guid[7] & 0xf0, 0x40);
     assert_eq!(guid[8] & 0xc0, 0x80);
+}
+
+#[test]
+fn open_existing_preserves_model_guid() {
+    let native = [
+        0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x46, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
+        0xff,
+    ];
+    let tmp = std::env::temp_dir().join("openskp_rust_preserve_model_guid_test.skp");
+    let mut builder = create();
+    builder
+        .set_guid("00112233-4455-4677-8899-aabbccddeeff")
+        .unwrap();
+    builder
+        .add_face(&square(), &FaceOptions::default())
+        .unwrap();
+    builder.save(&tmp).unwrap();
+    let mut reopened = open_existing(&tmp).unwrap();
+    let rebuilt = reopened.builder.to_bytes().unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert_eq!(&rebuilt[52..68], &native);
 }
 
 #[test]
@@ -2576,4 +2602,77 @@ fn section_plane_rejects_a_foreign_layer_handle() {
     assert!(def
         .add_section_plane_with_options([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], &bad)
         .is_err());
+}
+
+#[test]
+fn component_and_root_annotations_share_single_sk_font() {
+    let mut b = create();
+    let room = {
+        let mut d = b
+            .add_component_definition("Room", &DefinitionOptions::default())
+            .unwrap();
+        d.add_face(&square(), &FaceOptions::default()).unwrap();
+        d.add_dimension_with_options(
+            [0.0, 0.0, 0.0],
+            [100.0, 0.0, 0.0],
+            [0.0, -8.0, 0.0],
+            &DimensionOptions {
+                layer: None,
+                hidden: false,
+                text: "Stud A".to_owned(),
+            },
+        )
+        .unwrap();
+        d.add_text(
+            "In definition",
+            [0.0, 0.0, 0.0],
+            DEFAULT_TEXT_LEADER,
+            &TextOptions::default(),
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    b.add_instance(room, &InstanceOptions::default()).unwrap();
+    b.add_face(&square(), &FaceOptions::default()).unwrap();
+    b.add_dimension_with_options(
+        [0.0, 0.0, 0.0],
+        [100.0, 0.0, 0.0],
+        [0.0, -12.0, 0.0],
+        &DimensionOptions {
+            layer: None,
+            hidden: false,
+            text: "Wall A".to_owned(),
+        },
+    )
+    .unwrap();
+    b.add_text("At root", [50.0, 50.0, 0.0], DEFAULT_TEXT_LEADER)
+        .unwrap();
+
+    let raw = b.to_bytes().unwrap();
+    let verdana_utf16: Vec<u8> = "Verdana"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let verdana_count = raw
+        .windows(verdana_utf16.len())
+        .filter(|w| *w == verdana_utf16.as_slice())
+        .count();
+    assert_eq!(verdana_count, 3);
+
+    let model = SkpFile::from_buffer(raw)
+        .parse(&ParseOptions::default())
+        .unwrap();
+    let room_def = model
+        .definitions
+        .values()
+        .find(|d| d.name == "Room")
+        .expect("Room");
+    assert_eq!(room_def.dimensions.len(), 1);
+    assert_eq!(room_def.dimensions[0].text, "Stud A");
+    assert_eq!(room_def.texts.len(), 1);
+    assert_eq!(room_def.texts[0].text, "In definition");
+    assert_eq!(model.root().dimensions.len(), 1);
+    assert_eq!(model.root().dimensions[0].text, "Wall A");
+    assert_eq!(model.root().texts.len(), 1);
+    assert_eq!(model.root().texts[0].text, "At root");
 }

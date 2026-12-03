@@ -3346,9 +3346,22 @@ namespace OpenSkp
             _modelGuid = CreateMath.ArchiveUuid(guid);
         }
 
-        internal SkpBuilder(BlankDocument? doc = null)
+        internal SkpBuilder(BlankDocument? doc = null, bool preserveDocGuid = false)
         {
             _doc = doc ?? CreateConstants.BlankDoc;
+            bool hasCustomDocGuid = preserveDocGuid;
+            if (!hasCustomDocGuid && doc != null)
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    if (_doc.Data[_doc.ModelGuidOffset + i] != CreateConstants.BlankDoc.Data[CreateConstants.BlankDoc.ModelGuidOffset + i])
+                    {
+                        hasCustomDocGuid = true;
+                        break;
+                    }
+                }
+            }
+            _modelGuid = hasCustomDocGuid ? null : CreateMath.ArchiveUuid("");
             _dimFontPayload = BlankDocumentBuilder.PackSkFontBody(
                 _doc.DimFontName,
                 _doc.DimFontPointSize,

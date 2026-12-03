@@ -380,9 +380,9 @@ pub(super) struct ArchiveWriter {
     ccamera_slot: i32,
     dim_font_payload: Vec<u8>,
     pub buf: Vec<u8>,
-    /// One CSkFont per writer: serialized inline at the first dimension/text's font field and
-    /// back-referenced afterwards.
-    dim_font_slot: Option<i32>,
+    /// One CSkFont per file: serialized inline at the first dimension/text's font field and
+    /// back-referenced afterwards (shared from `definition_writer` into `geometry_writer`).
+    pub(super) dim_font_slot: Option<i32>,
 }
 
 impl ArchiveWriter {

@@ -2266,6 +2266,7 @@ struct SkpBuilder::Impl {
                             post_definition_class_slot(), next_pid, doc.attr_container_slot,
                             doc.attribute_named_slot, doc.ccamera_slot, &dim_font_payload);
     geometry_writer->identities = material_writer.identities;
+    if (definition_writer) geometry_writer->dim_font_slot = definition_writer->dim_font_slot;
     // Flush any groups that closed earlier, in the order they were created - deferred until now
     // so closing one group doesn't lock in root-level slot numbering before a later
     // add_group/add_component_definition call has had a chance to run.

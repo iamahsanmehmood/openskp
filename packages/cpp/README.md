@@ -179,10 +179,10 @@ definitions with multiple instances, groups, nested definitions and
 nested group instances, per-instance rotation and visibility, explicit
 per-side texture positioning, and custom key/value attribute
 dictionaries. Checked against SketchUp's C library via
-`tools/check_native_skp.py` and diffed against the Python and Rust writers in
-CI (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)
-for the randomized 16-byte file GUID at `0x34..0x43` — the only non-GUID/timestamp
-byte difference relative to Python), plus its own full test suite passing in CI across GCC,
+`tools/check_native_skp.py` and verified byte-identical to the Python, TypeScript,
+.NET, Dart, and Rust classic writers in CI (see
+[Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)),
+plus its own full test suite passing in CI across GCC,
 Clang, and MSVC.
 Each new builder now has a distinct file/model GUID, stable across repeated writes.
 Use `builder->set_guid("00112233-4455-4677-8899-aabbccddeeff")` to preserve a known

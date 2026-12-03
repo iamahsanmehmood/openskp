@@ -193,6 +193,56 @@ namespace OpenSkp.Tests
         }
 
         [Fact]
+        public void ModelGuidIsUniquePerBuilderAndStableAcrossWrites()
+        {
+            var defaultBlank = new byte[]
+            {
+                0xBC, 0x4B, 0x77, 0x76, 0xDE, 0x1C, 0xBA, 0x5F,
+                0xB9, 0xBA, 0x69, 0x14, 0xFE, 0x7E, 0x4B, 0xDA,
+            };
+            var first = SkpCreate.NewFile();
+            var second = SkpCreate.NewFile();
+            first.AddFace(SquarePts);
+            second.AddFace(SquarePts);
+            var a = first.ToBytes();
+            var b = second.ToBytes();
+            var again = first.ToBytes();
+            Assert.True(a.Length >= 68);
+            Assert.True(b.Length >= 68);
+            Assert.True(again.Length >= 68);
+            var guid = a.Skip(52).Take(16).ToArray();
+            Assert.NotEqual(defaultBlank, guid);
+            Assert.NotEqual(guid, b.Skip(52).Take(16).ToArray());
+            Assert.Equal(guid, again.Skip(52).Take(16).ToArray());
+            Assert.Equal(0x40, guid[7] & 0xF0);
+            Assert.Equal(0x80, guid[8] & 0xC0);
+        }
+
+        [Fact]
+        public void OpenExistingPreservesModelGuid()
+        {
+            var native = new byte[]
+            {
+                0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x46,
+                0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+            };
+            string tmp = Path.Combine(Path.GetTempPath(), $"openskp_guid_{Guid.NewGuid():N}.skp");
+            try
+            {
+                var builder = SkpCreate.NewFile();
+                builder.SetGuid("00112233-4455-4677-8899-aabbccddeeff");
+                builder.AddFace(SquarePts);
+                builder.Save(tmp);
+                var reopened = SkpEdit.OpenExisting(tmp);
+                Assert.Equal(native, reopened.Builder.ToBytes().Skip(52).Take(16).ToArray());
+            }
+            finally
+            {
+                if (File.Exists(tmp)) File.Delete(tmp);
+            }
+        }
+
+        [Fact]
         public void ExplicitModelGuidUsesNativeByteOrder()
         {
             var builder = SkpCreate.NewFile();

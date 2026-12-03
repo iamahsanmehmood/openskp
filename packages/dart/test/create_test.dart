@@ -3,7 +3,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:openskp/openskp.dart';
-import 'package:openskp/src/blank_document.dart' show buildBlankV17, scaffoldSha256;
+import 'package:openskp/src/blank_document.dart'
+    show buildBlankV17, defaultModelGuid, scaffoldSha256;
 import 'package:openskp/src/face_groups.dart' show computeFaceUv, faceUvBasis;
 import 'package:openskp/src/legacy.dart' show AttrsRec, DictRec, InstanceRec, Legacy;
 import 'package:test/test.dart';
@@ -33,14 +34,14 @@ void main() {
 
   group('cross-validation against Python-written reference bytes', () {
     test('single face matches Python byte-for-byte', () {
-      final builder = create();
+      final builder = create()..setGuid(defaultModelGuid);
       builder.addFace(square);
       final expected = File('$referenceDir/single_face.skp').readAsBytesSync();
       expect(builder.toBytes(), equals(expected));
     });
 
     test('two faces sharing an edge match Python byte-for-byte', () {
-      final builder = create();
+      final builder = create()..setGuid(defaultModelGuid);
       const face1 = [
         (0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 100.0, 0.0), (0.0, 100.0, 0.0),
       ];
@@ -54,7 +55,7 @@ void main() {
     });
 
     test('materials and layers match Python byte-for-byte', () {
-      final builder = create();
+      final builder = create()..setGuid(defaultModelGuid);
       final red = builder.addMaterial('Red', [255, 0, 0]);
       final blue = builder.addMaterial('Blue', [0, 0, 255, 128]);
       final roof = builder.addLayer('Roof', color: [10, 20, 30]);
@@ -71,7 +72,7 @@ void main() {
     });
 
     test('a face with a hole matches Python byte-for-byte', () {
-      final builder = create();
+      final builder = create()..setGuid(defaultModelGuid);
       const wall = [
         (0.0, 0.0, 0.0), (200.0, 0.0, 0.0), (200.0, 100.0, 0.0), (0.0, 100.0, 0.0),
       ];
@@ -84,7 +85,7 @@ void main() {
     });
 
     test('auto-triangulated face matches Python byte-for-byte', () {
-      final builder = create();
+      final builder = create()..setGuid(defaultModelGuid);
       const warped = [
         (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 5.0),
       ];
@@ -142,7 +143,7 @@ void main() {
     });
 
     test('a closed polyline matches Python byte-for-byte', () {
-      final builder = create();
+      final builder = create()..setGuid(defaultModelGuid);
       builder.addPolyline(
         [(0.0, 0.0, 0.0), (10.0, 10.0, 0.0), (20.0, 0.0, 0.0), (30.0, 10.0, 0.0)],
         closed: true,
@@ -152,7 +153,7 @@ void main() {
     });
 
     test('face attributes match Python byte-for-byte', () {
-      final builder = create();
+      final builder = create()..setGuid(defaultModelGuid);
       builder.addFace(
         square,
         attributes: {'part_number': 'A-100', 'count': 7, 'weight': 3.5},
@@ -1445,7 +1446,7 @@ void main() {
     });
 
     test('matches Python byte-for-byte across the slot boundary', () {
-      final builder = buildLarge(3200);
+      final builder = buildLarge(3200)..setGuid(defaultModelGuid);
       final expected = File('$referenceDir/slot_boundary.skp').readAsBytesSync();
       expect(builder.toBytes(), equals(expected));
     }, timeout: const Timeout.factor(4));
@@ -2121,6 +2122,56 @@ void main() {
         () => bad.addSectionPlane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), layer: 42),
         throwsA(isA<SkpWriteError>()),
       );
+    });
+
+    test('component and root annotations share a single CSkFont record', () {
+      final b = create();
+      final room = b.addComponentDefinition('Room', (def) {
+        def.addFace(square);
+        def.addDimension(
+          (0.0, 0.0, 0.0),
+          (100.0, 0.0, 0.0),
+          offsetVector: (0.0, -8.0, 0.0),
+          text: 'Stud A',
+        );
+        def.addText('In definition', (0.0, 0.0, 0.0));
+      });
+      b.addInstance(room);
+      b.addFace(square);
+      b.addDimension(
+        (0.0, 0.0, 0.0),
+        (100.0, 0.0, 0.0),
+        offsetVector: (0.0, -12.0, 0.0),
+        text: 'Wall A',
+      );
+      b.addText('At root', (50.0, 50.0, 0.0));
+
+      final raw = b.toBytes();
+      final verdanaUtf16 = <int>[
+        for (final unit in 'Verdana'.codeUnits) ...[unit & 0xFF, (unit >> 8) & 0xFF],
+      ];
+      var verdanaCount = 0;
+      for (var i = 0; i <= raw.length - verdanaUtf16.length; i++) {
+        var match = true;
+        for (var j = 0; j < verdanaUtf16.length; j++) {
+          if (raw[i + j] != verdanaUtf16[j]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) {
+          verdanaCount++;
+          i += verdanaUtf16.length - 1;
+        }
+      }
+      expect(verdanaCount, equals(3));
+
+      final model = SkpFile.fromBuffer(raw).parse();
+      final roomDef = model.definitions.values.firstWhere((d) => d.name == 'Room');
+      expect(roomDef.dimensions.map((d) => d.text).toList(), equals(['Stud A']));
+      expect(roomDef.texts.map((t) => t.text).toList(), equals(['In definition']));
+      expect(model.root.dimensions.map((d) => d.text).toList(), equals(['Wall A']));
+      expect(model.root.texts.map((t) => t.text).toList(), equals(['At root']));
     });
   });
 }
