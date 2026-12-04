@@ -63,7 +63,7 @@ O mesmo em [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-da
 
 O OpenSKP é um kit de ferramentas open source para arquivos do SketchUp (`.skp`), construído inteiramente por engenharia reversa. Cada linguagem tem sua própria implementação nativa, e não um binding em torno de um núcleo compartilhado.
 
-- **Leia** arquivos do SketchUp 2021+ e os clássicos, do SketchUp 4 ao 2020 ([exceções conhecidas](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometria, materiais e texturas, componentes, tags, cenas, cotas e atributos.
+- **Leia** arquivos do SketchUp 2021+ e os clássicos, do SketchUp 3 ao 2020 ([exceções conhecidas](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometria, materiais e texturas, componentes, tags, cenas, cotas e atributos.
 - **Escreva** modelos reais e editáveis do zero, ou estenda um arquivo existente com `open_existing()`: `create()` e `open_existing()` salvam os arquivos no formato clássico do SketchUp 2017 em todas as linguagens, e o Python (`create_vff()`) e o TypeScript (`createVff()`) também escrevem arquivos do SketchUp 2021+. Nenhum escritor precisa de um arquivo feito pelo SketchUp: o documento vazio é construído em código. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) e [como cada escritor é verificado](docs/LANGUAGE_PARITY.md#writer-validation).
 - **Converta** para GLB, OBJ, STL, PLY, DXF, IFC4 e JSON sem nenhum SDK de CAD ou BIM, e também de e para Fragments (`.frag`). Veja [Recursos de exportação](docs/DEVELOPER_GUIDE.md#export-capabilities).
 - **Gere código** que reconstrói um modelo, por exemplo como ponto de partida para um agente de programação com IA ou para comparar dois modelos como texto. Veja [Gerando código a partir de um arquivo](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
@@ -240,8 +240,8 @@ Todos os recursos, nas 5 linguagens: ✅ disponível e publicado, ❌ ainda não
 | Suporte a curvas de arestas soltas (estruturas) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Escritor: materiais/tags/definições/grupos/faces/curvas/imagens | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Escritor: cotas, planos de corte, geometria de construção | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Escritor: VFF 2021+ (`create_vff`) | 🔶 | ❌ | ❌ | ❌ | ❌ |
-| Escritor: cenas (câmera + camadas ocultas) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Escritor: VFF 2021+ (`create_vff` / `createVff`) | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Escritor: cenas (câmera + camadas ocultas) | ✅ | ❌ | ❌ | ❌ | ✅ |
 | Editor (`open_existing()`), gerador de código | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Exportação: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Correções de exportação IFC (unidades, visibilidade de camadas, Psets, classificação) | ✅ | ✅ | ✅ | ✅ | ✅ |

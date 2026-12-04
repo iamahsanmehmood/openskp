@@ -51,7 +51,7 @@ The same in [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 
 **Want to help?** Start with a [good first issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), or ask in [Discussions](https://github.com/iamahsanmehmood/openskp/discussions).
 
-[Quick Start](#-quick-start) · [Features](#-features) · [Built by AI](#-built-by-ai-too) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
+[Quick Start](#-quick-start) · [Features](#-features) · [Add-ons](#-add-ons-for-blender-and-freecad) · [Built by AI](#-built-by-ai-too) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
 
 </div>
 
@@ -71,6 +71,25 @@ Python, TypeScript, .NET, Dart and C++ are published packages; Rust is in this r
 > [!IMPORTANT]
 > This project was built by reverse engineering a proprietary binary format. It is not affiliated with or endorsed by Trimble Inc. or SketchUp.
 
+### Who is it for?
+
+- **Developers of 3D, CAD and BIM software** who want their app to open or save `.skp` files on Windows, macOS, Linux or in the browser, without SketchUp's SDK. See [who already does](#-used-in-production).
+- **Web developers** who want a SketchUp model on a page: convert it to GLB on a server, or read it in the browser as the [web viewer](https://iamahsanmehmood.github.io/openskp/) does.
+- **BIM and construction teams** who need SketchUp models as IFC4, DXF or Fragments in a pipeline, on a server or in CI.
+- **Blender and FreeCAD users** who just want to open a `.skp`: install an [add-on](#-add-ons-for-blender-and-freecad), no code needed.
+- **People who work with model data**: build [machine-learning datasets](docs/DATASET.md) from folders of models, or [check and clean](docs/PROVENANCE.md) what a file says about where it has been before sharing it.
+- **AI coding agents**, which can build real SketchUp models [with nothing but the writer API](#-built-by-ai-too).
+
+### New in 1.8.0
+
+- **Write SketchUp 2021+ files** with `create_vff()` in Python and `createVff()` in TypeScript.
+- **No package holds a file made by SketchUp any more**: every writer builds its empty document in code.
+- **A command line**: `openskp info` and `openskp convert` with the Python package, `npx openskp` with the npm package.
+- **For data and privacy** (Python): `openskp dataset build`, `openskp info --provenance` and `openskp scrub`; also COLLADA and Google Earth KMZ export.
+- **Closer to what SketchUp shows**: recoloured textures are tinted, hidden geometry is left out, and SketchUp 3 files open.
+
+Everything, with the upgrade notes: [CHANGELOG.md](CHANGELOG.md#180--2026-12-04--all-5-languages) · [release notes](https://openskp.com/release-notes.html#v1-8-0).
+
 ---
 
 ## ✨ Features
@@ -85,7 +104,7 @@ Python, TypeScript, .NET, Dart and C++ are published packages; Rust is in this r
 | **Layers / Tags** | ✅ | Layer definitions with colors and visibility (`hidden` state) — fully exposed across all five languages |
 | **Materials & Textures** | ✅ | Material properties, colors, transparency, colorized materials, and embedded texture images |
 | **Styles** | ✅ | `styles[].front_color`/`back_color` (2021+), the model's face colours `face_front_color`/`face_back_color` ([#533](https://github.com/iamahsanmehmood/openskp/issues/533)), and `color_by_tag` ([#697](https://github.com/iamahsanmehmood/openskp/issues/697)) across SketchUp 4–2025; scenes show unpainted faces in those colours |
-| **Dynamic Components** | 🔶 | Instance and face attribute dictionaries extracted in all five languages (2021+ and pre-2021); **definition- and model-level** attribute dictionaries (Dynamic Components formulas/options) are complete in Python only, see [the table](docs/LANGUAGE_PARITY.md#2-feature-matrix) |
+| **Dynamic Components** | ✅ | Attribute dictionaries on instances, faces, definitions and the model (Dynamic Components formulas and options), with every value type, in 2021+ and pre-2021 files — see [the table](docs/LANGUAGE_PARITY.md#2-feature-matrix) |
 | **Observability** | ✅ | Opt-in progress reporting + structured, location-carrying parse errors — see [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
 | **Convert to GLB / OBJ / STL / PLY / DXF 3D / IFC4 / JSON** | ✅ | Native, from-scratch conversion to glTF (GLB), Wavefront OBJ, STL, PLY, DXF 3D (AutoCAD Polyface Mesh), IFC4 (BIM), and JSON metadata — available in all five languages, no third-party CAD/BIM SDK involved — see [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities) |
 | **Convert to Fragments (.frag)** | ✅ | Direct SketchUp → [ThatOpen Fragments](https://github.com/ThatOpen/engine_fragment) export for BIM web viewers, no IFC intermediate. Published in Python (`openskp[fragments]`), TypeScript, .NET (`OpenSkp.Fragments`), and C++; on `main` (not published to pub.dev) in Dart (`openskp_fragments`). See [docs/LANGUAGE_PARITY.md § Fragments](docs/LANGUAGE_PARITY.md#fragments-frag-support) and [Fragments export](docs/DEVELOPER_GUIDE.md#fragments-export) |
@@ -193,20 +212,16 @@ Built something with OpenSKP that isn't here? [Open an issue](https://github.com
 
 ---
 
-## 🧩 CAD/DCC Integrations
+## 🧩 Add-ons for Blender and FreeCAD
 
-Native `.skp` import/export for other tools, built on this project — no
-Trimble SDK, no SketchUp install:
+Open and save `.skp` files inside the tools you already use. Both add-ons are built on this project and carry everything they need: no Trimble SDK, no SketchUp install, no extra packages.
 
-| Addon | Status | Repo |
-|:------|:-------|:-----|
-| **FreeCAD** | Import + export, real B-rep geometry (not a triangulated mesh), with the component hierarchy, colours, textures and tags. | [freecad-openskp](https://github.com/iamahsanmehmood/freecad-openskp) |
-| **Blender** | Import + export, collection-instancing architecture (a component placed 1,000 times costs one mesh, not 1,000). Materials (with shared shader node groups), textures, tags, scene cameras, texts and dimensions on import; components, colours and tags on export. | [blender-openskp](https://github.com/iamahsanmehmood/blender-openskp) · [Blender Extensions](https://extensions.blender.org/add-ons/openskp-import-export/) |
+| Add-on | Latest | Works with | What it does | Get it |
+|:-------|:------:|:-----------|:-------------|:-------|
+| **[Blender](https://github.com/iamahsanmehmood/blender-openskp)** | [![release](https://img.shields.io/github/v/release/iamahsanmehmood/blender-openskp?label=)](https://github.com/iamahsanmehmood/blender-openskp/releases/latest) | Blender 4.2.4 and later | Import and export. Components as collection instances or linked duplicates (a component placed 1,000 times costs one mesh), materials and textures, tags as collections, scenes as cameras, optional texts and dimensions. Exports meshes, collection instances and materials. | In Blender: **Edit → Preferences → Get Extensions**, search **OpenSKP** ([Blender Extensions](https://extensions.blender.org/add-ons/openskp-import-export/)), or the [zip](https://github.com/iamahsanmehmood/blender-openskp/releases/latest) |
+| **[FreeCAD](https://github.com/iamahsanmehmood/freecad-openskp)** | [![release](https://img.shields.io/github/v/release/iamahsanmehmood/freecad-openskp?label=)](https://github.com/iamahsanmehmood/freecad-openskp/releases/latest) | FreeCAD 1.1 and later | Import and export as real B-rep geometry, not a triangle mesh. SketchUp's component hierarchy as parts and links, colours and textures, tags, texts and dimensions; options for solids, true circles and cylinders, and assemblies. | The [zip](https://github.com/iamahsanmehmood/freecad-openskp/releases/latest): copy its `OpenSKPImporter` folder into FreeCAD's `Mod` folder |
 
-Both are early and under active development — real bugs get found and
-fixed by testing against real files, not by waiting until everything's
-perfect. Try them, and open an issue on the addon's own repo (not here)
-for anything specific to FreeCAD/Blender behavior.
+Each add-on has its own guide, changelog and issue tracker in its repository; please report anything specific to Blender or FreeCAD there. The add-ons bundle a released OpenSKP and move to a new one with their own next release.
 
 ---
 
@@ -236,34 +251,35 @@ actually parse today, is in the section right below.
 
 ## 🔀 Feature Support by Language
 
-Every feature, across all 5 languages — ✅ shipped & released, ❌ not yet
-ported. Full detail (including `n/a`/"not independently checked" nuance)
-in **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — this is the
-condensed version.
+The main features across the five published languages and Rust — ✅ in 1.8.0,
+🔶 partial (see the cell), ❌ not yet ported. Rust is in this repository at the
+same version and is used by git tag. Full detail in
+**[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — this is the condensed
+version.
 
-| Feature | Python | TypeScript | .NET | Dart | C++ |
-|:---|:---:|:---:|:---:|:---:|:---:|
-| Parse VFF (2021+) & classic MFC (SketchUp 3–2020; [§4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Geometry, layers, materials/textures | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Styles, model face colours (`face_front_color`/`face_back_color`, used in scenes), and `color_by_tag` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Dynamic Components / attribute dicts (instance/face in all 5; definition and model dicts complete in Python) | ✅ | 🔶 | 🔶 | 🔶 | 🔶 |
-| Attribute dicts: multi-dictionary + typed values (`Point3d`/`Length`/nested lists; 9/9 classic and VFF) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Attribute dicts surfaced in GLB/JSON metadata export (not just IFC Psets) | ✅ | ❌ | ❌ | ❌ | ✅ JSON |
-| VFF pages/scenes + dimension parsing | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Legacy (pre-2021) pages/scenes reading | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Construction lines/points reading | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Scene baking, instancing-preserving scene output | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Loose-edge curve support (structural framing) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: materials/layers/definitions/groups/faces/curves/images | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: dimensions, section planes, construction geometry | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: 2021+ VFF (`create_vff`) | 🔶 | ❌ | ❌ | ❌ | ❌ |
-| Writer: scenes (camera + hidden layers) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Editor (`open_existing()`), code generator | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ |
-| IFC export correctness fixes (units, layer visibility, Psets, classification) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| IFC curve/arc annotations (`IfcAnnotation`/`IfcArcIndex`) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Fragments (`.frag`) export** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not published | ✅ |
-| **Fragments (`.frag`) import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not published | ✅ |
+| Feature | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Read SketchUp 2021+ files (VFF) and classic files from SketchUp 3 to 2020 ([§4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Geometry, tags, materials and textures, components and groups | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Styles, model face colours (`face_front_color`/`face_back_color`, used in scenes), and `color_by_tag` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Attribute dictionaries on instances, faces, definitions and the model (Dynamic Components), every value type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Attribute dictionaries in the JSON export (Python also in a GLB sidecar) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Scenes, texts, dimensions, construction lines and points | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Section planes of 2021+ files | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Scene baking, instancing-preserving scenes, recoloured textures tinted | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Loose-edge curves (structural framing) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer (`create()`): materials, tags, definitions, groups, faces, curves, images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: texts, dimensions, section planes, construction geometry | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer for 2021+ files (`create_vff()` / `createVff()`), scenes included | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Writer: scenes in classic files (`add_scene`: camera + hidden tags) | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Editor (`open_existing()`), code generator | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| IFC: units, tag visibility, property sets, classification; curves and arcs as annotations | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
+| Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
+| Dataset builder, provenance report and `openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### Real SketchUp file version support
 

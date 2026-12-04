@@ -9,6 +9,6 @@
     "start": "node index.ts"
   },
   "dependencies": {
-    "openskp": "1.7.0"
+    "openskp": "1.8.0"
   }
 }

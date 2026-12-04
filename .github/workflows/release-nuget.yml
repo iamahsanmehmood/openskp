@@ -34,22 +34,28 @@ jobs:
         shell: bash
         run: |
           shopt -s globstar nullglob
-          PROJECTS=(**/*.csproj)
-          if [ ${#PROJECTS[@]} -eq 0 ]; then
-            if [[ "${{ github.ref }}" == refs/tags/nuget-v* ]]; then
-              echo "Error: No .csproj files found for release tag."
-              exit 1
-            else
-              echo "No C# project found. Skipping build."
-            fi
-          else
-            for proj in "${PROJECTS[@]}"; do
-              echo "Building $proj..."
-              dotnet build "$proj" --configuration Release
-              echo "Packing $proj..."
-              dotnet pack "$proj" --configuration Release --output nupkg --no-build
-            done
-          fi
+          # Every C# project is built, so a change to a test or an example is checked here too.
+          # Only the two libraries are packed: nothing else in the repository is a NuGet package.
+          PACK=(
+            packages/dotnet/OpenSkp/OpenSkp.csproj
+            packages/dotnet/OpenSkp.Fragments/OpenSkp.Fragments.csproj
+          )
+          for proj in **/*.csproj; do
+            echo "Building $proj..."
+            dotnet build "$proj" --configuration Release
+          done
+          for proj in "${PACK[@]}"; do
+            echo "Packing $proj..."
+            dotnet pack "$proj" --configuration Release --output nupkg --no-build
+          done
+          # Stop here if anything else ended up in the output folder.
+          for f in nupkg/*.nupkg; do
+            case "$(basename "$f")" in
+              OpenSkp.[0-9]*.nupkg|OpenSkp.Fragments.[0-9]*.nupkg) ;;
+              *) echo "Error: unexpected package $f"; exit 1 ;;
+            esac
+          done
+          ls -l nupkg
 
       - name: Publish to NuGet
         if: startsWith(github.ref, 'refs/tags/nuget-v')

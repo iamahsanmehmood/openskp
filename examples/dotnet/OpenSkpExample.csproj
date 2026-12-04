@@ -5,10 +5,12 @@
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- An example to read and run, not a package: the release workflow must never publish it. -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="OpenSkp" Version="1.7.0" />
+    <PackageReference Include="OpenSkp" Version="1.8.0" />
   </ItemGroup>
 
 </Project>
