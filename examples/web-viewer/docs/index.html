@@ -601,8 +601,9 @@ with builder.add_component_definition("Chair", attributes={"sku": "CH-100", "pri
           <tr><td>Faces with holes &amp; auto-triangulation</td><td><span class="yes">✓</span></td></tr>
           <tr><td>Explicit per-side texture positioning</td><td><span class="yes">✓</span></td></tr>
           <tr><td>Custom attributes on definitions/instances/faces</td><td><span class="yes">✓</span></td></tr>
-          <tr><td>Attributes on groups</td><td><span class="no">✗ not yet</span></td></tr>
-          <tr><td>Modern VFF (2021+) output</td><td><span class="no">✗ legacy format only</span></td></tr>
+          <tr><td>Attributes on groups</td><td><span class="yes">✓</span></td></tr>
+          <tr><td>Texts, dimensions, section planes, construction lines and points</td><td><span class="yes">✓</span></td></tr>
+          <tr><td>SketchUp 2021+ format output</td><td><span class="yes">✓</span> <code>create_vff()</code> in Python, <code>createVff()</code> in TypeScript; <code>create()</code> writes the classic format in every language</td></tr>
         </tbody>
       </table>
       </div>
@@ -1111,7 +1112,7 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
     <div class="fn-body">
       <div class="fn-desc">The Fragments schema has no native visibility field anywhere. Any consumer needs to know to read <code>Model.metadata</code>'s JSON for per-layer hidden state — a convention this project defined for this purpose, not a public part of the format.</div>
       <div class="fn-desc"><code>Model.guid</code> (the single model-level identifier, distinct from each item's own per-instance guid above) is still an unpopulated placeholder.</div>
-      <div class="fn-desc">Python and C++ have this today (both GitHub-only preview tags — <a href="https://github.com/iamahsanmehmood/openskp/releases/tag/preview-python-v1.3.2" target="_blank" rel="noopener">Python</a>, <a href="https://github.com/iamahsanmehmood/openskp/releases/tag/preview-cpp-v1.3.1" target="_blank" rel="noopener">C++</a>); C++ measured roughly 5-9x faster end to end than the Python pipeline on the same real files. A community TypeScript port is open (<a href="https://github.com/iamahsanmehmood/openskp/pull/276" target="_blank" rel="noopener">PR #276</a>) but its required CI check is currently failing, so it isn't usable yet. .NET and Dart have no work started.</div>
+      <div class="fn-desc">Fragments export and import are in all six languages. In .NET they are the separate <code>OpenSkp.Fragments</code> package, in Python the <code>openskp[fragments]</code> extra, and in Dart the <code>openskp_fragments</code> package, which is in the repository and not on pub.dev.</div>
       <div class="fn-desc" style="margin-top:14px">Full reference: <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/DEVELOPER_GUIDE.md#fragments-export" target="_blank" rel="noopener">DEVELOPER_GUIDE.md § Fragments export</a>. Cross-language status: <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md" target="_blank" rel="noopener">LANGUAGE_PARITY.md</a>. What's next: <a href="https://github.com/iamahsanmehmood/openskp/blob/main/ROADMAP.md" target="_blank" rel="noopener">ROADMAP.md</a>.</div>
     </div>
   </div>
@@ -1123,7 +1124,7 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
     <div class="sec-icon"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg></div>
     <div>
       <div class="sec-title">Language &amp; Version Support</div>
-      <div class="sec-sub">Every feature, which of the 5 languages has it, what's unreleased, and which real SketchUp file versions actually parse</div>
+      <div class="sec-sub">The main features, which of the six languages has each, and which SketchUp file versions are read</div>
     </div>
   </div>
 
@@ -1150,33 +1151,32 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
   <div class="fn-block">
     <div class="fn-head"><div><div class="fn-name">Full feature matrix</div></div></div>
     <div class="fn-body">
-      <div class="fn-desc">✅ shipped &amp; released &middot; 🔶 shipped on <code>main</code>, not released yet &middot; ❌ not yet ported.</div>
+      <div class="fn-desc">✅ in 1.8.0 &middot; 🔶 partial, see the cell &middot; ❌ not yet ported. Rust is in the repository at the same version and is used by git tag.</div>
       <div class="tblwrap">
       <table class="doc-table">
-        <thead><tr><th>Feature</th><th>Python</th><th>TypeScript</th><th>.NET</th><th>Dart</th><th>C++</th></tr></thead>
+        <thead><tr><th>Feature</th><th>Python</th><th>TypeScript</th><th>.NET</th><th>Dart</th><th>C++</th><th>Rust</th></tr></thead>
         <tbody>
-          <tr><td>Parse VFF (2021+) &amp; legacy MFC (2013–2020)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Geometry, layers, materials/textures, styles, Dynamic Components</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Single attribute dictionary per entity</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Attribute dicts: multiple dictionaries per entity</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>✅ 🔶 GitHub-only</td></tr>
-          <tr><td>Attribute dicts: full 9-value-type support (<code>Point3d</code>/<code>Length</code>/nested lists)</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌ str only</td></tr>
-          <tr><td>Attribute dicts surfaced in GLB/JSON metadata export (not just IFC Psets)</td><td>🔶 GitHub-only</td><td>n/a</td><td>n/a</td><td>n/a</td><td>🔶 GitHub-only</td></tr>
-          <tr><td>VFF pages/scenes + dimension parsing</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Legacy (pre-2021) pages/scenes reading</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>🔶 GitHub-only</td></tr>
-          <tr><td>Construction lines/points reading</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>🔶 legacy only, GitHub-only</td></tr>
-          <tr><td>VFF per-layer-hidden flag reading</td><td>🔶</td><td>❌</td><td>❌</td><td>❌</td><td>🔶 GitHub-only</td></tr>
-          <tr><td><code>mesh_index[...].properties</code> populated</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td><code>model.layers</code> in file order (not alphabetical)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Scene baking, instancing-preserving scene output</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>earcut triangulation (perf + correctness fix)</td><td>🔶</td><td>n/a</td><td>n/a</td><td>n/a</td><td>n/a</td></tr>
-          <tr><td>Large-file streaming fix (<a href="https://github.com/iamahsanmehmood/openskp/issues/264" target="_blank" rel="noopener">#264</a>)</td><td>🔶</td><td>not checked</td><td>not checked</td><td>not checked</td><td>not checked</td></tr>
-          <tr><td>Writer: materials/layers/definitions/groups/faces/curves/images</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Writer: dimensions, section planes, construction geometry</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
-          <tr><td>Editor (<code>open_existing()</code>), code generator</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>codegen round-trips <code>applied_width</code>/opacity</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌ — gap in all 5</td></tr>
-          <tr><td>Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>IFC export correctness fixes (units, layer visibility, Psets, classification)</td><td>🔶</td><td>not checked</td><td>not checked</td><td>not checked</td><td>🔶 GitHub-only</td></tr>
-          <tr><td><strong>Fragments (.frag) export</strong></td><td>🔶 GitHub-only</td><td>🔶 <a href="https://github.com/iamahsanmehmood/openskp/pull/276" target="_blank" rel="noopener">PR #276</a> open, CI failing</td><td>❌ not started</td><td>❌ not started</td><td>🔶 GitHub-only</td></tr>
+          <tr><td>Read SketchUp 2021+ files (VFF) and classic files from SketchUp 3 to 2020</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Geometry, tags, materials and textures, components and groups</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Styles, model face colours (<code>face_front_color</code>/<code>face_back_color</code>, used in scenes), and <code>color_by_tag</code></td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Attribute dictionaries on instances, faces, definitions and the model (Dynamic Components), every value type</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Attribute dictionaries in the JSON export (Python also in a GLB sidecar)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Scenes, texts, dimensions, construction lines and points</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Section planes of 2021+ files</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>✅</td><td>❌</td></tr>
+          <tr><td>Scene baking, instancing-preserving scenes, recoloured textures tinted</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Loose-edge curves (structural framing)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Writer (<code>create()</code>): materials, tags, definitions, groups, faces, curves, images</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Writer: texts, dimensions, section planes, construction geometry</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Writer for 2021+ files (<code>create_vff()</code> / <code>createVff()</code>), scenes included</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Writer: scenes in classic files (<code>add_scene</code>: camera + hidden tags)</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>❌</td></tr>
+          <tr><td>Editor (<code>open_existing()</code>), code generator</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>IFC: units, tag visibility, property sets, classification; curves and arcs as annotations</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Export: COLLADA (<code>.dae</code>) and Google Earth KMZ</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td><strong>Fragments (<code>.frag</code>) export and import</strong></td><td>✅</td><td>✅</td><td>✅</td><td>🔶 on <code>main</code>, not on pub.dev</td><td>✅</td><td>✅</td></tr>
+          <tr><td>Command line (<code>openskp info</code> / <code>openskp convert</code>)</td><td>✅</td><td>✅ <code>npx openskp</code></td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Dataset builder, provenance report and <code>openskp scrub</code></td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Component scale-grip mask (<code>Definition.no_scale_mask</code>)</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td></tr>
         </tbody>
       </table>
       </div>
@@ -1187,21 +1187,20 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
   <div class="fn-block">
     <div class="fn-head"><div><div class="fn-name">Real SketchUp file version support</div></div></div>
     <div class="fn-body">
-      <div class="fn-desc"><strong>Not every real old-format file parses today — stated plainly.</strong> A 14-file real-world version sweep (versions 3 through 2025, same project across its save history) found 8 parse, build, and export cleanly; 6 fail with 5 distinct error signatures.</div>
+      <div class="fn-desc">Every SketchUp 2021+ file, and classic files from SketchUp 3 to 2020, are read in all six languages. One of the checks behind this is a real project saved in every version from SketchUp 3 to 2025: its usable saves give the same vertices, edges, faces and placements in the five published readers.</div>
       <div class="tblwrap">
       <table class="doc-table">
-        <thead><tr><th>SketchUp version</th><th>Result</th><th>Error / notes</th></tr></thead>
+        <thead><tr><th>SketchUp version</th><th>Format</th><th>Result</th></tr></thead>
         <tbody>
-          <tr><td>2014, 2015, 2016, 2017, 2018, 2020, 2021, 2025</td><td><span class="yes">✓ Clean</span></td><td>Parse, build, and export cleanly — consistent output across all 8</td></tr>
-          <tr><td>V3</td><td>❌ Fails</td><td><code>expected a string record</code></td></tr>
-          <tr><td>V4</td><td>❌ Fails</td><td><code>texture object is not a dib</code></td></tr>
-          <tr><td>V6</td><td>❌ Fails</td><td><code>definition list misaligned</code></td></tr>
-          <tr><td>V7, V8, 2013</td><td>❌ Fails</td><td><code>class-ref to non-class slot N (CAttributeNamed)</code> — root cause narrowed, not yet found</td></tr>
-          <tr><td>2019</td><td>❌ Fails</td><td><code>implausible def entity count</code></td></tr>
+          <tr><td>2021 and later</td><td>VFF</td><td><span class="yes">✓ Read</span> in all six</td></tr>
+          <tr><td>2013 to 2020</td><td>Classic</td><td><span class="yes">✓ Read</span> in all six</td></tr>
+          <tr><td>6, 7 and 8</td><td>Classic</td><td><span class="yes">✓ Read</span> in all six</td></tr>
+          <tr><td>5</td><td>Classic</td><td><span class="yes">✓ Read</span> on files saved through SketchUp's library; one file from the wild fails in TypeScript (<a href="https://github.com/iamahsanmehmood/openskp/issues/284" target="_blank" rel="noopener">#284</a>)</td></tr>
+          <tr><td>3 and 4</td><td>Classic</td><td><span class="yes">✓ Read</span> in all six (SketchUp 3 since 1.8.0)</td></tr>
         </tbody>
       </table>
       </div>
-      <div class="callout callout-warn">Only investigated against the <strong>Python</strong> legacy MFC reader — each of the other 4 languages has its own independently-implemented parser, so this isn't assumed fixed or broken the same way there. Tracked in <a href="https://github.com/iamahsanmehmood/openskp/issues/284" target="_blank" rel="noopener">issue #284</a> — a real repro <code>.skp</code> file for any of these speeds up narrowing it down further.</div>
+      <div class="callout callout-info">Writing: <code>create()</code> and <code>open_existing()</code> save a SketchUp 2017 file, which SketchUp 2017 and every later version opens. <code>create_vff()</code> in Python and <code>createVff()</code> in TypeScript save the 2021+ format. The per-version table with the test files behind it is in <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support" target="_blank" rel="noopener">LANGUAGE_PARITY.md</a>. If a file of yours does not open, please <a href="https://github.com/iamahsanmehmood/openskp/issues" target="_blank" rel="noopener">report it</a>.</div>
     </div>
   </div>
 </section>

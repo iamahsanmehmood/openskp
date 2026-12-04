@@ -97,7 +97,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Writer: section planes (root + component definitions, `layer`, `hidden`, `locked`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: construction lines/points (root + component definitions, `layer` + `hidden`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer for 2021+ files (`create_vff()` / `createVff()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Writer: scenes (`add_scene`: camera + hidden layers) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Writer: scenes (`add_scene`: camera + hidden layers) | ✅ | ❌ *(classic; `createVff()` writes scenes)* | ❌ | ❌ | ✅ | ❌ |
 | Editor (`open_existing()`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SKP-to-code generator (`to_*_code()`), round-tripping `applied_width`/opacity/`filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Export** | | | | | | |
@@ -121,7 +121,7 @@ Both directions — exporting an `InstancedScene` to [ThatOpen's Fragments](http
 | 📘 TypeScript | `npm install openskp` (included in `openskp`) | `toFragments()`, `skp.toFragments()` | `fromFragments()` | ✅ On [npm](https://www.npmjs.com/package/openskp) (`1.8.0`) | Self round-trip + real `@thatopen/fragments` (`SingleThreadedFragmentsModel`) load check on export; not tested on external `IfcImporter` `.frag` input |
 | 🚀 .NET | `dotnet add package OpenSkp.Fragments` (`OpenSkp.Fragments`) | `FragmentsExport.ToFragments()`, `ExportFragments()` | `FragmentsExport.FromFragments()`, `ReadFragments()` | ✅ On [NuGet](https://www.nuget.org/packages/OpenSkp.Fragments) (`1.8.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | 🎯 Dart | Git / path dependency on `packages/dart_fragments` (`openskp_fragments`) | `toFragments()`, `exportFragments()` | `fromFragments()`, `readFragments()` | 🔶 On `main`, **not published to pub.dev** (`publish_to: none`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
-| ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.7.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.8.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | 🦀 Rust | Git / path dependency on `packages/rust` (`openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | 🔶 In the repository (`1.8.0`), **not on crates.io** | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 
 ### Writer validation
