@@ -311,7 +311,7 @@ code[class*="language-"]{font-family:var(--font-code)!important;font-size:12.5px
 <!-- Hero -->
 <div id="hero">
   <div class="hero-title">OpenSKP Documentation</div>
-  <div class="hero-sub">The open-source SketchUp (.skp) file toolkit — parse, write, and convert .skp files, natively in Python, TypeScript, .NET, Dart, and C++. Convert SketchUp models to glTF (GLB), OBJ, STL, PLY, DXF, IFC4, and JSON with no SketchUp SDK, no license, both the modern VFF (2021+) and classic MFC (2013–2020) formats supported. This page is the detailed, verified developer reference; the full write-ups live in <a href="https://github.com/iamahsanmehmood/openskp/tree/main/docs" target="_blank" rel="noopener">docs/</a> on GitHub.</div>
+  <div class="hero-sub">The open-source SketchUp (.skp) file toolkit — parse, write, and convert .skp files, natively in Python, TypeScript, .NET, Dart, C++ and Rust. Convert SketchUp models to glTF (GLB), OBJ, STL, PLY, DXF, IFC4, and JSON with no SketchUp SDK, no license, both the modern VFF format (2021+) and the classic MFC format (SketchUp 3 to 2020) supported. This page is the detailed, verified developer reference; the full write-ups live in <a href="https://github.com/iamahsanmehmood/openskp/tree/main/docs" target="_blank" rel="noopener">docs/</a> on GitHub.</div>
   <div class="hero-stats">
     <div><div class="hero-stat-n">5</div><div class="hero-stat-l">Languages</div></div>
     <div><div class="hero-stat-n">7</div><div class="hero-stat-l">Convert-to formats</div></div>
@@ -458,7 +458,7 @@ std::cout &lt;&lt; scene.glb_primitives.size() &lt;&lt; " mesh primitives\n";</c
       <div><div class="fn-name">buildScene()</div><span class="fn-badge" style="background:rgba(245,158,11,.15);color:var(--amber)">Opt-in, heavier</span></div>
     </div>
     <div class="fn-body">
-      <div class="fn-desc">Walks the <strong>entire placed scene graph</strong>: every instance of every component, nested arbitrarily deep, each with its transform resolved to world space, each face triangulated (a ported <a href="https://github.com/mapbox/earcut" target="_blank" rel="noopener">earcut</a> — the same algorithm in all five languages) and grouped by resolved color into GLB-ready mesh primitives. For a file that reuses a handful of definitions across many thousands of placements, this can produce <strong>far more data</strong> than the file's raw geometry — that's why it's a separate, opt-in call.</div>
+      <div class="fn-desc">Walks the <strong>entire placed scene graph</strong>: every instance of every component, nested arbitrarily deep, each with its transform resolved to world space, each face triangulated (a ported <a href="https://github.com/mapbox/earcut" target="_blank" rel="noopener">earcut</a> — the same algorithm in all six languages) and grouped by resolved color into GLB-ready mesh primitives. For a file that reuses a handful of definitions across many thousands of placements, this can produce <strong>far more data</strong> than the file's raw geometry — that's why it's a separate, opt-in call.</div>
       <div class="callout callout-info">Calling both <code>parse()</code> and <code>buildScene()</code> re-parses the raw TLV data <strong>twice</strong> — a deliberate trade of extra CPU time for guaranteeing <code>parse()</code> alone never pays for scene-baking's cost. They're independent, not layered.</div>
     </div>
   </div>
@@ -470,7 +470,7 @@ std::cout &lt;&lt; scene.glb_primitives.size() &lt;&lt; " mesh primitives\n";</c
     <div class="sec-icon"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg></div>
     <div>
       <div class="sec-title">Creating Files</div>
-      <div class="sec-sub"><code>create()</code> — build a new .skp file from nothing, all five languages</div>
+      <div class="sec-sub"><code>create()</code> — build a new .skp file from nothing, all six languages</div>
     </div>
   </div>
 
@@ -776,7 +776,7 @@ def build():
     <div class="sec-icon"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg></div>
     <div>
       <div class="sec-title">Data Model</div>
-      <div class="sec-sub">Structurally equivalent output across all five languages</div>
+      <div class="sec-sub">Structurally equivalent output across all six languages</div>
     </div>
   </div>
 
@@ -988,7 +988,7 @@ except SkpParseError as e:
     <div class="sec-icon"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></div>
     <div>
       <div class="sec-title">Convert &amp; Export Capabilities</div>
-      <div class="sec-sub">Convert a .skp file to 7 formats, natively, in all five languages</div>
+      <div class="sec-sub">Convert a .skp file to 7 formats, natively, in all six languages</div>
     </div>
   </div>
 
@@ -999,13 +999,13 @@ except SkpParseError as e:
       <table class="doc-table">
         <thead><tr><th>Format</th><th>Extension</th><th>Ships in</th></tr></thead>
         <tbody>
-          <tr><td>glTF (binary GLB)</td><td><code>.glb</code></td><td><span class="yes">✓ all 5 languages</span></td></tr>
-          <tr><td>Wavefront OBJ + MTL</td><td><code>.obj</code></td><td><span class="yes">✓ all 5 languages</span></td></tr>
-          <tr><td>STL (3D printing)</td><td><code>.stl</code></td><td><span class="yes">✓ all 5 languages</span></td></tr>
-          <tr><td>PLY (Stanford Triangle Format)</td><td><code>.ply</code></td><td><span class="yes">✓ all 5 languages</span></td></tr>
-          <tr><td>DXF 3D (AutoCAD Polyface Mesh / 3DFACE)</td><td><code>.dxf</code></td><td><span class="yes">✓ all 5 languages</span></td></tr>
-          <tr><td>IFC4 (BIM / ISO 10303-21 STEP)</td><td><code>.ifc</code></td><td><span class="yes">✓ all 5 languages</span></td></tr>
-          <tr><td>Full metadata JSON</td><td><code>.json</code></td><td><span class="yes">✓ all 5 languages</span></td></tr>
+          <tr><td>glTF (binary GLB)</td><td><code>.glb</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>Wavefront OBJ + MTL</td><td><code>.obj</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>STL (3D printing)</td><td><code>.stl</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>PLY (Stanford Triangle Format)</td><td><code>.ply</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>DXF 3D (AutoCAD Polyface Mesh / 3DFACE)</td><td><code>.dxf</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>IFC4 (BIM / ISO 10303-21 STEP)</td><td><code>.ifc</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>Full metadata JSON</td><td><code>.json</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
         </tbody>
       </table>
       </div>
