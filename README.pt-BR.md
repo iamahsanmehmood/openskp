@@ -147,7 +147,7 @@ Usa o OpenSKP no seu próprio projeto? [Abra uma issue](https://github.com/iamah
 
 ## 🌍 Feito com OpenSKP
 
-Além das aplicações de produção acima, outros desenvolvedores incorporaram o OpenSKP em seus próprios softwares. Estes são os projetos públicos que conseguimos encontrar no GitHub em novembro de 2026; cada um cita o OpenSKP em seu código, avisos ou documentação.
+Além das aplicações de produção acima, outros desenvolvedores incorporaram o OpenSKP em seus próprios softwares. Estes são os projetos públicos que conseguimos encontrar no GitHub em dezembro de 2026; cada um cita o OpenSKP em seu código, avisos ou documentação.
 
 ### Aplicativos que abrem ou salvam `.skp` com o OpenSKP
 
@@ -159,7 +159,9 @@ Além das aplicações de produção acima, outros desenvolvedores incorporaram 
 | [ToonStudio](https://www.toonstudio.cloud/) | Plataforma de criação de webtoons e web novels | Importa modelos do SketchUp como cenários 3D com o pacote npm |
 | [DeepDraw](https://github.com/lihang185/deepdraw) | Alternativa leve ao SketchUp, vinda da China ([archieast.com](http://www.archieast.com)) | Sua importação de `.skp` é a biblioteca C++ do OpenSKP, incorporada via pybind11 |
 | [PushForm](https://github.com/PushForm/pushform-app) | Modelador 2D/3D de empurrar/puxar para carpinteiros, arquitetos e paisagistas | Depende do pacote npm para arquivos `.skp` |
-| [Arch3D](https://dsalesarchitect.github.io/arch3d/) | Criação BIM leve em Rust e OpenGL | Lê malhas `.skp` por meio do OpenSKP |
+| [ModraUp](https://www.modraup.com/) | Modelador 3D gratuito no estilo do SketchUp, com suporte a plugins | Abre e salva arquivos `.skp` com o OpenSKP |
+| [BenchUp](https://benchup.io/) | Projeto 3D gratuito de marcenaria e móveis em Rust, para desktop e web | Importa `.skp` com uma cópia incluída da biblioteca C++ |
+| [Ketchup](https://github.com/pietrobb/Ketchup) | Modelador paramétrico 2D/3D open source em Rust sobre o Open CASCADE | Lê `.skp` com uma cópia incluída do pacote Rust |
 | [SketchyUp](https://github.com/zygote55/sketchyup) | Modelador 3D nativo para Linux (C++20, Qt 6) | Inclui uma cópia fixada do OpenSKP para importar `.skp` |
 | [Workbench3D](https://github.com/drakeg/workbench3d) | Modelador 3D | Depende do pacote npm |
 | [ARCA](https://github.com/enygma-id/arca) | Conversor de BIM para GIS (GeoJSON, GLB, CityJSON, CityGML) | Converte modelos do SketchUp por meio de um adaptador do OpenSKP |
@@ -174,6 +176,7 @@ Além das aplicações de produção acima, outros desenvolvedores incorporaram 
 | [Curiosity XRay.3D](https://github.com/curiosity-ai/x-ray-others) | Leitura de arquivos 3D para a plataforma de busca da Curiosity | Seu leitor de SketchUp em C# segue o layout de registros do OpenSKP, com crédito em seus avisos de terceiros |
 | [TeamCraft](https://warr-ev.github.io/TeamCraft/) | PDM/PLM open source em Rust | Incorpora um porte do OpenSKP para Rust para pré-visualizações do SketchUp |
 | [Hoard](https://azazel-labs.github.io/Hoard/) | Gerenciador de assets para jogos | Lê `.skp` com um porte do OpenSKP para Rust |
+| [Xtrude CAD](https://xtrudecad.org) | Modelagem por empurrar/puxar de peças precisas para impressão 3D, em Rust | Seu leitor de `.skp` é derivado do caminho de leitura do OpenSKP |
 | [ModelCraft](https://getcadcraft.com/apps/modelcraft) | Modelagem 3D de empurrar/puxar (suíte CadCraft) | Seu próprio leitor, verificado contra o pacote npm do OpenSKP |
 | [CivilKit CAD](https://civilkit.io/cad/) | Kernel CAD B-rep em Rust e WebAssembly | Seu leitor de `.skp` é verificado contra a saída do OpenSKP |
 | [skp2ifc](https://github.com/MTPython406/skp2ifc) | Conversor de SketchUp para IFC4 em Python | Seu leitor é derivado do OpenSKP |
