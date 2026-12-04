@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openskp"
-version = "1.7.0"
+version = "1.8.0"
 description = "Open-source SketchUp (.skp) binary file parser, writer, and converter — extract geometry, metadata, layers, and materials; create and edit .skp files; convert to GLB, OBJ, STL, PLY, DXF, and IFC4"
 readme = "README.md"
 license = "MIT"
@@ -60,7 +60,7 @@ parquet = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/iamahsanmehmood/openskp"
+Homepage = "https://openskp.com"
 Documentation = "https://iamahsanmehmood.github.io/openskp/docs/"
 Repository = "https://github.com/iamahsanmehmood/openskp"
 Issues = "https://github.com/iamahsanmehmood/openskp/issues"

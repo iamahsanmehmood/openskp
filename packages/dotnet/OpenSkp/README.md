@@ -193,8 +193,8 @@ byte[] glb = GlbExport.ToGlb(
 
 OpenSKP can also *create* new `.skp` files from scratch — a genuine,
 from-scratch binary writer that emits a **SketchUp 2017 (`{17.0.1}`)** classic
-MFC `CArchive` file (spliced into a bundled blank-document scaffold, readable in
-SketchUp 2017+), with no SketchUp SDK involved at any point. Ports the same
+MFC `CArchive` file (the empty document is built in code, readable in
+SketchUp 2017+), with no SketchUp SDK and no file made by SketchUp involved at any point. Ports the same
 feature set as the Python package's writer, verified byte-identical to
 Python's own output on the same input: geometry, materials (solid +
 PNG/JPEG textures), layers (with color and default visibility),

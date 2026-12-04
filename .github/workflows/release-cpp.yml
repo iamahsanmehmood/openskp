@@ -40,6 +40,17 @@ jobs:
           # out of the box for anyone who downloads and builds this directly.
           mkdir -p "dist/openskp-cpp-${RELEASE_VERSION}"
           cp -r packages/cpp/. "dist/openskp-cpp-${RELEASE_VERSION}/"
+          # The archive holds the library only. The tests and their .skp fixtures
+          # (many saved by SketchUp itself) stay in the repository, as in the
+          # other languages' packages.
+          rm -rf "dist/openskp-cpp-${RELEASE_VERSION}/tests"
+          if find "dist/openskp-cpp-${RELEASE_VERSION}" -iname '*.skp' | grep -q .; then
+            echo "Error: the source archive would contain .skp files."
+            exit 1
+          fi
+          # The archive must build on its own, without the tests.
+          cmake -S "dist/openskp-cpp-${RELEASE_VERSION}" -B build-dist -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-dist --config Release --parallel 4
           cd dist
           tar czf "openskp-cpp-${RELEASE_VERSION}.tar.gz" "openskp-cpp-${RELEASE_VERSION}"
           zip -r "openskp-cpp-${RELEASE_VERSION}.zip" "openskp-cpp-${RELEASE_VERSION}" > /dev/null

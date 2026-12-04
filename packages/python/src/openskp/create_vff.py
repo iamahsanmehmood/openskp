@@ -1890,5 +1890,5 @@ def create_vff(
     *,
     options: Optional[dict] = None,
 ) -> VffBuilder:
-    """Open a new VFF model built on *template* (the bundled blank by default)."""
+    """Open a new VFF model built on *template* (an empty document built in code by default)."""
     return create(template, options=options)

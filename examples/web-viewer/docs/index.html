@@ -476,7 +476,7 @@ std::cout &lt;&lt; scene.glb_primitives.size() &lt;&lt; " mesh primitives\n";</c
 
   <div class="fn-block">
     <div class="fn-body">
-      <div class="fn-desc">OpenSKP can also go the other direction: <code>create()</code> returns an <code>SkpBuilder</code> that assembles a genuine legacy MFC <code>CArchive</code>-format <code>.skp</code> file (SketchUp 2013–2020) from nothing — geometry, materials, layers, component definitions, and groups — with <strong>no SketchUp SDK</strong> involved at import, build, or save time. It works by inverting this project's own reader logic against a small bundled blank-document scaffold.</div>
+      <div class="fn-desc">OpenSKP can also go the other direction: <code>create()</code> returns an <code>SkpBuilder</code> that assembles a genuine legacy MFC <code>CArchive</code>-format <code>.skp</code> file (SketchUp 2013–2020) from nothing — geometry, materials, layers, component definitions, and groups — with <strong>no SketchUp SDK</strong> involved at import, build, or save time. It works by inverting this project's own reader logic, starting from an empty document that is built in code: no file made by SketchUp is bundled.</div>
       <div class="fn-desc">Every feature on this page has been validated feature-by-feature against the <strong>real SketchUp SDK</strong> (<code>SketchUpAPI.dll</code>), not just against this project's own reader — and it holds up rebuilding complex, real architectural models, not only synthetic test fixtures.</div>
       <div class="callout callout-info">Landed in Python first, then ported to TypeScript, .NET, Dart, and C++ — the identical feature set is now available in all five languages (<a href="https://github.com/iamahsanmehmood/openskp/blob/main/CHANGELOG.md#110--2026-08-20" target="_blank" rel="noopener">1.1.0</a>). Combined with the export formats below, this makes OpenSKP a genuine <strong>SketchUp file converter</strong> in both directions this project targets: build a <code>.skp</code> from nothing, or convert an existing one to glTF/OBJ/STL/PLY/DXF/IFC4/JSON.</div>
     </div>
@@ -623,7 +623,7 @@ with builder.add_component_definition("Chair", attributes={"sku": "CH-100", "pri
 
   <div class="fn-block">
     <div class="fn-body">
-      <div class="fn-desc"><code>openskp.create()</code> only ever starts from its own blank scaffold. Real SketchUp never patches a file in place either — it fully re-serializes the whole document on every save — so there's no stable byte region to append to for an arbitrary existing file. <code>open_existing()</code> takes the same approach real SketchUp effectively does: <strong>parse → replay → extend → save</strong>. It fully parses the source file with this project's own reader, then replays everything it understood — materials, layers, every component definition, all root-level geometry and instances — back through the writer's own public API, producing a brand-new file with equivalent content that more geometry can still be added to.</div>
+      <div class="fn-desc"><code>openskp.create()</code> only ever starts from its own empty document. Real SketchUp never patches a file in place either — it fully re-serializes the whole document on every save — so there's no stable byte region to append to for an arbitrary existing file. <code>open_existing()</code> takes the same approach real SketchUp effectively does: <strong>parse → replay → extend → save</strong>. It fully parses the source file with this project's own reader, then replays everything it understood — materials, layers, every component definition, all root-level geometry and instances — back through the writer's own public API, producing a brand-new file with equivalent content that more geometry can still be added to.</div>
       <div class="code-wrap">
         <div class="code-hdr"><span class="code-lang">python</span><button class="copy-btn" onclick="copy(this)">⎘ Copy</button></div>
 <pre class="language-python"><code class="language-python">from openskp import open_existing
@@ -1132,17 +1132,18 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
     <div class="fn-body">
       <div class="tblwrap">
       <table class="doc-table">
-        <thead><tr><th>Language</th><th>Released version</th><th>Unreleased on <code>main</code>?</th></tr></thead>
+        <thead><tr><th>Language</th><th>Registry</th><th>Version</th></tr></thead>
         <tbody>
-          <tr><td>🐍 Python</td><td><a href="https://pypi.org/project/openskp/" target="_blank" rel="noopener">PyPI</a></td><td><strong>Yes</strong> — <a href="https://github.com/iamahsanmehmood/openskp/releases/tag/preview-python-v1.3.2" target="_blank" rel="noopener"><code>preview-python-v1.3.2</code></a>, GitHub-only, not on PyPI yet</td></tr>
-          <tr><td>📘 TypeScript</td><td><a href="https://www.npmjs.com/package/openskp" target="_blank" rel="noopener">npm</a></td><td><strong>Yes</strong> — writer memory fix (<code>GrowableBytes</code>)</td></tr>
-          <tr><td>🚀 .NET</td><td><a href="https://www.nuget.org/packages/OpenSkp" target="_blank" rel="noopener">NuGet</a></td><td>No</td></tr>
-          <tr><td>🎯 Dart</td><td><a href="https://pub.dev/packages/openskp" target="_blank" rel="noopener">pub.dev</a></td><td>No</td></tr>
-          <tr><td>⚙️ C++</td><td><a href="https://github.com/iamahsanmehmood/openskp/releases?q=cpp-" target="_blank" rel="noopener">GitHub Releases</a></td><td><strong>Yes</strong> — <a href="https://github.com/iamahsanmehmood/openskp/releases/tag/preview-cpp-v1.3.1" target="_blank" rel="noopener"><code>preview-cpp-v1.3.1</code></a>, GitHub-only preview</td></tr>
+          <tr><td>🐍 Python</td><td><a href="https://pypi.org/project/openskp/" target="_blank" rel="noopener">PyPI</a></td><td>1.8.0</td></tr>
+          <tr><td>📘 TypeScript</td><td><a href="https://www.npmjs.com/package/openskp" target="_blank" rel="noopener">npm</a></td><td>1.8.0</td></tr>
+          <tr><td>🚀 .NET</td><td><a href="https://www.nuget.org/packages/OpenSkp" target="_blank" rel="noopener">NuGet</a></td><td>1.8.0</td></tr>
+          <tr><td>🎯 Dart</td><td><a href="https://pub.dev/packages/openskp" target="_blank" rel="noopener">pub.dev</a></td><td>1.8.0</td></tr>
+          <tr><td>⚙️ C++</td><td><a href="https://github.com/iamahsanmehmood/openskp/releases?q=cpp-" target="_blank" rel="noopener">GitHub Releases</a></td><td>1.8.0</td></tr>
+          <tr><td>🦀 Rust</td><td><a href="https://github.com/iamahsanmehmood/openskp/tree/main/packages/rust" target="_blank" rel="noopener">git tag <code>v1.8.0</code></a> (not on crates.io yet)</td><td>1.8.0</td></tr>
         </tbody>
       </table>
       </div>
-      <div class="fn-desc" style="margin-top:10px">Each language releases independently — version numbers can legitimately diverge rather than always moving in lockstep. See <a href="https://github.com/iamahsanmehmood/openskp/blob/main/CONTRIBUTING.md#releasing-maintainers" target="_blank" rel="noopener">CONTRIBUTING.md</a> for why.</div>
+      <div class="fn-desc" style="margin-top:10px">All languages are released together under one version number. What each one has is in the <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md" target="_blank" rel="noopener">language parity document</a>, which is always current.</div>
     </div>
   </div>
 

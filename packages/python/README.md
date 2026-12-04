@@ -195,8 +195,8 @@ For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_data
 
 OpenSKP can also *create* new `.skp` files from scratch — a genuine,
 from-scratch binary writer that emits a **SketchUp 2017 (`{17.0.1}`)** classic
-MFC `CArchive` file (spliced into a bundled blank-document scaffold, readable in
-SketchUp 2017+), with no SketchUp SDK involved at any point. Feature-complete
+MFC `CArchive` file (the empty document is built in code, readable in
+SketchUp 2017+), with no SketchUp SDK and no file made by SketchUp involved at any point. Feature-complete
 for common modeling needs and validated feature-by-feature against the
 real SketchUp SDK: geometry, materials
 (solid + PNG/JPEG textures), layers (with color and default visibility),
@@ -287,11 +287,11 @@ builder.save("output.skp")
 
 ### Writing VFF (SketchUp 2021+) files
 
-Python also has a native VFF writer, `openskp.create_vff`. It starts from a
-SketchUp-written template (the bundled empty SketchUp 2025 document by
-default) and extends that document's record tree, so the file keeps every
-engine-level section SketchUp needs and gets a recomputed ZIP/integrity
-header. Its shared methods follow `create()`'s names, argument order,
+Python also has a native VFF writer, `openskp.create_vff`. It starts from an
+empty SketchUp 2025 document that it builds in code (no file made by SketchUp
+is bundled), or from a template file you pass, and extends that document's
+record tree, so the file keeps every engine-level section SketchUp needs and
+gets a recomputed ZIP/integrity header. Its shared methods follow `create()`'s names, argument order,
 defaults and `SkpWriteError` cases, so the same model-building code can use
 either writer:
 
@@ -322,7 +322,7 @@ non-default document display settings are not encoded yet.
 
 ### Editing an existing file
 
-`create()` only ever starts from a blank scaffold. To load an *existing*
+`create()` only ever starts from an empty document. To load an *existing*
 legacy-format `.skp` file and add to it, use `open_existing()` instead —
 it fully parses the file with OpenSKP's own reader and replays
 everything it understood (materials, layers, every component definition,
@@ -379,7 +379,7 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.transforms` | 3D matrix transforms and coordinate conversion |
 | `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, JSON, COLLADA, and KMZ exporters |
 | `openskp.create` | Writer — build new `.skp` files from scratch |
-| `openskp.create_vff` | Writer — build new VFF (SketchUp 2021+) files from a template |
+| `openskp.create_vff` | Writer — build new VFF (SketchUp 2021+) files |
 | `openskp.edit` | Load an existing legacy `.skp` file and rebuild it as a new writer |
 | `openskp.provenance` | Inspect stored provenance records and path-derived summaries (`provenance_report`) |
 | `openskp.scrub` | Write a copy of a `.skp` file with selected provenance traces edited in place (`scrub`) |

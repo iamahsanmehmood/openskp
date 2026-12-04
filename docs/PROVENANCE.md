@@ -1,6 +1,6 @@
 # File Provenance Report & Clean-Up
 
-`openskp.provenance_report(path)` and `openskp.scrub(src, dst, ...)` (Python, on `main`) inspect and clean up provenance traces in `.skp` files — modern 2021+ VFF and classic SketchUp 3–2020 MFC — without rebuilding the model.
+`openskp.provenance_report(path)` and `openskp.scrub(src, dst, ...)` (Python, since 1.8.0) inspect and clean up provenance traces in `.skp` files — modern 2021+ VFF and classic SketchUp 3–2020 MFC — without rebuilding the model.
 
 - **`provenance_report`** returns everything the file records about where it came from, paired with the exact binary record, TLV tag path, or ZIP entry each item was read from and the entity it belongs to.
 - **`scrub`** writes a copy of the `.skp` file without selected traces (never modifying the input file, and preserving every untouched record, geometry stream, material, texture byte stream, tag, scene, style, and attribute dictionary).

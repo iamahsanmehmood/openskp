@@ -12,7 +12,7 @@ Not on crates.io yet; depend on it by path or by git:
 
 ```toml
 [dependencies]
-openskp = { git = "https://github.com/iamahsanmehmood/openskp" }
+openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.8.0" }
 ```
 
 Requires **Rust 1.88 or newer** (2021 edition; tested on `1.88` and `stable` in CI).
@@ -26,7 +26,7 @@ let model = SkpFile::open("building.skp")?.parse(&ParseOptions::default())?;
 println!("{} {} definitions", model.version, model.definitions.len());
 ```
 
-Both containers are read: VFF (SketchUp 2021+) and the classic MFC `CArchive` (SketchUp 4–2020; see [docs/LANGUAGE_PARITY.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)).
+Both containers are read: VFF (SketchUp 2021+) and the classic MFC `CArchive` (SketchUp 3–2020; see [docs/LANGUAGE_PARITY.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)).
 
 ## Writing, editing and code generation
 

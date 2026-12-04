@@ -87,8 +87,8 @@ class SkpWriteError implements Exception {
 
 // ── scaffold / ground-truth constants ──────────────────────────────────────
 //
-// These offsets and byte blobs are specific to the exact bytes of the
-// bundled blank_v17.skp scaffold, empirically derived (by the Python port)
+// These offsets and byte values are specific to the classic v17 format,
+// empirically derived (by the Python port)
 // by diffing real SDK-authored v17 files - see the module doc comment above
 // and each constant's own note. Copied unchanged from create.py; only the
 // encoding (Python -> Dart) is translated, never the values.

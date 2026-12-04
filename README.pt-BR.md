@@ -64,11 +64,11 @@ O mesmo em [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-da
 O OpenSKP é um kit de ferramentas open source para arquivos do SketchUp (`.skp`), construído inteiramente por engenharia reversa. Cada linguagem tem sua própria implementação nativa, e não um binding em torno de um núcleo compartilhado.
 
 - **Leia** arquivos do SketchUp 2021+ e os clássicos, do SketchUp 4 ao 2020 ([exceções conhecidas](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometria, materiais e texturas, componentes, tags, cenas, cotas e atributos.
-- **Escreva** modelos reais e editáveis do zero, ou estenda um arquivo existente com `open_existing()`: `create()` e `open_existing()` salvam os arquivos no formato clássico do SketchUp 2017 em todas as linguagens, e o Python (no `main`) também conta com `create_vff()` para arquivos VFF do SketchUp 2021+. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) e [como cada escritor é verificado](docs/LANGUAGE_PARITY.md#writer-validation).
+- **Escreva** modelos reais e editáveis do zero, ou estenda um arquivo existente com `open_existing()`: `create()` e `open_existing()` salvam os arquivos no formato clássico do SketchUp 2017 em todas as linguagens, e o Python (`create_vff()`) e o TypeScript (`createVff()`) também escrevem arquivos do SketchUp 2021+. Nenhum escritor precisa de um arquivo feito pelo SketchUp: o documento vazio é construído em código. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) e [como cada escritor é verificado](docs/LANGUAGE_PARITY.md#writer-validation).
 - **Converta** para GLB, OBJ, STL, PLY, DXF, IFC4 e JSON sem nenhum SDK de CAD ou BIM, e também de e para Fragments (`.frag`). Veja [Recursos de exportação](docs/DEVELOPER_GUIDE.md#export-capabilities).
 - **Gere código** que reconstrói um modelo, por exemplo como ponto de partida para um agente de programação com IA ou para comparar dois modelos como texto. Veja [Gerando código a partir de um arquivo](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
 
-Python, TypeScript, .NET, Dart e C++ são pacotes publicados; o Rust está no `main` e ainda não está no crates.io. Nem todo recurso existe em todas as linguagens: veja a [tabela de recursos](#-recursos-por-linguagem).
+Python, TypeScript, .NET, Dart e C++ são pacotes publicados; o Rust está neste repositório (use-o pela tag do git) e ainda não está no crates.io. Nem todo recurso existe em todas as linguagens: veja a [tabela de recursos](#-recursos-por-linguagem).
 
 > [!IMPORTANT]
 > Este projeto foi construído por engenharia reversa de um formato binário proprietário. Ele não é afiliado à Trimble Inc. nem ao SketchUp, e não é endossado por eles.
@@ -80,13 +80,13 @@ Python, TypeScript, .NET, Dart e C++ são pacotes publicados; o Rust está no `m
 | Recurso | Status | Descrição |
 |:--------|:------:|:----------|
 | **Ler SKP 2021+ (VFF)** | ✅ | Suporte completo ao moderno contêiner binário VFF |
-| **Ler SKP clássico 4–2020 (MFC)** | ✅ | Contêiner clássico MFC `CArchive`, com o mesmo formato de saída do VFF. Há suporte ao SketchUp 4–2020 (e ao SketchUp 3 no `main` desde o #705, ainda sem release), com uma lacuna conhecida em um arquivo V5 encontrado na prática; veja [docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support) |
+| **Ler SKP clássico 3–2020 (MFC)** | ✅ | Contêiner clássico MFC `CArchive`, com o mesmo formato de saída do VFF. Há suporte ao SketchUp 3–2020, com uma lacuna conhecida em um arquivo V5 encontrado na prática; veja [docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support) |
 | **Extração de geometria 3D** | ✅ | Vértices, arestas, faces, normais e coordenadas UV |
 | **Hierarquia de componentes** | ✅ | Definições de componentes aninhadas e transformações de instâncias |
 | **Geração de cena / triangulação** | ✅ | Geração de cena opcional: o grafo completo da cena posicionada, resolvido em coordenadas do mundo, triangulado e pronto para GLB, nas cinco linguagens |
 | **Camadas / Tags** | ✅ | Definições de camadas com cores e visibilidade (estado `hidden`), totalmente expostas nas cinco linguagens |
 | **Materiais e texturas** | ✅ | Propriedades de materiais, cores, transparência, materiais colorizados e imagens de textura incorporadas |
-| **Estilos** | ✅ | `styles[].front_color`/`back_color` (2021+), as cores de face do modelo `face_front_color`/`face_back_color` ([#533](https://github.com/iamahsanmehmood/openskp/issues/533)) e `color_by_tag` (no `main`, [#697](https://github.com/iamahsanmehmood/openskp/issues/697)) do SketchUp 4 ao 2025; as cenas mostram as faces sem pintura nessas cores |
+| **Estilos** | ✅ | `styles[].front_color`/`back_color` (2021+), as cores de face do modelo `face_front_color`/`face_back_color` ([#533](https://github.com/iamahsanmehmood/openskp/issues/533)) e `color_by_tag` ([#697](https://github.com/iamahsanmehmood/openskp/issues/697)) do SketchUp 4 ao 2025; as cenas mostram as faces sem pintura nessas cores |
 | **Componentes dinâmicos** | 🔶 | Dicionários de atributos de instâncias e faces extraídos nas cinco linguagens (2021+ e pré-2021); os dicionários no nível de **definição e de modelo** (fórmulas/opções de Componentes Dinâmicos) estão completos apenas no Python; veja [a tabela](docs/LANGUAGE_PARITY.md#2-feature-matrix) |
 | **Observabilidade** | ✅ | Relatório de progresso opcional + erros estruturados que informam a localização; veja [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md) |
 | **Converter para GLB / OBJ / STL / PLY / DXF 3D / IFC4 / JSON** | ✅ | Conversão nativa, feita do zero, para glTF (GLB), Wavefront OBJ, STL, PLY, DXF 3D (malha poliface do AutoCAD), IFC4 (BIM) e metadados JSON, disponível nas cinco linguagens e sem SDK de CAD/BIM de terceiros; veja [Recursos de exportação](docs/DEVELOPER_GUIDE.md#export-capabilities) |
@@ -217,7 +217,7 @@ Ambos estão no início e em desenvolvimento ativo: bugs reais são encontrados 
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ Disponível | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ Pacote de código-fonte | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-As cinco linguagens estão na versão **1.7.0**, a partir do lançamento sincronizado de 25/11/2026. O número de versão é o mesmo, e a capacidade, quase: só o Python escreve cenas (`add_scene`) e, no `main`, arquivos VFF 2021+ (`create_vff`) e uma CLI (`openskp info` / `convert`), e algumas diferenças menores estão listadas abaixo. As cinco leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 4–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
+As cinco linguagens publicadas estão na versão **1.8.0**, a partir do lançamento sincronizado de 04/12/2026, e o pacote Rust deste repositório tem a mesma versão. O número de versão é o mesmo, e a capacidade, quase: o Python e o TypeScript também escrevem arquivos do SketchUp 2021+ (`create_vff` / `createVff`) e têm uma linha de comando (`openskp info` / `convert`); só o Python tem o construtor de datasets, o relatório de proveniência, o `openskp scrub` e a exportação COLLADA/KMZ. Algumas diferenças menores estão listadas abaixo. As cinco leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 4–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
 
 ---
 
@@ -229,7 +229,7 @@ Todos os recursos, nas 5 linguagens: ✅ disponível e publicado, ❌ ainda não
 |:---|:---:|:---:|:---:|:---:|:---:|
 | Ler VFF (2021+) e MFC clássico (SketchUp 4–2020; [§4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Geometria, tags, materiais/texturas | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Estilos, cores de face do modelo (`face_front_color`/`face_back_color`, usadas nas cenas) e `color_by_tag` (no `main`) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Estilos, cores de face do modelo (`face_front_color`/`face_back_color`, usadas nas cenas) e `color_by_tag` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Componentes dinâmicos / dicionários de atributos (instância/face nas 5; dicionários de definição e de modelo completos no Python) | ✅ | 🔶 | 🔶 | 🔶 | 🔶 |
 | Dicionários de atributos: multidicionário + valores tipados (`Point3d`/`Length`/listas aninhadas; 9/9 clássico e VFF) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Dicionários de atributos expostos nos metadados de exportação GLB/JSON (não apenas nos Psets IFC) | ✅ | ❌ | ❌ | ❌ | ✅ JSON |
@@ -251,7 +251,7 @@ Todos os recursos, nas 5 linguagens: ✅ disponível e publicado, ❌ ainda não
 
 ### Suporte a versões reais de arquivos do SketchUp
 
-Arquivos MFC clássicos do **SketchUp 4 ao 2020** e arquivos VFF modernos do **SketchUp 2021+** são lidos nas cinco linguagens, com uma exceção conhecida (um arquivo real do SketchUp 5 encontrado na prática falha no TypeScript); arquivos reais do SketchUp 3 são lidos em todos os leitores no `main` desde o #705, ainda sem release. Na escrita, `create()` e `open_existing()` emitem uma base MFC clássica do **SketchUp 2017** (`{17.0.1}`) (`blank_v17.skp`) em todas as linguagens, que o SketchUp 2017 e posteriores abrem nativamente; no Python (no `main`), `create_vff()` também escreve arquivos VFF do SketchUp 2021+ a partir de um modelo do SketchUp 2025.
+Arquivos MFC clássicos do **SketchUp 3 ao 2020** e arquivos VFF modernos do **SketchUp 2021+** são lidos nas cinco linguagens, com uma exceção conhecida (um arquivo real do SketchUp 5 encontrado na prática falha no TypeScript); arquivos reais do SketchUp 3 são lidos em todos os leitores desde a 1.8.0. Na escrita, `create()` e `open_existing()` emitem um arquivo MFC clássico do **SketchUp 2017** (`{17.0.1}`) em todas as linguagens, que o SketchUp 2017 e posteriores abrem nativamente; o `create_vff()` do Python e o `createVff()` do TypeScript também escrevem arquivos VFF do SketchUp 2021+ (formato do SketchUp 2025). Todo escritor constrói seu documento vazio em código; nenhum pacote contém um arquivo feito pelo SketchUp.
 
 Tabela completa de status por versão e por linguagem, com as evidências (fixtures sintéticas, arquivos gravados pelo SDK e a varredura de várias versões com arquivos reais): **[docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)**.
 
@@ -503,7 +503,7 @@ graph TB
 
     subgraph write[" Writing and editing "]
         direction LR
-        NEW["create()"] --> SPLICE["Splice new entities into<br/>SketchUp 2017 scaffold"]
+        NEW["create()"] --> SPLICE["Add new entities to an<br/>empty document built in code"]
         SKP2[".skp file<br/>to extend"] --> EDIT["open_existing()<br/>parse -> replay -> extend"]
         EDIT --> SPLICE
         SPLICE --> OUT["New .skp file"]
@@ -631,7 +631,7 @@ Os campos `position_mm` do grafo de cena (`InstanceNode`/`MeshMetadata`) usam a 
 
 ### Escrita
 
-`create()` e `open_existing()` produzem um contêiner **MFC clássico do SketchUp 2017 (`{17.0.1}`)** em todas as linguagens: o SketchUp 2017 e posteriores o abrem nativamente, e foi com base nesse formato que o escritor e o editor clássicos deste projeto foram submetidos a engenharia reversa. Em vez de sintetizar um arquivo a partir do nada, o escritor clássico de cada linguagem inclui uma pequena [base de documento em branco do SketchUp 2017 criada pelo SDK](packages/python/src/openskp/create.py), declarada abertamente (`blank_v17.skp`), e insere nela novas entidades do grafo de objetos class-ref/back-ref, a mesma codificação que [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) documenta para a leitura, só que invertida. O Python (no `main`) também oferece [`create_vff()`](packages/python/src/openskp/create_vff.py), que escreve arquivos modernos **VFF do SketchUp 2021+** estendendo um modelo embutido do SketchUp 2025 e recalculando seu cabeçalho ZIP/de integridade. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) no Guia do Desenvolvedor para a API completa e o comportamento.
+`create()` e `open_existing()` produzem um contêiner **MFC clássico do SketchUp 2017 (`{17.0.1}`)** em todas as linguagens: o SketchUp 2017 e posteriores o abrem nativamente, e foi com base nesse formato que o escritor e o editor clássicos deste projeto foram submetidos a engenharia reversa. O escritor clássico de cada linguagem [constrói em código o documento vazio do SketchUp 2017](packages/python/src/openskp/_blank_document.py), campo por campo, e insere nele novas entidades do grafo de objetos class-ref/back-ref, a mesma codificação que [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) documenta para a leitura, só que invertida. Nenhum arquivo feito pelo SketchUp ou pelo seu SDK é incluído. O [`create_vff()`](packages/python/src/openskp/create_vff.py) do Python e o `createVff()` do TypeScript escrevem arquivos modernos **VFF do SketchUp 2021+** da mesma forma, a partir de um documento vazio do SketchUp 2025 construído em código. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) no Guia do Desenvolvedor para a API completa e o comportamento.
 
 ### Conversão
 

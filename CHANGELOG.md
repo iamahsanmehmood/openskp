@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-04 — all 5 languages
+
+> What most readers will notice, from the entries below (everything since 1.7.0):
+>
+> - **Write SketchUp 2021+ files.** `create_vff()` in Python (@zbyte64 in #655, #686 and #716) and
+>   `createVff()` in TypeScript (#787) write the current file format: faces, materials and textures,
+>   tags, components and groups, curves, attributes, texts, dimensions, guides, section planes and
+>   scenes. The two writers give the same bytes.
+> - **No package holds a file made by SketchUp any more (#559).** The empty document every writer
+>   starts from is built in code, in all six languages, and new files start with OpenSKP's own
+>   defaults: a plain white style, no geo-location, decimal units.
+> - **On the command line:** `openskp info` and `openskp convert` in Python (@isyanpcr in #689) and
+>   `npx openskp` in TypeScript (@andretorresdg in #760).
+> - **Python, for data and privacy (#731):** `openskp dataset build` turns folders of models into
+>   labelled meshes for machine learning; `openskp info --provenance` lists what a file records
+>   about where it has been (user folders in paths, network shares, contributor IDs, location), and
+>   `openskp scrub` writes a copy without it. Also COLLADA (`.dae`) and Google Earth KMZ export
+>   (@richard-epsilla in #752).
+> - **Models look as they do in SketchUp.** Textures recoloured in SketchUp are tinted in scenes and
+>   GLB files (#285); hidden faces, groups and components are left out (#754; Python by
+>   @richard-epsilla in #749); a face textured on both sides keeps each side's own placement (#754,
+>   #750); per-face tag colours and the *Color by Tag* setting are read (#697).
+> - **More files open, and more of what is in them.** SketchUp 3 files (#284); scenes of files
+>   SketchUp 2018 saved, and the selected scene (#754); the styles of classic files, the material of
+>   texts and dimensions, a tag's line style name, and text labels attached to a face or to a vertex
+>   inside a component (#285, #559). In C++ much of this is by @thomasloockx (#739, #744 to #746,
+>   #757).
+> - **Writers:** in-memory textures, custom dimension text, tags on polylines and section planes in
+>   all six (C++ by @sunwards-art in #762, who also added `set_camera` and `add_scene` to C++ in
+>   #771); three bugs found with SketchUp's own library are fixed (#693); `open_existing()` keeps
+>   every attribute dictionary and the settings of SketchUp 3 to 2020 files (#559).
+> - **IFC:** `schema="IFC2X3"` writes valid files (#658), and a pip-installed Python package writes
+>   the full attribute list of every entity (doors and windows were malformed in 1.3.0 to 1.7.0).
+> - **Rust** (not on crates.io yet): STL files of painted models can be printed (@vantruong-dang in
+>   #688). **.NET** ships its XML documentation. **TypeScript** takes a `Uint8Array` or a `Buffer`.
+> - New examples by @rayw-lab (#740, #747, #748) and @andretorresdg (#671, #761, #786), and a
+>   Brazilian Portuguese README (@andretorresdg in #702). Thank you all!
+>
+> **Upgrade notes.** Code that only reads a model rarely has to change, but results differ:
+>
+> - *Hidden entities:* scenes, and so every export, leave out faces and placements that carry
+>   SketchUp's Hide flag. Files with hidden geometry give fewer triangles.
+> - *Colorized textures:* `Scene.textures` and GLB files hold the tinted image, and the material no
+>   longer carries `extras.sketchup.colorized`. Remove a tint of your own.
+> - *Materials in scenes:* differently named materials with the same colour and texture stay
+>   separate, and carry their SketchUp names (OBJ/MTL too). A face whose two sides have different
+>   materials of the same colour, or one texture placed differently, is two single-sided triangle
+>   sets.
+> - *New files* written by `create()` and `create_vff()` open with OpenSKP's start view and plain
+>   white style instead of SketchUp's template, and `create()` gives every file its own random GUID
+>   (`set_guid(...)` for a fixed one).
+> - *Text labels:* `add_text()` stores the leader as a vector, as SketchUp does. Files written by
+>   earlier versions keep the old value.
+> - *Strings* (attribute values and keys, names of tags, definitions and instances) keep their
+>   leading and trailing spaces and line breaks, and empty keys are kept.
+> - *More fields are filled:* `styles` on classic files, `material_id` on texts and dimensions,
+>   `point` on face-anchored texts, `pages` and `camera` on more classic files. Code that relied on
+>   them being empty changes.
+> - *Dart:* classes that **implement** the model interfaces need the new members. *.NET:* recompile.
+>   *C++:* recompile, public structs have new fields. *Rust:* structs built field by field have new
+>   fields.
+
 ### Added — TypeScript: 2021+ VFF `.skp` writer (`createVff()` and `buildBlankVff()`) (#285)
 
 - Ported Python's native SketchUp 2021+ VFF writer (`openskp.create_vff` and `openskp._blank_document_vff`) to TypeScript (`packages/typescript/src/create-vff.ts`, `packages/typescript/src/blank-document-vff.ts`, and `packages/typescript/src/vff-writer/{tlv,uv,archive,jpeg-average,template}.ts`):
