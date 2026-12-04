@@ -31,7 +31,7 @@
 //! **Scope and known fidelity gaps** (every gap here is a genuine, deliberately-scoped limitation
 //! carried over from the Python port, not an oversight):
 //!
-//! * Only a **legacy-format** (SketchUp 2013-2020) source file is accepted - the writer never
+//! * Only a **legacy-format** (SketchUp 3 to 2020) source file is accepted - the writer never
 //!   writes any other format, so a modern VFF (2021+) source can't be faithfully round-tripped
 //!   through it.
 //! * Per-edge `hidden`/`soft`/`smooth` flags are applied per-FACE, not per-edge (an "any edge in
@@ -1067,7 +1067,7 @@ pub fn open_existing(path: impl AsRef<Path>) -> Result<OpenExistingResult, OpenE
 
     if !is_legacy(&data) {
         return Err(SkpWriteError::new(format!(
-            "'{}' is not a legacy-format (SketchUp 2013-2020) .skp file - openskp::create only ever \
+            "'{}' is not a legacy-format (SketchUp 3 to 2020) .skp file - openskp::create only ever \
              writes that format, so only a legacy-format source file can be rebuilt through it (see \
              openskp::edit's own docs for why an arbitrary existing file can't simply be patched)",
             path.display()

@@ -36,7 +36,7 @@
 /// scoped limitation, not an oversight - see [create]'s own doc comment
 /// for why):
 ///
-/// * Only a **legacy-format** (SketchUp 2013-2020) source file is accepted
+/// * Only a **legacy-format** (SketchUp 3 to 2020) source file is accepted
 ///   - [create] never writes any other format, so a modern VFF (2021+)
 ///   source can't be faithfully round-tripped through it.
 /// * Per-edge `hidden`/`soft`/`smooth` flags are applied per-FACE, not
@@ -96,7 +96,7 @@ OpenExistingResult openExisting(String path) {
   final raw = File(path).readAsBytesSync();
   if (!Legacy.isLegacy(raw)) {
     throw SkpWriteError(
-      "'$path' is not a legacy-format (SketchUp 2013-2020) .skp file - "
+      "'$path' is not a legacy-format (SketchUp 3 to 2020) .skp file - "
       'openskp.create only ever writes that format, so only a legacy-format '
       'source file can be rebuilt through it (see this library\'s own doc '
       "comment for why an arbitrary existing file can't simply be patched)",

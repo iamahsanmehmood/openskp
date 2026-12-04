@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — all six languages: the classic format is named as SketchUp 3 to 2020
+
+- The error `open_existing()` gives for a 2021+ file, and the comments of the classic reader and the editor, said "SketchUp 2013-2020". They now say "SketchUp 3 to 2020", which is what the readers and `open_existing()` accept. Only the wording changes; code that matches on the old error text needs the new one.
+
 ## [1.8.0] — 2026-12-04 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.7.0):

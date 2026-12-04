@@ -573,7 +573,7 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
 
   if (!is_legacy(data)) {
     throw SkpWriteError("'" + path.string() +
-                        "' is not a legacy-format (SketchUp 2013-2020) .skp file - openskp::create "
+                        "' is not a legacy-format (SketchUp 3 to 2020) .skp file - openskp::create "
                         "only ever writes that format, so only a legacy-format source file can be "
                         "rebuilt through it (see edit.hpp's own docstring for why an arbitrary "
                         "existing file can't simply be patched)");

@@ -39,7 +39,7 @@ Build anything new into a separate `create()` call instead.
 is a genuine, deliberately-scoped limitation, not an oversight - see each
 module's own docstring for why):
 
-* Only a **legacy-format** (SketchUp 2013-2020) source file is accepted -
+* Only a **legacy-format** (SketchUp 3 to 2020) source file is accepted -
   :mod:`openskp.create` never writes any other format, so a modern VFF
   (2021+) source can't be faithfully round-tripped through it.
 * Per-edge ``hidden``/``soft``/``smooth`` flags are applied per-FACE, not
@@ -131,7 +131,7 @@ def open_existing(
         raw = f.read()
     if not legacy.is_legacy(raw[:0x200]):
         raise SkpWriteError(
-            f"{path!r} is not a legacy-format (SketchUp 2013-2020) .skp file - "
+            f"{path!r} is not a legacy-format (SketchUp 3 to 2020) .skp file - "
             "openskp.create only ever writes that format, so only a legacy-format "
             "source file can be rebuilt through it (see openskp.edit's module "
             "docstring for why an arbitrary existing file can't simply be patched)"
