@@ -101,6 +101,11 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix /your/prefix
 ```
 
+The release archive (`openskp-cpp-X.Y.Z`) holds the library without its tests;
+leave out `-DOPENSKP_BUILD_TESTS=ON` and the `ctest` line there. The tests and
+their `.skp` fixtures are in the
+[repository](https://github.com/iamahsanmehmood/openskp/tree/main/packages/cpp/tests).
+
 Consumers use the installed config package:
 
 ```cmake

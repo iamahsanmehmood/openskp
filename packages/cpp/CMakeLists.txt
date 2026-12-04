@@ -18,7 +18,9 @@ endif()
 
 # Build options
 
-if(PROJECT_IS_TOP_LEVEL)
+# The release archive (openskp-cpp-X.Y.Z) leaves out tests/; the tests and their
+# fixtures are in the repository.
+if(PROJECT_IS_TOP_LEVEL AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
   set(_openskp_tests_default ON)
 else()
   set(_openskp_tests_default OFF)
@@ -304,6 +306,13 @@ install(
 )
 
 # Optional tests and examples
+
+if(OPENSKP_BUILD_TESTS AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
+  message(WARNING
+    "OPENSKP_BUILD_TESTS is ON but this copy has no tests/ directory (the release "
+    "archive leaves it out). Get the tests from https://github.com/iamahsanmehmood/openskp")
+  set(OPENSKP_BUILD_TESTS OFF)
+endif()
 
 if(OPENSKP_BUILD_TESTS)
   enable_testing()
