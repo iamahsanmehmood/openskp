@@ -2,7 +2,7 @@
 independent :class:`~openskp.create.SkpBuilder`.
 
 :mod:`openskp.create` only ever builds a brand-new file by splicing new
-geometry into its own bundled blank scaffold (see that module's docstring)
+geometry into an empty document it builds in code (see that module's docstring)
 - there is no way to append to or patch an arbitrary existing file's bytes
 in place, because real SketchUp itself doesn't do that either: it fully
 re-serializes the whole document on every save, so there is no stable

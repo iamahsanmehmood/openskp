@@ -8,7 +8,7 @@
    bindings around a shared native core. [BINARY_FORMAT.md](BINARY_FORMAT.md)
    documents the **2021+ VFF/TLV container** (`model.dat`), while the **classic
    pre-2021 MFC `CArchive` container** (parsed by every port's `legacy.*` reader
-   and emitted as a SketchUp 2017 scaffold by every port's `create.*` writer) is
+   and emitted as a SketchUp 2017 file by every port's `create.*` writer) is
    documented in the `legacy.*` and `create.*` module docstrings.
 2. **Zero SketchUp SDK.** Pure implementations, no proprietary dependencies,
    no license required.
@@ -137,39 +137,41 @@ described below.
 
 Real SketchUp never patches a file in place; it fully re-serializes the
 whole document on every save. `create()` follows the same discipline in
-spirit, but rather than synthesizing a complete, valid MFC object graph
-from nothing (every scaffold-level record SketchUp itself emits on a
-brand-new document — cameras, styles, the default layer, and dozens of
-other structural records with no public documentation of their own), each
-language's writer bundles a small, disclosed **blank-document scaffold**
-(SDK-authored boilerplate, not this project's own creative work — see
-[`create.py`](../packages/python/src/openskp/create.py)'s own module
-docstring for the full disclosure) and **splices new entities into it**:
+spirit. Each language's writer first **builds the empty document in code**
+(every record SketchUp itself emits on a brand-new document — cameras,
+styles, the default layer, and dozens of other structural records — is
+written field by field through named builder methods, with OpenSKP's own
+defaults; see
+[`_blank_document.py`](../packages/python/src/openskp/_blank_document.py)
+and [BINARY_FORMAT.md § 8](BINARY_FORMAT.md#8-classic-mfc-container--blank-v17-document)).
+No file made by SketchUp or its SDK, and no byte blob, is bundled in any
+package. The writer then **splices new entities into that document**:
 new materials/layers/definitions/geometry are appended as fresh
 class-ref/back-ref objects using the exact same slot-numbering protocol
 [BINARY_FORMAT.md](BINARY_FORMAT.md) documents for reading, and a handful
-of fixed pointers in the scaffold's own tail region are renumbered
+of fixed pointers in the blank document's own tail region are renumbered
 (`_shift_ref`/`shiftRef`/`ShiftRef`) to account for the newly-inserted
 slots — including widening to the format's 6-byte "big-tag" escape form
 if a shift crosses the 0x7FFE short-reference ceiling, and cascading that
 growth through any later fixed position in the same buffer.
 
-Python's `create_vff` module writes the modern VFF container. It does not
-synthesize SketchUp's scaffold: it parses a SketchUp-written template's
-`model.dat` record tree, appends new records to the model's own pools,
-allocates ids above the template's next-id counter, and repacks the archive
+Python's `create_vff` module and TypeScript's `createVff()` write the modern
+VFF container. They build an empty SketchUp 2025 document in code
+(`build_blank_vff()` / `buildBlankVff()`; a template file can be passed
+instead), parse its `model.dat` record tree, append new records to the
+model's own pools, allocate ids above the next-id counter, and repack the archive
 (recomputing every ZIP CRC and the header integrity word). New records use
 the same TLV tags the reader documents in
 [BINARY_FORMAT.md § 7](BINARY_FORMAT.md#7-vff-writer-python-2021). The shared
 methods mirror `create()`'s names, argument order, defaults and errors, so
-one model-building function can target either writer. This first version
-covers faces, materials, tags, definitions, instances and groups; textures,
-curves, attributes, annotations and scenes are deferred to follow-up PRs.
+one model-building function can target either writer. It covers faces,
+materials and textures, tags, definitions, instances and groups, curves,
+attributes, texts, dimensions, guides, section planes and scenes.
 
 `open_existing()` takes the complementary approach for a file that
 already has real content: rather than trying to patch or append to an
 arbitrary existing file's own byte layout (which has no stable region to
-splice into, unlike the blank scaffold), it fully parses the source with
+splice into, unlike the blank document), it fully parses the source with
 this project's own reader, then **replays** everything it understood —
 materials, layers, every component definition, all root-level geometry
 and instances — back through the same writer API that `create()` uses,

@@ -63,8 +63,7 @@ packages/rust/viewer/dist/
 
 # SKP test files (don't commit binary models)
 *.skp
-# …except the checked-in regression fixtures (small real models) and the
-# bundled blank-document scaffold openskp.create splices new geometry into.
+# …except the checked-in regression fixtures (small real models).
 !packages/python/tests/fixtures/*.skp
 !packages/typescript/tests/fixtures/*.skp
 !packages/dotnet/OpenSkp.Tests/fixtures/*.skp

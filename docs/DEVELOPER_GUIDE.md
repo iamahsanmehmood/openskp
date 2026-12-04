@@ -645,11 +645,11 @@ writing scenes is Python-only today).
 
 | Language | Write new `.skp` files | Start building | Edit an existing file |
 |---|---|---|---|
-| Python | ✅ SketchUp 2017 classic (`{17.0.1}` scaffold) | `openskp.create()` | `openskp.open_existing()` |
-| TypeScript | ✅ SketchUp 2017 classic (`{17.0.1}` scaffold) | `create()` | `openExisting()` |
-| .NET | ✅ SketchUp 2017 classic (`{17.0.1}` scaffold) | `SkpCreate.NewFile()` | `SkpEdit.OpenExisting()` |
-| Dart | ✅ SketchUp 2017 classic (`{17.0.1}` scaffold) | `create()` | `openExisting()` |
-| C++ | ✅ SketchUp 2017 classic (`{17.0.1}` scaffold) | `openskp::create()` | `openskp::open_existing()` |
+| Python | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp.create()` | `openskp.open_existing()` |
+| TypeScript | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` |
+| .NET | ✅ SketchUp 2017 classic (`{17.0.1}`) | `SkpCreate.NewFile()` | `SkpEdit.OpenExisting()` |
+| Dart | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` |
+| C++ | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` |
 
 Every language's entry point returns an `SkpBuilder` that assembles a
 classic MFC `CArchive`-format `.skp` file byte-for-byte — geometry,
@@ -658,9 +658,10 @@ component definitions with multiple positioned instances, and groups —
 then a save call writes it to disk. No SketchUp SDK is involved at
 import, build, or save time; the writer works by inverting this project's
 own reader logic (the same class-ref/back-ref object-graph protocol and
-entity encodings), against a small bundled **SketchUp 2017 (`{17.0.1}`)**
-blank-document scaffold (`blank_v17.skp`) it splices new entities into
-(readable natively by SketchUp 2017 and newer; see
+entity encodings), starting from an empty **SketchUp 2017 (`{17.0.1}`)**
+document that it builds in code and splices new entities into (no file made
+by SketchUp is bundled; the output is readable natively by SketchUp 2017 and
+newer; see
 [LANGUAGE_PARITY.md § 4](LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)).
 
 Method names follow each language's own convention on top of the same
@@ -989,11 +990,11 @@ groups — with the same coverage depth Python's own tests have.
 
 ### Editing an existing file
 
-`openskp.create` only ever builds a brand-new file from its own blank
-scaffold - real SketchUp never patches a file in place either (it fully
+`openskp.create` only ever builds a brand-new file from its own empty
+document - real SketchUp never patches a file in place either (it fully
 re-serializes the whole document on every save), so there's no stable
 byte region to append to for an arbitrary existing file the way there is
-for that blank scaffold. `openskp.open_existing()` takes the other
+for that empty document. `openskp.open_existing()` takes the other
 viable approach: fully parse the existing file with this project's own
 reader, then replay everything it understood - materials, layers, every
 component definition, all root-level geometry and instances - back

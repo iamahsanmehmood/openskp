@@ -1,6 +1,6 @@
 # Dataset Builder
 
-`openskp.dataset.build(src, out_dir, ...)` and `openskp dataset build <folder> <out>` (Python, on `main`) turn a folder of `.skp` files — modern 2021+ VFF and classic SketchUp 3–2020 MFC — into deterministic machine-learning records using OpenSKP's existing reader (`SkpFile.parse()`, `SkpModel`, and scene triangulation/transform helpers).
+`openskp.dataset.build(src, out_dir, ...)` and `openskp dataset build <folder> <out>` (Python, since 1.8.0) turn a folder of `.skp` files — modern 2021+ VFF and classic SketchUp 3–2020 MFC — into deterministic machine-learning records using OpenSKP's existing reader (`SkpFile.parse()`, `SkpModel`, and scene triangulation/transform helpers).
 
 > [!IMPORTANT]
 > **OpenSKP ships tools, not collected models.** Whether a set of `.skp` models may be used for training or evaluation depends on where those models came from and on their licence and terms of use. Checking and complying with those terms stays with the person building the dataset.

@@ -3,222 +3,36 @@
 The releases 1.3.0 to 1.6.0 and the details of every release are in the
 [project changelog](https://github.com/iamahsanmehmood/openskp/blob/main/CHANGELOG.md).
 
-## Unreleased
+## 1.8.0
 
-- **Unified classic writer baseline, per-builder model GUID, and shared `CSkFont`:**
-  `create()` now assigns each `SkpBuilder` a fresh random UUIDv4 model GUID at
-  `0x34..0x43` (stable across repeated `toBytes()` calls, replaceable via
-  `setGuid()`, and preserved from the source file by `openExisting()`), matching
-  C++, Rust, and `SUModelCreate`, and `_ensureGeometryWriter()` now reuses
-  `_definitionWriter`'s `_dimFontSlot` so component and root dimensions/texts
-  share a single `CSkFont` object per file across all six classic writers
-  (**Changed results** for `0x34..0x43` on newly created files and `-36` bytes
-  when both a component definition and the root model contain dimensions or
-  texts) (#285).
-- **Colorized textures baked in `Scene` and `InstancedScene`:** `buildScene()`
-  and `buildInstancedScene()` now bake colorized PNG textures natively via
-  `package:archive` (and colorized JPEG textures at quality 95 when the new
-  optional `ParseOptions(imageCodec: ...)` is provided) directly into
-  `Scene.textures` and `InstancedScene.textures` once per unique `(texture,
-  colorizeType, color, avgColor)`, using `<mat:texture avgColor>` in 2021+ VFF
-  files (falling back to the decoded pixel mean only when `avgColor` is absent),
-  matching `SUTextureGetColorizedImageRep` within `1/255`, keeping sRGB
-  `baseColorFactor`, and clearing `extras.sketchup.colorized` so `toGlb` /
-  `toInstancedGlb` embed the baked image without re-decoding (**Changed results**
-  for `Scene.textures`, `InstancedScene.textures`, and `gltfMaterials` `extras`
-  on colorized materials) (#285).
-- **Material of text labels and dimensions:** `TextEntity.materialId` and
-  `Dimension.materialId` (`int?`) are now populated across classic (pre-2021
-  MFC `CDrawingElement` material slot) and 2021+ VFF (`07D0 > 07D1`, including
-  `SkpModel.dimensions`) files, resolving through `SkpModel.materialsById` and
-  `Material.id` and remaining `null` when unpainted, matching C++ (#746) and
-  `SUDrawingElementGetMaterial` (**Changed results** for painted and default
-  `"*"`-material labels and dimensions) (#285).
-- **Writer options for in-memory textures, dimension text, polyline tags, and section planes:**
-  added `SkpBuilder.addTextureMaterialBytes` (PNG, JPEG, and TIFF bytes in
-  memory with automatic `.png` / `.jpg` / `.tif` stored filename fallback),
-  custom `text` on `addDimension`, `layer` on `addPolyline`, `layer` / `hidden` /
-  `locked` on `SkpBuilder.addSectionPlane`, `ComponentDefinitionBuilder.addSectionPlane`
-  for section planes inside component definitions, and `SectionPlane.layer` in
-  the classic reader, matching C++ (#762, #766, #285).
-- **Classic model styles and full `Style` metadata:** `SkpModel.styles` is now
-  populated for classic SketchUp 6–2020 files (`lib/src/legacy_styles.dart`)
-  with `name`, `description`, `frontColor`, `backColor`, `items` (`Map<int,
-  StyleItem>` with `style.xml`-spelled values, including item `2005` Material
-  Transparency), empty `folder`, and `active`, `workingCopy`, and `modified`
-  flags, matching C++ (#739); 2021+ VFF styles (`styles/<folder>/style.xml` and
-  `0602 > 7869`) now also populate `description`, `items`, `folder`, `active`,
-  `workingCopy`, and `modified` (**Changed results** for `SkpModel.styles` on
-  classic SketchUp 6–2020 files and additional `Style` fields on 2021+ files)
-  (#285).
-- **Textured-material average colour in the classic writer:** `create()` and
-  `openExisting()` (`writeTexturedMaterial()`) now decode PNG textures via the
-  built-in `package:archive` PNG decoder and write SketchUp's unweighted
-  integer-floor RGBA average `[avg_r, avg_g, avg_b, avg_a, 0, avg_r, avg_g,
-  avg_b, 255]` into `CMaterial` instead of hardcoded white `(255, 255, 255)`,
-  matching `SUMaterialGetColor` and `SUTextureGetAverageColor` in `SketchUpAPI`;
-  JPEG, TIFF, and undecodable or oversize (`> 178,956,970` pixels) images keep
-  `(255, 255, 255, 255)` (**Changed results** for `Material.color` on PNG
-  textured materials written by `create()` / `openExisting()`) (#285).
-- **Classic scenes, `Page.selected`, nested-component vertex labels, and `SkpModel.camera`:**
-  `readPageList` now tries the four `(pid, compact)` scene-record layouts after
-  the schema/version default so SketchUp 2018 schema-12 compact scene lists
-  parse, `Page.selected` marks the active scene in both classic and 2021+ VFF
-  (`6D62`) files, classic `CText` labels attached to a vertex inside nested
-  components compose their instance path transforms into `TextEntity.point`,
-  `ViewCamera` / `SkpModel.camera` exposes the saved view across classic
-  (`CCamera`) and 2021+ VFF (`FA01 > 34BC`) files, and `_readEntityListInner`
-  guards null tags (`0x0000`) during slot-base candidate probing (**Changed
-  results** for classic scene lists, `Page.selected`, nested vertex label
-  points, and `SkpModel.camera`) (#754).
-- **Model and entity attribute dictionaries in `openExisting()`:**
-  `extractClassicDefaults()`, `buildBlankV17()`, `create()`, `openExisting()`,
-  and `parseLegacy()` now preserve every non-`ModelProperties` model attribute
-  dictionary (not only `GeoReference`, including empty `""` names and 0-key
-  dictionaries) and typed entity attribute dictionaries across component and
-  group definitions (`isGroup`), component instances, groups (`addGroupInstance`),
-  faces, solid and textured materials, and `Layer0` plus custom tags across all
-  13 classic `CAttributeNamed` value types (`Null`, `Byte`, `Short`, `Int32`,
-  `Float`, `Double`, `Bool`, `Color`, `Time`, `String`, `Array`, `Length`,
-  `Point3d`, `Vector3d`) (#559).
-- **Classic `openExisting()` settings across SketchUp 3–2020 and TIFF textures:**
-  `extractClassicDefaults()`, `buildBlankV17()`, `create()`, and `parseLegacy()`
-  now derive `AreaUnit = LengthUnit`, `VolumeUnit = LengthUnit`, and
-  `AreaPrecision = VolumePrecision = 2` when absent on SketchUp 2019 and older
-  files; decode SketchUp 8 `CSkpStyle` `kind = 5` RGBA colour and `kind = 3`
-  signed-int properties, SketchUp 3–6 tail `UnitsOptions` / `PageOptions` /
-  `SlideshowOptions`, SketchUp 4–5 `CCamera` tails, and SketchUp 3 inline
-  cameras, `CShadowInfo`, `"Style"` metadata, and `CSkFont` records; preserve
-  `DisplayShadows` and all non-style `CRenderingOptions` fields across schemas
-  `22..39`; round-trip the model `GeoReference` `CAttributeNamed` dictionary
-  (`SUModelIsGeoReferenced`); and carry little- and big-endian TIFF textures
-  (`II*\x00` / `MM\x00*`) verbatim via `CDib` `subtype = 3` (#559).
-- **OpenSKP defaults for the classic v17 blank document:** `buildBlankV17()` and
-  `create()` now build the `6,068`-byte classic `{17.0.1}` blank document with
-  OpenSKP's own defaults (`"OpenSKP Default"` plain white style with
-  `(242, 242, 242)` / `(148, 166, 184)` face shading, `(90, -120, 80)` `35°`
-  perspective start camera, `"Verdana"` `10` pt annotation font, unlocated
-  equinox shadow settings, decimal units, and deterministic OpenSKP style GUIDs),
-  while `openExisting()` extracts and preserves the opened file's own defaults;
-  removed `test/fixtures/blank_v17.skp` (**Changed results** for newly written
-  classic `.skp` start view and style) (#559).
-- **Text label `leader` vector in writer and reader:** `SkpBuilder.addText()`
-  and `ComponentDefinitionBuilder.addText()` now write `leader` directly into
-  the `CText` leader slot instead of `point + leader` (matching
-  `SUTextGetLeaderVector` in `SketchUpAPI`), and `TextEntity.leader` exposes the
-  stored 3-vector across classic (pre-2021) and 2021+ VFF files (`labelPoint`
-  retains the same stored value for compatibility; files written by earlier
-  versions of OpenSKP keep their stored `point + leader` value and cannot be
-  told apart) (#285).
-- **Hidden entities and back-side texture placement in scenes:** `buildScene()`
-  now omits faces (`Face.hidden`) and group/component placements carrying
-  SketchUp's *Hide* flag (and everything nested inside a hidden placement) by
-  default, `buildInstancedScene()` omits hidden faces from
-  `InstancedMeshResource` primitives while keeping hidden placements as
-  `InstancedNode` entries with `hidden == true`, and
-  `ParseOptions(includeHidden: true)` restores hidden geometry in both. Faces
-  sharing one textured material on front and back with differing UV placement —
-  whether painted on both sides or inheriting that texture on an unpainted side
-  from a painted enclosing instance or group — are now emitted as two
-  single-sided triangle sets with each side's own UVs, verified against
-  `SketchUpAPI` (`sdk_scene_hidden_back_uv_{2017,2020,2021}.skp`) and `create()`
-  (#754).
-- **Scene instance paint, tag, and inherited texture ground-truth tests:**
-  added `SketchUpAPI` 2017, 2020, 2021+ (`sdk_scene_instance_paint_{2017,2020,2021}.skp`)
-  and `create()` ground-truth verification across `parse()`, `buildScene()`, and
-  `buildInstancedScene()` for plain and textured painted component instances and
-  groups on non-default tags, inherited textured UVs on unpainted faces,
-  own-material face preservation, and two-level nested unpainted instances (#559).
-- **Tag line style name on `Layer`:** `Layer.lineStyle` (`String`, `""` when
-  unset) now exposes each tag's SketchUp line style name across 2021+ VFF
-  (`913C` / `0802`) and classic 2019–2020 (`CCustomLineStyle`) files, matching
-  `SULayerGetLineStyle` + `SULineStyleGetName` (#285).
-- **Exact attribute and entity strings:** 2021+ VFF `material.xml` material
-  names preserve literal tabs and `\n` (XML 1.0 §2.11 EOL normalization without
-  `XmlDocument`'s §3.3.3 whitespace folding, matching `SUMaterialGetName`),
-  2021+ `SkpModel.layers` resolves `Layer_*` material folders through
-  `8C3C > 8F3C` to the exact `8D3C` tag name (preserving `\r\n`, matching
-  `SULayerGetName`), and classic `CAttributeNamed` dictionaries with an empty
-  name (`""`) are preserved (#285).
-- **Classic v17 blank document built in code:** `create()` and `openExisting()`
-  now construct the empty SketchUp 2017 (`{17.0.1}`, `5,796` bytes) document
-  field by field in `lib/src/blank_document.dart` (`buildBlankV17()`) and take
-  every splice offset, length, and MFC store-map slot from that builder.
-  Removed `lib/src/scaffold_data.dart` and `lib/src/scaffold/blank_v17.skp` so
-  the published package ships no SketchUp-written bytes while keeping written
-  `.skp` output byte-identical (#559).
-
-- **Per-instance `InstancedNode.hidden` flag:** `buildInstancedScene()` now sets
-  `InstancedNode.hidden` (`bool?`) on every placed component instance and group
-  from its own SketchUp *Hide* flag across classic (pre-2021) and 2021+ VFF
-  files (`false` on `ROOT`, `null` when unset or on scenes read back with
-  `fromFragments`), matching TypeScript and Rust (#285, #527).
-
-- **Classic scene narrow-scan fallback:** when `readPageList` gives up on a
-  classic (pre-2021) `CViewPage` list with an unknown layout or capture-flags
-  word, `parseLegacy` now falls back to `scanPages` to recover scene `name` and
-  `hiddenLayers` for `0x0c00` / `0x0c20` scene records, matching Python, C++,
-  and Rust (#285).
-
-- **Definition- and model-level attribute dictionaries:** classic (pre-2021)
-  `CComponentDefinition` records now populate `Definition.attributeDictionaries`
-  with typed values; `SkpModel.attributeDictionaries` (shared on
-  `model.root.attributeDictionaries`) reads model-wide dictionaries from both
-  2021+ VFF (`F601`) and classic pre-2021 headers (excluding internal
-  `ModelProperties`); and `buildScene()` populates
-  `InstanceNode.definitionAttributeDictionaries` stringified (#285).
-- **Attribute dictionaries in JSON export:** `toJson(model, scene)` now
-  writes `attribute_dictionaries` alongside `properties` on every
-  `scene_hierarchy` node and `mesh_index` entry (#285).
-- **Face-anchored text points:** classic (SketchUp 3–2020) `CText` records
-  anchored on a `CFace` (`connKind == 7`) and 2021+ VFF `0x55F0` texts with
-  `0x5209 == 7` now reconstruct `TextEntity.point` in the target face's
-  outer-loop basis and lift it through any component or group instance path,
-  matching `SUTextGetPoint` (#559).
-- **Classic text anchors and labels:** classic (pre-2021) `CText` vertex
-  anchors (`connKind == 2`) only resolve when `connectionPaths` carries no
-  `extra` reference or nested instance paths, `_textDelimiter` never borrows
-  bytes from before `r.pos`, and unanchored `ctype == 2` fallback scans never
-  read into `labelPoint`, keeping `texts` identical across all six ports
-  (#559).
-- **Material names on scenes and GLB:** `buildScene()` and
-  `buildInstancedScene()` keep each SketchUp material's `name` on
-  `gltfMaterials` (leaving unpainted face materials unnamed) and keep
-  differently named materials of the same colour separate; `toGlb` /
-  `exportGlb` and `toInstancedGlb` / `exportInstancedGlb` write `name` into
-  glTF `materials` (#285).
-- **Colorized textures in GLB:** `toGlb` / `exportGlb` and `toInstancedGlb` /
-  `exportInstancedGlb` with `textures: true` bake colorized PNG textures out of
-  the box (shift or tint within 1/255 of SketchUp's own result, once per
-  colour, using the existing `archive` dependency). Pass an optional
-  `SkpImageCodec` (`imageCodec:`) to also bake colorized JPEG textures at
-  quality 95; without it, colorized JPEGs keep their tinted factor with one
-  warning. JPEG EXIF `APP1` orientation blocks are stripped without
-  re-encoding, and textures above 178,956,970 pixels keep their source bytes
-  and tinted factor with one warning (#285).
-- **SketchUp 3 files:** curves and arcs, painted component and group instances,
-  text fonts, infinite guide lines and zero-material headers in SketchUp 3
-  (`{3.0.x}`) files are read properly (#284).
-- **Color by Tag:** `SkpModel.colorByTag` reads SketchUp's active *Color by Tag*
-  (`DisplayColorByLayer`) style setting in SketchUp 4–2020 and 2021+ files
-  (#697).
-- **Textures and writer parity:** `addFace` and `addCircle` solve `frontUv` /
-  `backUv` in SketchUp's normal-derived basis and scale pins by
-  `(appliedWidth, appliedHeight)`; `openExisting()` and `toDartCode()` keep
-  `appliedHeight` instead of resetting it to `1.0` (#696). Faces with both UV
-  pins and attributes keep their attribute dictionaries in SketchUp, and curves
-  drawn over existing edges split cleanly without dropping the curve (#693).
-- **Changed results:** `buildScene()` and `buildInstancedScene()` project
-  default face UVs in SketchUp's basis (changing UVs on nearly horizontal and
-  downward textured faces to match SketchUp and Python, #696), keep front and
-  back sides separate whenever they do not resolve to the same material even if
-  their RGB colours match (#697), keep differently named materials of the same
-  colour separate on scenes, GLB, and OBJ/MTL exports (#285), and with
-  `ParseOptions(unpaintedFaces: 'tag')`
-  colour each unpainted face side by its own `Face.layer` tag before falling
-  back to the placement's tag (#697), and preserve tabs, line breaks, and empty
-  dictionary names in VFF material/tag names and classic attribute dictionaries
-  (#285).
+- **No file made by SketchUp is in the package any more.** The empty document
+  `create()` starts from is built in code, and new files open with OpenSKP's
+  own defaults (a plain white style, no geo-location, decimal units). Every new
+  file gets its own random GUID (`setGuid()` for a fixed one).
+- **Models look as they do in SketchUp:** colorized textures are tinted in
+  `Scene`, `InstancedScene` and GLB files; hidden faces, groups and components
+  are left out of scenes and exports; a face textured on both sides keeps each
+  side's own placement; per-face tag colours and `SkpModel.colorByTag` are read;
+  materials keep their SketchUp names in scenes and GLB.
+- **More files open, and more of what is in them:** SketchUp 3 files; scenes of
+  files SketchUp 2018 saved, `Page.selected` and `SkpModel.camera`; the styles
+  of classic files; `materialId` on texts and dimensions; `Layer.lineStyle`;
+  text labels attached to a face or to a vertex inside a component;
+  definition- and model-level attribute dictionaries (also in the JSON
+  export); `InstancedNode.hidden`.
+- **Writer:** `addTextureMaterialBytes` for textures in memory, custom
+  dimension `text`, a tag on polylines, section-plane options. `openExisting()`
+  keeps every attribute dictionary and the settings of SketchUp 3 to 2020
+  files. Three bugs found with SketchUp's own library are fixed.
+- `toIfc(schema: 'IFC2X3')` writes valid files.
+- **Changed results:** files with hidden geometry give fewer triangles;
+  `Scene.textures` hold the tinted image of a colorized texture and the
+  material no longer carries `extras.sketchup.colorized`; differently named
+  materials of the same colour stay separate; `addText()` stores the leader as
+  a vector; strings keep leading and trailing whitespace; `styles` on classic
+  files, `materialId` and `point` on annotations are filled where they were
+  empty.
+- Classes that **implement** the model interfaces need the new members.
 
 ## 1.7.0
 
