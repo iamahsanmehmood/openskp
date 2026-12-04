@@ -476,7 +476,7 @@ std::cout &lt;&lt; scene.glb_primitives.size() &lt;&lt; " mesh primitives\n";</c
 
   <div class="fn-block">
     <div class="fn-body">
-      <div class="fn-desc">OpenSKP can also go the other direction: <code>create()</code> returns an <code>SkpBuilder</code> that assembles a genuine legacy MFC <code>CArchive</code>-format <code>.skp</code> file (SketchUp 2013–2020) from nothing — geometry, materials, layers, component definitions, and groups — with <strong>no SketchUp SDK</strong> involved at import, build, or save time. It works by inverting this project's own reader logic, starting from an empty document that is built in code: no file made by SketchUp is bundled.</div>
+      <div class="fn-desc">OpenSKP can also go the other direction: <code>create()</code> returns an <code>SkpBuilder</code> that assembles a genuine legacy MFC <code>CArchive</code>-format <code>.skp</code> file (saved as SketchUp 2017, which every later SketchUp opens) from nothing — geometry, materials, layers, component definitions, and groups — with <strong>no SketchUp SDK</strong> involved at import, build, or save time. It works by inverting this project's own reader logic, starting from an empty document that is built in code: no file made by SketchUp is bundled.</div>
       <div class="fn-desc">Every feature on this page has been validated feature-by-feature against the <strong>real SketchUp SDK</strong> (<code>SketchUpAPI.dll</code>), not just against this project's own reader — and it holds up rebuilding complex, real architectural models, not only synthetic test fixtures.</div>
       <div class="callout callout-info">Landed in Python first, then ported to TypeScript, .NET, Dart, and C++ — the identical feature set is now available in all five languages (<a href="https://github.com/iamahsanmehmood/openskp/blob/main/CHANGELOG.md#110--2026-08-20" target="_blank" rel="noopener">1.1.0</a>). Combined with the export formats below, this makes OpenSKP a genuine <strong>SketchUp file converter</strong> in both directions this project targets: build a <code>.skp</code> from nothing, or convert an existing one to glTF/OBJ/STL/PLY/DXF/IFC4/JSON.</div>
     </div>
@@ -655,7 +655,7 @@ builder.save("building_edited.skp")</code></pre>
   <div class="fn-block">
     <div class="fn-head"><div><div class="fn-name">Known fidelity gaps</div></div></div>
     <div class="fn-body">
-      <div class="fn-desc">The returned <code>warnings</code> list is the honest, per-file account of what couldn't be faithfully reproduced. Only a legacy-format (2013–2020) source is accepted, for the same reason the writer only ever produces that format. Round-trip-validated against real, non-writer-authored architectural models, not just files this project's own writer produced.</div>
+      <div class="fn-desc">The returned <code>warnings</code> list is the honest, per-file account of what couldn't be faithfully reproduced. Only a classic-format source (SketchUp 3 to 2020) is accepted, because <code>open_existing()</code> saves in the classic format. Round-trip-validated against real, non-writer-authored architectural models, not just files this project's own writer produced.</div>
       <div class="tblwrap">
       <table class="doc-table">
         <thead><tr><th>Gap</th><th>Detail</th></tr></thead>
@@ -812,7 +812,7 @@ def build():
     <div class="sec-icon"><svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"></polyline><rect x="1" y="3" width="22" height="5"></rect><line x1="10" y1="12" x2="14" y2="12"></line></svg></div>
     <div>
       <div class="sec-title">Legacy Format Support</div>
-      <div class="sec-sub">SketchUp 2013–2020, classic MFC container</div>
+      <div class="sec-sub">SketchUp 3 to 2020, classic MFC container</div>
     </div>
   </div>
 
@@ -1053,7 +1053,7 @@ ifc.export(scene, "output.ifc", classifier=my_classifier)
 # 2. Or widen the built-in classifier's search instead of replacing it
 ifc.export(scene, "output.ifc", classify_using_full_path=True)</code></pre>
       <div class="fn-desc"><code>classify_using_full_path</code> is off by default on purpose: it matches keywords against a part's full ancestor hierarchy path (e.g. a "Stud 12" under a "Wall Frame" component would match on "Wall Frame"), which is broader and noisier than matching the part's own name/layer — good for a file where individual parts are never named or tagged usefully, but can mistype an element based on its container rather than itself. Try without it first.</div>
-      <div class="fn-desc" style="margin-top:14px"><strong>Automatic, no flag needed</strong> — two things carry through from the source file without any option to set: every attribute dictionary an instance carries (not just SketchUp's own Dynamic Component attributes) becomes its own <code>Pset_&lt;dictionary-name&gt;</code> in the IFC output, useful for third-party plugin data (steel-detailing tools, structural framing plugins) that would otherwise have no path into the exported model at all; and per-layer visibility carries through as <code>IfcPresentationLayerWithStyle.LayerOn</code>, from <code>Scene.layer_hidden</code> — currently correct for legacy (2013–2020) source files, while VFF (2021+) source files always report visible in this specific export path today, a known gap tracked on the <a href="https://github.com/iamahsanmehmood/openskp/blob/main/ROADMAP.md" target="_blank" rel="noopener">roadmap</a>.</div>
+      <div class="fn-desc" style="margin-top:14px"><strong>Automatic, no flag needed</strong> — two things carry through from the source file without any option to set: every attribute dictionary an instance carries (not just SketchUp's own Dynamic Component attributes) becomes its own <code>Pset_&lt;dictionary-name&gt;</code> in the IFC output, useful for third-party plugin data (steel-detailing tools, structural framing plugins) that would otherwise have no path into the exported model at all; and per-layer visibility carries through as <code>IfcPresentationLayerWithStyle.LayerOn</code>, from <code>Scene.layer_hidden</code>, for classic and 2021+ source files alike.</div>
     </div>
   </div>
 </section>
