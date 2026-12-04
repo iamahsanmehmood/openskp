@@ -175,7 +175,7 @@ declare const process: any;
  * one pays for work only the other needs.
  *
  * Transparently handles both the modern VFF/ZIP container (SketchUp 2021+)
- * and the classic pre-2021 MFC CArchive container (SketchUp 2013-2020).
+ * and the classic pre-2021 MFC CArchive container (SketchUp 3 to 2020).
  */
 function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData {
   const t0 = Date.now();
@@ -605,7 +605,7 @@ function modelColorByTag(modelData: Uint8Array): boolean {
  * Parse a SketchUp (.skp) file from an ArrayBuffer.
  *
  * Transparently handles both the modern VFF/ZIP container (SketchUp 2021+)
- * and the classic pre-2021 MFC CArchive container (SketchUp 2013-2020).
+ * and the classic pre-2021 MFC CArchive container (SketchUp 3 to 2020).
  *
  * Fast and memory-light regardless of file size: this returns each
  * definition's raw geometry exactly once, with no scene-graph instancing

@@ -50,7 +50,7 @@ namespace OpenSkp
     /// why):
     ///
     /// <list type="bullet">
-    /// <item>Only a legacy-format (SketchUp 2013-2020) source file is
+    /// <item>Only a legacy-format (SketchUp 3 to 2020) source file is
     /// accepted - Create.cs never writes any other format, so a modern
     /// VFF (2021+) source can't be faithfully round-tripped through it.</item>
     /// <item>Per-edge hidden/soft/smooth flags are applied per-FACE, not
@@ -99,7 +99,7 @@ namespace OpenSkp
             if (!Legacy.IsLegacy(raw))
             {
                 throw new SkpWriteException(
-                    $"'{path}' is not a legacy-format (SketchUp 2013-2020) .skp file - "
+                    $"'{path}' is not a legacy-format (SketchUp 3 to 2020) .skp file - "
                     + "OpenSkp.Create only ever writes that format, so only a legacy-format "
                     + "source file can be rebuilt through it (see this file's own header comment "
                     + "for why an arbitrary existing file can't simply be patched)");

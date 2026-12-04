@@ -6,7 +6,7 @@ using System.Text;
 namespace OpenSkp
 {
     /// <summary>
-    /// Legacy (classic MFC) SketchUp .skp parser - SketchUp 2013-2020 era.
+    /// Legacy (classic MFC) SketchUp .skp parser - SketchUp 3 to 2020 era.
     ///
     /// Pre-2021 .skp files are not VFF/ZIP containers: after the same UTF-16
     /// header records, the body is one uncompressed MFC CArchive object

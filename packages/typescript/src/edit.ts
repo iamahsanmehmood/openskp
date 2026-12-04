@@ -42,7 +42,7 @@
  * see each module's own docstring for why, exactly mirroring Python's
  * own module docstring's disclosure):
  *
- * - Only a **legacy-format** (SketchUp 2013-2020) source file is
+ * - Only a **legacy-format** (SketchUp 3 to 2020) source file is
  *   accepted - `create.ts` never writes any other format, so a modern
  *   VFF (2021+) source can't be faithfully round-tripped through it.
  * - Per-edge hidden/soft/smooth flags are applied per-FACE, not per-edge
@@ -183,7 +183,7 @@ export function openExisting(
   if (!isLegacy(head)) {
     throw new SkpWriteError(
       `${typeof source === 'string' ? JSON.stringify(source) : 'the given buffer'} is not a legacy-format ` +
-        '(SketchUp 2013-2020) .skp file - create.ts only ever writes that format, so only a legacy-format ' +
+        '(SketchUp 3 to 2020) .skp file - create.ts only ever writes that format, so only a legacy-format ' +
         "source file can be rebuilt through it (see edit.ts's own module docstring for why an arbitrary " +
         'existing file cannot simply be patched)'
     );
