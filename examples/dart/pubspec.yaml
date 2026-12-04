@@ -1,0 +1,9 @@
+name: openskp_example
+description: Read a .skp file with the published openskp package, print a summary and export GLB.
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  openskp: 1.7.0
