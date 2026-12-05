@@ -32,27 +32,26 @@ import logging
 import os
 from typing import Any, Dict
 
-from .glb import _GltfMaterialCache, _primitive_to_trimesh
+from .glb import _M_TO_MM, _GltfMaterialCache, _primitive_to_trimesh, _unit_scale
 
 logger = logging.getLogger(__name__)
 
 
-def _gltf_matrix_to_numpy_mm(m):
+def _gltf_matrix_to_numpy(m, scale: float = _M_TO_MM):
     """Convert a 16-element column-major, METRE-space glTF matrix
     (:attr:`openskp.instanced_scene.InstancedNode.matrix`) into a 4x4
-    row-major numpy matrix with its translation rescaled to millimetres -
-    matching :mod:`openskp.export.glb`'s own mm output contract for vertex
-    positions. The rotation/scale block is unitless and is not rescaled,
+    row-major numpy matrix with its translation multiplied by *scale*, the
+    same scale the vertex positions get (1000 for millimetres, 1 for
+    metres). The rotation/scale block is unitless and is not rescaled,
     the same reasoning :func:`openskp.instanced_scene._to_gltf_matrix`
     already applies once (inches -> metres) when building the matrix."""
     import numpy as np
 
-    m_to_mm = 1000.0
     return np.array(
         [
-            [m[0], m[4], m[8], m[12] * m_to_mm],
-            [m[1], m[5], m[9], m[13] * m_to_mm],
-            [m[2], m[6], m[10], m[14] * m_to_mm],
+            [m[0], m[4], m[8], m[12] * scale],
+            [m[1], m[5], m[9], m[13] * scale],
+            [m[2], m[6], m[10], m[14] * scale],
             [m[3], m[7], m[11], m[15]],
         ],
         dtype=float,
@@ -101,7 +100,9 @@ def export(
         output_path: Filesystem path for the output ``.glb`` file.
         coordinate_system: Target coordinate system. Currently only
             ``"y-up"`` (glTF standard) is supported.
-        units: Target unit system. Currently only ``"mm"`` is supported.
+        units: ``"m"`` writes metres, glTF's own unit. ``"mm"`` (the
+            default for now) writes millimetres; it changes to ``"m"`` in a
+            later release. See :func:`openskp.export.glb.export`.
         textures: Embed the scene's texture images in the GLB. Off by
             default - see :func:`openskp.export.glb.export`'s own
             ``textures`` parameter for the full explanation; the same
@@ -116,8 +117,8 @@ def export(
 
     Raises:
         RuntimeError: If *skp_file* has not been parsed yet.
-        NotImplementedError: If *coordinate_system* or *units* request
-            anything other than the only values currently implemented.
+        NotImplementedError: If *coordinate_system* is not ``"y-up"`` or
+            *units* is not ``"m"`` or ``"mm"``.
     """
     import trimesh
 
@@ -133,10 +134,7 @@ def export(
             f"coordinate_system={coordinate_system!r} is not implemented; "
             "only 'y-up' (glTF standard) is currently supported."
         )
-    if units != "mm":
-        raise NotImplementedError(
-            f"units={units!r} is not implemented; only 'mm' is currently supported."
-        )
+    scale = _unit_scale(units)
 
     parsed = skp_file._parsed
     # Embedding textures decodes them with Pillow, which reads a TIFF, TGA or GIF
@@ -168,7 +166,8 @@ def export(
         for i, prim in enumerate(res.primitives):
             name = f"{res.id}_{i}"
             trimesh_scene.geometry[name] = _primitive_to_trimesh(
-                prim, scene_obj.gltf_materials, scene_obj.textures, textures, material_cache
+                prim, scene_obj.gltf_materials, scene_obj.textures, textures, material_cache,
+                scale=scale,
             )
             names.append(name)
         geometry_names[res.id] = names
@@ -179,7 +178,7 @@ def export(
         frame = f"n{node_counter[0]}"
         node_counter[0] += 1
         trimesh_scene.graph.update(
-            frame_to=frame, frame_from=parent_frame, matrix=_gltf_matrix_to_numpy_mm(node.matrix)
+            frame_to=frame, frame_from=parent_frame, matrix=_gltf_matrix_to_numpy(node.matrix, scale)
         )
         for i, name in enumerate(geometry_names.get(node.mesh_resource_id, []) if node.mesh_resource_id else []):
             # Geometry sits at the node's own frame - an identity-transform

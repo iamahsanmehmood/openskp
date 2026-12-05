@@ -9,7 +9,7 @@
 
 // Everything from './index' (the build keeps it as require('./index'), so
 // dist/cli.js loads dist/index.js instead of carrying a second copy).
-import { SkpFile, toGLB, toJSON, exportOBJ, exportSTL, exportPLY, exportDXF, exportIFC } from './index';
+import { SkpFile, toGLB, toInstancedGLB, toJSON, exportOBJ, exportSTL, exportPLY, exportDXF, exportIFC } from './index';
 import { nodeFs, nodePath } from './node-builtins';
 
 declare const process: any;
@@ -27,6 +27,11 @@ Inspect and convert SketchUp (.skp) files.
 commands:
   info FILE            Show metadata, entity counts, tags, and materials for a .skp file
   convert FILE OUTPUT  Convert a .skp file to a target format (${SUPPORTED_FORMATS.join(', ')})
+
+.glb options (a .glb file is written in metres, glTF's own unit):
+  --textures           Embed the texture images (off by default: they can make the file much larger)
+  --instanced          Store each component's mesh once and place it with transforms,
+                       instead of a copy for every placement
 
 options:
   -h, --help           show this help message and exit
@@ -79,7 +84,12 @@ function writeFile(outputPath: string, data: Uint8Array | string): void {
   fs.writeFileSync(outputPath, data);
 }
 
-function cmdConvert(file: string, output: string): number {
+interface GlbFlags {
+  textures?: boolean;
+  instanced?: boolean;
+}
+
+function cmdConvert(file: string, output: string, flags: GlbFlags = {}): number {
   const ext = nodePath().extname(output).toLowerCase();
   const supported = SUPPORTED_FORMATS.join(', ');
   if (!ext) {
@@ -90,14 +100,25 @@ function cmdConvert(file: string, output: string): number {
     console.error(`Error: Unsupported output format '${ext}'. Supported formats: ${supported}`);
     return 1;
   }
+  if (ext !== '.glb' && (flags.textures || flags.instanced)) {
+    console.error('Error: --textures/--instanced only apply to .glb output');
+    return 1;
+  }
 
   const skp = SkpFile.open(file);
   if (ext === '.json') {
     writeFile(output, JSON.stringify(toJSON(skp.parse(), skp.buildScene()), null, 2));
+  } else if (ext === '.glb') {
+    const textures = Boolean(flags.textures);
+    writeFile(
+      output,
+      flags.instanced
+        ? toInstancedGLB(skp.buildInstancedScene(), { textures })
+        : toGLB(skp.buildScene(), { textures })
+    );
   } else {
     const scene = skp.buildScene();
-    if (ext === '.glb') writeFile(output, toGLB(scene));
-    else if (ext === '.obj') exportOBJ(scene, output);
+    if (ext === '.obj') exportOBJ(scene, output);
     else if (ext === '.stl') exportSTL(scene, output);
     else if (ext === '.ply') exportPLY(scene, output);
     else if (ext === '.dxf') exportDXF(scene, output);
@@ -114,7 +135,7 @@ function cmdConvert(file: string, output: string): number {
  */
 export function main(argv: readonly string[] = process.argv.slice(2)): number {
   const { parseArgs } = process.getBuiltinModule('node:util');
-  let values: { help?: boolean; version?: boolean };
+  let values: { help?: boolean; version?: boolean; textures?: boolean; instanced?: boolean };
   let positionals: string[];
   try {
     ({ values, positionals } = parseArgs({
@@ -122,6 +143,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
       options: {
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean' },
+        textures: { type: 'boolean' },
+        instanced: { type: 'boolean' },
       },
       allowPositionals: true,
     }));
@@ -161,7 +184,14 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   }
 
   try {
-    return command === 'info' ? cmdInfo(rest[0]) : cmdConvert(rest[0], rest[1]);
+    if (command === 'info') {
+      if (values.textures || values.instanced) {
+        console.error('Error: --textures/--instanced only apply to convert');
+        return 2;
+      }
+      return cmdInfo(rest[0]);
+    }
+    return cmdConvert(rest[0], rest[1], { textures: values.textures, instanced: values.instanced });
   } catch (err) {
     console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
