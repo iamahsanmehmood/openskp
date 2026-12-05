@@ -13,9 +13,13 @@ from openskp.export import glb
 skp = SkpFile.open("model.skp")
 skp.parse()
 
-# Export to GLB
-glb.export(skp, "output.glb")
-print(f"GLB exported successfully!")
+# Export to GLB in metres, glTF's own unit. The API's default is still
+# millimetres ("mm") and changes to metres in a later release.
+glb.export(skp, "output.glb", units="m")
+print("GLB exported successfully!")
 
-# Export to GLB with custom options
-glb.export(skp, "output_yup.glb", coordinate_system="y-up", units="mm")
+# Also embed the textures, and keep each component's mesh once instead of
+# copying it for every placement.
+from openskp.export import instanced_glb
+
+instanced_glb.export(skp, "output_instanced.glb", units="m", textures=True)

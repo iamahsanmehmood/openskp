@@ -119,6 +119,9 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     if ext != ".kmz" and (any(v is not None for v in geo_args) or args.heading is not None):
         print("Error: --latitude/--longitude/--heading only apply to .kmz output", file=sys.stderr)
         return 1
+    if ext != ".glb" and (args.textures or args.instanced):
+        print("Error: --textures/--instanced only apply to .glb output", file=sys.stderr)
+        return 1
     if (args.latitude is None) != (args.longitude is None):
         print("Error: pass both --latitude and --longitude", file=sys.stderr)
         return 1
@@ -139,11 +142,14 @@ def _cmd_convert(args: argparse.Namespace) -> int:
 
             dae.export(SkpFile.open(src).build_scene(), dst)
         elif ext == ".glb":
-            from .export import glb
+            from .export import glb, instanced_glb
 
             skp = SkpFile.open(src)
             skp.parse()
-            glb.export(skp, str(dst))
+            # Metres, glTF's own unit, so any glTF reader opens the model at
+            # the right size (openskp#817). The API default is still "mm".
+            exporter = instanced_glb if args.instanced else glb
+            exporter.export(skp, str(dst), units="m", textures=args.textures)
         elif ext == ".json":
             from .export import json_export
 
@@ -280,6 +286,19 @@ def build_parser() -> argparse.ArgumentParser:
     geo.add_argument(
         "--heading", type=float,
         help="Degrees clockwise from true north that the model's green (+Y) axis points to (default 0)",
+    )
+    gltf = convert_parser.add_argument_group(
+        ".glb options",
+        "A .glb file is written in metres, glTF's own unit.",
+    )
+    gltf.add_argument(
+        "--textures", action="store_true",
+        help="Embed the texture images (off by default: they can make the file much larger)",
+    )
+    gltf.add_argument(
+        "--instanced", action="store_true",
+        help="Store each component's mesh once and place it with transforms, "
+        "instead of a copy for every placement",
     )
     convert_parser.set_defaults(func=_cmd_convert)
 

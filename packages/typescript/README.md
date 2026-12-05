@@ -135,6 +135,7 @@ npx openskp info model.skp
 
 # Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, or .json (inferred from extension)
 npx openskp convert model.skp output.glb
+npx openskp convert model.skp output.glb --textures --instanced  # embed textures, share component meshes
 npx openskp convert model.skp output.obj
 
 npx openskp --version

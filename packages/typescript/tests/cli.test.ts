@@ -86,6 +86,37 @@ describe('openskp convert', () => {
     }
   });
 
+  it('embeds textures and keeps components shared when asked (.glb only)', () => {
+    const readJson = (file: string) => {
+      const data = fs.readFileSync(file);
+      return JSON.parse(data.subarray(20, 20 + data.readUInt32LE(12)).toString('utf8'));
+    };
+    const meshesPerNode = (gltf: any) => {
+      const meshNodes = gltf.nodes.filter((n: any) => n.mesh !== undefined);
+      return new Set(meshNodes.map((n: any) => n.mesh)).size / meshNodes.length;
+    };
+    // A model with textures: images only with --textures.
+    const textured = path.join(__dirname, 'fixtures', 'capilla_quiroz_v17.skp');
+    const plain = path.join(tmp, 'plain.glb');
+    const withTextures = path.join(tmp, 'textures.glb');
+    expect(main(['convert', textured, plain])).toBe(0);
+    expect(main(['convert', textured, withTextures, '--textures'])).toBe(0);
+    expect(readJson(plain).images ?? []).toHaveLength(0);
+    expect(readJson(withTextures).images.length).toBeGreaterThan(0);
+
+    // Repeated chairs: one mesh per placement when baked, shared with --instanced.
+    const baked = path.join(tmp, 'baked.glb');
+    const instanced = path.join(tmp, 'instanced.glb');
+    expect(main(['convert', CHAIR_AND_TABLE, baked])).toBe(0);
+    expect(main(['convert', CHAIR_AND_TABLE, instanced, '--instanced'])).toBe(0);
+    expect(meshesPerNode(readJson(baked))).toBe(1);
+    expect(meshesPerNode(readJson(instanced))).toBeLessThan(1);
+    expect(err).toEqual([]);
+
+    expect(main(['convert', CHAIR_AND_TABLE, path.join(tmp, 'model.stl'), '--textures'])).toBe(1);
+    expect(err).toEqual(['Error: --textures/--instanced only apply to .glb output']);
+  });
+
   it('accepts an upper-case extension', () => {
     const dst = path.join(tmp, 'model.STL');
     expect(main(['convert', CHAIR_AND_TABLE, dst])).toBe(0);
