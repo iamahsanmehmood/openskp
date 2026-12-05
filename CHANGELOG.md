@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: `Face.layer_name` and `Edge.layer_name` (#816)
+
+- The typed model now gives a face's and an edge's tag name, `""` for the default, as the `layer` string of the other ports does. `Face.layer` and `Edge.layer` are unchanged: they stay the layer id.
+
 ### Changed — all six languages: the classic format is named as SketchUp 3 to 2020
 
 - The error `open_existing()` gives for a 2021+ file, and the comments of the classic reader and the editor, said "SketchUp 2013-2020". They now say "SketchUp 3 to 2020", which is what the readers and `open_existing()` accept. Only the wording changes; code that matches on the old error text needs the new one.

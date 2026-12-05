@@ -94,6 +94,10 @@ for layer in model.layers:
 for defn in model.definitions.values():
     print(f"{defn.name}: {len(defn.faces)} faces, {len(defn.vertices)} vertices")
 
+# Tags on faces and edges ("" is the default tag; .layer is the raw layer id)
+for face in model.root.faces.values():
+    print(face.layer_name)
+
 # Inspect resolved, world-space scene hierarchy (opt-in, heavier)
 scene = skp.build_scene()
 for inst in scene.scene_hierarchy.children:

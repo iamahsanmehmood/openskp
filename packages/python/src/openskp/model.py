@@ -112,7 +112,7 @@ class Edge:
         layer: This edge's own layer id, or ``None`` when the file
             carries no explicit override (SketchUp's own display then
             falls back to whatever layer the containing instance/
-            placement is on - resolve via :attr:`SkpModel.layers`).
+            placement is on). For the tag's name use ``layer_name``.
             Only meaningful for a *loose* edge (one no face uses) - a
             face-bounded edge's layer is cosmetic, since the face itself
             carries the layer that actually matters for rendering. Added
@@ -126,6 +126,8 @@ class Edge:
             Edges sharing the same curve_id were drawn as one continuous
             multi-segment line/arc by the author; see
             :func:`loose_edge_runs` to walk them back into ordered runs.
+        layer_name: Name of the layer (tag) this edge is assigned to, or
+            ``""`` when the edge carries no explicit layer reference.
     """
 
     id: int
@@ -137,6 +139,7 @@ class Edge:
     layer: Optional[int] = None
     curve_id: Optional[int] = None
     persistent_id: int = 0
+    layer_name: str = ""
 
 
 @dataclass
@@ -179,14 +182,17 @@ class Face:
         uv_projected_back: Same for the face's back side.
         hidden: Whether the face is hidden (SketchUp's "Hide" on this
             specific face, not a layer/tag visibility toggle).
-        layer: This face's own layer id, or ``None`` when the file
-            carries no explicit override (falls back to whatever layer
-            the containing instance/placement is on - resolve via
-            :attr:`SkpModel.layers`). Previously only reachable through
+        layer: This face's own layer id; ``None``, or ``0`` in classic
+            files, when the file carries no explicit override (falls back
+            to whatever layer the containing instance/placement is on).
+            For the tag's name use ``layer_name``. Previously only reachable through
             :func:`SkpFile.build_scene`/``build_instanced_scene``'s
             internal, private builder state - a consumer working
             directly with :func:`SkpFile.parse`'s typed model had no way
             to read a face's own layer at all.
+        layer_name: Name of the layer (tag) this face is assigned to, or
+            ``""`` when the face carries no explicit layer reference
+            (default layer).
     """
 
     id: int
@@ -202,6 +208,7 @@ class Face:
     layer: Optional[int] = None
     persistent_id: int = 0
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    layer_name: str = ""
 
 
 # ── Layers & Materials ────────────────────────────────────────────────────
@@ -1088,6 +1095,10 @@ class SkpFile:
                 return ""
             return layer_id_to_name.get(lid, str(raw_layer))
 
+        def _layer_name(layer_id: Optional[int]) -> str:
+            # 0 is the classic format's "no layer reference", like None.
+            return layer_id_to_name.get(layer_id, str(layer_id)) if layer_id else ""
+
         # Convert defs_dict to Definition dataclasses
         for def_id, d in parsed["defs_dict"].items():
             builder = d["builder"]
@@ -1126,7 +1137,8 @@ class SkpFile:
                                             hidden=bool(flags & 0x01),
                                             layer=edge_layers_map.get(e_id),
                                             curve_id=edge_curves_map.get(e_id),
-                                            persistent_id=e_id if is_vff else edge_pids_map.get(e_id, 0))
+                                            persistent_id=e_id if is_vff else edge_pids_map.get(e_id, 0),
+                                            layer_name=_layer_name(edge_layers_map.get(e_id)))
                 # Populate faces
                 for f_id, f_data in faces.items():
                     defn.faces[f_id] = Face(
@@ -1136,6 +1148,7 @@ class SkpFile:
                         material_id=f_data.get("material_id"),
                         back_material_id=f_data.get("back_material_id"),
                         layer=f_data.get("layer"),
+                        layer_name=_layer_name(f_data.get("layer")),
                         uv_transform=f_data.get("uv_transform"),
                         uv_transform_back=f_data.get("uv_transform_back"),
                         uv_projected=f_data.get("uv_projected", False),
