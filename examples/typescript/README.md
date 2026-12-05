@@ -23,6 +23,31 @@ Wrote chair_and_table.glb
 
 `parse()` exposes the component definitions, tags, and materials. The root model's `instances` list contains the placements directly in the model. `buildScene()` prepares the geometry and `toGLB()` serializes it to `examples/web-viewer/samples/chair_and_table.glb`. Rerun the example to regenerate that file.
 
+## Write a model
+
+`write-vff.ts` writes a small room in SketchUp's current format (2021 and newer) with `createVff()`: a floor with a textured material, two walls, a bench component placed twice, and a `Furniture` tag. It then reads the file back with `SkpFile` and prints the counts. It needs openskp 1.8.0 or newer.
+
+From the repository root:
+
+```sh
+cd examples/typescript
+npm install
+npm run write-vff
+```
+
+```text
+Wrote room.skp
+SketchUp version: {25.0.571}
+Faces in the model: 3
+Component definitions: 1
+ - Bench: 6 faces
+Component instances: 2
+Materials: Tiles (textured), Blue
+Tags (layers): Layer0, Furniture
+```
+
+`Faces in the model` counts the faces placed directly in the model; the bench's faces belong to its definition. `room.skp` is written to the current folder.
+
 ## Bun
 
 The example runs unchanged in Bun. Checked with Bun 1.4.5 and openskp 1.8.0 on Linux aarch64:
