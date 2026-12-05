@@ -29,5 +29,5 @@ void main(List<String> args) {
   }
 
   exportGlb(file.buildScene(), output);
-  print('Wrote ${output.split(Platform.pathSeparator).last}');
+  print('Wrote ${output.split(RegExp(r'[/\\]')).last}');
 }

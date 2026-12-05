@@ -6,4 +6,4 @@ environment:
   sdk: ^3.11.0
 
 dependencies:
-  openskp: 1.7.0
+  openskp: 1.8.0
