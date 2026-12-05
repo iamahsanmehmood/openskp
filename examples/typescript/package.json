@@ -6,7 +6,8 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "start": "node index.ts"
+    "start": "node index.ts",
+    "write-vff": "node write-vff.ts"
   },
   "dependencies": {
     "openskp": "1.8.0"
