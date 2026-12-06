@@ -16,6 +16,10 @@ python examples/python/dataset_loading.py             # temporary dataset
 python examples/python/dataset_loading.py ./dataset   # keep the dataset
 ```
 
+The folder you pass must not exist yet or must be empty: the builder overwrites
+files there and deletes `arrays/*.npz` files it did not write, so the example
+refuses a non-empty folder.
+
 On Linux, `pip install torch` can pull in large GPU packages. For the CPU-only
 build, install it first with
 `pip install torch --index-url https://download.pytorch.org/whl/cpu`.

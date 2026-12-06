@@ -6,7 +6,9 @@ Usage: python examples/python/dataset_loading.py [out_dir]
 Builds a small dataset from four .skp files in this repository, prints faces per
 tag and materials per model with pandas, then wraps the records in a PyTorch
 Dataset and shows one item. With no out_dir, the dataset is written to a
-temporary folder and deleted at the end.
+temporary folder and deleted at the end. out_dir must not exist yet or must be
+empty, because the builder overwrites files there and removes unmatched
+arrays/*.npz.
 
 Needs: pip install "openskp>=1.8.0" pandas pyarrow torch
 Fields and arrays are described in docs/DATASET.md.
@@ -127,8 +129,12 @@ def report(out_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("out_dir", nargs="?", type=Path,
-                        help="keep the dataset here")
+                        help="keep the dataset here (new or empty folder)")
     args = parser.parse_args()
+    if args.out_dir and args.out_dir.exists() and (
+            not args.out_dir.is_dir() or any(args.out_dir.iterdir())):
+        parser.error(f"{args.out_dir} is not an empty directory; "
+                     "pass a new or empty folder")
     if args.out_dir:
         report(args.out_dir)
     else:
