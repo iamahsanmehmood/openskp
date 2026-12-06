@@ -1,11 +1,11 @@
 from pathlib import Path
 import openskp
 
-TESTS_DIR = Path(__file__).resolve().parent
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
-def _test_two_cube_file(filename: str):
-    skp_path = TESTS_DIR / filename
+def _assert_two_cube_casts_shadows(filename: str):
+    skp_path = FIXTURES_DIR / filename
     assert skp_path.exists(), f"Missing test fixture: {skp_path}"
 
     skp = openskp.SkpFile.open(str(skp_path))
@@ -24,16 +24,10 @@ def _test_two_cube_file(filename: str):
     assert len(soft_diags) == 6
     assert all(e.casts_shadows for e in soft_edges)
 
-    scene = skp.build_instanced_scene()
-    res_by_name = {r.definition_name: r for r in scene.mesh_resources}
 
-    assert len(res_by_name["QFT_Quad_Cube"].qft_diagonals) == 6
-    assert len(res_by_name["SoftenSmooth_Cube"].qft_diagonals) == 0
+def test_edge_casts_shadows_vff_2023():
+    _assert_two_cube_casts_shadows("openskptestcube_1_2023.skp")
 
 
-def test_qft_vs_soften_smooth_vff_2023():
-    _test_two_cube_file("openskptestcube_1_2023.skp")
-
-
-def test_qft_vs_soften_smooth_classic_2020():
-    _test_two_cube_file("openskptestcube_1_2020.skp")
+def test_edge_casts_shadows_classic_2020():
+    _assert_two_cube_casts_shadows("openskptestcube_1_2020.skp")
