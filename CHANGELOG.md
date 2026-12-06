@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: `Edge.casts_shadows` (#814)
+
+- `Edge.casts_shadows` field decoded across both modern VFF (`D307` bit `0x02`) and classic MFC (`CDrawBase`) `.skp` files.
+
 ### Changed — Python and TypeScript: `openskp convert` to `.glb` opens at the right size, with see-through glass (#817)
 
 - **Changed behaviour — Python command line:** `openskp convert model.skp model.glb` now writes metres, glTF's own unit. It wrote millimetres, so a glTF reader such as Unreal, Blender or three.js showed the model 1000 times too large. The TypeScript command line already wrote metres.

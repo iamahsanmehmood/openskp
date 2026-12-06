@@ -136,6 +136,7 @@ class Edge:
     soft: bool = False
     smooth: bool = False
     hidden: bool = False
+    casts_shadows: bool = True
     layer: Optional[int] = None
     curve_id: Optional[int] = None
     persistent_id: int = 0
@@ -1135,6 +1136,7 @@ class SkpFile:
                                             soft=bool(flags & 0x08),
                                             smooth=bool(flags & 0x10),
                                             hidden=bool(flags & 0x01),
+                                            casts_shadows=bool(flags & 0x02) if e_id in flags_map else True,
                                             layer=edge_layers_map.get(e_id),
                                             curve_id=edge_curves_map.get(e_id),
                                             persistent_id=e_id if is_vff else edge_pids_map.get(e_id, 0),

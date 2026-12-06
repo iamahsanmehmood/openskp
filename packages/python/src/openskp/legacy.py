@@ -620,9 +620,10 @@ def _drawbase(ar, r):
     else:
         layer = r.u16()
     if ar.ver < _FIRST_V4:
-        return {'mat': 0, 'hidden': 0, 'soft': 0, 'smooth': 0, 'layer': layer}
+        return {'mat': 0, 'hidden': 0, 'casts_shadows': 1, 'receives_shadows': 1, 'soft': 0, 'smooth': 0, 'layer': layer}
     return {'mat': struct.unpack_from('<H', b, 0)[0],
-            'hidden': b[2], 'soft': b[5], 'smooth': b[6],
+            'hidden': b[2], 'casts_shadows': b[3], 'receives_shadows': b[4],
+            'soft': b[5], 'smooth': b[6],
             'layer': layer}
 
 
@@ -2867,6 +2868,8 @@ def _add_edge(builder, slot, e, slots, pids=None):
     db = e.get('db') or {}
     flags = ((0x08 if db.get('soft') else 0)
              | (0x10 if db.get('smooth') else 0)
+             | (0x02 if db.get('casts_shadows', 1) else 0)
+             | (0x04 if db.get('receives_shadows', 1) else 0)
              | (0x01 if db.get('hidden') else 0))
     if flags:
         builder.edge_flags[slot] = flags
