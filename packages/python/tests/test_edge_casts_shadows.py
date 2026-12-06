@@ -1,11 +1,11 @@
 from pathlib import Path
 import openskp
 
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+TESTS_DIR = Path(__file__).resolve().parent
 
 
 def _assert_two_cube_casts_shadows(filename: str):
-    skp_path = FIXTURES_DIR / filename
+    skp_path = TESTS_DIR / "fixtures" / filename
     assert skp_path.exists(), f"Missing test fixture: {skp_path}"
 
     skp = openskp.SkpFile.open(str(skp_path))
