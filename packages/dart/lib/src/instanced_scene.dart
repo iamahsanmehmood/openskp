@@ -196,6 +196,9 @@ class InstancedScene {
   InstancedNode sceneHierarchy;
   List<InstancedMeshResource> meshResources;
   List<InstancedCurveResource> curveResources;
+
+  /// Same as `Scene.gltfMaterials`: `baseColorFactor` is sRGB (the SketchUp
+  /// colour divided by 255), not glTF's linear values.
   List<Map<String, dynamic>> gltfMaterials;
 
   /// Distinct texture images the placed materials use, deduplicated by

@@ -297,7 +297,20 @@ photo shown flags.
 | `sceneHierarchy` | tree | World-space instance nesting with resolved transforms |
 | `meshIndex` | map | Metadata (name, layer, position, dynamic properties) per baked mesh |
 | `glbPrimitives` | list | Triangulated positions/normals/indices, grouped by resolved color |
-| `gltfMaterials` | list | glTF-format PBR material definitions referenced by primitive |
+| `gltfMaterials` | list | glTF-format PBR material definitions referenced by primitive. `baseColorFactor` is the SketchUp colour / 255 (sRGB), not glTF's linear values: see below |
+
+**Colours in a scene are sRGB.** `gltfMaterials` has glTF's shape and names, but its
+`baseColorFactor` (`GltfMaterial::base_color_factor` in C++ and Rust) holds the SketchUp colour
+divided by 255: sRGB, from 0 to 1. glTF itself wants linear values there. So:
+
+- to show a scene in a renderer that expects linear colours (three.js, Unreal, most PBR engines),
+  convert red, green and blue with the sRGB formula first; alpha stays as it is;
+- to write a colour somewhere that expects sRGB (CSS, a DXF true colour), multiply
+  by 255 and use it as it is;
+- a GLB file written by the exporters is already linear, as glTF requires. Do not convert colours
+  read from the file a second time.
+
+The same holds for `buildInstancedScene()`'s materials.
 
 ## Export formats
 

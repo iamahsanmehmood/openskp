@@ -221,7 +221,8 @@ export interface InstancedScene {
    * supply it. */
   curveResources?: InstancedCurveResource[];
   /** glTF PBR materials referenced by {@link LocalPrimitive.materialIndex}.
-   * Same shape and construction as {@link SkpScene.gltfMaterials}. */
+   * Same shape and construction as {@link SkpScene.gltfMaterials}, so
+   * `baseColorFactor` is sRGB (SketchUp colour / 255), not linear. */
   gltfMaterials: unknown[];
   /** Distinct texture images, deduplicated by source bytes - same as
    * {@link SkpScene.textures}. */
