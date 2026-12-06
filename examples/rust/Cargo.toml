@@ -1,0 +1,10 @@
+[package]
+name = "openskp-example"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+# An example to read and run, not a crate to publish.
+publish = false
+
+[dependencies]
+openskp = { path = "../../packages/rust" }

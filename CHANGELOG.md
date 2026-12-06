@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+### Added — Python: `Edge.casts_shadows` (#814)
 
-- `Edge.casts_shadows` field decoded across both modern VFF (`D307` bit `0x02`) and classic MFC (`CDrawBase`) `.skp` files (#814).
+- `Edge.casts_shadows` field decoded across both modern VFF (`D307` bit `0x02`) and classic MFC (`CDrawBase`) `.skp` files.
+
+### Changed — Python and TypeScript: `openskp convert` to `.glb` opens at the right size, with see-through glass (#817)
+
+- **Changed behaviour — Python command line:** `openskp convert model.skp model.glb` now writes metres, glTF's own unit. It wrote millimetres, so a glTF reader such as Unreal, Blender or three.js showed the model 1000 times too large. The TypeScript command line already wrote metres.
+- **Python API:** `glb.export()` and `instanced_glb.export()` accept `units="m"`. The default stays `units="mm"` for now and **changes to `"m"` in a later release**; pass `units="mm"` explicitly to keep millimetres.
+- **Python:** the `.glb` now carries each material's `alphaMode`, so glass and other see-through materials are no longer opaque, and textured materials are `MASK` when their images are embedded. The other five languages already wrote it.
+- **Python and TypeScript command lines:** `openskp convert` takes `--textures` to embed the texture images and `--instanced` to store each component's mesh once instead of a copy for every placement. Both are off by default, as before, and only apply to `.glb` output.
+
+### Added — Python: `Face.layer_name` and `Edge.layer_name` (#816)
+
+- The typed model now gives a face's and an edge's tag name, `""` for the default, as the `layer` string of the other ports does. `Face.layer` and `Edge.layer` are unchanged: they stay the layer id.
 
 ### Changed — all six languages: the classic format is named as SketchUp 3 to 2020
 

@@ -1,0 +1,4 @@
+.dart_tool/
+pubspec.lock
+# the root .gitignore ignores bin/ for .NET
+!bin/

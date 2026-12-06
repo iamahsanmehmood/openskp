@@ -94,6 +94,10 @@ for layer in model.layers:
 for defn in model.definitions.values():
     print(f"{defn.name}: {len(defn.faces)} faces, {len(defn.vertices)} vertices")
 
+# Tags on faces and edges ("" is the default tag; .layer is the raw layer id)
+for face in model.root.faces.values():
+    print(face.layer_name)
+
 # Inspect resolved, world-space scene hierarchy (opt-in, heavier)
 scene = skp.build_scene()
 for inst in scene.scene_hierarchy.children:
@@ -105,8 +109,10 @@ for inst in scene.scene_hierarchy.children:
 ```python
 from openskp.export import glb, obj, stl, ply, dxf, ifc, json_export
 
-# Export to GLB (glTF 2.0 binary) - takes the SkpFile itself
-glb.export(skp, "output.glb")
+# Export to GLB (glTF 2.0 binary) - takes the SkpFile itself. units="m" writes
+# metres, glTF's own unit; the default is still "mm" and changes to "m" in a
+# later release.
+glb.export(skp, "output.glb", units="m")
 
 # Export to Wavefront OBJ (+ companion .mtl) - takes a built Scene
 obj.export(scene, "output.obj")
@@ -180,7 +186,8 @@ openskp dataset build ./skp_models ./out_dataset
 openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
 
 # Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, or .kmz (inferred from extension)
-openskp convert model.skp output.glb
+openskp convert model.skp output.glb                           # metres, glTF's own unit
+openskp convert model.skp output.glb --textures --instanced    # embed textures, share component meshes
 openskp convert model.skp output.obj
 openskp convert model.skp output.ifc
 openskp convert model.skp output.kmz            # geo-located model
