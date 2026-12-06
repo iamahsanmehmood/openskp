@@ -627,7 +627,6 @@ def _drawbase(ar, r):
             'layer': layer}
 
 
-
 # ── entity readers ───────────────────────────────────────────────────────
 
 def _read_vertex(ar, r):
