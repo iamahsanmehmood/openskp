@@ -191,6 +191,13 @@ class Scene {
   Map<String, MeshMetadata> meshIndex;
   List<GlbPrimitive> glbPrimitives;
   List<CurveSetMetadata> curveSets;
+
+  /// glTF-shaped material maps. `pbrMetallicRoughness.baseColorFactor` is the
+  /// SketchUp colour divided by 255: sRGB, 0 to 1, not glTF's linear values,
+  /// although the key has glTF's name. Convert red, green and blue to linear
+  /// before handing them to a renderer that expects linear colours; alpha
+  /// stays as it is. The GLB exporters do that conversion themselves, so the
+  /// files they write hold linear colours.
   List<Map<String, dynamic>> gltfMaterials;
 
   /// Distinct texture images the placed materials use, deduplicated by

@@ -735,7 +735,14 @@ export interface SkpScene {
   surfacePrimitives?: GlbPrimitive[];
   /** glTF PBR material definitions referenced by `GlbPrimitive.materialIndex`.
    * A material whose source had a texture image carries a `baseColorTexture`
-   * whose `index` points into {@link SkpScene.textures}. */
+   * whose `index` points into {@link SkpScene.textures}.
+   *
+   * `pbrMetallicRoughness.baseColorFactor` is the SketchUp colour divided by
+   * 255: sRGB, 0 to 1, not glTF's linear values, although the key has glTF's
+   * name. Convert red, green and blue to linear before handing them to a
+   * renderer that expects linear colours; alpha stays as it is. The GLB
+   * exporters do that conversion themselves, so the files they write hold
+   * linear colours. */
   gltfMaterials: unknown[];
   /** Axis-aligned bounds over every baked primitive, metres and Y-up, or
    * `null` when the scene has no geometry. Computed during the bake, so

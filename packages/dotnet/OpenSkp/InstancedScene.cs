@@ -177,6 +177,10 @@ namespace OpenSkp
         /// <summary>Deduplicated definition-local loose-edge curve resources.</summary>
         public List<InstancedCurveResource> CurveResources { get; set; } = new List<InstancedCurveResource>();
         /// <summary>glTF PBR material definitions indexed by <see cref="LocalPrimitive.MaterialIndex"/>.</summary>
+        /// <remarks>
+        /// As in <see cref="Scene.GltfMaterials"/>, <c>baseColorFactor</c> is sRGB (the SketchUp
+        /// colour divided by 255), not glTF's linear values.
+        /// </remarks>
         public List<object> GltfMaterials { get; set; } = new List<object>();
 
         /// <summary>Distinct texture images the placed materials use,

@@ -68,6 +68,10 @@ struct GlbPrimitive {
 };
 
 struct PbrMetallicRoughness {
+  /// The SketchUp colour divided by 255: sRGB, 0 to 1, not glTF's linear values, although the
+  /// field has glTF's name. Convert red, green and blue to linear before handing them to a
+  /// renderer that expects linear colours; alpha stays as it is. The GLB exporters do that
+  /// conversion themselves, so the files they write hold linear colours.
   std::array<double, 4> base_color_factor{1, 1, 1, 1};
   double metallic_factor{};
   double roughness_factor{0.8};

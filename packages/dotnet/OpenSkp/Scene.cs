@@ -174,6 +174,13 @@ namespace OpenSkp
         /// <summary>Baked world-space loose-edge polyline and arc runs.</summary>
         public List<CurveSetMetadata> CurveSets { get; set; } = new List<CurveSetMetadata>();
         /// <summary>glTF PBR material definitions indexed by <see cref="GlbPrimitive.MaterialIndex"/>.</summary>
+        /// <remarks>
+        /// <c>pbrMetallicRoughness.baseColorFactor</c> is the SketchUp colour divided by 255:
+        /// sRGB, 0 to 1, not glTF's linear values, although the key has glTF's name. Convert
+        /// red, green and blue to linear before handing them to a renderer that expects linear
+        /// colours; alpha stays as it is. The GLB exporters do that conversion themselves, so
+        /// the files they write hold linear colours.
+        /// </remarks>
         public List<object> GltfMaterials { get; set; } = new List<object>();
 
         /// <summary>Distinct texture images the placed materials use,

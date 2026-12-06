@@ -254,6 +254,13 @@ class Scene:
     # Loose-edge runs, one entry per chained polyline. Empty for a model
     # whose geometry is all faces (the overwhelmingly common case).
     curve_sets: List[CurveSetMetadata] = field(default_factory=list)
+    # glTF-shaped material dictionaries. The colour in
+    # pbrMetallicRoughness.baseColorFactor is the SketchUp colour divided
+    # by 255: sRGB, 0 to 1, NOT glTF's linear values, although the key has
+    # glTF's name. Convert red, green and blue to linear before handing
+    # them to a renderer that expects linear colours; alpha stays as it
+    # is. The GLB exporters do that conversion themselves, so the files
+    # they write hold linear colours.
     gltf_materials: List[Dict[str, Any]] = field(default_factory=list)
     # Distinct texture images the placed materials use, deduplicated by
     # source bytes. Empty when nothing placed in the scene is textured.

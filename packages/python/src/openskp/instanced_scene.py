@@ -223,6 +223,10 @@ class InstancedScene:
     # unique (definition, effective layer). Empty for a model whose
     # geometry is all faces - the common case. See InstancedCurveResource.
     curve_resources: List[InstancedCurveResource] = field(default_factory=list)
+    # Same as Scene.gltf_materials: baseColorFactor is the SketchUp colour
+    # divided by 255 (sRGB, 0 to 1), not glTF's linear values. Convert to
+    # linear for a renderer; GLB files written by the exporters already
+    # are.
     gltf_materials: List[Dict[str, Any]] = field(default_factory=list)
     # Distinct texture images the placed materials use, deduplicated by
     # source bytes - same as Scene.textures.

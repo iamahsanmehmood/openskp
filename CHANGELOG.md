@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — all six languages: the docs say that scene colours are sRGB (#832)
+
+- `gltf_materials` / `gltfMaterials` / `GltfMaterial::base_color_factor` of `Scene` and `InstancedScene` hold the SketchUp colour divided by 255 (sRGB, 0 to 1), not glTF's linear values; only GLB files written by the exporters are linear (#650). This is now said next to the field in every language and in `docs/API_DESIGN.md`. No behaviour changes.
+
 ### Added — Python: `Edge.casts_shadows` (#814)
 
 - `Edge.casts_shadows` field decoded across both modern VFF (`D307` bit `0x02`) and classic MFC (`CDrawBase`) `.skp` files.
@@ -507,7 +511,8 @@ Not included: the Python, TypeScript, .NET, Dart and Rust writers.
 >   `unpainted_faces="tag"` (`unpaintedFaces`, `UnpaintedFaces`, `ParseOptions::unpainted_faces`).
 >   Where a model's front and back colours differ, an unpainted face is two single-sided triangle
 >   sets; `Scene.surface_primitives` gives one copy of each face. Remove any sRGB-to-linear
->   conversion you did after loading an openskp GLB.
+>   conversion you did after loading an openskp GLB. This is for GLB files only: colours read
+>   from a scene object (`gltf_materials`) are still sRGB and still need your conversion.
 > - *IFC in TypeScript, .NET and Dart:* the default scale is millimetres, the unit the file declares
 >   (it was inches). Remove a conversion of your own.
 > - *Tags in scenes:* an untagged placement takes its faces' tag only when all of them have the same
