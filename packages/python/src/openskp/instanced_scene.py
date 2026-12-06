@@ -108,7 +108,6 @@ class InstancedMeshResource:
     definition_name: str
     variant_key: str
     primitives: List[LocalPrimitive] = field(default_factory=list)
-    qft_diagonals: tuple = ()
 
 
 @dataclass
@@ -640,41 +639,6 @@ def build_instanced_scene(
         if not primitives:
             return None
 
-        def _pt(v_id):
-            p = builder.vertices[v_id]
-            return (
-                p[0] * INCHES_TO_M,
-                p[2] * INCHES_TO_M,
-                -p[1] * INCHES_TO_M,
-            )
-
-        builder = d["builder"]
-        edge_flags = getattr(builder, "edge_flags", {})
-        qft_diags = []
-        real_edges = set()
-        for e_id, (v1_id, v2_id) in builder.edges.items():
-            if v1_id in builder.vertices and v2_id in builder.vertices:
-                pair = frozenset((_pt(v1_id), _pt(v2_id)))
-                flags = edge_flags.get(e_id, 0)
-                if (flags & 0x1A) == 0x18:
-                    qft_diags.append((_pt(v1_id), _pt(v2_id)))
-                else:
-                    real_edges.add(pair)
-
-        for f_data in builder.faces.values():
-            loops = f_data.get("loops") or ()
-            if len(loops) == 1 and len(loops[0]) == 4:
-                v_ids = []
-                for e_id, ori in loops[0]:
-                    if e_id in builder.edges:
-                        va, vb = builder.edges[e_id]
-                        v_ids.append(va if ori > 0 else vb)
-                if len(v_ids) == 4 and all(v in builder.vertices for v in v_ids):
-                    pts = [_pt(v) for v in v_ids]
-                    for a, b in ((pts[0], pts[2]), (pts[1], pts[3])):
-                        if frozenset((a, b)) not in real_edges:
-                            qft_diags.append((a, b))
-
         resource_id = f"mesh_{len(mesh_resources)}"
         mesh_resources.append(
             InstancedMeshResource(
@@ -683,10 +647,8 @@ def build_instanced_scene(
                 definition_name=d.get("name") or "",
                 variant_key=key,
                 primitives=primitives,
-                qft_diagonals=tuple(qft_diags),
             )
         )
-
         resource_id_by_key[key] = resource_id
         return resource_id
 
