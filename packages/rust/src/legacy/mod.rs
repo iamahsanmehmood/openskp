@@ -228,6 +228,8 @@ pub struct LegacyValue {
     pub back_mat: i32,
     pub layer: i32,
     pub hidden: i32,
+    pub casts_shadows: i32,
+    pub receives_shadows: i32,
     pub soft: i32,
     pub smooth: i32,
     pub r: i32,
@@ -288,6 +290,8 @@ impl Default for LegacyValue {
             back_mat: 0,
             layer: 0,
             hidden: 0,
+            casts_shadows: 1,
+            receives_shadows: 1,
             soft: 0,
             smooth: 0,
             r: 128,
@@ -680,10 +684,10 @@ fn add_edge(
     }
     let f = (if e.soft != 0 { 8 } else { 0 })
         | (if e.smooth != 0 { 16 } else { 0 })
+        | (if e.casts_shadows != 0 { 2 } else { 0 })
+        | (if e.receives_shadows != 0 { 4 } else { 0 })
         | i32::from(e.hidden != 0);
-    if f != 0 {
-        b.edge_flags.insert(id, f);
-    }
+    b.edge_flags.insert(id, f);
     // The edge's own layer, from the same drawbase a face's layer comes from
     // (Python's `_add_edge`): only a non-default id is stored, so "no layered
     // edge in this file" stays distinguishable from "not read".

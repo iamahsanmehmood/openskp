@@ -746,7 +746,10 @@ function earlyPreamble(ar: Archive, r: R): { attrs: any; pid: number; attrsSlot:
   return preamble(ar, r);
 }
 
-function drawbase(ar: Archive, r: R): { mat: number; hidden: number; soft: number; smooth: number; layer: number } {
+function drawbase(
+  ar: Archive,
+  r: R,
+): { mat: number; hidden: number; castsShadows: number; receivesShadows: number; soft: number; smooth: number; layer: number } {
   // SketchUp 3's draw block is 5 bytes, and they were identical for every
   // entity in the calibration file - painted and unpainted faces, edges,
   // groups - so nothing in them is decodable from what we have. Material
@@ -778,11 +781,13 @@ function drawbase(ar: Archive, r: R): { mat: number; hidden: number; soft: numbe
     layer = r.u16();
   }
   if (ar.ver < FIRST_V4) {
-    return { mat: 0, hidden: 0, soft: 0, smooth: 0, layer };
+    return { mat: 0, hidden: 0, castsShadows: 1, receivesShadows: 1, soft: 0, smooth: 0, layer };
   }
   return {
     mat: view.getUint16(0, true),
     hidden: b[2],
+    castsShadows: b[3],
+    receivesShadows: b[4],
     soft: b[5],
     smooth: b[6],
     layer,
@@ -3223,10 +3228,13 @@ function addEdge(
     builder.edgePids.set(slot, pid);
   }
   const db = e.db || {};
-  const flags = (db.soft ? 0x08 : 0) | (db.smooth ? 0x10 : 0) | (db.hidden ? 0x01 : 0);
-  if (flags) {
-    builder.edgeFlags.set(slot, flags);
-  }
+  const flags =
+    (db.soft ? 0x08 : 0) |
+    (db.smooth ? 0x10 : 0) |
+    ((db.castsShadows ?? 1) ? 0x02 : 0) |
+    ((db.receivesShadows ?? 1) ? 0x04 : 0) |
+    (db.hidden ? 0x01 : 0);
+  builder.edgeFlags.set(slot, flags);
   if (db.layer) {
     builder.edgeLayers.set(slot, db.layer);
   }

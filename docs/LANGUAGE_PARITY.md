@@ -73,6 +73,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Scene capture flags (`Page.capture_flags` / `use_*`, [#660](https://github.com/iamahsanmehmood/openskp/pull/660)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Construction lines/points reading (`layer` + `hidden`, legacy + VFF) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Per-edge/per-face layer, `Edge#curve` pointers, `ArcCurve` frames (legacy + VFF) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Edge shadow casting (`Edge.casts_shadows` / `castsShadows` / `CastsShadows`, 2021+ VFF `D307` bit `0x02` & classic `CDrawBase` byte 3; [#814](https://github.com/iamahsanmehmood/openskp/pull/814), [#835](https://github.com/iamahsanmehmood/openskp/issues/835)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `mesh_index[...].properties` & `attribute_dictionaries` populated (VFF + classic) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Scene building & observability** | | | | | | |
 | Scene baking / triangulation (`build_scene()`, hidden faces/placements skipped by default + `include_hidden`, `Scene.pages`, `Scene.unread_root_entities`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

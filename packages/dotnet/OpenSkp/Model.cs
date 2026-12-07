@@ -31,6 +31,10 @@ namespace OpenSkp
         public bool Smooth { get; set; }
         /// <summary>Whether the edge itself is explicitly hidden.</summary>
         public bool Hidden { get; set; }
+        /// <summary>Whether the edge casts shadows (<c>D307</c> bit <c>0x02</c> in 2021+ files,
+        /// <c>CDrawBase</c> byte 3 in SketchUp 4–2020 classic files; <c>true</c> when absent or in
+        /// files older than SketchUp 4).</summary>
+        public bool CastsShadows { get; set; } = true;
         /// <summary>SketchUp's own <c>Edge#curve</c> grouping: the id of the Curve this edge belongs
         /// to, or null when it belongs to none. Edges sharing a CurveId were drawn as one continuous
         /// multi-segment line or arc; if the curve is an arc, <see cref="Definition.Arcs"/> has it

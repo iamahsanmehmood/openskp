@@ -747,6 +747,8 @@ namespace OpenSkp
     {
         public int Mat;
         public int Hidden;
+        public int CastsShadows = 1;
+        public int ReceivesShadows = 1;
         public int Soft;
         public int Smooth;
         public int Layer;
@@ -1011,12 +1013,14 @@ namespace OpenSkp
             }
             if (ar.Ver < FirstV4)
             {
-                return new DrawBase { Layer = layer };
+                return new DrawBase { Layer = layer, CastsShadows = 1, ReceivesShadows = 1 };
             }
             return new DrawBase
             {
                 Mat = Tlv.ReadU16(b, 0),
                 Hidden = b[2],
+                CastsShadows = b[3],
+                ReceivesShadows = b[4],
                 Soft = b[5],
                 Smooth = b[6],
                 Layer = layer,
@@ -2992,11 +2996,12 @@ namespace OpenSkp
                 builder.EdgePids[slot] = pid;
             }
             var db = e.Db;
-            int flags = (db.Soft != 0 ? 0x08 : 0) | (db.Smooth != 0 ? 0x10 : 0) | (db.Hidden != 0 ? 0x01 : 0);
-            if (flags != 0)
-            {
-                builder.EdgeFlags[slot] = flags;
-            }
+            int flags = (db.Soft != 0 ? 0x08 : 0)
+                | (db.Smooth != 0 ? 0x10 : 0)
+                | (db.CastsShadows != 0 ? 0x02 : 0)
+                | (db.ReceivesShadows != 0 ? 0x04 : 0)
+                | (db.Hidden != 0 ? 0x01 : 0);
+            builder.EdgeFlags[slot] = flags;
             if (db.Layer != 0)
             {
                 builder.EdgeLayers[slot] = db.Layer;

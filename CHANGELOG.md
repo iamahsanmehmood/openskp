@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — TypeScript, .NET, Dart, C++ and Rust: `Edge.casts_shadows` (#835)
+
+- Ported `Edge.casts_shadows` (#814) to the remaining five languages: `Edge.castsShadows` in TypeScript (`packages/typescript/src/model.ts`) and Dart (`packages/dart/lib/src/model.dart`), `Edge.CastsShadows` in .NET (`packages/dotnet/OpenSkp/Model.cs`), `Edge::casts_shadows` in C++ (already populated in `packages/cpp`, now covered by the shared fixture tests and cross-language verification), and `Edge::casts_shadows` in Rust (`packages/rust/src/model.rs`).
+- 2021+ VFF files decode bit `0x02` of the edge's `D307` draw-flags record (defaulting to `true` when absent); classic MFC files decode `CDrawBase` byte 3 (`casts_shadows`, bit `0x02`, alongside byte 4 `receives_shadows`, bit `0x04`), returning `true` for SketchUp 3 (`< V4`) and as the default when no flag record is present.
+
 ### Fixed — all six languages: classic linear dimensions attached to geometry inside components, groups, edges, faces, and guides (#840)
 
 - Classic (`CDimensionLinear`) endpoint resolution in Python (`packages/python/src/openskp/legacy.py`), TypeScript (`packages/typescript/src/legacy.ts`), .NET (`packages/dotnet/OpenSkp/Legacy.cs`), Dart (`packages/dart/lib/src/legacy.dart`), C++ (`packages/cpp/src/legacy.cpp`), and Rust (`packages/rust/src/legacy/archive.rs`, `packages/rust/src/legacy/mod.rs`) now preserves and follows the full connection record instead of dropping endpoints whenever the instance path is non-empty or the target is not a bare `CVertex`.
