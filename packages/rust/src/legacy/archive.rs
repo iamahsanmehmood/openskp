@@ -8,9 +8,10 @@ use std::rc::Rc;
 use super::reader::R;
 use super::{
     anchored_text_connection, find_v20_filler_marker, legacy_connection_paths,
-    legacy_instance_has_guid, LegacyDimension, LegacyFaceAnchor, LegacyKind, LegacyObject,
-    LegacyPathEntry, LegacyPathResult, LegacySlotEntry, LegacyText, LegacyValue, FIRST_DIB_OBJECT,
-    FIRST_NAMED_INSTANCE, FIRST_SINGLE_PREAMBLE_LINE_STYLE, FIRST_V4, MAX_V20_FILLER_PAD,
+    legacy_instance_has_guid, LegacyDimConnection, LegacyDimension, LegacyFaceAnchor, LegacyKind,
+    LegacyObject, LegacyPathEntry, LegacyPathResult, LegacySlotEntry, LegacyText, LegacyValue,
+    FIRST_DIB_OBJECT, FIRST_NAMED_INSTANCE, FIRST_SINGLE_PREAMBLE_LINE_STYLE, FIRST_V4,
+    MAX_V20_FILLER_PAD,
 };
 use crate::internal::{guid_from_windows_bytes, read_f64, read_u16, read_u32, Error, Result};
 use crate::model::{constrained_offset_vector, TextEntity};
@@ -246,7 +247,7 @@ impl<'a> Archive<'a> {
     // With `allow_inline`, an object MFC wrote in full here (the first
     // reference to it) is read and registered, and its slot returned; without
     // it, that is an error.
-    fn entity_ref(&mut self, allow_inline: bool) -> Result<Option<u64>> {
+    fn entity_ref_full(&mut self, allow_inline: bool) -> Result<Option<LegacyPathEntry>> {
         let start = self.r.p;
         let tag = self.r.u16()?;
         if tag == 0 {
@@ -255,16 +256,29 @@ impl<'a> Archive<'a> {
         if tag == 0x7fff {
             let big = self.r.u32()?;
             if big & 0x8000_0000 == 0 {
-                return Ok(Some(u64::from(big)));
+                return Ok(Some(LegacyPathEntry {
+                    slot: u64::from(big),
+                    walker: false,
+                }));
             }
         } else if tag != 0xffff && tag & 0x8000 == 0 {
-            return Ok(Some(u64::from(tag)));
+            return Ok(Some(LegacyPathEntry {
+                slot: u64::from(tag),
+                walker: false,
+            }));
         }
         if !allow_inline {
             return Err(Error::runtime("entity ref is a new object"));
         }
         self.r.p = start;
-        Ok(Some(self.object(None)?.slot))
+        Ok(Some(LegacyPathEntry {
+            slot: self.object(None)?.slot,
+            walker: true,
+        }))
+    }
+
+    fn entity_ref(&mut self, allow_inline: bool) -> Result<Option<u64>> {
+        Ok(self.entity_ref_full(allow_inline)?.map(|e| e.slot))
     }
 
     // The instance paths that follow each connection ref (see
@@ -290,11 +304,6 @@ impl<'a> Archive<'a> {
             }
         }
         Ok(res)
-    }
-
-    fn connection_paths(&mut self) -> Result<bool> {
-        let res = self.connection_paths_full()?;
-        Ok(res.extra.is_none() && res.first.is_empty() && res.second.is_empty())
     }
 
     // The walker slot of the back-reference at the cursor, without moving it;
@@ -1195,31 +1204,54 @@ impl<'a> Archive<'a> {
             self.r.skip(5)?;
         }
         for second in [false, true] {
-            // [u32 type][u32 4][point3d]: type 1 stores the point
-            // inline.
+            // [u32 type][u32 4][point3d]: type 1 stores the point inline.
             let block = self.r.raw(32)?;
-            let mut point = (read_u32(block, 0)? == 1).then_some([
+            let conn_kind = read_u32(block, 0)?;
+            let params = [
                 read_f64(block, 8)?,
                 read_f64(block, 16)?,
                 read_f64(block, 24)?,
-            ]);
-            // The first reference to an anchored vertex can serialize
-            // it in full. Keep forward references unresolved until the
-            // complete archive is read (see fill).
-            let mut r = self.entity_ref(true)?;
-            if !self.connection_paths()? {
-                // Do not expose definition-local vertex coordinates as
-                // owner/world points until the nested instance path
-                // can also be resolved.
-                point = None;
-                r = None;
+            ];
+            // The first reference to an anchored vertex can serialize it in
+            // full. Keep forward references unresolved until the complete
+            // archive is read (see fill).
+            let target = self.entity_ref_full(true)?;
+            let paths = self.connection_paths_full()?;
+            let mut point = None;
+            let mut flat_ref = None;
+            let mut conn = None;
+            if paths.extra.is_none() && paths.second.is_empty() {
+                if conn_kind == 1 {
+                    if paths.first.is_empty() {
+                        point = Some(params);
+                    }
+                } else if let Some(target_entry) = target {
+                    if let Some(first) = paths.first.into_iter().collect::<Option<Vec<_>>>() {
+                        let path: Vec<LegacyPathEntry> = first
+                            .into_iter()
+                            .zip(paths.first_new)
+                            .map(|(slot, walker)| LegacyPathEntry { slot, walker })
+                            .collect();
+                        if path.is_empty() {
+                            flat_ref = Some(target_entry.slot);
+                        }
+                        conn = Some(LegacyDimConnection {
+                            kind: conn_kind,
+                            target: target_entry,
+                            path,
+                            params,
+                        });
+                    }
+                }
             }
             if second {
                 decoded.geometry.b = point;
-                decoded.connect2 = r;
+                decoded.connect2 = flat_ref;
+                decoded.connection2 = conn;
             } else {
                 decoded.geometry.a = point;
-                decoded.connect1 = r;
+                decoded.connect1 = flat_ref;
+                decoded.connection1 = conn;
             }
         }
         let placement = self.r.raw(if self.ver >= 6 { 72 } else { 68 })?;
