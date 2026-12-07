@@ -251,6 +251,21 @@ fn encode_utf8_like_cpp(cp: u64, out: &mut Vec<u8>) {
 
 // ── materials ───────────────────────────────────────────────────────────
 
+fn strip_leading_rel_prefix(raw: &str) -> String {
+    let normalized = raw.replace('\\', "/");
+    let mut s = normalized.trim();
+    loop {
+        if let Some(rest) = s.strip_prefix("./") {
+            s = rest;
+        } else if let Some(rest) = s.strip_prefix('/') {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    s.to_owned()
+}
+
 fn material_xml(zip: &Zip, path: &[u8], xml: &[u8]) -> Result<Option<RawMaterial>, SkpParseError> {
     let Some(tag) = find_open_tag(xml, 0, "material", true) else {
         return Ok(None);
@@ -296,40 +311,131 @@ fn material_xml(zip: &Zip, path: &[u8], xml: &[u8]) -> Result<Option<RawMaterial
             Some(s) => &path[..s],
             None => b"",
         };
-        let candidate = concat(&[folder, b"/", t.filename.as_bytes()]);
+
+        // 1. Image named by textureFilename.
         if !t.filename.is_empty() {
-            t.data = zip.get(&candidate)?;
-        }
-        if t.data.is_none() {
-            let prefix = concat(&[folder, b"/"]);
-            for n in &zip.names {
-                if n.starts_with(&prefix)
-                    && n.as_slice() != path
-                    && n.len() > 4
-                    && &n[n.len() - 4..] != b".xml"
-                {
-                    t.data = zip.get(n)?;
-                    if t.filename.is_empty() {
-                        t.filename = text(&basename(n));
+            let fn_clean = strip_leading_rel_prefix(&t.filename);
+            let fn_candidates = [
+                if folder.is_empty() {
+                    t.filename.as_bytes().to_vec()
+                } else {
+                    concat(&[folder, b"/", t.filename.as_bytes()])
+                },
+                if folder.is_empty() || fn_clean.is_empty() {
+                    fn_clean.as_bytes().to_vec()
+                } else {
+                    concat(&[folder, b"/", fn_clean.as_bytes()])
+                },
+                fn_clean.as_bytes().to_vec(),
+            ];
+            for cand in &fn_candidates {
+                if !cand.is_empty() {
+                    t.data = zip.get(cand)?;
+                    if t.data.is_some() {
+                        break;
                     }
-                    break;
                 }
             }
         }
+
+        // 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
         if t.data.is_none() {
-            if let Some(im) = find_open_tag(xml, 0, "image", false) {
-                let ip = attr(&xml[im.attrs], "path");
-                let ip = ip.trim_start_matches(['.', '/']).as_bytes();
-                for c in [ip.to_vec(), concat(&[folder, b"/", ip])] {
+            let img_scope = match find_element(xml, 0, "images").and_then(|el| el.body) {
+                Some(r) => &xml[r],
+                None => xml,
+            };
+            let mut from = 0;
+            while let Some(im) = find_open_tag(img_scope, from, "image", false) {
+                let next_from = im.end.saturating_add(1).min(img_scope.len());
+                if next_from <= from && from >= img_scope.len() {
+                    break;
+                }
+                from = next_from;
+                let ip = strip_leading_rel_prefix(&attr(&img_scope[im.attrs], "path"));
+                if ip.is_empty() {
+                    continue;
+                }
+                let ip_b = ip.as_bytes();
+                let candidates = [
+                    if folder.is_empty() {
+                        ip_b.to_vec()
+                    } else {
+                        concat(&[folder, b"/", ip_b])
+                    },
+                    ip_b.to_vec(),
+                ];
+                for c in &candidates {
                     if !c.is_empty() {
-                        t.data = zip.get(&c)?;
+                        t.data = zip.get(c)?;
                         if t.data.is_some() {
                             if t.filename.is_empty() {
-                                t.filename = text(&basename(&c));
+                                t.filename = text(&basename(c));
                             }
                             break;
                         }
                     }
+                }
+                if t.data.is_some() {
+                    break;
+                }
+            }
+        }
+
+        // 3. Folder fallback — never pick a file listed by <mat:pbrMR> or thumbnail.*.
+        if t.data.is_none() {
+            let mut excluded: BTreeSet<Vec<u8>> = BTreeSet::new();
+            if let Some(pbr_body) = find_element(xml, 0, "pbrMR").and_then(|el| el.body) {
+                let slice = &xml[pbr_body];
+                let mut pos = 0;
+                while let Some(lt_rel) = slice[pos..].iter().position(|&c| c == b'<') {
+                    let lt = pos + lt_rel;
+                    let Some(gt_rel) = slice[lt + 1..].iter().position(|&c| c == b'>') else {
+                        break;
+                    };
+                    let gt = lt + 1 + gt_rel;
+                    let tag_inner = &slice[lt + 1..gt];
+                    if !tag_inner.starts_with(b"/") {
+                        for key in ["path", "file_name"] {
+                            let rel = strip_leading_rel_prefix(&attr(tag_inner, key));
+                            if !rel.is_empty() {
+                                let rb = rel.as_bytes();
+                                excluded.insert(rb.to_vec());
+                                if !folder.is_empty() {
+                                    excluded.insert(concat(&[folder, b"/", rb]));
+                                }
+                            }
+                        }
+                    }
+                    pos = gt + 1;
+                }
+            }
+
+            let prefix = if folder.is_empty() {
+                Vec::new()
+            } else {
+                concat(&[folder, b"/"])
+            };
+            for n in &zip.names {
+                if !n.starts_with(&prefix) || n.as_slice() == path || n.ends_with(b"/") {
+                    continue;
+                }
+                let base = basename(n);
+                let base_low: Vec<u8> = base.iter().map(|c| c.to_ascii_lowercase()).collect();
+                if base_low.ends_with(b".xml")
+                    || base_low == b"thumbnail"
+                    || base_low.starts_with(b"thumbnail.")
+                {
+                    continue;
+                }
+                if excluded.contains(n.as_slice()) || excluded.contains(base.as_slice()) {
+                    continue;
+                }
+                t.data = zip.get(n)?;
+                if t.data.is_some() {
+                    if t.filename.is_empty() {
+                        t.filename = text(&base);
+                    }
+                    break;
                 }
             }
         }

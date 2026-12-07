@@ -3,6 +3,17 @@
 The releases 1.3.0 to 1.6.0 and the details of every release are in the
 [project changelog](https://github.com/iamahsanmehmood/openskp/blob/main/CHANGELOG.md).
 
+## Unreleased
+
+- **2021+ VFF texture image lookup order and PBR map exclusion:**
+  `Geometry._extractTexture` now checks `textureFilename` first, then
+  `<mat:images><mat:image path>` (with or without leading `./`, in the same
+  folder or another material's folder), and only then the `materials/<folder>/`
+  sibling fallback, while excluding `thumbnail.*` and any map listed by
+  `<mat:pbrMR>` (`normal_texture`, `roughness_texture`, `metallic_texture`,
+  `occlusion_texture`), matching `SUTextureGetImageRep` (**Changed results**
+  for 2025 PBR materials sharing colour textures across folders) (#285).
+
 ## 1.8.0
 
 - **No file made by SketchUp is in the package any more.** The empty document
