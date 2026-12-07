@@ -367,6 +367,24 @@ def test_materials_and_tags_are_shared_handles(tmp_path):
 
 
 
+def test_material_rgba_alpha_becomes_opacity(tmp_path):
+    builder = create_vff()
+    glass = builder.add_material("Glass", (170, 205, 225, 90))
+    explicit = builder.add_material("Explicit", (170, 205, 225, 90), opacity=0.5)
+    solid = builder.add_material("Solid", (10, 20, 30))
+    for index, material in enumerate((glass, explicit, solid)):
+        x = index * 20
+        builder.add_face(
+            [(x, 0, 0), (x + 10, 0, 0), (x + 10, 10, 0), (x, 10, 0)],
+            material=material,
+        )
+    model = parse_bytes(tmp_path, builder.to_bytes())
+    read = {material.name: material.transparency for material in model.materials}
+    assert read["Glass"] == pytest.approx(90 / 255)
+    assert read["Explicit"] == pytest.approx(0.5)
+    assert read["Solid"] == pytest.approx(1.0)
+
+
 def test_material_and_tag_names_with_quotes_round_trip(tmp_path):
     builder = create_vff()
     material = builder.add_material('1/2" plywood', (200, 150, 100))

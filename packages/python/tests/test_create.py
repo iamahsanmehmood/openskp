@@ -4710,6 +4710,28 @@ class TestMaterialOpacity:
         mat = {s: v for s, v in legacy._walk(data)[3]}[red]
         assert mat["use_opacity"] == 0
 
+    def test_rgba_alpha_becomes_opacity(self):
+        builder = create()
+        glass = builder.add_material("Glass", (170, 205, 225, 90))
+        builder.add_face(SQUARE, material=glass)
+        data = builder.to_bytes()
+
+        mat = {s: v for s, v in legacy._walk(data)[3]}[glass]
+        assert mat["rgba"] == (170, 205, 225, 255)
+        assert mat["use_opacity"] == 1
+        assert mat["opacity"] == pytest.approx(1.0 - 90 / 255)
+
+    def test_explicit_opacity_wins_over_rgba_alpha(self):
+        builder = create()
+        glass = builder.add_material("Glass", (170, 205, 225, 90), opacity=0.5)
+        builder.add_face(SQUARE, material=glass)
+        data = builder.to_bytes()
+
+        mat = {s: v for s, v in legacy._walk(data)[3]}[glass]
+        assert mat["rgba"] == (170, 205, 225, 255)
+        assert mat["use_opacity"] == 1
+        assert mat["opacity"] == pytest.approx(0.5)
+
     def test_texture_material_carries_opacity(self, tmp_path):
         png_path = tmp_path / "tex.png"
         png_path.write_bytes(_make_test_png(size=4, rgb=(200, 50, 50)))

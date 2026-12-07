@@ -922,10 +922,16 @@ class VffBuilder:
         attribute_dict_name: str = "attributes",
         attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
-        """Register a solid-colour material and return a handle for ``add_face``."""
+        """Register a solid-colour material and return a handle for ``add_face``.
+
+        An ``rgba`` alpha below 255 without ``opacity`` is written as the
+        material's opacity (``a / 255``); an explicit ``opacity`` wins.
+        """
         if name in self.materials_by_name:
             return self.materials_by_name[name]
-        red, green, blue, _alpha = _validated_rgba(rgba, opacity)
+        red, green, blue, alpha = _validated_rgba(rgba, opacity)
+        if opacity is None and alpha < 255:
+            opacity = alpha / 255.0
         resolved = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         try:
             identifier = self._template.add_material(
