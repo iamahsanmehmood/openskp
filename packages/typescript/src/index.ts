@@ -242,7 +242,8 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
               materialFiles,
               name,
               parsedMat.textureFilename,
-              parsedMat.imagePath
+              parsedMat.imagePaths,
+              parsedMat.pbrPaths
             );
             texture = {
               filename: resolved.filename,

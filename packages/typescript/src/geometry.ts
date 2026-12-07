@@ -1429,6 +1429,8 @@ export function parseMaterialXml(xmlText: string): {
   yScale: number;
   avgColor: [number, number, number, number] | null;
   imagePath: string;
+  imagePaths: string[];
+  pbrPaths: string[];
   attributeDictionaries: Record<string, Record<string, VffAttrValue>>;
 } | null {
   const match = xmlText.match(/<(?:[a-zA-Z0-9_]+:)?material\b([^>]*)\/?>/);
@@ -1507,12 +1509,38 @@ export function parseMaterialXml(xmlText: string): {
     }
   }
 
-  // <mat:images>/<mat:image path="..."> - colourized copies keep no image
-  // of their own; this points into the SOURCE material's folder.
-  const imageMatch = xmlBeforeAttrs.match(
-    /<(?:[a-zA-Z0-9_]+:)?image\b[^>]*\bpath\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*\/?>/
+  // <mat:images>/<mat:image path="..."> - colour image entry (same folder or
+  // another material's folder). Scope to <mat:images> when present, and stay
+  // before <n0:AttributeDictionaries> so string attributes cannot match.
+  const imagePaths: string[] = [];
+  const imagesBlockMatch = xmlBeforeAttrs.match(
+    /<(?:[A-Za-z_][\w.-]*:)?images\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?images>/i
   );
-  const imagePath = imageMatch ? decodeXmlEntities(imageMatch[1] !== undefined ? imageMatch[1] : imageMatch[2]!) : '';
+  const imagesSource = imagesBlockMatch ? imagesBlockMatch[1] : xmlBeforeAttrs;
+  const imageTagRegex =
+    /<(?:[A-Za-z_][\w.-]*:)?image\b[^>]*\bpath\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*\/?>/gi;
+  let im: RegExpExecArray | null;
+  while ((im = imageTagRegex.exec(imagesSource)) !== null) {
+    const p = decodeXmlEntities(im[1] !== undefined ? im[1] : im[2]!);
+    if (p) imagePaths.push(p);
+  }
+  const imagePath = imagePaths[0] ?? '';
+
+  // <mat:pbrMR> maps (normal, roughness, metallic, occlusion) must never be
+  // picked as the colour texture by the folder fallback.
+  const pbrPaths: string[] = [];
+  const pbrBlockMatch = xmlBeforeAttrs.match(
+    /<(?:[A-Za-z_][\w.-]*:)?pbrMR\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?pbrMR>/i
+  );
+  if (pbrBlockMatch) {
+    const pbrBody = pbrBlockMatch[1];
+    const pbrAttrRegex = /\b(?:path|file_name)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = pbrAttrRegex.exec(pbrBody)) !== null) {
+      const pv = decodeXmlEntities(pm[1] !== undefined ? pm[1] : pm[2]!);
+      if (pv) pbrPaths.push(pv);
+    }
+  }
 
   return {
     name,
@@ -1528,6 +1556,8 @@ export function parseMaterialXml(xmlText: string): {
     yScale,
     avgColor,
     imagePath,
+    imagePaths,
+    pbrPaths,
     attributeDictionaries,
   };
 }
@@ -1591,67 +1621,105 @@ export function parseStyleXml(xmlText: string): {
   };
 }
 
-/** Strip any leading run of characters in `chars` (Python str.lstrip semantics). */
-function lstripChars(s: string, chars: string): string {
-  let i = 0;
-  while (i < s.length && chars.includes(s[i])) i++;
-  return s.slice(i);
+/** Normalise backslashes and strip leading `./` or `/` prefixes without consuming a dot-prefixed basename such as `.png`. */
+function stripLeadingRelPrefix(raw: string): string {
+  let s = raw.replace(/\\/g, '/').trim();
+  while (s.startsWith('./') || s.startsWith('/')) {
+    s = s.startsWith('./') ? s.slice(2) : s.slice(1);
+  }
+  return s;
 }
 
 /**
  * Resolve a material's texture image bytes from the material files map
  * (the flat "filename -> bytes" view of the embedded ZIP).
  *
- * SketchUp stores the image next to material.xml (materials/<folder>/<image>).
- * The stored image name can differ from textureFilename (observed:
- * "..._Safety.jpg" in the XML vs "..._Saftey.jpg" on disk) - the folder's
- * non-XML sibling is used as fallback. Colourized copies ("[Name]1",
- * type="2") keep no image of their own - their <mat:image path> points into
- * the SOURCE material's folder, sometimes prefixed "./".
+ * Lookup order:
+ * 1. The entry named by `textureFilename`.
+ * 2. `<mat:images><mat:image path>` (with or without leading `./`, in the same
+ *    folder or another material's folder).
+ * 3. Folder fallback: the first non-XML sibling in `materials/<folder>/`,
+ *    excluding `thumbnail.*` and any file listed by `<mat:pbrMR>`.
  */
 export function resolveTextureBytes(
   materialFiles: Record<string, Uint8Array>,
   xmlName: string,
   filename: string,
-  imagePath: string
+  imagePath: string | readonly string[],
+  pbrPaths: readonly string[] = []
 ): { data: Uint8Array | null; filename: string } {
   const names = Object.keys(materialFiles);
+  const namesSet = new Set(names);
   const slashIdx = xmlName.lastIndexOf('/');
   const folder = slashIdx >= 0 ? xmlName.slice(0, slashIdx) : '';
 
   let data: Uint8Array | null = null;
   let resolvedFilename = filename;
 
-  const candidate = filename ? `${folder}/${filename}` : null;
-  if (candidate && names.includes(candidate)) {
-    data = materialFiles[candidate];
-  } else {
-    for (const entry of names) {
-      if (
-        entry.startsWith(folder + '/') &&
-        entry !== xmlName &&
-        !entry.toLowerCase().endsWith('.xml')
-      ) {
-        data = materialFiles[entry];
-        if (!resolvedFilename) {
-          resolvedFilename = entry.split('/').pop() || '';
-        }
+  // 1. Image named by textureFilename.
+  if (filename) {
+    const fnClean = stripLeadingRelPrefix(filename);
+    const fnCandidates = [
+      folder ? `${folder}/${filename}` : filename,
+      folder && fnClean ? `${folder}/${fnClean}` : fnClean,
+      fnClean,
+    ];
+    for (const cand of fnCandidates) {
+      if (cand && namesSet.has(cand)) {
+        data = materialFiles[cand];
         break;
       }
     }
   }
 
+  // 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
   if (data === null) {
-    const imgPath = lstripChars(imagePath, './');
-    const candidates = [imgPath, folder ? `${folder}/${imgPath}` : imgPath];
-    for (const cand of candidates) {
-      if (cand && names.includes(cand)) {
-        data = materialFiles[cand];
-        if (!resolvedFilename) {
-          resolvedFilename = cand.split('/').pop() || '';
+    const rawList = typeof imagePath === 'string' ? (imagePath ? [imagePath] : []) : imagePath;
+    for (const rawImg of rawList) {
+      const imgPath = stripLeadingRelPrefix(rawImg);
+      if (!imgPath) continue;
+      const candidates = [folder ? `${folder}/${imgPath}` : imgPath, imgPath];
+      for (const cand of candidates) {
+        if (cand && namesSet.has(cand)) {
+          data = materialFiles[cand];
+          if (!resolvedFilename) {
+            resolvedFilename = cand.split('/').pop() || '';
+          }
+          break;
         }
-        break;
       }
+      if (data !== null) break;
+    }
+  }
+
+  // 3. Folder fallback — never pick a file listed by <mat:pbrMR> or thumbnail.*.
+  if (data === null) {
+    const excluded = new Set<string>();
+    for (const rawPbr of pbrPaths) {
+      const rel = stripLeadingRelPrefix(rawPbr);
+      if (rel) {
+        excluded.add(rel);
+        if (folder) excluded.add(`${folder}/${rel}`);
+      }
+    }
+    const prefix = folder ? `${folder}/` : '';
+    for (const entry of names) {
+      if (!entry.startsWith(prefix) || entry === xmlName || entry.endsWith('/')) {
+        continue;
+      }
+      const base = entry.slice(entry.lastIndexOf('/') + 1);
+      const baseLow = base.toLowerCase();
+      if (baseLow.endsWith('.xml') || baseLow === 'thumbnail' || baseLow.startsWith('thumbnail.')) {
+        continue;
+      }
+      if (excluded.has(entry) || excluded.has(base)) {
+        continue;
+      }
+      data = materialFiles[entry];
+      if (!resolvedFilename) {
+        resolvedFilename = base;
+      }
+      break;
     }
   }
 

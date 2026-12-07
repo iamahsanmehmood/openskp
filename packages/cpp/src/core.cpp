@@ -3,6 +3,7 @@
 #include <limits>
 #include <miniz.h>
 #include <regex>
+#include <set>
 
 #include "internal.hpp"
 
@@ -173,6 +174,30 @@ std::string basename(const std::string& s) {
   return p == std::string::npos ? s : s.substr(p + 1);
 }
 
+std::string strip_leading_rel_prefix(std::string s) {
+  std::replace(s.begin(), s.end(), '\\', '/');
+  std::size_t a = 0;
+  std::size_t b = s.size();
+  while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
+  while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
+  s = s.substr(a, b - a);
+  while (true) {
+    if (s.rfind("./", 0) == 0) {
+      s.erase(0, 2);
+    } else if (!s.empty() && s[0] == '/') {
+      s.erase(0, 1);
+    } else {
+      break;
+    }
+  }
+  return s;
+}
+
+std::string ascii_lower(std::string s) {
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+}
+
 std::shared_ptr<RawMaterial> material_xml(Zip& zip, const std::string& path,
                                           const ByteBuffer& bytes) {
   auto xml = str(bytes);
@@ -227,28 +252,80 @@ std::shared_ptr<RawMaterial> material_xml(Zip& zip, const std::string& path,
     }
     auto slash = path.find_last_of('/');
     auto folder = slash == std::string::npos ? std::string{} : path.substr(0, slash);
-    auto candidate = folder + "/" + t.filename;
-    if (!t.filename.empty()) t.data = zip.get(candidate);
-    if (!t.data)
-      for (auto& n : zip.names)
-        if (n.rfind(folder + "/", 0) == 0 && n != path && n.size() > 4 &&
-            n.substr(n.size() - 4) != ".xml") {
-          t.data = zip.get(n);
-          if (t.filename.empty()) t.filename = basename(n);
-          break;
-        }
+
+    // 1. Image named by textureFilename.
+    if (!t.filename.empty()) {
+      auto fn_clean = strip_leading_rel_prefix(t.filename);
+      for (const auto& cand :
+           {folder.empty() ? t.filename : (folder + "/" + t.filename),
+            (folder.empty() || fn_clean.empty()) ? fn_clean : (folder + "/" + fn_clean),
+            fn_clean}) {
+        if (!cand.empty() && (t.data = zip.get(cand))) break;
+      }
+    }
+
+    // 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
     if (!t.data) {
+      std::regex imgs_re(
+          "<(?:[A-Za-z_][\\w.-]*:)?images\\b[^>]*>([\\s\\S]*?)</(?:[A-Za-z_][\\w.-]*:)?images>",
+          std::regex::icase);
+      std::smatch imgs_m;
+      const std::string imgs_src = std::regex_search(xml, imgs_m, imgs_re) ? imgs_m[1].str() : xml;
       std::regex ir("<(?:[A-Za-z_][\\w.-]*:)?image\\b([^>]*)", std::regex::icase);
-      if (std::regex_search(xml, m, ir)) {
-        auto ip = attr(m[1].str(), "path");
-        while (!ip.empty() && (ip[0] == '.' || ip[0] == '/')) ip.erase(ip.begin());
-        for (auto& c : {ip, folder + "/" + ip})
+      for (auto it = std::sregex_iterator(imgs_src.begin(), imgs_src.end(), ir);
+           it != std::sregex_iterator() && !t.data; ++it) {
+        auto ip = strip_leading_rel_prefix(attr((*it)[1].str(), "path"));
+        if (ip.empty()) continue;
+        for (const auto& c : {folder.empty() ? ip : (folder + "/" + ip), ip}) {
           if (!c.empty() && (t.data = zip.get(c))) {
             if (t.filename.empty()) t.filename = basename(c);
             break;
           }
+        }
       }
     }
+
+    // 3. Folder fallback — never pick a file listed by <mat:pbrMR> or thumbnail.*.
+    if (!t.data) {
+      std::set<std::string> excluded;
+      std::regex pbr_re(
+          "<(?:[A-Za-z_][\\w.-]*:)?pbrMR\\b[^>]*>([\\s\\S]*?)</(?:[A-Za-z_][\\w.-]*:)?pbrMR>",
+          std::regex::icase);
+      std::smatch pbr_m;
+      if (std::regex_search(xml, pbr_m, pbr_re)) {
+        const std::string pbr_body = pbr_m[1].str();
+        std::regex sub_re("<(?!/)(?:[A-Za-z_][\\w.-]*:)?[A-Za-z_][\\w.-]*\\b([^>]*)>");
+        for (auto it = std::sregex_iterator(pbr_body.begin(), pbr_body.end(), sub_re);
+             it != std::sregex_iterator(); ++it) {
+          const std::string sub_attrs = (*it)[1].str();
+          for (const char* key : {"path", "file_name"}) {
+            auto rel = strip_leading_rel_prefix(attr(sub_attrs, key));
+            if (!rel.empty()) {
+              excluded.insert(rel);
+              if (!folder.empty()) excluded.insert(folder + "/" + rel);
+            }
+          }
+        }
+      }
+
+      const std::string prefix = folder.empty() ? std::string{} : (folder + "/");
+      for (const auto& n : zip.names) {
+        if (n.rfind(prefix, 0) != 0 || n == path || (!n.empty() && n.back() == '/')) continue;
+        const std::string base = basename(n);
+        const std::string base_low = ascii_lower(base);
+        if ((base_low.size() >= 4 && base_low.substr(base_low.size() - 4) == ".xml") ||
+            base_low == "thumbnail" || base_low.rfind("thumbnail.", 0) == 0) {
+          continue;
+        }
+        if (excluded.count(n) || excluded.count(base)) continue;
+        t.data = zip.get(n);
+        if (t.data) {
+          if (t.filename.empty()) t.filename = base;
+          break;
+        }
+      }
+    }
+
     out->texture = std::move(t);
   }
   return out;

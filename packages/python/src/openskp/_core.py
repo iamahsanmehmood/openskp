@@ -3301,12 +3301,45 @@ def _parse_material_xml_attribute_dictionaries(mat_elem) -> Dict[str, Dict[str, 
     return out
 
 
+def _strip_leading_rel_prefix(path_str: str) -> str:
+    """Normalise backslashes and strip leading ``./`` or ``/`` prefixes without
+    consuming the leading dot of a dot-prefixed basename such as ``.png``."""
+    s = path_str.replace('\\', '/').strip()
+    while True:
+        if s.startswith('./'):
+            s = s[2:]
+        elif s.startswith('/'):
+            s = s[1:]
+        else:
+            break
+    return s
+
+
+def _zip_entry_utf8(zf, raw_name: str) -> str:
+    """Return the UTF-8 archive path for *raw_name*, recovering UTF-8 bytes
+    that ``zipfile.ZipFile`` decoded as CP437 when ZIP General Purpose Bit 11
+    (``0x800``) was left unset by the writer."""
+    try:
+        zi = zf.getinfo(raw_name)
+    except KeyError:
+        return raw_name
+    if zi.flag_bits & 0x800:
+        return raw_name
+    try:
+        return raw_name.encode('cp437').decode('utf-8')
+    except UnicodeError:
+        return raw_name
+
+
 def _extract_texture(zf, xml_name, mat_elem, ns):
     """Extract a material's texture from its ``<mat:texture>`` block.
 
-    SketchUp stores the texture image next to the ``material.xml`` inside the
-    ZIP (``materials/<folder>/<image>``), and the real-world tile size in the
-    ``xScale`` / ``yScale`` attributes (inches).
+    Lookup order:
+      1. The entry named by ``textureFilename`` inside the material's folder.
+      2. ``<mat:images><mat:image path="...">`` (with or without leading ``./``,
+         in the same folder or another material's folder).
+      3. Folder fallback: the first non-XML sibling in ``materials/<folder>/``,
+         excluding ``thumbnail.*`` and any map listed by ``<mat:pbrMR>``.
 
     Args:
         zf: The open ZIP file.
@@ -3345,38 +3378,103 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
                 (packed_avg >> 24) & 0xFF,
             )
 
-    folder = xml_name.rsplit('/', 1)[0]
+    folder = xml_name.rsplit('/', 1)[0] if '/' in xml_name else ''
+    xml_name_utf8 = _zip_entry_utf8(zf, xml_name)
+    folder_utf8 = xml_name_utf8.rsplit('/', 1)[0] if '/' in xml_name_utf8 else ''
     data = None
-    candidate = folder + '/' + filename if filename else None
     names = zf.namelist()
-    if candidate and candidate in names:
-        _validate_zip_entry_size(zf, candidate)
-        data = zf.read(candidate)
-    else:
-        # Image name may differ from textureFilename (observed: e.g.
-        # "Saftey" vs "Safety") — take the folder's non-XML sibling.
-        for entry in names:
-            if (entry.startswith(folder + '/') and entry != xml_name
-                    and not entry.lower().endswith('.xml')):
-                _validate_zip_entry_size(zf, entry)
-                data = zf.read(entry)
-                if not filename:
-                    filename = entry.rsplit('/', 1)[-1]
+    names_set = set(names)
+    utf8_to_raw = None
+
+    def _find_entry(cand: str):
+        nonlocal utf8_to_raw
+        if not cand:
+            return None
+        if cand in names_set:
+            return cand
+        if utf8_to_raw is None:
+            utf8_to_raw = {}
+            for zi in zf.infolist():
+                if not (zi.flag_bits & 0x800):
+                    try:
+                        utf8_to_raw[zi.filename.encode('cp437').decode('utf-8')] = zi.filename
+                    except UnicodeError:
+                        pass
+        return utf8_to_raw.get(cand)
+
+    # 1. Image named by textureFilename.
+    if filename:
+        fn_clean = _strip_leading_rel_prefix(filename)
+        for cand in (
+            (folder + '/' + filename) if folder else filename,
+            (folder + '/' + fn_clean) if (folder and fn_clean) else fn_clean,
+            (folder_utf8 + '/' + fn_clean) if (folder_utf8 and folder_utf8 != folder and fn_clean) else '',
+            fn_clean,
+        ):
+            real_entry = _find_entry(cand)
+            if real_entry:
+                _validate_zip_entry_size(zf, real_entry)
+                data = zf.read(real_entry)
                 break
+
+    # 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
     if data is None:
-        # Colourized copies ("[Name]1", type="2") keep no image of their
-        # own — their <mat:image path> points into the SOURCE material's
-        # folder ("materials/<other>/<image>"), sometimes prefixed "./".
-        img_elem = tex_elem.find('mat:images/mat:image', ns)
-        img_path = (img_elem.get('path', '') or '') if img_elem is not None else ''
-        img_path = img_path.lstrip('./')
-        for cand in (img_path, folder + '/' + img_path):
-            if cand and cand in names:
-                _validate_zip_entry_size(zf, cand)
-                data = zf.read(cand)
-                if not filename:
-                    filename = cand.rsplit('/', 1)[-1]
-                break
+        images_elem = tex_elem.find('mat:images', ns)
+        if images_elem is not None:
+            for img_elem in images_elem.findall('mat:image', ns):
+                img_path = _strip_leading_rel_prefix(img_elem.get('path', '') or '')
+                if not img_path:
+                    continue
+                for cand in (
+                    (folder + '/' + img_path) if folder else img_path,
+                    (folder_utf8 + '/' + img_path) if (folder_utf8 and folder_utf8 != folder) else '',
+                    img_path,
+                ):
+                    real_entry = _find_entry(cand)
+                    if real_entry:
+                        _validate_zip_entry_size(zf, real_entry)
+                        data = zf.read(real_entry)
+                        if not filename:
+                            filename = _zip_entry_utf8(zf, real_entry).rsplit('/', 1)[-1]
+                        break
+                if data is not None:
+                    break
+
+    # 3. Folder fallback — never pick a file listed by <mat:pbrMR> or thumbnail.*.
+    if data is None:
+        excluded = set()
+        pbr_elem = mat_elem.find('mat:pbrMR', ns)
+        if pbr_elem is not None:
+            for sub in pbr_elem.iter():
+                if sub is pbr_elem:
+                    continue
+                for attr_name in ('path', 'file_name'):
+                    rel = _strip_leading_rel_prefix(sub.get(attr_name, '') or '')
+                    if rel:
+                        excluded.add(rel)
+                        if folder:
+                            excluded.add(folder + '/' + rel)
+                        if folder_utf8 and folder_utf8 != folder:
+                            excluded.add(folder_utf8 + '/' + rel)
+
+        prefix = (folder + '/') if folder else ''
+        for entry in names:
+            if not entry.startswith(prefix) or entry == xml_name or entry.endswith('/'):
+                continue
+            entry_u8 = _zip_entry_utf8(zf, entry)
+            base = entry.rsplit('/', 1)[-1]
+            base_u8 = entry_u8.rsplit('/', 1)[-1]
+            base_low = base_u8.lower()
+            if base_low.endswith('.xml') or base_low == 'thumbnail' or base_low.startswith('thumbnail.'):
+                continue
+            if entry in excluded or base in excluded or entry_u8 in excluded or base_u8 in excluded:
+                continue
+            _validate_zip_entry_size(zf, entry)
+            data = zf.read(entry)
+            if not filename:
+                filename = base_u8
+            break
+
     res = {'filename': filename, 'x_scale': x_scale, 'y_scale': y_scale,
            'data': data}
     if avg_color is not None:

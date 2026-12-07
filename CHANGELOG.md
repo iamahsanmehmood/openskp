@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `add_material("Glass", (170, 205, 225, 90))` without `opacity=` gave a material SketchUp showed opaque: `create()` left the alpha only in the colour, with the opacity flag off, and `create_vff()` dropped it. Both writers now write the alpha as the opacity (`a / 255`). An explicit `opacity=` wins over the alpha, as before. `create()` stores the colour's own alpha as 255 in both cases, so OpenSKP and SketchUp read the same colour.
 
+### Fixed — all six languages: 2021+ VFF texture image lookup order and `<mat:pbrMR>` / `thumbnail.*` exclusion (#285)
+
+- Fixed 2021+ VFF texture image resolution across Python (`openskp._core._extract_texture`), TypeScript (`src/geometry.ts` `parseMaterialXml` / `resolveTextureBytes`), .NET (`Geometry.ExtractTexture`), Dart (`Geometry._extractTexture`), C++ (`src/core.cpp` `material_xml`), and Rust (`src/internal/core.rs` `material_xml`) to check the entry named by `textureFilename` first, then `<mat:images><mat:image path>` (with or without leading `./`, in the same folder or another material's folder, preserving dot-prefixed basenames such as `.png`), and only then the `materials/<folder>/` sibling fallback.
+- Excluded `thumbnail.*` and every map file listed by `<mat:pbrMR>` (`normal_texture`, `roughness_texture`, `metallic_texture`, `occlusion_texture`, by `path` and `file_name`) from the folder fallback so SketchUp 2025 PBR materials whose colour image lives in another material's folder never pick a normal, roughness, metallic, occlusion, or thumbnail image as their colour texture.
+- In Python (`openskp._core._extract_texture`), also resolved UTF-8 non-ASCII archive paths stored with ZIP General Purpose Bit 11 (`0x800`) unset (`flag_bits == 0`, decoded as CP437 by `zipfile.ZipFile`), matching the other five ports.
+- Added writer-authored `writer_pbr_shared_image_2025.skp` and unit tests across all six languages.
+- **Changed results:** 2021+ / 2025 VFF PBR materials whose colour texture is referenced via `<mat:images><mat:image path>` in another material's folder now resolve their colour image (matching `SUTextureGetImageRep`) instead of a sibling PBR map or thumbnail.
+
 ### Changed — all six languages: the docs say that scene colours are sRGB (#832)
 
 - `gltf_materials` / `gltfMaterials` / `GltfMaterial::base_color_factor` of `Scene` and `InstancedScene` hold the SketchUp colour divided by 255 (sRGB, 0 to 1), not glTF's linear values; only GLB files written by the exporters are linear (#650). This is now said next to the field in every language and in `docs/API_DESIGN.md`. No behaviour changes.

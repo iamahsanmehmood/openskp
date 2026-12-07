@@ -145,3 +145,159 @@ fn material_names_are_entity_decoded() {
     let m = material(&model, "<auto> & co");
     assert_eq!(m.color[0], 300u32 as u8);
 }
+
+#[test]
+fn writer_pbr_shared_image_fixture_resolves_colour_texture_instead_of_pbr_maps() {
+    let expected_albedo: Vec<u8> = vec![
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 6,
+        0, 0, 0, 127, 168, 125, 99, 0, 0, 0, 43, 73, 68, 65, 84, 120, 156, 99, 188, 20, 239, 248,
+        255, 227, 183, 223, 12, 31, 127, 254, 102, 208, 144, 22, 100, 96, 186, 251, 242, 51, 3, 23,
+        59, 11, 131, 178, 24, 47, 195, 131, 151, 159, 24, 0, 29, 184, 14, 95, 70, 184, 40, 1, 0, 0,
+        0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    let skp = openskp::SkpFile::open(common::fixture("writer_pbr_shared_image_2025.skp")).unwrap();
+    let model = skp.parse(&ParseOptions::default()).unwrap();
+    assert_eq!(
+        material(&model, "StoneBase")
+            .texture
+            .as_ref()
+            .unwrap()
+            .data
+            .as_ref(),
+        Some(&expected_albedo)
+    );
+    assert_eq!(
+        material(&model, "StonePolishedPbr")
+            .texture
+            .as_ref()
+            .unwrap()
+            .data
+            .as_ref(),
+        Some(&expected_albedo)
+    );
+
+    let scene = skp.build_scene(&ParseOptions::default()).unwrap();
+    let mut scene_tex = BTreeMap::new();
+    for gmat in &scene.gltf_materials {
+        if let Some(t_idx) = gmat.pbr_metallic_roughness.base_color_texture {
+            scene_tex.insert(gmat.name.clone(), scene.textures[t_idx].data.clone());
+        }
+    }
+    assert_eq!(scene_tex.get("StoneBase"), Some(&expected_albedo));
+    assert_eq!(scene_tex.get("StonePolishedPbr"), Some(&expected_albedo));
+}
+
+#[test]
+fn mat_image_path_beats_sibling_and_fallback_excludes_pbr_maps_and_thumbnails() {
+    let same_color = bytes("same_folder_color");
+    let shared_color = bytes("other_folder_color");
+    let typo_color = bytes("typo_sibling_color");
+    let wrong_bytes = bytes("wrong_pbr_or_thumb");
+
+    let same_xml = bytes(
+        "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">\
+         <mat:material name=\"SameDotSlash\" type=\"1\" hasTexture=\"1\">\
+         <mat:texture textureFilename=\"orig.png\" xScale=\"10\" yScale=\"10\">\
+         <mat:images><mat:image id=\"1\" path=\"./actual.png\" file_name=\"actual.png\"/></mat:images>\
+         </mat:texture></mat:material></materialDocument>",
+    );
+    let other_xml = bytes(
+        "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">\
+         <mat:material name=\"OtherShared\" type=\"1\" hasTexture=\"1\">\
+         <mat:texture textureFilename=\"shared.png\" xScale=\"12\" yScale=\"12\">\
+         <mat:images><mat:image id=\"1\" path=\"materials/SourceMat/SourceMat.png\" \
+         file_name=\"SourceMat.png\"/></mat:images>\
+         </mat:texture></mat:material></materialDocument>",
+    );
+    let fallback_xml = bytes(
+        "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">\
+         <mat:material name=\"FallbackSkipsPbr\" type=\"1\" hasTexture=\"1\">\
+         <mat:texture textureFilename=\"brick_safety.jpg\" xScale=\"20\" yScale=\"10\"/>\
+         <mat:pbrMR xScale=\"20\" yScale=\"10\">\
+         <mat:metallic_texture id=\"2\" path=\"./01_metallic.png\" file_name=\"01_metallic.png\"/>\
+         <mat:roughness_texture id=\"3\" path=\"./02_roughness.png\" file_name=\"02_roughness.png\"/>\
+         <mat:normal_texture id=\"4\" path=\"./.png\" file_name=\".png\"/>\
+         <mat:occlusion_texture id=\"5\" path=\"./04_occlusion.png\" file_name=\"04_occlusion.png\"/>\
+         </mat:pbrMR></mat:material></materialDocument>",
+    );
+    let only_pbr_xml = bytes(
+        "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">\
+         <mat:material name=\"OnlyPbrAndThumb\" type=\"1\" hasTexture=\"1\">\
+         <mat:texture textureFilename=\"missing.png\" xScale=\"8\" yScale=\"8\"/>\
+         <mat:pbrMR xScale=\"8\" yScale=\"8\">\
+         <mat:normal_texture id=\"2\" path=\"./normal.png\" file_name=\"normal.png\"/>\
+         </mat:pbrMR></mat:material></materialDocument>",
+    );
+
+    let model = parse(&synthetic_skp(&[
+        ("materials/SameDotSlash/00_wrong.png", wrong_bytes.clone()),
+        ("materials/SameDotSlash/actual.png", same_color.clone()),
+        ("materials/SameDotSlash/material.xml", same_xml),
+        ("materials/SourceMat/SourceMat.png", shared_color.clone()),
+        ("materials/OtherShared/00_wrong.png", wrong_bytes.clone()),
+        ("materials/OtherShared/material.xml", other_xml),
+        (
+            "materials/FallbackSkipsPbr/Thumbnail.JPG",
+            wrong_bytes.clone(),
+        ),
+        (
+            "materials/FallbackSkipsPbr/01_metallic.png",
+            wrong_bytes.clone(),
+        ),
+        (
+            "materials/FallbackSkipsPbr/02_roughness.png",
+            wrong_bytes.clone(),
+        ),
+        ("materials/FallbackSkipsPbr/.png", wrong_bytes.clone()),
+        (
+            "materials/FallbackSkipsPbr/04_occlusion.png",
+            wrong_bytes.clone(),
+        ),
+        (
+            "materials/FallbackSkipsPbr/zz_brick_saftey.jpg",
+            typo_color.clone(),
+        ),
+        ("materials/FallbackSkipsPbr/material.xml", fallback_xml),
+        (
+            "materials/OnlyPbrAndThumb/thumbnail.png",
+            wrong_bytes.clone(),
+        ),
+        ("materials/OnlyPbrAndThumb/normal.png", wrong_bytes),
+        ("materials/OnlyPbrAndThumb/material.xml", only_pbr_xml),
+    ]));
+
+    assert_eq!(
+        material(&model, "SameDotSlash")
+            .texture
+            .as_ref()
+            .unwrap()
+            .data
+            .as_ref(),
+        Some(&same_color)
+    );
+    assert_eq!(
+        material(&model, "OtherShared")
+            .texture
+            .as_ref()
+            .unwrap()
+            .data
+            .as_ref(),
+        Some(&shared_color)
+    );
+    assert_eq!(
+        material(&model, "FallbackSkipsPbr")
+            .texture
+            .as_ref()
+            .unwrap()
+            .data
+            .as_ref(),
+        Some(&typo_color)
+    );
+    assert!(material(&model, "OnlyPbrAndThumb")
+        .texture
+        .as_ref()
+        .unwrap()
+        .data
+        .is_none());
+}
