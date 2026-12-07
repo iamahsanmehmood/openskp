@@ -503,19 +503,25 @@ struct Archive {
   // slot the walk has not reached yet - SketchUp serializes a
   // label/dimension BEFORE the entity it anchors to when both live in the
   // same entity list, so the reference can legitimately point forward.
-  std::optional<uint64_t> entity_ref(bool allow_inline = false) {
+  std::optional<LegacyPathEntry> entity_ref_full(bool allow_inline = false) {
     const auto start = r.p;
     auto tag = r.u16();
     if (!tag) return std::nullopt;
     if (tag == 0x7fff) {
       auto big = r.u32();
-      if (!(big & 0x80000000)) return big;
+      if (!(big & 0x80000000)) return LegacyPathEntry{big, false};
     } else if (tag != 0xffff && !(tag & 0x8000)) {
-      return tag;
+      return LegacyPathEntry{tag, false};
     }
     if (!allow_inline) throw std::runtime_error("entity ref is a new object");
     r.p = start;
-    return std::get<0>(object());
+    return LegacyPathEntry{std::get<0>(object()), true};
+  }
+
+  std::optional<uint64_t> entity_ref(bool allow_inline = false) {
+    auto entry = entity_ref_full(allow_inline);
+    if (!entry) return std::nullopt;
+    return entry->slot;
   }
 
   // The instance paths that follow each connection ref (see
@@ -536,11 +542,6 @@ struct Archive {
       if (!res.second.empty() && res.second_new[0]) inline_stack.back().push_back(*res.second[0]);
     }
     return res;
-  }
-
-  bool connection_paths() {
-    auto res = connection_paths_full();
-    return !res.extra && res.first.empty() && res.second.empty();
   }
 
   // The walker slot of the back-reference at the cursor, without moving it;
@@ -1244,23 +1245,57 @@ struct Archive {
       // last one.
       v->dimension = std::make_shared<LegacyDimension>();
       auto& decoded = *v->dimension;
-      auto connection = [&](std::optional<Vec3>& point, std::optional<uint64_t>& ref) {
+      auto connection = [&](std::optional<Vec3>& point, std::optional<uint64_t>& ref,
+                            std::optional<LegacyDimConnection>& conn) {
         const auto block = r.raw(32);
-        if (read_u32(block, 0) == 1)
-          point = Vec3{read_f64(block, 8), read_f64(block, 16), read_f64(block, 24)};
+        const auto conn_kind = read_u32(block, 0);
+        const Vec3 params{read_f64(block, 8), read_f64(block, 16), read_f64(block, 24)};
         // The first reference to an anchored vertex can serialize it in full.
         // Keep forward references unresolved until the complete archive is read.
-        ref = entity_ref(true);
-        if (!connection_paths()) {
-          // Do not expose definition-local vertex coordinates as owner/world
-          // points until the nested instance path can also be resolved.
+        const auto target = entity_ref_full(true);
+        const auto paths = connection_paths_full();
+        if (paths.extra || !paths.second.empty()) {
           point.reset();
           ref.reset();
+          conn.reset();
+          return;
         }
+        if (conn_kind == 1) {
+          if (paths.first.empty()) {
+            point = params;
+          } else {
+            point.reset();
+          }
+          ref.reset();
+          conn.reset();
+          return;
+        }
+        if (!target) {
+          point.reset();
+          ref.reset();
+          conn.reset();
+          return;
+        }
+        LegacyDimConnection dc;
+        dc.kind = conn_kind;
+        dc.target = *target;
+        dc.params = params;
+        dc.path.reserve(paths.first.size());
+        for (std::size_t i = 0; i < paths.first.size(); ++i) {
+          if (!paths.first[i]) {
+            point.reset();
+            ref.reset();
+            conn.reset();
+            return;
+          }
+          dc.path.push_back({*paths.first[i], paths.first_new[i]});
+        }
+        if (dc.path.empty()) ref = target->slot;
+        conn = std::move(dc);
       };
       if (ver >= 6) r.raw(5);
-      connection(decoded.geometry.a, decoded.connect1);
-      connection(decoded.geometry.b, decoded.connect2);
+      connection(decoded.geometry.a, decoded.connect1, decoded.connection1);
+      connection(decoded.geometry.b, decoded.connect2, decoded.connection2);
       const auto placement = r.raw(ver >= 6 ? 72 : 68);
       const Vec3 normal{read_f64(placement, 0), read_f64(placement, 8), read_f64(placement, 16)};
       const Vec3 x{read_f64(placement, 24), read_f64(placement, 32), read_f64(placement, 40)};
@@ -2064,15 +2099,12 @@ void add_edge(GeometryBuilder& b, uint64_t s, const V& e,
 // the VFF path's dynamic-properties extraction does for D007/DC05 TLV
 // data.
 
-std::optional<Vec3> resolve_legacy_face_anchor(const LegacyFaceAnchor& anchor,
-                                               const std::unordered_map<uint64_t, Entry>& slots) {
-  const double c0 = anchor.params[0];
-  const double c1 = anchor.params[1];
-  const double c2 = anchor.params[2];
+std::optional<Vec3> face_anchor_local_point(const V& fval, const Vec3& params,
+                                            const std::unordered_map<uint64_t, Entry>& slots) {
+  const double c0 = params[0];
+  const double c1 = params[1];
+  const double c2 = params[2];
   if (!std::isfinite(c0) || !std::isfinite(c1) || !std::isfinite(c2)) return std::nullopt;
-  const auto fit = slots.find(anchor.face);
-  if (fit == slots.end() || !fit->second.v || fit->second.v->k != "face") return std::nullopt;
-  const auto& fval = *fit->second.v;
   if (fval.plane.size() < 3 || fval.loops.empty() || !fval.loops[0] ||
       fval.loops[0]->uses.size() < 3) {
     return std::nullopt;
@@ -2147,6 +2179,16 @@ std::optional<Vec3> resolve_legacy_face_anchor(const LegacyFaceAnchor& anchor,
   Vec3 pt{p0x + su * uhx + sv * vhx + c2 * nhx, p0y + su * uhy + sv * vhy + c2 * nhy,
           p0z + su * uhz + sv * vhz + c2 * nhz};
   if (!std::isfinite(pt[0]) || !std::isfinite(pt[1]) || !std::isfinite(pt[2])) return std::nullopt;
+  return pt;
+}
+
+std::optional<Vec3> resolve_legacy_face_anchor(const LegacyFaceAnchor& anchor,
+                                               const std::unordered_map<uint64_t, Entry>& slots) {
+  const auto fit = slots.find(anchor.face);
+  if (fit == slots.end() || !fit->second.v || fit->second.v->k != "face") return std::nullopt;
+  auto maybe_pt = face_anchor_local_point(*fit->second.v, anchor.params, slots);
+  if (!maybe_pt) return std::nullopt;
+  Vec3 pt = *maybe_pt;
   for (auto it = anchor.path.rbegin(); it != anchor.path.rend(); ++it) {
     const auto iit = slots.find(*it);
     if (iit == slots.end() || !iit->second.v || iit->second.v->k != "instance" ||
@@ -2159,6 +2201,69 @@ std::optional<Vec3> resolve_legacy_face_anchor(const LegacyFaceAnchor& anchor,
     }
   }
   return pt;
+}
+
+std::optional<Vec3> resolve_dimension_endpoint(const LegacyDimConnection& conn, const Archive& ar) {
+  const auto find = [&](std::optional<uint64_t> slot, const char* kind) -> const V* {
+    if (!slot) return nullptr;
+    const auto it = ar.slots.find(*slot);
+    if (it == ar.slots.end() || it->second.cls || !it->second.v || it->second.v->k != kind)
+      return nullptr;
+    return it->second.v.get();
+  };
+  const auto target_slot = conn.target.walker ? std::optional<uint64_t>(conn.target.slot)
+                                              : ar.translate_ref(conn.target.slot);
+  if (!target_slot) return std::nullopt;
+  const auto tit = ar.slots.find(*target_slot);
+  if (tit == ar.slots.end() || tit->second.cls || !tit->second.v) return std::nullopt;
+  const V& target = *tit->second.v;
+
+  std::optional<Vec3> local;
+  if (conn.kind == 2) {
+    if (target.k == "vertex") local = target.xyz;
+  } else if (conn.kind == 3) {
+    if (target.k == "constructionpoint") local = target.xyz;
+  } else if (conn.kind == 4 || conn.kind == 5) {
+    if (target.k == "edge") {
+      const V* v1 = find(target.v1, "vertex");
+      const V* v2 = find(target.v2, "vertex");
+      const double t = conn.kind == 4 ? 0.5 : conn.params[0];
+      if (v1 && v2 && std::isfinite(t)) {
+        local = Vec3{
+            v1->xyz[0] + t * (v2->xyz[0] - v1->xyz[0]),
+            v1->xyz[1] + t * (v2->xyz[1] - v1->xyz[1]),
+            v1->xyz[2] + t * (v2->xyz[2] - v1->xyz[2]),
+        };
+      }
+    }
+  } else if (conn.kind == 6) {
+    if (target.k == "constructionline" && std::isfinite(conn.params[0])) {
+      const double t = conn.params[0];
+      local = Vec3{
+          target.xyz[0] + t * target.direction[0],
+          target.xyz[1] + t * target.direction[1],
+          target.xyz[2] + t * target.direction[2],
+      };
+    }
+  } else if (conn.kind == 7) {
+    if (target.k == "face") local = face_anchor_local_point(target, conn.params, ar.slots);
+  }
+  if (!local) return std::nullopt;
+  Vec3 point = *local;
+  if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2])) {
+    return std::nullopt;
+  }
+  for (auto entry = conn.path.rbegin(); entry != conn.path.rend(); ++entry) {
+    const V* instance =
+        find(entry->walker ? std::optional<uint64_t>(entry->slot) : ar.translate_ref(entry->slot),
+             "instance");
+    if (!instance || instance->xf.size() < 12) return std::nullopt;
+    point = transform_point(instance->xf, point);
+    if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2])) {
+      return std::nullopt;
+    }
+  }
+  return point;
 }
 
 // The point of the vertex a classic text label is attached to, in the space of
@@ -2317,14 +2422,21 @@ void fill(GeometryBuilder& b,
       b.texts.push_back(std::move(te));
     } else if (v->k == "dimension") {
       Dimension dim = v->dimension->geometry;
-      const auto resolve = [&](std::optional<Vec3>& point, const std::optional<uint64_t>& ref) {
-        if (point || !ref) return;
+      const auto resolve = [&](std::optional<Vec3>& point,
+                               const std::optional<LegacyDimConnection>& conn,
+                               const std::optional<uint64_t>& ref) {
+        if (point) return;
+        if (conn) {
+          point = resolve_dimension_endpoint(*conn, ar);
+          return;
+        }
+        if (!ref) return;
         const auto it = slots.find(*ref);
         if (it != slots.end() && it->second.v && it->second.v->k == "vertex")
           point = it->second.v->xyz;
       };
-      resolve(dim.a, v->dimension->connect1);
-      resolve(dim.b, v->dimension->connect2);
+      resolve(dim.a, v->dimension->connection1, v->dimension->connect1);
+      resolve(dim.b, v->dimension->connection2, v->dimension->connect2);
       if (v->layer) dim.layer = std::to_string(v->layer);
       if (v->mat) dim.material_id = v->mat;
       dim.text = v->text;

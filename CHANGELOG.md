@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — all six languages: classic linear dimensions attached to geometry inside components, groups, edges, faces, and guides (#840)
+
+- Classic (`CDimensionLinear`) endpoint resolution in Python (`packages/python/src/openskp/legacy.py`), TypeScript (`packages/typescript/src/legacy.ts`), .NET (`packages/dotnet/OpenSkp/Legacy.cs`), Dart (`packages/dart/lib/src/legacy.dart`), C++ (`packages/cpp/src/legacy.cpp`), and Rust (`packages/rust/src/legacy/archive.rs`, `packages/rust/src/legacy/mod.rs`) now preserves and follows the full connection record instead of dropping endpoints whenever the instance path is non-empty or the target is not a bare `CVertex`.
+- Endpoints attached inside one or more component or group placements (`CComponentInstance` / `CGroup`, including mirrored, non-uniformly scaled, and homogeneous uniform-scale `xf[12] != 1` transforms, as well as component-owned dimensions pointing into child placements) are transformed back through the instance path in reverse order into the dimension owner's coordinate space, matching SketchUp's `SUDimensionLinearGetStartPoint` / `SUDimensionLinearGetEndPoint`.
+- Supports all classic `CConnectionPoint` target types: free points (`1`), `CVertex` (`2`), `CConstructionPoint` (`3`), `CEdge` midpoint (`4`) and parametric point (`5`), `CConstructionLine` parametric point (`6`), and `CFace` UVW anchor (`7`), handling inline-serialized target and path slots, burn-band slot translation, evicted definition builders in TypeScript, and leaving multi-entity intersections (`extra` / `second` paths) or malformed/non-finite entries unresolved without leaking local coordinates.
+- **Changed results:** `Dimension.a` / `Dimension.b` in classic (SketchUp 3 to 2020) files now resolve to coordinates in the dimension owner's space where they previously returned `None` / `null` (for example, `capilla_quiroz_v17.skp` goes from 2/28 unresolved to 0/28 unresolved across all six languages). 2021+ VFF files are unchanged.
+
 ### Fixed — all six languages: `create()` saves a hole wound opposite to the face's outer boundary (#815)
 
 - `add_face(..., holes=[...])` saved each hole in the order it was passed. SketchUp itself always saves a hole wound opposite to the outer boundary, and a reader that depends on it could import a hole passed wound the same way as the boundary as an invalid face. The writer now reverses such a hole, so every file it writes winds holes as SketchUp does. Pass a hole wound either way, as before; a hole already wound opposite to the boundary is written byte-for-byte as before. `create_vff()` already did this.

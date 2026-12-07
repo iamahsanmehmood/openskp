@@ -888,6 +888,21 @@ class LineStyleRec {
   LineStyleRec(this.name, this.pattern, this.values);
 }
 
+class DimConnectionRec {
+  int kind;
+  int targetSlot;
+  bool targetWalker;
+  List<(int, bool)> path;
+  (double, double, double) params;
+  DimConnectionRec({
+    required this.kind,
+    required this.targetSlot,
+    required this.targetWalker,
+    required this.path,
+    required this.params,
+  });
+}
+
 class DimLinearRec {
   DrawBase db;
   String text;
@@ -895,6 +910,8 @@ class DimLinearRec {
   (double, double, double)? b;
   int? connect1;
   int? connect2;
+  DimConnectionRec? connection1;
+  DimConnectionRec? connection2;
   double offset;
   (double, double, double)? planeX;
   (double, double, double)? normal;
@@ -906,6 +923,8 @@ class DimLinearRec {
     this.b,
     this.connect1,
     this.connect2,
+    this.connection1,
+    this.connection2,
     this.offset = 0.0,
     this.planeX,
     this.normal,
@@ -1842,24 +1861,42 @@ class LegacyReaders {
     // front of the first connection block, nor the trailing u32 of the last
     // one.
     if (ar.ver >= 6) r.raw(5);
-    ((double, double, double)?, int?) readConnection() {
+    ((double, double, double)?, int?, DimConnectionRec?) readConnection() {
       final block = r.raw(32);
-      (double, double, double)? pt = Tlv.readU32(block, 0) == 1
-          ? (Tlv.readF64(block, 8), Tlv.readF64(block, 16), Tlv.readF64(block, 24))
-          : null;
-      int? cref = _pathRef((rr) => ar.readObject(rr).$1, r);
-      final paths = connectionPaths((rr) => ar.readObject(rr).$1, r, ar);
-      if (paths.$1 != null || paths.$2.isNotEmpty || paths.$3.isNotEmpty) {
-        // Do not expose definition-local vertex coordinates as owner/world
-        // points until the nested instance path can also be resolved.
-        pt = null;
-        cref = null;
+      final connKind = Tlv.readU32(block, 0);
+      final parms = (
+        Tlv.readF64(block, 8),
+        Tlv.readF64(block, 16),
+        Tlv.readF64(block, 24),
+      );
+      final (cref, crefNew) = _pathRefFull((rr) => ar.readObject(rr).$1, r);
+      final paths = _connectionPathsFull((rr) => ar.readObject(rr).$1, r, ar);
+      if (paths.$1 != null || paths.$3.isNotEmpty) {
+        return (null, null, null);
       }
-      return (pt, cref);
+      if (connKind == 1) {
+        if (paths.$2.isNotEmpty) return (null, null, null);
+        return (parms, null, null);
+      }
+      if (cref == null) return (null, null, null);
+      final path = <(int, bool)>[];
+      for (var i = 0; i < paths.$2.length; i++) {
+        final s = paths.$2[i];
+        if (s == null) return (null, null, null);
+        path.add((s, paths.$4[i]));
+      }
+      final conn = DimConnectionRec(
+        kind: connKind,
+        targetSlot: cref,
+        targetWalker: crefNew,
+        path: path,
+        params: parms,
+      );
+      return (null, path.isEmpty ? cref : null, conn);
     }
 
-    final (a, c1) = readConnection();
-    final (b, c2) = readConnection();
+    final (a, c1, conn1) = readConnection();
+    final (b, c2, conn2) = readConnection();
     final placement = r.raw(ar.ver >= 6 ? 72 : 68);
     final normal = (
       Tlv.readF64(placement, 0),
@@ -1894,6 +1931,8 @@ class LegacyReaders {
       b: b,
       connect1: c1,
       connect2: c2,
+      connection1: conn1,
+      connection2: conn2,
       offset: offset,
       planeX: planeX,
       normal: normal,
@@ -2790,17 +2829,13 @@ class Legacy {
     }
   }
 
-  static (double, double, double)? _resolveLegacyFaceAnchor(
-    (int, List<int>, (double, double, double)) anchor,
+  static (double, double, double)? _faceAnchorLocalPoint(
+    FaceRec fval,
+    (double, double, double) params,
     Map<int, SlotEntry> slots,
   ) {
-    final (faceSlot, pathSlots, (c0, c1, c2)) = anchor;
+    final (c0, c1, c2) = params;
     if (!c0.isFinite || !c1.isFinite || !c2.isFinite) return null;
-    final fent = slots[faceSlot];
-    if (fent == null || fent.kind != 'obj' || fent.value is! FaceRec) {
-      return null;
-    }
-    final fval = fent.value as FaceRec;
     if (fval.plane.length < 3 ||
         fval.loops.isEmpty ||
         fval.loops[0].uses.length < 3) {
@@ -2863,14 +2898,112 @@ class Legacy {
     }
     final su = c0 * (uMax - uMin);
     final sv = c1 * (vMax - vMin);
-    var pt = (
+    final pt = (
       p0x + su * uhx + sv * vhx + c2 * nhx,
       p0y + su * uhy + sv * vhy + c2 * nhy,
       p0z + su * uhz + sv * vhz + c2 * nhz,
     );
     if (!pt.$1.isFinite || !pt.$2.isFinite || !pt.$3.isFinite) return null;
+    return pt;
+  }
+
+  static (double, double, double)? _resolveLegacyFaceAnchor(
+    (int, List<int>, (double, double, double)) anchor,
+    Map<int, SlotEntry> slots,
+  ) {
+    final (faceSlot, pathSlots, params) = anchor;
+    final fent = slots[faceSlot];
+    if (fent == null || fent.kind != 'obj' || fent.value is! FaceRec) {
+      return null;
+    }
+    final maybePt = _faceAnchorLocalPoint(fent.value as FaceRec, params, slots);
+    if (maybePt == null) return null;
+    var pt = maybePt;
     for (var i = pathSlots.length - 1; i >= 0; i--) {
       final ient = slots[pathSlots[i]];
+      if (ient == null || ient.kind != 'obj' || ient.value is! InstanceRec) {
+        return null;
+      }
+      final xf = (ient.value as InstanceRec).xf;
+      if (xf.length < 13) return null;
+      pt = Transforms.transformPoint(xf, pt);
+      if (!pt.$1.isFinite || !pt.$2.isFinite || !pt.$3.isFinite) return null;
+    }
+    return pt;
+  }
+
+  static (double, double, double)? _resolveDimensionEndpoint(
+    DimConnectionRec? conn,
+    Map<int, SlotEntry> slots,
+    Archive? ar,
+  ) {
+    if (conn == null) return null;
+    final targetSlot = conn.targetWalker || ar == null
+        ? conn.targetSlot
+        : ar._translateRef(conn.targetSlot);
+    if (targetSlot == null) return null;
+    final ent = slots[targetSlot];
+    if (ent == null || ent.kind != 'obj') return null;
+
+    (double, double, double)? local;
+    if (conn.kind == 2) {
+      if (ent.value is VertexRec) {
+        final xyz = (ent.value as VertexRec).xyz;
+        if (xyz.length >= 3) local = (xyz[0], xyz[1], xyz[2]);
+      }
+    } else if (conn.kind == 3) {
+      if (ent.value is ConstructionPointRec) {
+        final pos = (ent.value as ConstructionPointRec).pos;
+        if (pos.length >= 3) local = (pos[0], pos[1], pos[2]);
+      }
+    } else if (conn.kind == 4 || conn.kind == 5) {
+      if (ent.value is EdgeRec) {
+        final er = ent.value as EdgeRec;
+        final v1e = er.v1 != null ? slots[er.v1!] : null;
+        final v2e = er.v2 != null ? slots[er.v2!] : null;
+        if (v1e != null &&
+            v1e.kind == 'obj' &&
+            v1e.value is VertexRec &&
+            v2e != null &&
+            v2e.kind == 'obj' &&
+            v2e.value is VertexRec) {
+          final p1 = (v1e.value as VertexRec).xyz;
+          final p2 = (v2e.value as VertexRec).xyz;
+          final t = conn.kind == 4 ? 0.5 : conn.params.$1;
+          if (p1.length >= 3 && p2.length >= 3 && t.isFinite) {
+            local = (
+              p1[0] + t * (p2[0] - p1[0]),
+              p1[1] + t * (p2[1] - p1[1]),
+              p1[2] + t * (p2[2] - p1[2]),
+            );
+          }
+        }
+      }
+    } else if (conn.kind == 6) {
+      if (ent.value is ConstructionLineRec) {
+        final clr = ent.value as ConstructionLineRec;
+        final t = conn.params.$1;
+        if (t.isFinite && clr.point.length >= 3 && clr.direction.length >= 3) {
+          local = (
+            clr.point[0] + t * clr.direction[0],
+            clr.point[1] + t * clr.direction[1],
+            clr.point[2] + t * clr.direction[2],
+          );
+        }
+      }
+    } else if (conn.kind == 7) {
+      if (ent.value is FaceRec) {
+        local = _faceAnchorLocalPoint(ent.value as FaceRec, conn.params, slots);
+      }
+    }
+    if (local == null) return null;
+    var pt = local;
+    if (!pt.$1.isFinite || !pt.$2.isFinite || !pt.$3.isFinite) return null;
+    for (var i = conn.path.length - 1; i >= 0; i--) {
+      final (slot, isWalker) = conn.path[i];
+      final instSlot = isWalker || ar == null ? slot : ar._translateRef(slot);
+      if (instSlot == null) return null;
+      final ient = slots[instSlot];
       if (ient == null || ient.kind != 'obj' || ient.value is! InstanceRec) {
         return null;
       }
@@ -3039,9 +3172,12 @@ class Legacy {
       } else if (v is DimLinearRec) {
         (double, double, double)? resolveEndpoint(
           (double, double, double)? pt,
+          DimConnectionRec? conn,
           int? cref,
         ) {
-          if (pt != null || cref == null) return pt;
+          if (pt != null) return pt;
+          if (conn != null) return _resolveDimensionEndpoint(conn, slots, ar);
+          if (cref == null) return null;
           final ent = slots[cref];
           if (ent != null && ent.kind == 'obj' && ent.value is VertexRec) {
             final xyz = (ent.value as VertexRec).xyz;
@@ -3055,8 +3191,8 @@ class Legacy {
           hidden: v.db.hidden != 0,
           layer: v.db.layer != 0 ? v.db.layer.toString() : '',
           materialId: v.db.mat != 0 ? v.db.mat : null,
-          a: resolveEndpoint(v.a, v.connect1),
-          b: resolveEndpoint(v.b, v.connect2),
+          a: resolveEndpoint(v.a, v.connection1, v.connect1),
+          b: resolveEndpoint(v.b, v.connection2, v.connect2),
           offset: v.offset,
           planeX: v.planeX,
           normal: v.normal,

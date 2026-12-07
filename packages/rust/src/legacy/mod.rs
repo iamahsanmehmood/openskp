@@ -118,13 +118,28 @@ pub enum LegacyKind {
 /// One decoded entity of the MFC object graph (C++ `V`): material, layer,
 /// component, edge, face, ... - `k` says which, and only the fields that kind
 /// uses are filled.
-/// A legacy dimension's decoded geometry, and the raw refs of its connection
-/// points, resolved to vertex positions once the whole archive is read.
+/// One attached connection of a classic `CDimensionLinear`: the target entity
+/// (vertex, edge, construction point/line, or face), its connection kind and
+/// parameters, and the instance path from the dimension's owner down to the
+/// target (outermost first).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LegacyDimConnection {
+    pub kind: u32,
+    pub target: LegacyPathEntry,
+    pub path: Vec<LegacyPathEntry>,
+    pub params: Vec3,
+}
+
+/// A legacy dimension's decoded geometry, and the raw refs/connections of its
+/// endpoints, resolved in the dimension's owner coordinates once the whole
+/// archive is read.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LegacyDimension {
     pub geometry: Dimension,
     pub connect1: Option<u64>,
     pub connect2: Option<u64>,
+    pub connection1: Option<LegacyDimConnection>,
+    pub connection2: Option<LegacyDimConnection>,
 }
 
 /// Raw face-UV anchor carried by a `conn_kind == 7` legacy `CText`, resolved
@@ -749,17 +764,15 @@ fn guide_layer(layer: i32) -> String {
     }
 }
 
-fn resolve_legacy_face_anchor(
-    anchor: &LegacyFaceAnchor,
+fn face_anchor_local_point(
+    fval: &LegacyValue,
+    params: Vec3,
     slots: &HashMap<u64, LegacySlotEntry>,
 ) -> Option<Vec3> {
-    let [c0, c1, c2] = anchor.params;
+    let [c0, c1, c2] = params;
     if !c0.is_finite() || !c1.is_finite() || !c2.is_finite() {
         return None;
     }
-    let LegacySlotEntry { v: Some(fval), .. } = slots.get(&anchor.face)? else {
-        return None;
-    };
     if fval.k != LegacyKind::Face || fval.plane.len() < 3 || fval.loops.is_empty() {
         return None;
     }
@@ -835,7 +848,7 @@ fn resolve_legacy_face_anchor(
     }
     let su = c0 * (u_max - u_min);
     let sv = c1 * (v_max - v_min);
-    let mut pt = [
+    let pt = [
         p0x + su * uhx + sv * vhx + c2 * nhx,
         p0y + su * uhy + sv * vhy + c2 * nhy,
         p0z + su * uhz + sv * vhz + c2 * nhz,
@@ -843,6 +856,17 @@ fn resolve_legacy_face_anchor(
     if !pt[0].is_finite() || !pt[1].is_finite() || !pt[2].is_finite() {
         return None;
     }
+    Some(pt)
+}
+
+fn resolve_legacy_face_anchor(
+    anchor: &LegacyFaceAnchor,
+    slots: &HashMap<u64, LegacySlotEntry>,
+) -> Option<Vec3> {
+    let LegacySlotEntry { v: Some(fval), .. } = slots.get(&anchor.face)? else {
+        return None;
+    };
+    let mut pt = face_anchor_local_point(fval, anchor.params, slots)?;
     for &inst_slot in anchor.path.iter().rev() {
         let LegacySlotEntry { v: Some(ival), .. } = slots.get(&inst_slot)? else {
             return None;
@@ -856,6 +880,79 @@ fn resolve_legacy_face_anchor(
         }
     }
     Some(pt)
+}
+
+fn resolve_dimension_endpoint(conn: &LegacyDimConnection, ar: &Archive) -> Option<Vec3> {
+    let find = |slot: Option<u64>, kind: LegacyKind| -> Option<&LegacyValue> {
+        let e = ar.slots.get(&slot?)?;
+        if e.cls {
+            return None;
+        }
+        let v = e.v.as_deref()?;
+        (v.k == kind).then_some(v)
+    };
+    let target_slot = if conn.target.walker {
+        Some(conn.target.slot)
+    } else {
+        ar.translate_ref(conn.target.slot)
+    };
+    let target_entry = ar.slots.get(&target_slot?)?;
+    if target_entry.cls {
+        return None;
+    }
+    let target = target_entry.v.as_deref()?;
+    let mut point = match conn.kind {
+        2 => (target.k == LegacyKind::Vertex).then_some(target.xyz)?,
+        3 => (target.k == LegacyKind::ConstructionPoint).then_some(target.xyz)?,
+        4 | 5 => {
+            if target.k != LegacyKind::Edge {
+                return None;
+            }
+            let v1 = find(Some(target.v1), LegacyKind::Vertex)?;
+            let v2 = find(Some(target.v2), LegacyKind::Vertex)?;
+            let t = if conn.kind == 4 { 0.5 } else { conn.params[0] };
+            if !t.is_finite() {
+                return None;
+            }
+            [
+                v1.xyz[0] + t * (v2.xyz[0] - v1.xyz[0]),
+                v1.xyz[1] + t * (v2.xyz[1] - v1.xyz[1]),
+                v1.xyz[2] + t * (v2.xyz[2] - v1.xyz[2]),
+            ]
+        }
+        6 => {
+            if target.k != LegacyKind::ConstructionLine || !conn.params[0].is_finite() {
+                return None;
+            }
+            let t = conn.params[0];
+            [
+                target.xyz[0] + t * target.direction[0],
+                target.xyz[1] + t * target.direction[1],
+                target.xyz[2] + t * target.direction[2],
+            ]
+        }
+        7 => face_anchor_local_point(target, conn.params, &ar.slots)?,
+        _ => return None,
+    };
+    if !point[0].is_finite() || !point[1].is_finite() || !point[2].is_finite() {
+        return None;
+    }
+    for entry in conn.path.iter().rev() {
+        let slot = if entry.walker {
+            Some(entry.slot)
+        } else {
+            ar.translate_ref(entry.slot)
+        };
+        let instance = find(slot, LegacyKind::Instance)?;
+        if instance.xf.len() < 12 {
+            return None;
+        }
+        point = transform_point(&instance.xf, point);
+        if !point[0].is_finite() || !point[1].is_finite() || !point[2].is_finite() {
+            return None;
+        }
+    }
+    Some(point)
 }
 
 /// The point of the vertex a classic text label is attached to, in the space of
@@ -1041,10 +1138,16 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
             LegacyKind::Dimension => {
                 let decoded = v.dimension.as_deref().cloned().unwrap_or_default();
                 let mut dim = decoded.geometry;
-                // A connection point stored as a vertex ref (possibly forward)
+                // A connection point stored as a ref/path (possibly forward)
                 // resolves now that the whole archive is read.
-                let resolve = |point: &mut Option<Vec3>, r: Option<u64>| {
+                let resolve = |point: &mut Option<Vec3>,
+                               conn: Option<&LegacyDimConnection>,
+                               r: Option<u64>| {
                     if point.is_some() {
+                        return;
+                    }
+                    if let Some(c) = conn {
+                        *point = resolve_dimension_endpoint(c, ar);
                         return;
                     }
                     if let Some(LegacySlotEntry { v: Some(pv), .. }) = r.and_then(|r| slots.get(&r))
@@ -1054,8 +1157,8 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                         }
                     }
                 };
-                resolve(&mut dim.a, decoded.connect1);
-                resolve(&mut dim.b, decoded.connect2);
+                resolve(&mut dim.a, decoded.connection1.as_ref(), decoded.connect1);
+                resolve(&mut dim.b, decoded.connection2.as_ref(), decoded.connect2);
                 if v.layer != 0 {
                     dim.layer = v.layer.to_string();
                 }

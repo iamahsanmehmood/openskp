@@ -10,8 +10,14 @@
 
 mod common;
 
-use common::{concat, f64s};
-use openskp::create::{create, DefinitionOptions, GuideOptions, InstanceOptions, Point3};
+use std::collections::HashMap;
+use std::f64::consts::PI;
+
+use common::{concat, f64s, read_fixture};
+use openskp::create::{
+    create, DefinitionOptions, DimensionOptions, FaceOptions, GroupOptions, GuideOptions,
+    InstanceOptions, Point3, PolylineOptions,
+};
 use openskp::internal::read_u16;
 use openskp::{ParseOptions, SkpFile, SkpModel, Vec3};
 
@@ -328,4 +334,515 @@ fn invalid_vector_dimension_does_not_corrupt_following_records() {
     assert_eq!(nested.len(), 1);
     expect_point(model.root().dimensions[0].offset_vector, [0.0, 0.0, 3.0]);
     expect_point(nested[0].offset_vector, [0.0, 0.0, 2.0]);
+}
+
+fn patch_attached(
+    bytes: &mut Vec<u8>,
+    marker_x: f64,
+    conn_kind: u32,
+    params: Point3,
+    target_ref: &[u8],
+    path_refs: &[&[u8]],
+) {
+    let needle = concat(&[
+        &connection([marker_x, 0.0, 0.0]),
+        &[0, 0, 0, 0],
+        &u32le(0),
+        &u32le(0),
+    ]);
+    let at = locate(bytes, &needle);
+    let mut repl = concat(&[
+        &u32le(conn_kind),
+        &u32le(4),
+        &point_bytes(params),
+        target_ref,
+        &[0, 0],
+        &u32le(path_refs.len() as u32),
+    ]);
+    for pr in path_refs {
+        repl.extend_from_slice(pr);
+    }
+    repl.extend_from_slice(&u32le(0));
+    bytes.splice(at..at + needle.len(), repl);
+}
+
+#[test]
+fn component_attached_dimension_paths_resolve_in_owner_space() {
+    let mut b = create();
+    let d_left = {
+        let mut d = b
+            .add_component_definition("LeftPost", &DefinitionOptions::default())
+            .unwrap();
+        d.add_polyline(
+            &[[1.0, 2.0, 3.0], [11.0, 22.0, 33.0]],
+            &PolylineOptions::default(),
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    let d_right = {
+        let mut d = b
+            .add_component_definition("RightPost", &DefinitionOptions::default())
+            .unwrap();
+        d.add_polyline(
+            &[[2.0, 4.0, 6.0], [7.0, 9.0, 11.0]],
+            &PolylineOptions::default(),
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    let d_inner = {
+        let mut d = b
+            .add_component_definition("InnerBlock", &DefinitionOptions::default())
+            .unwrap();
+        d.add_polyline(
+            &[[1.0, 1.0, 1.0], [5.0, 7.0, 9.0]],
+            &PolylineOptions::default(),
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    let d_outer = {
+        let mut d = b
+            .add_component_definition("OuterFrame", &DefinitionOptions::default())
+            .unwrap();
+        d.add_polyline(
+            &[[0.0, 0.0, 0.0], [20.0, 0.0, 0.0]],
+            &PolylineOptions::default(),
+        )
+        .unwrap();
+        d.add_instance(
+            d_inner,
+            &InstanceOptions {
+                name: Some("inner_inst".to_owned()),
+                translation: [10.0, 20.0, 5.0],
+                matrix3x3: Some([2.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        d.add_dimension_with_options(
+            [1001.0, 0.0, 0.0],
+            [1002.0, 0.0, 0.0],
+            [0.0, 0.0, 5.0],
+            &DimensionOptions {
+                text: "outer_to_inner".to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        d.add_dimension_with_options(
+            [1003.0, 0.0, 0.0],
+            [1004.0, 0.0, 0.0],
+            [0.0, 0.0, 5.0],
+            &DimensionOptions {
+                text: "outer_own_to_inner".to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    let d_mir = {
+        let mut d = b
+            .add_component_definition("MirrorPlate", &DefinitionOptions::default())
+            .unwrap();
+        d.add_face(
+            &[
+                [1.0, 2.0, 3.0],
+                [11.0, 2.0, 3.0],
+                [11.0, 12.0, 3.0],
+                [1.0, 12.0, 3.0],
+            ],
+            &FaceOptions::default(),
+        )
+        .unwrap();
+        d.add_construction_point([4.0, 5.0, 6.0], &GuideOptions::default())
+            .unwrap();
+        d.add_construction_line(
+            [1.0, 2.0, 3.0],
+            Some([11.0, 2.0, 3.0]),
+            None,
+            &GuideOptions::default(),
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    let c30 = (PI / 6.0).cos();
+    let s30 = (PI / 6.0).sin();
+    {
+        let mut g = b
+            .add_group(&GroupOptions {
+                name: Some("PanelGroup".to_owned()),
+                translation: [20.0, -30.0, 10.0],
+                matrix3x3: Some([c30, 0.0, s30, 0.0, 1.0, 0.0, -s30, 0.0, c30]),
+                ..Default::default()
+            })
+            .unwrap();
+        g.add_polyline(
+            &[[3.0, 4.0, 5.0], [13.0, 14.0, 15.0]],
+            &PolylineOptions::default(),
+        )
+        .unwrap();
+        g.close().unwrap();
+    }
+
+    b.add_instance(
+        d_left,
+        &InstanceOptions {
+            name: Some("left_inst".to_owned()),
+            translation: [100.0, 200.0, 30.0],
+            matrix3x3: Some([0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_instance(
+        d_right,
+        &InstanceOptions {
+            name: Some("right_inst".to_owned()),
+            translation: [300.0, -100.0, 40.0],
+            matrix3x3: Some([-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let c45 = (PI / 4.0).cos();
+    let s45 = (PI / 4.0).sin();
+    b.add_instance(
+        d_outer,
+        &InstanceOptions {
+            name: Some("outer_inst".to_owned()),
+            translation: [-50.0, 40.0, 15.0],
+            matrix3x3: Some([c45, -s45, 0.0, s45, c45, 0.0, 0.0, 0.0, 1.0]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_instance(
+        d_mir,
+        &InstanceOptions {
+            name: Some("mirror_inst".to_owned()),
+            translation: [50.0, -20.0, 5.0],
+            matrix3x3: Some([-2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.5]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_instance(
+        d_mir,
+        &InstanceOptions {
+            name: Some("uscale_inst".to_owned()),
+            translation: [10.0, 20.0, 30.0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    for (label, x1, x2) in [
+        ("root_component", 2001.0, 2002.0),
+        ("root_nested_2lvl", 2003.0, 2004.0),
+        ("root_group", 2005.0, 2006.0),
+        ("root_mirrored_scaled", 2007.0, 2008.0),
+        ("root_uniform_scale", 2009.0, 2010.0),
+        ("root_two_components", 2011.0, 2012.0),
+        ("root_mixed_free_comp", 2013.0, 2014.0),
+        ("root_edge_mid_and_param", 2015.0, 2016.0),
+        ("root_guide_and_face", 2017.0, 2018.0),
+        ("root_bad_path", 2019.0, 2020.0),
+    ] {
+        b.add_dimension_with_options(
+            [x1, 0.0, 0.0],
+            [x2, 0.0, 0.0],
+            [0.0, 0.0, 5.0],
+            &DimensionOptions {
+                text: label.to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    b.add_construction_point([101.0, 102.0, 103.0], &GuideOptions::default())
+        .unwrap();
+
+    let mut bytes = b.to_bytes().unwrap();
+    let xf_at = locate(&bytes, &f64s(&[10.0, 20.0, 30.0, 1.0]));
+    bytes[xf_at + 24..xf_at + 32].copy_from_slice(&f64s(&[2.5]));
+
+    let (e_left, v_left1, v_left2, v_right2, v_in1, v_in2, v_out2) = (16, 18, 19, 28, 35, 36, 44);
+    let (inst_inner, v_mir1, v_mir2, v_mir3, face_mir, cpoint_mir, cline_mir) =
+        (46, 59, 60, 62, 67, 76, 78);
+    let (v_grp1, v_grp2, inst_grp, inst_left, inst_right, inst_outer, inst_mirror, inst_uscale) =
+        (85, 86, 90, 91, 93, 95, 97, 99);
+
+    patch_attached(
+        &mut bytes,
+        1001.0,
+        2,
+        [0.0; 3],
+        &tag(v_in1, false),
+        &[&tag(inst_inner, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        1002.0,
+        2,
+        [0.0; 3],
+        &tag(v_in2, false),
+        &[&tag(inst_inner, false)],
+    );
+    patch_attached(&mut bytes, 1003.0, 2, [0.0; 3], &tag(v_out2, false), &[]);
+    patch_attached(
+        &mut bytes,
+        1004.0,
+        2,
+        [0.0; 3],
+        &tag(v_in2, false),
+        &[&tag(inst_inner, false)],
+    );
+
+    patch_attached(
+        &mut bytes,
+        2001.0,
+        2,
+        [0.0; 3],
+        &tag(v_left1, false),
+        &[&tag(inst_left, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2002.0,
+        2,
+        [0.0; 3],
+        &tag(v_left2, false),
+        &[&tag(inst_left, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2003.0,
+        2,
+        [0.0; 3],
+        &tag(v_in1, false),
+        &[&tag(inst_outer, false), &tag(inst_inner, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2004.0,
+        2,
+        [0.0; 3],
+        &tag(v_in2, false),
+        &[&tag(inst_outer, false), &tag(inst_inner, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2005.0,
+        2,
+        [0.0; 3],
+        &tag(v_grp1, false),
+        &[&tag(inst_grp, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2006.0,
+        2,
+        [0.0; 3],
+        &tag(v_grp2, false),
+        &[&tag(inst_grp, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2007.0,
+        2,
+        [0.0; 3],
+        &tag(v_mir1, false),
+        &[&tag(inst_mirror, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2008.0,
+        2,
+        [0.0; 3],
+        &tag(v_mir3, false),
+        &[&tag(inst_mirror, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2009.0,
+        2,
+        [0.0; 3],
+        &tag(v_mir1, false),
+        &[&tag(inst_uscale, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2010.0,
+        2,
+        [0.0; 3],
+        &tag(v_mir3, false),
+        &[&tag(inst_uscale, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2011.0,
+        2,
+        [0.0; 3],
+        &tag(v_left1, false),
+        &[&tag(inst_left, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2012.0,
+        2,
+        [0.0; 3],
+        &tag(v_right2, false),
+        &[&tag(inst_right, false)],
+    );
+    patch_attached(&mut bytes, 2013.0, 1, [7.0, 8.0, 9.0], &[0, 0], &[]);
+    patch_attached(
+        &mut bytes,
+        2014.0,
+        2,
+        [0.0; 3],
+        &tag(v_left2, false),
+        &[&tag(inst_left, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2015.0,
+        4,
+        [0.0; 3],
+        &tag(e_left, false),
+        &[&tag(inst_left, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2016.0,
+        5,
+        [0.25, 0.0, 0.0],
+        &tag(e_left, false),
+        &[&tag(inst_left, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2017.0,
+        3,
+        [0.0; 3],
+        &tag(cpoint_mir, false),
+        &[&tag(inst_uscale, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2018.0,
+        7,
+        [0.2, 0.7, 0.0],
+        &tag(face_mir, false),
+        &[&tag(inst_uscale, false)],
+    );
+    patch_attached(
+        &mut bytes,
+        2019.0,
+        2,
+        [0.0; 3],
+        &tag(v_mir2, false),
+        &[&tag(9999, true)],
+    );
+    patch_attached(
+        &mut bytes,
+        2020.0,
+        6,
+        [3.0, 0.0, 0.0],
+        &tag(cline_mir, false),
+        &[&tag(inst_uscale, false)],
+    );
+
+    let model = parse(bytes);
+    expect_tail(&model);
+    let by_text: HashMap<&str, _> = model
+        .root()
+        .dimensions
+        .iter()
+        .map(|d| (d.text.as_str(), d))
+        .collect();
+
+    expect_point(by_text["root_component"].a, [98.0, 201.0, 33.0]);
+    expect_point(by_text["root_component"].b, [78.0, 211.0, 63.0]);
+
+    let s2 = std::f64::consts::SQRT_2 / 2.0;
+    expect_point(
+        by_text["root_nested_2lvl"].a,
+        [-50.0 - 7.0 * s2, 40.0 + 31.0 * s2, 21.0],
+    );
+    expect_point(
+        by_text["root_nested_2lvl"].b,
+        [-50.0 + 9.0 * s2, 40.0 + 31.0 * s2, 27.0],
+    );
+
+    expect_point(
+        by_text["root_group"].a,
+        [
+            20.0 + 3.0 * c30 + 5.0 * s30,
+            -26.0,
+            10.0 - 3.0 * s30 + 5.0 * c30,
+        ],
+    );
+    expect_point(
+        by_text["root_group"].b,
+        [
+            20.0 + 13.0 * c30 + 15.0 * s30,
+            -16.0,
+            10.0 - 13.0 * s30 + 15.0 * c30,
+        ],
+    );
+
+    expect_point(by_text["root_mirrored_scaled"].a, [48.0, -14.0, 6.5]);
+    expect_point(by_text["root_mirrored_scaled"].b, [28.0, 16.0, 6.5]);
+
+    expect_point(by_text["root_uniform_scale"].a, [27.5, 55.0, 82.5]);
+    expect_point(by_text["root_uniform_scale"].b, [52.5, 80.0, 82.5]);
+
+    expect_point(by_text["root_two_components"].a, [98.0, 201.0, 33.0]);
+    expect_point(by_text["root_two_components"].b, [293.0, -109.0, 51.0]);
+
+    expect_point(by_text["root_mixed_free_comp"].a, [7.0, 8.0, 9.0]);
+    expect_point(by_text["root_mixed_free_comp"].b, [78.0, 211.0, 63.0]);
+
+    expect_point(by_text["root_edge_mid_and_param"].a, [88.0, 206.0, 48.0]);
+    expect_point(by_text["root_edge_mid_and_param"].b, [93.0, 203.5, 40.5]);
+
+    expect_point(by_text["root_guide_and_face"].a, [35.0, 62.5, 90.0]);
+    expect_point(by_text["root_guide_and_face"].b, [32.5, 72.5, 82.5]);
+
+    assert!(by_text["root_bad_path"].a.is_none());
+    expect_point(by_text["root_bad_path"].b, [35.0, 55.0, 82.5]);
+
+    let outer_def = model
+        .definitions
+        .values()
+        .find(|d| d.name == "OuterFrame")
+        .expect("OuterFrame definition");
+    let outer_by_text: HashMap<&str, _> = outer_def
+        .dimensions
+        .iter()
+        .map(|d| (d.text.as_str(), d))
+        .collect();
+    expect_point(outer_by_text["outer_to_inner"].a, [12.0, 19.0, 6.0]);
+    expect_point(outer_by_text["outer_to_inner"].b, [20.0, 11.0, 12.0]);
+    expect_point(outer_by_text["outer_own_to_inner"].a, [20.0, 0.0, 0.0]);
+    expect_point(outer_by_text["outer_own_to_inner"].b, [20.0, 11.0, 12.0]);
+}
+
+#[test]
+fn capilla_quiroz_classic_dimensions_all_resolve() {
+    let model = parse(read_fixture("capilla_quiroz_v17.skp"));
+    let dims = &model.root().dimensions;
+    assert_eq!(dims.len(), 28);
+    assert_eq!(
+        dims.iter()
+            .filter(|d| d.a.is_none() || d.b.is_none())
+            .count(),
+        0
+    );
+    let expected_mid = [-312.4080734876256, 19.749055477327147, 39.179562728371565];
+    expect_point(dims[12].b, expected_mid);
+    expect_point(dims[13].a, expected_mid);
 }

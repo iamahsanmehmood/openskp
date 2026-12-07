@@ -251,3 +251,329 @@ def test_scalar_offset_accepts_decimal_and_float_like_numbers(tmp_path):
     model = _parse_bytes(tmp_path, builder.to_bytes(), "decimal_offsets.skp")
     expected = [3.5, 4.25] + ([6.0] if np is not None else [])
     assert [d.offset for d in model.root.dimensions] == pytest.approx(expected, abs=1e-6)
+
+
+def _patch_attached_connection(
+    buf: bytearray,
+    marker_x: float,
+    conn_kind: int,
+    params: tuple[float, float, float],
+    target_ref: bytes,
+    path_refs: list[bytes],
+    *,
+    extra: bytes = b"\x00\x00",
+    second_refs: list[bytes] | None = None,
+) -> None:
+    needle = (
+        _connection((marker_x, 0.0, 0.0))
+        + b"\x00\x00"
+        + b"\x00\x00"
+        + _u32(0)
+        + _u32(0)
+    )
+    at = _locate(buf, needle)
+    second = second_refs or []
+    repl = (
+        _u32(conn_kind)
+        + _u32(4)
+        + _point_bytes(params)
+        + target_ref
+        + extra
+        + _u32(len(path_refs))
+        + b"".join(path_refs)
+        + _u32(len(second))
+        + b"".join(second)
+    )
+    buf[at : at + len(needle)] = repl
+
+
+def _build_component_attached_dimensions_fixture() -> bytearray:
+    """Build a classic SKP via openskp.create() and attach dimensions into
+    components, nested components, groups, mirrored/scaled placements, and
+    child components owned by a parent component (#840)."""
+    from openskp import legacy
+
+    b = create()
+    with b.add_component_definition("LeftPost") as d_left:
+        d_left.add_polyline([(1.0, 2.0, 3.0), (11.0, 22.0, 33.0)])
+    with b.add_component_definition("RightPost") as d_right:
+        d_right.add_polyline([(2.0, 4.0, 6.0), (7.0, 9.0, 11.0)])
+    with b.add_component_definition("InnerBlock") as d_inner:
+        d_inner.add_polyline([(1.0, 1.0, 1.0), (5.0, 7.0, 9.0)])
+    with b.add_component_definition("OuterFrame") as d_outer:
+        d_outer.add_polyline([(0.0, 0.0, 0.0), (20.0, 0.0, 0.0)])
+        d_outer.add_instance(
+            d_inner,
+            name="inner_inst",
+            translation=(10.0, 20.0, 5.0),
+            matrix3x3=(2.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0),
+        )
+        d_outer.add_dimension((1001.0, 0.0, 0.0), (1002.0, 0.0, 0.0), 5.0, text="outer_to_inner")
+        d_outer.add_dimension((1003.0, 0.0, 0.0), (1004.0, 0.0, 0.0), 5.0, text="outer_own_to_inner")
+    with b.add_component_definition("MirrorPlate") as d_mir:
+        d_mir.add_face([(1.0, 2.0, 3.0), (11.0, 2.0, 3.0), (11.0, 12.0, 3.0), (1.0, 12.0, 3.0)])
+        d_mir.add_construction_point((4.0, 5.0, 6.0))
+        d_mir.add_construction_line((1.0, 2.0, 3.0), (11.0, 2.0, 3.0))
+
+    c30 = math.cos(math.pi / 6.0)
+    s30 = math.sin(math.pi / 6.0)
+    with b.add_group(
+        "PanelGroup",
+        translation=(20.0, -30.0, 10.0),
+        matrix3x3=(c30, 0.0, s30, 0.0, 1.0, 0.0, -s30, 0.0, c30),
+    ) as d_grp:
+        d_grp.add_polyline([(3.0, 4.0, 5.0), (13.0, 14.0, 15.0)])
+
+    b.add_instance(
+        d_left,
+        name="left_inst",
+        translation=(100.0, 200.0, 30.0),
+        matrix3x3=(0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+    )
+    b.add_instance(
+        d_right,
+        name="right_inst",
+        translation=(300.0, -100.0, 40.0),
+        matrix3x3=(-1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 1.0),
+    )
+    c45 = math.cos(math.pi / 4.0)
+    s45 = math.sin(math.pi / 4.0)
+    b.add_instance(
+        d_outer,
+        name="outer_inst",
+        translation=(-50.0, 40.0, 15.0),
+        matrix3x3=(c45, -s45, 0.0, s45, c45, 0.0, 0.0, 0.0, 1.0),
+    )
+    b.add_instance(
+        d_mir,
+        name="mirror_inst",
+        translation=(50.0, -20.0, 5.0),
+        matrix3x3=(-2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.5),
+    )
+    b.add_instance(
+        d_mir,
+        name="uscale_inst",
+        translation=(10.0, 20.0, 30.0),
+    )
+
+    for label, x1, x2 in [
+        ("root_component", 2001.0, 2002.0),
+        ("root_nested_2lvl", 2003.0, 2004.0),
+        ("root_group", 2005.0, 2006.0),
+        ("root_mirrored_scaled", 2007.0, 2008.0),
+        ("root_uniform_scale", 2009.0, 2010.0),
+        ("root_two_components", 2011.0, 2012.0),
+        ("root_mixed_free_comp", 2013.0, 2014.0),
+        ("root_edge_mid_and_param", 2015.0, 2016.0),
+        ("root_guide_and_face", 2017.0, 2018.0),
+        ("root_bad_path", 2019.0, 2020.0),
+    ]:
+        b.add_dimension((x1, 0.0, 0.0), (x2, 0.0, 0.0), 5.0, text=label)
+    b.add_construction_point((101.0, 102.0, 103.0))
+
+    raw = bytearray(b.to_bytes())
+    # Give uscale_inst a homogeneous uniform scale factor xf[12] = 2.5.
+    xf_needle = struct.pack("<4d", 10.0, 20.0, 30.0, 1.0)
+    xf_at = _locate(raw, xf_needle)
+    raw[xf_at + 24 : xf_at + 32] = struct.pack("<d", 2.5)
+
+    # Walk once to map every created entity's store-map slot.
+    ar = legacy._walk(bytes(raw))[0]
+    verts: dict[int, tuple[float, float, float]] = {}
+    edges: dict[int, tuple[int, int]] = {}
+    faces: list[int] = []
+    cpoints: list[int] = []
+    clines: list[int] = []
+    insts: dict[str, int] = {}
+    for slot, ent in ar.slots.items():
+        if ent[0] != "obj" or not isinstance(ent[2], dict):
+            continue
+        val = ent[2]
+        if ent[1] == "CVertex":
+            verts[slot] = tuple(val["xyz"])
+        elif val.get("k") == "edge":
+            edges[slot] = (val["v1"], val["v2"])
+        elif val.get("k") == "face":
+            faces.append(slot)
+        elif val.get("k") == "cpoint" and val["pos"] != (101.0, 102.0, 103.0):
+            cpoints.append(slot)
+        elif val.get("k") == "cline":
+            clines.append(slot)
+        elif val.get("k") == "instance":
+            insts[val["name"]] = slot
+
+    def edge_by_pts(p1, p2):
+        for es, (v1, v2) in edges.items():
+            if verts[v1] == p1 and verts[v2] == p2:
+                return es, v1, v2
+        raise AssertionError((p1, p2))
+
+    e_left, v_left1, v_left2 = edge_by_pts((1.0, 2.0, 3.0), (11.0, 22.0, 33.0))
+    _, v_right1, v_right2 = edge_by_pts((2.0, 4.0, 6.0), (7.0, 9.0, 11.0))
+    _, v_in1, v_in2 = edge_by_pts((1.0, 1.0, 1.0), (5.0, 7.0, 9.0))
+    _, _v_out1, v_out2 = edge_by_pts((0.0, 0.0, 0.0), (20.0, 0.0, 0.0))
+    _, v_mir1, v_mir2 = edge_by_pts((1.0, 2.0, 3.0), (11.0, 2.0, 3.0))
+    _, v_mir3, _ = edge_by_pts((11.0, 12.0, 3.0), (1.0, 12.0, 3.0))
+    _, v_grp1, v_grp2 = edge_by_pts((3.0, 4.0, 5.0), (13.0, 14.0, 15.0))
+
+    # OuterFrame-owned dimensions into child InnerBlock
+    _patch_attached_connection(raw, 1001.0, 2, (0.0, 0.0, 0.0), _ref(v_in1), [_ref(insts["inner_inst"])])
+    _patch_attached_connection(raw, 1002.0, 2, (0.0, 0.0, 0.0), _ref(v_in2), [_ref(insts["inner_inst"])])
+    _patch_attached_connection(raw, 1003.0, 2, (0.0, 0.0, 0.0), _ref(v_out2), [])
+    _patch_attached_connection(raw, 1004.0, 2, (0.0, 0.0, 0.0), _ref(v_in2), [_ref(insts["inner_inst"])])
+
+    # Root dimensions
+    _patch_attached_connection(raw, 2001.0, 2, (0.0, 0.0, 0.0), _ref(v_left1), [_ref(insts["left_inst"])])
+    _patch_attached_connection(raw, 2002.0, 2, (0.0, 0.0, 0.0), _ref(v_left2), [_ref(insts["left_inst"])])
+    _patch_attached_connection(
+        raw, 2003.0, 2, (0.0, 0.0, 0.0), _ref(v_in1), [_ref(insts["outer_inst"]), _ref(insts["inner_inst"])]
+    )
+    _patch_attached_connection(
+        raw, 2004.0, 2, (0.0, 0.0, 0.0), _ref(v_in2), [_ref(insts["outer_inst"]), _ref(insts["inner_inst"])]
+    )
+    _patch_attached_connection(raw, 2005.0, 2, (0.0, 0.0, 0.0), _ref(v_grp1), [_ref(insts["PanelGroup"])])
+    _patch_attached_connection(raw, 2006.0, 2, (0.0, 0.0, 0.0), _ref(v_grp2), [_ref(insts["PanelGroup"])])
+    _patch_attached_connection(raw, 2007.0, 2, (0.0, 0.0, 0.0), _ref(v_mir1), [_ref(insts["mirror_inst"])])
+    _patch_attached_connection(raw, 2008.0, 2, (0.0, 0.0, 0.0), _ref(v_mir3), [_ref(insts["mirror_inst"])])
+    _patch_attached_connection(raw, 2009.0, 2, (0.0, 0.0, 0.0), _ref(v_mir1), [_ref(insts["uscale_inst"])])
+    _patch_attached_connection(raw, 2010.0, 2, (0.0, 0.0, 0.0), _ref(v_mir3), [_ref(insts["uscale_inst"])])
+    _patch_attached_connection(raw, 2011.0, 2, (0.0, 0.0, 0.0), _ref(v_left1), [_ref(insts["left_inst"])])
+    _patch_attached_connection(raw, 2012.0, 2, (0.0, 0.0, 0.0), _ref(v_right2), [_ref(insts["right_inst"])])
+    _patch_attached_connection(raw, 2013.0, 1, (7.0, 8.0, 9.0), b"\x00\x00", [])
+    _patch_attached_connection(raw, 2014.0, 2, (0.0, 0.0, 0.0), _ref(v_left2), [_ref(insts["left_inst"])])
+    _patch_attached_connection(raw, 2015.0, 4, (0.0, 0.0, 0.0), _ref(e_left), [_ref(insts["left_inst"])])
+    _patch_attached_connection(raw, 2016.0, 5, (0.25, 0.0, 0.0), _ref(e_left), [_ref(insts["left_inst"])])
+    _patch_attached_connection(raw, 2017.0, 3, (0.0, 0.0, 0.0), _ref(cpoints[0]), [_ref(insts["uscale_inst"])])
+    _patch_attached_connection(raw, 2018.0, 7, (0.2, 0.7, 0.0), _ref(faces[0]), [_ref(insts["uscale_inst"])])
+    # Unresolvable path (bogus instance slot) and extra-ref path must stay None
+    _patch_attached_connection(raw, 2019.0, 2, (0.0, 0.0, 0.0), _ref(v_mir2), [_ref(9999, True)])
+    _patch_attached_connection(
+        raw, 2020.0, 6, (3.0, 0.0, 0.0), _ref(clines[0]), [_ref(insts["uscale_inst"])]
+    )
+    return raw
+
+
+def test_component_attached_dimension_paths_resolve_in_owner_space(tmp_path):
+    model = _parse_bytes(tmp_path, _build_component_attached_dimensions_fixture(), "comp_dims.skp")
+    _expect_tail(model)
+
+    by_text = {d.text: d for d in model.root.dimensions}
+    assert by_text["root_component"].a == pytest.approx((98.0, 201.0, 33.0), abs=1e-9)
+    assert by_text["root_component"].b == pytest.approx((78.0, 211.0, 63.0), abs=1e-9)
+
+    s2 = math.sqrt(2.0) / 2.0
+    assert by_text["root_nested_2lvl"].a == pytest.approx((-50.0 - 7.0 * s2, 40.0 + 31.0 * s2, 21.0), abs=1e-9)
+    assert by_text["root_nested_2lvl"].b == pytest.approx((-50.0 + 9.0 * s2, 40.0 + 31.0 * s2, 27.0), abs=1e-9)
+
+    c30 = math.cos(math.pi / 6.0)
+    s30 = math.sin(math.pi / 6.0)
+    assert by_text["root_group"].a == pytest.approx(
+        (20.0 + 3.0 * c30 + 5.0 * s30, -26.0, 10.0 - 3.0 * s30 + 5.0 * c30), abs=1e-9
+    )
+    assert by_text["root_group"].b == pytest.approx(
+        (20.0 + 13.0 * c30 + 15.0 * s30, -16.0, 10.0 - 13.0 * s30 + 15.0 * c30), abs=1e-9
+    )
+
+    assert by_text["root_mirrored_scaled"].a == pytest.approx((48.0, -14.0, 6.5), abs=1e-9)
+    assert by_text["root_mirrored_scaled"].b == pytest.approx((28.0, 16.0, 6.5), abs=1e-9)
+
+    assert by_text["root_uniform_scale"].a == pytest.approx((27.5, 55.0, 82.5), abs=1e-9)
+    assert by_text["root_uniform_scale"].b == pytest.approx((52.5, 80.0, 82.5), abs=1e-9)
+
+    assert by_text["root_two_components"].a == pytest.approx((98.0, 201.0, 33.0), abs=1e-9)
+    assert by_text["root_two_components"].b == pytest.approx((293.0, -109.0, 51.0), abs=1e-9)
+
+    assert by_text["root_mixed_free_comp"].a == pytest.approx((7.0, 8.0, 9.0), abs=1e-9)
+    assert by_text["root_mixed_free_comp"].b == pytest.approx((78.0, 211.0, 63.0), abs=1e-9)
+
+    assert by_text["root_edge_mid_and_param"].a == pytest.approx((88.0, 206.0, 48.0), abs=1e-9)
+    assert by_text["root_edge_mid_and_param"].b == pytest.approx((93.0, 203.5, 40.5), abs=1e-9)
+
+    assert by_text["root_guide_and_face"].a == pytest.approx((35.0, 62.5, 90.0), abs=1e-9)
+    assert by_text["root_guide_and_face"].b == pytest.approx((32.5, 72.5, 82.5), abs=1e-9)
+
+    assert by_text["root_bad_path"].a is None
+    assert by_text["root_bad_path"].b == pytest.approx((35.0, 55.0, 82.5), abs=1e-9)
+
+    outer_defs = [d for d in model.definitions.values() if d.name == "OuterFrame"]
+    assert len(outer_defs) == 1
+    outer_by_text = {d.text: d for d in outer_defs[0].dimensions}
+    assert outer_by_text["outer_to_inner"].a == pytest.approx((12.0, 19.0, 6.0), abs=1e-9)
+    assert outer_by_text["outer_to_inner"].b == pytest.approx((20.0, 11.0, 12.0), abs=1e-9)
+    assert outer_by_text["outer_own_to_inner"].a == pytest.approx((20.0, 0.0, 0.0), abs=1e-9)
+    assert outer_by_text["outer_own_to_inner"].b == pytest.approx((20.0, 11.0, 12.0), abs=1e-9)
+
+
+def test_capilla_quiroz_classic_dimensions_all_resolve():
+    import pathlib
+
+    fixture = pathlib.Path(__file__).parent / "fixtures" / "capilla_quiroz_v17.skp"
+    model = SkpFile.open(str(fixture)).parse()
+    assert len(model.root.dimensions) == 28
+    assert sum(1 for d in model.root.dimensions if d.a is None or d.b is None) == 0
+    expected_mid = (-312.4080734876256, 19.749055477327147, 39.179562728371565)
+    assert model.root.dimensions[12].b == pytest.approx(expected_mid, abs=1e-9)
+    assert model.root.dimensions[13].a == pytest.approx(expected_mid, abs=1e-9)
+
+
+def test_dimension_with_inline_instance_in_path_resolves_and_keeps_instance(tmp_path):
+    """When MFC serializes a path instance inline inside a dimension written
+    before that instance, the instance stays in the entity list and the
+    dimension resolves through its walker slot."""
+    from openskp import legacy
+
+    b = create()
+    with b.add_component_definition("UnitBox") as d:
+        d.add_polyline([(1.0, 2.0, 3.0), (5.0, 6.0, 7.0)])
+    b.add_dimension((4001.0, 0.0, 0.0), (4002.0, 0.0, 0.0), 5.0, text="inline_inst_dim")
+    b.add_instance(
+        d,
+        name="box_inst",
+        translation=(100.0, 200.0, 300.0),
+        matrix3x3=(2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0),
+    )
+    b.add_construction_point((101.0, 102.0, 103.0))
+    raw = bytearray(b.to_bytes())
+
+    ar = legacy._walk(bytes(raw))[0]
+    verts = {
+        s: tuple(ent[2]["xyz"])
+        for s, ent in ar.slots.items()
+        if ent[0] == "obj" and ent[1] == "CVertex"
+    }
+    v1 = next(s for s, p in verts.items() if p == (1.0, 2.0, 3.0))
+    v2 = next(s for s, p in verts.items() if p == (5.0, 6.0, 7.0))
+
+    # Locate the serialized CComponentInstance record in the root entity list
+    # (from its class declaration FF FF ... CComponentInstance up to the next
+    # record's FF FF ... CConstructionPoint) and move it inline into end[0]'s
+    # path, leaving a back-ref to its new slot in end[1]'s path and in the root
+    # entity list.
+    inst_marker = b"\xff\xff"
+    inst_cls_pos = raw.find(b"CComponentInstance")
+    assert inst_cls_pos > 6
+    inst_start = inst_cls_pos - 6
+    assert raw[inst_start : inst_start + 2] == inst_marker
+    cp_cls_pos = raw.find(b"CConstructionPoint")
+    assert cp_cls_pos > inst_start
+    inst_end = cp_cls_pos - 6
+    inst_bytes = bytes(raw[inst_start:inst_end])
+    inst_slot = next(
+        s for s, ent in ar.slots.items()
+        if ent[0] == "obj" and isinstance(ent[2], dict) and ent[2].get("k") == "instance"
+    )
+    # Moving the instance into the dimension's first path (before CConstructionPoint
+    # and before any later object) gives it the exact same slot number because
+    # nothing else was allocated between the dimension and the instance!
+    raw[inst_start:inst_end] = _ref(inst_slot)
+    _patch_attached_connection(raw, 4001.0, 2, (0.0, 0.0, 0.0), _ref(v1), [inst_bytes])
+    _patch_attached_connection(raw, 4002.0, 2, (0.0, 0.0, 0.0), _ref(v2), [_ref(inst_slot)])
+
+    model = _parse_bytes(tmp_path, raw, "inline_inst_dim.skp")
+    _expect_tail(model)
+    assert len(model.root.instances) == 1
+    assert model.root.instances[0].name == "box_inst"
+    assert len(model.root.dimensions) == 1
+    dim = model.root.dimensions[0]
+    assert dim.a == pytest.approx((102.0, 206.0, 312.0), abs=1e-9)
+    assert dim.b == pytest.approx((110.0, 218.0, 328.0), abs=1e-9)
