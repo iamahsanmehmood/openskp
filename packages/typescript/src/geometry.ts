@@ -1226,11 +1226,193 @@ function decodeXmlEntities(value: string): string {
       default:
         if (entity[0] === '#') {
           const codePoint = entity[1] === 'x' || entity[1] === 'X' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-          return Number.isFinite(codePoint) ? String.fromCodePoint(codePoint) : whole;
+          return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+            ? String.fromCodePoint(codePoint)
+            : whole;
         }
         return whole;
     }
   });
+}
+
+interface XmlMiniNode {
+  localTag: string;
+  attrs: Record<string, string>;
+  text: string;
+  children: XmlMiniNode[];
+}
+
+function parseXmlTagAttrs(attrStr: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRe = /([A-Za-z_][\w.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m: RegExpExecArray | null;
+  while ((m = attrRe.exec(attrStr)) !== null) {
+    const raw = m[2] !== undefined ? m[2] : (m[3] ?? '');
+    attrs[m[1]] = decodeXmlEntities(raw.replace(/\r\n?/g, '\n'));
+  }
+  return attrs;
+}
+
+/**
+ * Find the closing `>` of an XML tag starting at `start`, ignoring `>` inside
+ * single- or double-quoted attribute values. Returns `-1` if truncated.
+ */
+function findXmlTagEnd(xml: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < xml.length; i++) {
+    const ch = xml[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function parseXmlElement(
+  xml: string,
+  startPos: number,
+  depth: number
+): { node: XmlMiniNode; nextPos: number } | null {
+  if (depth > 64 || startPos >= xml.length || xml[startPos] !== '<') return null;
+  const tagEnd = findXmlTagEnd(xml, startPos + 1);
+  if (tagEnd < 0) return null;
+  let inner = xml.slice(startPos + 1, tagEnd);
+  let selfClosing = false;
+  if (inner.endsWith('/')) {
+    selfClosing = true;
+    inner = inner.slice(0, -1);
+  }
+  const nameMatch = inner.match(/^([A-Za-z_][\w.:-]*)([\s\S]*)$/);
+  if (!nameMatch) return null;
+  const fullName = nameMatch[1];
+  const colonIdx = fullName.indexOf(':');
+  const localTag = colonIdx >= 0 ? fullName.slice(colonIdx + 1) : fullName;
+  const attrs = parseXmlTagAttrs(nameMatch[2]);
+  const node: XmlMiniNode = { localTag, attrs, text: '', children: [] };
+  let pos = tagEnd + 1;
+  if (selfClosing) {
+    return { node, nextPos: pos };
+  }
+  while (pos < xml.length) {
+    const lt = xml.indexOf('<', pos);
+    if (lt < 0) {
+      node.text += decodeXmlEntities(xml.slice(pos).replace(/\r\n?/g, '\n'));
+      return { node, nextPos: xml.length };
+    }
+    if (lt > pos) {
+      node.text += decodeXmlEntities(xml.slice(pos, lt).replace(/\r\n?/g, '\n'));
+      pos = lt;
+    }
+    if (xml.startsWith('<![CDATA[', pos)) {
+      const endCdata = xml.indexOf(']]>', pos + 9);
+      if (endCdata < 0) {
+        node.text += xml.slice(pos + 9).replace(/\r\n?/g, '\n');
+        return { node, nextPos: xml.length };
+      }
+      node.text += xml.slice(pos + 9, endCdata).replace(/\r\n?/g, '\n');
+      pos = endCdata + 3;
+      continue;
+    }
+    if (xml.startsWith('<!--', pos)) {
+      const endComment = xml.indexOf('-->', pos + 4);
+      pos = endComment < 0 ? xml.length : endComment + 3;
+      continue;
+    }
+    if (xml.startsWith('<?', pos)) {
+      const endPi = xml.indexOf('?>', pos + 2);
+      pos = endPi < 0 ? xml.length : endPi + 2;
+      continue;
+    }
+    if (xml.startsWith('</', pos)) {
+      const closeEnd = xml.indexOf('>', pos + 2);
+      return { node, nextPos: closeEnd < 0 ? xml.length : closeEnd + 1 };
+    }
+    const childParsed = parseXmlElement(xml, pos, depth + 1);
+    if (!childParsed || childParsed.nextPos <= pos) {
+      pos += 1;
+      continue;
+    }
+    node.children.push(childParsed.node);
+    pos = childParsed.nextPos;
+  }
+  return { node, nextPos: pos };
+}
+
+function decodeMaterialXmlAttrValue(node: XmlMiniNode, depth = 0): VffAttrValue {
+  if (depth > 64) return null;
+  const vtype = (node.attrs.type ?? '').trim();
+  if (vtype === '0') return null;
+  if (vtype === '11') {
+    return node.children.map((ch) => decodeMaterialXmlAttrValue(ch, depth + 1));
+  }
+  if (vtype === '17' || vtype === '18') {
+    const geom = node.children.find((ch) => ch.localTag === 'point' || ch.localTag === 'vector');
+    if (!geom) return null;
+    const x = parseFloat(geom.attrs.x ?? '0');
+    const y = parseFloat(geom.attrs.y ?? '0');
+    const z = parseFloat(geom.attrs.z ?? '0');
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    return [x, y, z];
+  }
+  if (vtype === '10' || vtype === '') return node.text;
+  if (vtype === '7') {
+    const s = node.text.trim().toLowerCase();
+    return s !== '0' && s !== 'false' && s !== '';
+  }
+  if (vtype === '2' || vtype === '3' || vtype === '4' || vtype === '9') {
+    const parsed = parseInt(node.text.trim(), 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (vtype === '5' || vtype === '6' || vtype === '12') {
+    const parsed = parseFloat(node.text.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (vtype === '8') {
+    const s = node.text.trim();
+    if (/^-?\d+$/.test(s)) {
+      const packed = Number(BigInt(s) & 0xffffffffn);
+      return [
+        packed & 0xff,
+        (packed >>> 8) & 0xff,
+        (packed >>> 16) & 0xff,
+        (packed >>> 24) & 0xff,
+      ];
+    }
+    return null;
+  }
+  return node.text;
+}
+
+/**
+ * Extract `<n0:AttributeDictionaries>` attached to a VFF `material.xml`
+ * document. Returns `{}` when no dictionaries are present.
+ */
+function parseMaterialXmlAttributeDictionaries(
+  xmlText: string
+): { dicts: Record<string, Record<string, VffAttrValue>>; startOffset: number } {
+  const openMatch = xmlText.match(/<(?:[A-Za-z_][\w.-]*:)?AttributeDictionaries\b/);
+  if (!openMatch || openMatch.index === undefined) {
+    return { dicts: {}, startOffset: xmlText.length };
+  }
+  const parsed = parseXmlElement(xmlText, openMatch.index, 0);
+  if (!parsed) {
+    return { dicts: {}, startOffset: openMatch.index };
+  }
+  const out: Record<string, Record<string, VffAttrValue>> = {};
+  for (const ad of parsed.node.children) {
+    if (ad.localTag !== 'AttributeDictionary' || ad.attrs.name === undefined) continue;
+    const entries: Record<string, VffAttrValue> = {};
+    for (const attr of ad.children) {
+      if (attr.localTag !== 'Attribute' || attr.attrs.key === undefined) continue;
+      entries[attr.attrs.key] = decodeMaterialXmlAttrValue(attr, 0);
+    }
+    out[ad.attrs.name] = entries;
+  }
+  return { dicts: out, startOffset: openMatch.index };
 }
 
 export function parseMaterialXml(xmlText: string): {
@@ -1247,6 +1429,7 @@ export function parseMaterialXml(xmlText: string): {
   yScale: number;
   avgColor: [number, number, number, number] | null;
   imagePath: string;
+  attributeDictionaries: Record<string, Record<string, VffAttrValue>>;
 } | null {
   const match = xmlText.match(/<(?:[a-zA-Z0-9_]+:)?material\b([^>]*)\/?>/);
   if (!match) return null;
@@ -1284,8 +1467,12 @@ export function parseMaterialXml(xmlText: string): {
   const colorizeTypeRaw = parseInt(getAttr('colorizeType') || '0', 10);
   const colorizeType = Number.isNaN(colorizeTypeRaw) ? 0 : colorizeTypeRaw;
 
+  const { dicts: attributeDictionaries, startOffset: attrsOffset } =
+    parseMaterialXmlAttributeDictionaries(xmlText);
+  const xmlBeforeAttrs = xmlText.slice(0, attrsOffset);
+
   // <mat:texture ...> sub-element, if the material carries hasTexture="1".
-  const textureMatch = xmlText.match(/<(?:[a-zA-Z0-9_]+:)?texture\b([^>]*)\/?>/);
+  const textureMatch = xmlBeforeAttrs.match(/<(?:[a-zA-Z0-9_]+:)?texture\b([^>]*)\/?>/);
   let hasTexture = false;
   let textureFilename = '';
   let xScale = 0.0;
@@ -1322,7 +1509,7 @@ export function parseMaterialXml(xmlText: string): {
 
   // <mat:images>/<mat:image path="..."> - colourized copies keep no image
   // of their own; this points into the SOURCE material's folder.
-  const imageMatch = xmlText.match(
+  const imageMatch = xmlBeforeAttrs.match(
     /<(?:[a-zA-Z0-9_]+:)?image\b[^>]*\bpath\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*\/?>/
   );
   const imagePath = imageMatch ? decodeXmlEntities(imageMatch[1] !== undefined ? imageMatch[1] : imageMatch[2]!) : '';
@@ -1341,6 +1528,7 @@ export function parseMaterialXml(xmlText: string): {
     yScale,
     avgColor,
     imagePath,
+    attributeDictionaries,
   };
 }
 

@@ -2218,7 +2218,7 @@ export class VffBuilder {
   ): VffComponentDefinitionBuilder {
     const buildFn = typeof buildOrOptions === 'function' ? buildOrOptions : undefined;
     const opts = (typeof buildOrOptions === 'function' ? maybeOptions : buildOrOptions) ?? {};
-    const guidBytes = archiveUuidBytes(opts.guid);
+    const guidBytes = opts.guid ? archiveUuidBytes(opts.guid) : null;
     const resolved = resolveVffAttributeDicts(
       opts.attributes,
       opts.attributeDictName ?? 'attributes',

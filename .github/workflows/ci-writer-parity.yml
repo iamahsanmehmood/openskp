@@ -1146,6 +1146,9 @@ jobs:
           py_fixtures = repo / "packages/python/tests/fixtures"
           writer_fixtures = py_fixtures / "vff_writer"
 
+          # Note: sin/cos can differ by 1 ULP across C libm (glibc/UCRT) and V8 FDLIBM on
+          # some angles; these scenarios use angles and segment counts whose trig values
+          # round identically across runtimes so every non-random byte is checked verbatim.
           BOX_POINTS = [
               (0.0, 0.0, 0.0),
               (24.0, 0.0, 0.0),
@@ -1164,11 +1167,9 @@ jobs:
               (2, 3, 7, 6),
               (3, 0, 4, 7),
           ]
-          COMP_GUID_1 = "11111111-2222-4333-8444-555555555555"
           COMP_GUID_2 = "22222222-3333-4444-8555-666666666666"
-          COMP_GUID_3 = "33333333-4444-4555-8666-777777777777"
 
-          def build_py_1(options, seeded):
+          def build_py_1(options):
               b = create_vff(options=options)
               brick = b.add_material("BrickRed", (210, 45, 35))
               glass = b.add_material("ClearBlue", (90, 160, 230), opacity=0.55)
@@ -1186,7 +1187,7 @@ jobs:
                       hidden_edges=(idx == 5),
                   )
               b.add_face([(40, 0, 0), (50, 0, 0), (50, 10, 0), (40, 10, 0)], layer=hidden_tag, hidden=True)
-              with b.add_component_definition("Crate", guid=COMP_GUID_1 if seeded else None) as crate:
+              with b.add_component_definition("Crate") as crate:
                   for idx, quad in enumerate(BOX_FACES):
                       crate.add_face(
                           [(BOX_POINTS[i][0] * 0.5, BOX_POINTS[i][1] * 0.5, BOX_POINTS[i][2] * 0.5) for i in quad],
@@ -1201,11 +1202,14 @@ jobs:
               b.add_instance(crate, name="Crate_Hidden", translation=(70, 0, 0), layer=hidden_tag, hidden=True)
               return b.to_bytes()
 
-          def build_py_2(options, seeded):
+          def build_py_2(options):
               png_path = str(writer_fixtures / "tex.png")
               jpg_bytes = (writer_fixtures / "tex.jpg").read_bytes()
               b = create_vff(options=options)
-              png_mat = b.add_texture_material("PanelPNG", png_path, 12.0, 8.0, 0.9, filename="textures/panel.png")
+              png_mat = b.add_texture_material(
+                  "PanelPNG", png_path, 12.0, 8.0, 0.9, filename="textures/panel.png",
+                  attribute_dicts=[("tex_meta", {"grade": "A", "tile_in": Length(12.0)}), ("empty_meta", {})],
+              )
               jpg_mat = b.add_texture_material_bytes(
                   "StoneJPG", jpg_bytes, 16.0, 10.0, filename="textures/stone.jpg", image_name="stone_tile.jpg"
               )
@@ -1229,11 +1233,9 @@ jobs:
                       material=png_mat,
                       front_uv=[((-6, 0, 0), (0, 0)), ((6, 0, 0), (1, 0)), ((-6, 0, 24), (0, 1))],
                   )
-              with b.add_component_definition("SubShelf", guid=COMP_GUID_3 if seeded else None) as sub_part:
+              with b.add_component_definition("SubShelf") as sub_part:
                   sub_part.add_face([(0, 0, 0), (20, 0, 0), (20, 10, 0), (0, 10, 0)], material=jpg_mat)
-              with b.add_component_definition(
-                  "BayAssembly", guid="44444444-5555-4666-8777-888888888888" if seeded else None
-              ) as bay:
+              with b.add_component_definition("BayAssembly") as bay:
                   bay.add_instance(sub_part, name="LowerShelf", translation=(0, 0, 4))
                   bay.add_group_instance(sub_part, name="UpperShelfGroup", translation=(0, 0, 16))
                   with bay.add_group("SidePanelGroup", translation=(20, 0, 0), layer=tag) as grp:
@@ -1244,7 +1246,7 @@ jobs:
                   grp.add_face([(0, 0, 0), (30, 0, 0), (30, 20, 0), (0, 20, 0)], material=jpg_mat)
               return b.to_bytes()
 
-          def build_py_3(options, seeded):
+          def build_py_3(options):
               b = create_vff(options=options)
               b.set_model_attributes(
                   attribute_dicts=[
@@ -1266,7 +1268,29 @@ jobs:
                   ]
               )
               b.set_model_attributes({"author": "OpenSKP", "verified": True}, "openskp_audit")
-              mat = b.add_material("CurveGold", (230, 185, 45), attributes={"finish": "satin", "reflectance": 0.75})
+              mat = b.add_material(
+                  "CurveGold",
+                  (230, 185, 45),
+                  attribute_dicts=[
+                      (
+                          "attributes",
+                          {
+                              "finish": "satin ]]> <bright>",
+                              "reflectance": 0.75,
+                              "coatCount": 2,
+                              "metallic": True,
+                              "notes": None,
+                              "thickness": Length(0.125),
+                              "anchor": Point3d(1.0, 2.0, 3.0),
+                              "grain": Vector3d(0.0, 1.0, 0.0),
+                              "ratedAt": Timestamp(1700000500),
+                              "layers": ["primer", 1, [False, None]],
+                              "emptyList": [],
+                          },
+                      ),
+                      ("extra_mat", {"sku": "AU-230"}),
+                  ],
+              )
               curve_tag = b.add_layer("CurvesTag", (25, 120, 200), attributes={"discipline": "A-DETL"})
               b.add_circle(
                   (20, 20, 0), (0, 0, 1), 14.0, 7,
@@ -1286,7 +1310,6 @@ jobs:
               b.add_polyline([(48, 8, 0), (72, 8, 0), (84, 8, 0), (84, 20, 0)], layer=curve_tag)
               with b.add_component_definition(
                   "ProfileUnit",
-                  guid="55555555-6666-4777-8888-999999999999" if seeded else None,
                   attribute_dicts=[("dynamic_attributes", {"lenx": Length(12.0), "material_code": "AU-1"})],
               ) as comp:
                   comp.add_circle((0, 0, 0), (1, 0, 0), 6.0, 7, material=mat)
@@ -1303,7 +1326,7 @@ jobs:
                   grp.add_face([(0, 0, 0), (12, 0, 0), (12, 12, 0), (0, 12, 0)], material=mat)
               return b.to_bytes()
 
-          def build_py_4(options, seeded):
+          def build_py_4(options):
               b = create_vff(options=options)
               b.set_guid("ABCDEF01-2345-4678-9ABC-DEF012345678")
               b.set_document_options(length_unit=0, length_precision=3)
@@ -1323,9 +1346,7 @@ jobs:
               b.add_section_plane(
                   (30, 0, 0), (-1, 0, 0), name="Active Cross", symbol="S1", layer=sec_tag, active=True, locked=True
               )
-              with b.add_component_definition(
-                  "RoomModule", guid="66666666-7777-4888-8999-AAAAAAAAAAAA" if seeded else None
-              ) as room:
+              with b.add_component_definition("RoomModule") as room:
                   room.add_face([(0, 0, 0), (24, 0, 0), (24, 24, 0), (0, 24, 0)], material=mat)
                   room.add_text("Room Origin", (0, 0, 0), (4, 4, 8), layer=dim_tag)
                   room.add_dimension((0, 0, 0), (24, 0, 0), (0, -6, 0), layer=dim_tag, text="Stud A")
@@ -1348,7 +1369,7 @@ jobs:
               )
               return b.to_bytes()
 
-          def build_py_5(options, seeded):
+          def build_py_5(options):
               tmpl_path = py_fixtures / "definition_attribute_dictionaries_2026.skp"
               b = VffBuilder(tmpl_path, options=options)
               accent = b.add_material("ExtensionTeal", (20, 155, 145))
@@ -1357,9 +1378,7 @@ jobs:
                   [(60, 0, 0), (90, 0, 0), (90, 30, 0), (60, 30, 0)],
                   material=accent, layer=ext_tag, attributes={"addedBy": "TypeScript"},
               )
-              with b.add_component_definition(
-                  "ExtensionPost", guid="77777777-8888-4999-8AAA-BBBBBBBBBBBB" if seeded else None
-              ) as post:
+              with b.add_component_definition("ExtensionPost") as post:
                   post.add_face([(0, 0, 0), (6, 0, 0), (6, 6, 0), (0, 6, 0)], material=accent)
               b.add_instance(post, translation=(95, 0, 0), layer=ext_tag)
               b.add_scene("Extended View", (135, -105, 90), (45, 15, 10), perspective=True, fov=35.0)
@@ -1462,8 +1481,12 @@ jobs:
                   "definition_time": 1700000456,
               }
               for name, fn, *_ in SCENARIOS:
-                  (py_unseeded / name).write_bytes(fn(None, False))
-                  (py_seeded / name).write_bytes(fn(seed_opts, True))
+                  (py_unseeded / name).write_bytes(fn(None))
+                  seeded_a = fn(seed_opts)
+                  seeded_b = fn(seed_opts)
+                  if seeded_a != seeded_b:
+                      raise AssertionError(f"Python seeded create_vff not deterministic on {name}")
+                  (py_seeded / name).write_bytes(seeded_a)
 
               ts_driver = work / "vff_driver.cjs"
               ts_driver.write_text(f"""const fs = require('fs');
@@ -1478,11 +1501,9 @@ jobs:
           const writerFixtures = {str(writer_fixtures)!r};
           const BOX_POINTS = [[0,0,0],[24,0,0],[24,18,0],[0,18,0],[0,0,12],[24,0,12],[24,18,12],[0,18,12]];
           const BOX_FACES = [[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]];
-          const COMP_GUID_1 = '11111111-2222-4333-8444-555555555555';
           const COMP_GUID_2 = '22222222-3333-4444-8555-666666666666';
-          const COMP_GUID_3 = '33333333-4444-4555-8666-777777777777';
 
-          function build1(opts, seeded) {{
+          function build1(opts) {{
             const b = createVff(opts);
             const brick = b.addMaterial('BrickRed', [210, 45, 35]);
             const glass = b.addMaterial('ClearBlue', [90, 160, 230], 0.55);
@@ -1506,7 +1527,7 @@ jobs:
                   material: idx < 2 ? glass : brick, layer: walls,
                 }});
               }});
-            }}, seeded ? {{ guid: COMP_GUID_1 }} : {{}});
+            }});
             b.addInstance(crate, {{ name: 'Crate_A', translation: [40, 0, 0], layer: walls }});
             b.addInstance(crate, {{
               name: 'Crate_B', translation: [40, 28, 0],
@@ -1516,11 +1537,14 @@ jobs:
             return b.toBytes();
           }}
 
-          function build2(opts, seeded) {{
+          function build2(opts) {{
             const pngPath = path.join(writerFixtures, 'tex.png');
             const jpgBytes = new Uint8Array(fs.readFileSync(path.join(writerFixtures, 'tex.jpg')));
             const b = createVff(opts);
-            const pngMat = b.addTextureMaterial('PanelPNG', pngPath, 12.0, 8.0, 0.9, {{ filename: 'textures/panel.png' }});
+            const pngMat = b.addTextureMaterial('PanelPNG', pngPath, 12.0, 8.0, 0.9, {{
+              filename: 'textures/panel.png',
+              attributeDicts: [['tex_meta', {{ grade: 'A', tile_in: attrLength(12.0) }}], ['empty_meta', {{}}]],
+            }});
             const jpgMat = b.addTextureMaterialBytes('StoneJPG', jpgBytes, {{
               appliedWidth: 16.0, appliedHeight: 10.0, filename: 'textures/stone.jpg', imageName: 'stone_tile.jpg',
             }});
@@ -1541,14 +1565,14 @@ jobs:
             }}, {{ alwaysFacesCamera: true, shadowsFaceSun: true, guid: COMP_GUID_2 }});
             const subPart = b.addComponentDefinition('SubShelf', (def) => {{
               def.addFace([[0,0,0],[20,0,0],[20,10,0],[0,10,0]], {{ material: jpgMat }});
-            }}, seeded ? {{ guid: COMP_GUID_3 }} : {{}});
+            }});
             const bay = b.addComponentDefinition('BayAssembly', (def) => {{
               def.addInstance(subPart, {{ name: 'LowerShelf', translation: [0, 0, 4] }});
               def.addGroupInstance(subPart, {{ name: 'UpperShelfGroup', translation: [0, 0, 16] }});
               def.addGroup('SidePanelGroup', (grp) => {{
                 grp.addFace([[0,0,0],[0,10,0],[0,10,20],[0,0,20]], {{ material: pngMat }});
               }}, {{ translation: [20, 0, 0], layer: tag }});
-            }}, seeded ? {{ guid: '44444444-5555-4666-8777-888888888888' }} : {{}});
+            }});
             b.addInstance(cutout, {{ translation: [65, 15, 0], layer: tag }});
             b.addInstance(bay, {{ translation: [65, 35, 0], layer: tag }});
             b.addGroup('RootPlinth', (grp) => {{
@@ -1557,7 +1581,7 @@ jobs:
             return b.toBytes();
           }}
 
-          function build3(opts, seeded) {{
+          function build3(opts) {{
             const b = createVff({{
               ...opts,
               attributeDicts: [[
@@ -1577,7 +1601,27 @@ jobs:
               ]],
             }});
             b.setModelAttributes({{ author: 'OpenSKP', verified: true }}, 'openskp_audit');
-            const mat = b.addMaterial('CurveGold', [230, 185, 45], {{ attributes: {{ finish: 'satin', reflectance: 0.75 }} }});
+            const mat = b.addMaterial('CurveGold', [230, 185, 45], {{
+              attributeDicts: [
+                [
+                  'attributes',
+                  {{
+                    finish: 'satin ]]> <bright>',
+                    reflectance: 0.75,
+                    coatCount: 2,
+                    metallic: true,
+                    notes: null,
+                    thickness: attrLength(0.125),
+                    anchor: attrPoint3d(1.0, 2.0, 3.0),
+                    grain: attrVector3d(0.0, 1.0, 0.0),
+                    ratedAt: attrTime(1700000500),
+                    layers: ['primer', 1, [false, null]],
+                    emptyList: [],
+                  }},
+                ],
+                ['extra_mat', {{ sku: 'AU-230' }}],
+              ],
+            }});
             const curveTag = b.addLayer('CurvesTag', {{ color: [25, 120, 200], attributes: {{ discipline: 'A-DETL' }} }});
             b.addCircle([20, 20, 0], [0, 0, 1], 14.0, {{
               numSegments: 7, material: mat, layer: curveTag,
@@ -1598,7 +1642,6 @@ jobs:
               def.addArc([0, 18, 0], [1, 0, 0], 6.0, 0.0, Math.PI / 3, {{ numSegments: 6 }});
               def.addPolyline([[0,30,0],[0,38,6],[0,46,0]], {{ layer: curveTag }});
             }}, {{
-              ...(seeded ? {{ guid: '55555555-6666-4777-8888-999999999999' }} : {{}}),
               attributeDicts: [['dynamic_attributes', {{ lenx: attrLength(12.0), material_code: 'AU-1' }}]],
             }});
             b.addInstance(comp, {{
@@ -1611,7 +1654,7 @@ jobs:
             return b.toBytes();
           }}
 
-          function build4(opts, seeded) {{
+          function build4(opts) {{
             const b = createVff(opts);
             b.setGuid('ABCDEF01-2345-4678-9ABC-DEF012345678');
             b.setDocumentOptions({{ lengthUnit: 0, lengthPrecision: 3 }});
@@ -1638,7 +1681,7 @@ jobs:
               def.addConstructionLine([0, 12, 0], {{ point2: [24, 12, 0], layer: dimTag }});
               def.addConstructionPoint([12, 12, 4], {{ layer: dimTag }});
               def.addSectionPlane([0, 12, 0], [0, 1, 0], {{ name: 'Room Sec', symbol: 'R1', layer: secTag, hidden: true }});
-            }}, seeded ? {{ guid: '66666666-7777-4888-8999-AAAAAAAAAAAA' }} : {{}});
+            }});
             b.addInstance(room, {{ translation: [80, 0, 0], layer: hideInPlan }});
             b.addGroup('ServiceCore', (grp) => {{
               grp.addFace([[0,0,0],[16,0,0],[16,16,0],[0,16,0]], {{ material: mat }});
@@ -1656,7 +1699,7 @@ jobs:
             return b.toBytes();
           }}
 
-          function build5(opts, seeded) {{
+          function build5(opts) {{
             const tmplPath = path.join(pyFixtures, 'definition_attribute_dictionaries_2026.skp');
             const b = createVff(tmplPath, opts);
             const accent = b.addMaterial('ExtensionTeal', [20, 155, 145]);
@@ -1666,7 +1709,7 @@ jobs:
             }});
             const post = b.addComponentDefinition('ExtensionPost', (def) => {{
               def.addFace([[0,0,0],[6,0,0],[6,6,0],[0,6,0]], {{ material: accent }});
-            }}, seeded ? {{ guid: '77777777-8888-4999-8AAA-BBBBBBBBBBBB' }} : {{}});
+            }});
             b.addInstance(post, {{ translation: [95, 0, 0], layer: extTag }});
             b.addScene('Extended View', [135, -105, 90], [45, 15, 10], {{ perspective: true, fov: 35.0 }});
             return b.toBytes();
@@ -1681,15 +1724,31 @@ jobs:
             ['05_template_extension.skp', build5],
           ];
           for (const [name, fn] of scenarios) {{
-            const unseeded = fn({{}}, false);
-            const seeded = fn(seedOpts, true);
+            const unseeded = fn({{}});
+            const seeded = fn(seedOpts);
+            const seededAgain = fn(seedOpts);
+            if (!Buffer.from(seeded).equals(Buffer.from(seededAgain))) {{
+              throw new Error('TypeScript seeded createVff not deterministic on ' + name);
+            }}
             const pyUnseeded = new Uint8Array(fs.readFileSync(path.join('py_unseeded', name)));
             const pySeeded = new Uint8Array(fs.readFileSync(path.join('py_seeded', name)));
             for (const [label, buf] of [['ts_unseeded', unseeded], ['ts_seeded', seeded], ['py_unseeded', pyUnseeded], ['py_seeded', pySeeded]]) {{
               if (!checkIntegrity(buf)) {{
                 throw new Error('TypeScript checkIntegrity failed on ' + label + '/' + name);
               }}
-              parseSkp(buf);
+              const parsed = parseSkp(buf);
+              if (name === '02_textures_uvs_holes_and_nesting.skp') {{
+                const pm = parsed.materials.find((m) => m.name === 'PanelPNG');
+                if (!pm || !pm.attributeDictionaries || pm.attributeDictionaries.tex_meta?.grade !== 'A' || pm.attributeDictionaries.tex_meta?.tile_in !== 12) {{
+                  throw new Error('TS reader missed PanelPNG material attributes on ' + label);
+                }}
+              }}
+              if (name === '03_curves_and_attributes.skp') {{
+                const gm = parsed.materials.find((m) => m.name === 'CurveGold');
+                if (!gm || !gm.attributeDictionaries || gm.attributeDictionaries.attributes?.finish !== 'satin ]]> <bright>' || gm.attributeDictionaries.extra_mat?.sku !== 'AU-230') {{
+                  throw new Error('TS reader missed CurveGold material attributes on ' + label);
+                }}
+              }}
             }}
             fs.writeFileSync(path.join('ts_unseeded', name), Buffer.from(unseeded));
             fs.writeFileSync(path.join('ts_seeded', name), Buffer.from(seeded));
@@ -1760,11 +1819,11 @@ jobs:
                                   f"[{name}] unseeded entry {pe.name!r} differs after masking ({len(pd)} vs {len(td)} B)"
                               )
 
-                  # 3. Parsed structure parity check
+                  # 3. Parsed structure parity check (including material attribute dictionaries)
                   mp = SkpFile.open(py_unseeded / name).parse()
                   mt = SkpFile.open(ts_unseeded / name).parse()
                   summary_py = (
-                      [(m.name, m.color) for m in mp.materials],
+                      [(m.name, m.color, m.attribute_dictionaries) for m in mp.materials],
                       [(l.name, l.hidden) for l in mp.layers],
                       [(d.name, len(d.faces), d.is_group) for d in mp.definitions.values()],
                       len(mp.root.faces),
@@ -1774,7 +1833,7 @@ jobs:
                       len(mp.root.texts),
                   )
                   summary_ts = (
-                      [(m.name, m.color) for m in mt.materials],
+                      [(m.name, m.color, m.attribute_dictionaries) for m in mt.materials],
                       [(l.name, l.hidden) for l in mt.layers],
                       [(d.name, len(d.faces), d.is_group) for d in mt.definitions.values()],
                       len(mt.root.faces),
@@ -1783,6 +1842,14 @@ jobs:
                       len(mt.root.dimensions),
                       len(mt.root.texts),
                   )
+                  if name == "02_textures_uvs_holes_and_nesting.skp":
+                      pm = next(m for m in mp.materials if m.name == "PanelPNG")
+                      if pm.attribute_dictionaries != {"tex_meta": {"grade": "A", "tile_in": 12.0}, "empty_meta": {}}:
+                          failures.append(f"[{name}] PanelPNG material attrs mismatch: {pm.attribute_dictionaries}")
+                  if name == "03_curves_and_attributes.skp":
+                      gm = next(m for m in mp.materials if m.name == "CurveGold")
+                      if gm.attribute_dictionaries.get("attributes", {}).get("finish") != "satin ]]> <bright>" or gm.attribute_dictionaries.get("extra_mat") != {"sku": "AU-230"}:
+                          failures.append(f"[{name}] CurveGold material attrs mismatch: {gm.attribute_dictionaries}")
                   if summary_py != summary_ts:
                       failures.append(f"[{name}] parsed model summary mismatch: {summary_py} vs {summary_ts}")
                   else:

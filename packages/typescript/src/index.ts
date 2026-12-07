@@ -264,6 +264,7 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
             texture,
             colorized: parsedMat.colorized,
             colorizeType: parsedMat.colorizeType,
+            attributeDictionaries: parsedMat.attributeDictionaries,
           };
           rawMaterialEntries.push([
             folderName,
@@ -946,14 +947,14 @@ export function toGLB(scene: SkpScene, options?: GlbOptions): Uint8Array {
  * used to emit in TS's own camelCase instead).
  *
  * Note `Instance.layer`/`Instance.properties`/`Instance.children` on the
- * *raw* (pre-bake) `instances` list are deliberately not part of this
- * schema at all - TypeScript's `Instance` type doesn't declare any of
- * them (a definition's placed instances are always a flat list at parse
- * time here), and they're always empty defaults in Python's/Dart's/
- * .NET's parsed model too (never assigned during parsing; only C++
- * actually populates layer/properties - see item 17). The *resolved*,
- * genuinely nested per-instance tree (with correct layer/properties/
- * attribute_dictionaries) is available via `scene_hierarchy` (pass the
+ * *raw* (pre-bake) `instances` list are deliberately omitted from this
+ * JSON schema to keep the raw section compact — even though the parsed
+ * `Instance` model populates `layer` and `properties` (from
+ * `dynamic_attributes`, alongside `attribute_dictionaries`) in Python,
+ * TypeScript, and C++ (while nested `children` are resolved only when
+ * walking the hierarchy). The *resolved*, genuinely nested per-instance
+ * tree (with inherited `layer`, `properties`, and
+ * `attribute_dictionaries`) is available via `scene_hierarchy` (pass the
  * result of {@link buildScene} as `scene`).
  *
  * Export a parsed SkpModel to a metadata JSON object. Pass the result of
