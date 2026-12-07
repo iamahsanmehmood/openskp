@@ -3226,6 +3226,81 @@ def _read_meta_units(meta_bytes: bytes):
 
 # ── Texture extraction ───────────────────────────────────────────────────
 
+def _decode_material_xml_attr_value(el, depth: int = 0):
+    """Decode one ``<n0:Attribute>`` or ``<value>`` element from ``material.xml``."""
+    if depth > 64:
+        return None
+    vtype = (el.get('type') or '').strip()
+    if vtype == '0':
+        return None
+    if vtype == '11':
+        return [_decode_material_xml_attr_value(ch, depth + 1) for ch in el]
+    if vtype in ('17', '18'):
+        for ch in el:
+            local = ch.tag.rsplit('}', 1)[-1]
+            if local in ('point', 'vector'):
+                try:
+                    return (
+                        float(ch.get('x', '0')),
+                        float(ch.get('y', '0')),
+                        float(ch.get('z', '0')),
+                    )
+                except ValueError:
+                    return None
+        return None
+    txt = el.text or ''
+    if vtype == '10' or not vtype:
+        return txt
+    if vtype == '7':
+        return txt.strip().lower() not in ('0', 'false', '')
+    if vtype in ('2', '3', '4', '9'):
+        try:
+            return int(txt.strip())
+        except ValueError:
+            return None
+    if vtype in ('5', '6', '12'):
+        try:
+            return float(txt.strip())
+        except ValueError:
+            return None
+    if vtype == '8':
+        try:
+            packed = int(txt.strip()) & 0xFFFFFFFF
+            return (
+                packed & 0xFF,
+                (packed >> 8) & 0xFF,
+                (packed >> 16) & 0xFF,
+                (packed >> 24) & 0xFF,
+            )
+        except ValueError:
+            return None
+    return txt
+
+
+def _parse_material_xml_attribute_dictionaries(mat_elem) -> Dict[str, Dict[str, Any]]:
+    """Extract ``<n0:AttributeDictionaries>`` attached to a VFF ``<mat:material>``."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for ch in mat_elem:
+        if ch.tag.rsplit('}', 1)[-1] != 'AttributeDictionaries':
+            continue
+        for ad in ch:
+            if ad.tag.rsplit('}', 1)[-1] != 'AttributeDictionary':
+                continue
+            dname = ad.get('name')
+            if dname is None:
+                continue
+            entries: Dict[str, Any] = {}
+            for attr_el in ad:
+                if attr_el.tag.rsplit('}', 1)[-1] != 'Attribute':
+                    continue
+                akey = attr_el.get('key')
+                if akey is None:
+                    continue
+                entries[akey] = _decode_material_xml_attr_value(attr_el, 0)
+            out[dname] = entries
+    return out
+
+
 def _extract_texture(zf, xml_name, mat_elem, ns):
     """Extract a material's texture from its ``<mat:texture>`` block.
 
@@ -3934,6 +4009,9 @@ def _read_vff_zip(skp_path: str):
                         tex = _extract_texture(zf, name, mat_elem, MAT_NS)
                         if tex is not None:
                             mat_obj['texture'] = tex
+                        mat_attrs = _parse_material_xml_attribute_dictionaries(mat_elem)
+                        if mat_attrs:
+                            mat_obj['attribute_dictionaries'] = mat_attrs
                         raw_material_entries.append((folder_name, mat_obj, (r, g, b)))
                 except Exception:
                     logger.debug("Failed to parse material.xml %r", name, exc_info=True)

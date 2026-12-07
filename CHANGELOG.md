@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python and TypeScript: seeded VFF component-definition GUIDs and VFF material attribute dictionaries (#285)
+
+- `add_component_definition()` in Python (`packages/python/src/openskp/create_vff.py`) and `addComponentDefinition()` in TypeScript (`packages/typescript/src/create-vff.ts`) now pass `None` / `null` to `Template.add_definition` when no explicit `guid` is supplied instead of generating an unseeded random UUID eagerly, so `guid_seed` / `guidSeed` seeds component-definition GUIDs the same way as group, instance, and model GUIDs — writing the same scene twice with the same seed, `save_time`, and `definition_time` now produces identical bytes in both languages.
+- `create_vff()` / `createVff()` (`packages/python/src/openskp/_vff_writer/template.py`, `packages/typescript/src/vff-writer/template.ts`) now write material attribute dictionaries into `materials/<folder>/material.xml` under `<n0:AttributeDictionaries>` (with `xmlns:n0="http://sketchup.google.com/schemas/1.0/types"` on `<mat:material>`) instead of inside `model.dat`'s `0x32C8` record, matching SketchUp 2021+ so `SUEntityGetAttributeDictionaries` in `SketchUpAPI` sees every dictionary and value with `SUModelFixErrors == 0`.
+- Both VFF readers (`packages/python/src/openskp/_core.py`, `packages/typescript/src/geometry.ts`, `packages/typescript/src/index.ts`) now parse `<n0:AttributeDictionaries>` from `materials/*/material.xml` into `Material.attribute_dictionaries` / `Material.attributeDictionaries`.
+- Documented the 1-ULP cross-runtime `sin`/`cos` difference and parity-check allowance in `docs/LANGUAGE_PARITY.md`, and corrected the `toJSON` / `Instance.properties` comments in `packages/typescript/src/index.ts` and `packages/typescript/src/model.ts`.
+- **Changed results:** `Material.attribute_dictionaries` / `Material.attributeDictionaries` on 2021+ VFF files now returns custom material dictionaries stored in `material.xml` instead of `{}`; seeded `create_vff()` / `createVff()` runs with component definitions now produce deterministic definition GUIDs across runs; and `create_vff()` / `createVff()` writes material dictionaries to `material.xml` rather than `model.dat`.
+
 ### Fixed — Python: `create()` and `create_vff()` write an RGBA alpha as the material's opacity (#837)
 
 - `add_material("Glass", (170, 205, 225, 90))` without `opacity=` gave a material SketchUp showed opaque: `create()` left the alpha only in the colour, with the opacity flag off, and `create_vff()` dropped it. Both writers now write the alpha as the opacity (`a / 255`). An explicit `opacity=` wins over the alpha, as before. `create()` stores the colour's own alpha as 255 in both cases, so OpenSKP and SketchUp read the same colour.

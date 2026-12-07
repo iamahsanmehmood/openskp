@@ -2098,3 +2098,147 @@ def test_16bit_greyscale_png_texture_average_color(tmp_path):
     model = parse_bytes(tmp_path, builder.to_bytes())
     mat = next(m for m in model.materials if m.name == "Grey16")
     assert mat.color == (114, 114, 114, 255)
+
+
+def test_seeded_vff_component_definition_guids_are_deterministic(tmp_path):
+    def build(options):
+        b = create_vff(options=options)
+        mat = b.add_material("Red", (200, 40, 40))
+        with b.add_component_definition("Widget") as widget:
+            widget.add_face(SQUARE, material=mat)
+        with b.add_component_definition("Assembly") as assembly:
+            assembly.add_instance(widget, translation=(10, 0, 0))
+            with assembly.add_group("SubGroup", translation=(0, 10, 0)) as grp:
+                grp.add_face(SQUARE, material=mat)
+        b.add_instance(widget, translation=(20, 0, 0))
+        b.add_instance(assembly, translation=(40, 0, 0))
+        return b.to_bytes()
+
+    seed_a = {"guid_seed": 0x12345678, "save_time": 1700000123, "definition_time": 1700000456}
+    seed_b = {"guid_seed": 0x87654321, "save_time": 1700000123, "definition_time": 1700000456}
+    run1 = build(seed_a)
+    run2 = build(seed_a)
+    run_other_seed = build(seed_b)
+    unseeded1 = build(None)
+    unseeded2 = build(None)
+
+    assert run1 == run2
+    assert check_integrity(run1)
+
+    m1 = parse_bytes(tmp_path, run1)
+    m_other = parse_bytes(tmp_path, run_other_seed)
+    mu1 = parse_bytes(tmp_path, unseeded1)
+    mu2 = parse_bytes(tmp_path, unseeded2)
+
+    guids_1 = {d.name: d.guid for d in m1.definitions.values()}
+    guids_other = {d.name: d.guid for d in m_other.definitions.values()}
+    guids_u1 = {d.name: d.guid for d in mu1.definitions.values()}
+    guids_u2 = {d.name: d.guid for d in mu2.definitions.values()}
+    assert guids_1["Widget"] != guids_other["Widget"]
+    assert guids_1["Assembly"] != guids_other["Assembly"]
+    assert guids_u1["Widget"] != guids_u2["Widget"]
+
+
+def test_material_attribute_dictionaries_roundtrip_via_material_xml(tmp_path):
+    from openskp._vff_writer.archive import read_zip
+    from openskp._vff_writer.template import (
+        MODEL_CONTAINERS,
+        T_ENTITY_BASE,
+        T_MATERIAL,
+        T_MATERIAL_LIST,
+        T_MATERIAL_SECTION,
+        T_MATERIALS,
+    )
+    from openskp._vff_writer.tlv import parse_records
+    from openskp.create import Length, Point3d, Timestamp, Vector3d
+
+    b = create_vff()
+    solid = b.add_material(
+        "AttrSolid",
+        (210, 120, 60),
+        attribute_dicts=[
+            (
+                "all_types",
+                {
+                    "null_v": None,
+                    "bool_t": True,
+                    "bool_f": False,
+                    "int_v": -42,
+                    "dbl_v": 1.2345678901234567,
+                    "len_v": Length(48.25),
+                    "time_v": Timestamp(1700000500),
+                    "str_v": 'before ]]> <mid> & "quotes" \'apos\' café',
+                    "pt_v": Point3d(1.5, -2.25, 3.75),
+                    "vec_v": Vector3d(0.0, 1.0, -0.5),
+                    "arr_v": ["x", 7, [True, None, Length(2.5), Point3d(1.0, 2.0, 3.0)]],
+                    "empty_arr": [],
+                },
+            ),
+            ('dict<&>"\'name', {'key<&>"\'name': "ok"}),
+            ("empty_dict", {}),
+        ],
+    )
+    textured = b.add_texture_material(
+        "AttrTex",
+        str(FIXTURES / "vff_writer" / "tex.png"),
+        12.0,
+        8.0,
+        attributes={"grade": "A", "tile_in": Length(12.0)},
+        attribute_dict_name="tex_meta",
+    )
+    b.add_face(SQUARE, material=solid, back_material=textured)
+    data = b.to_bytes()
+    assert check_integrity(data)
+
+    # Verify dictionaries are written to material.xml and NOT into model.dat 0x32C8
+    entries = {e.name: e.data for e in read_zip(data, data.find(b"PK\x03\x04"))}
+    solid_xml = entries["materials/AttrSolid/material.xml"].decode("utf-8")
+    tex_xml = entries["materials/AttrTex/material.xml"].decode("utf-8")
+    assert 'xmlns:n0="http://sketchup.google.com/schemas/1.0/types"' in solid_xml
+    assert "<n0:AttributeDictionaries " in solid_xml
+    assert "]]]]><![CDATA[>" in solid_xml
+    assert "<n0:AttributeDictionaries " in tex_xml
+
+    top = parse_records(
+        entries["model.dat"],
+        set(MODEL_CONTAINERS) | {T_MATERIAL, T_ENTITY_BASE},
+    )
+    mat_list = top[0].child(T_MATERIALS).child(T_MATERIAL_SECTION).child(T_MATERIAL_LIST)
+    for mrec in mat_list.children:
+        ebase = mrec.child(T_ENTITY_BASE)
+        assert ebase is not None
+        assert ebase.child(0x05DD) is None
+
+    # Verify OpenSKP's Python reader decodes every dictionary and typed value
+    model = parse_bytes(tmp_path, data)
+    by_name = {m.name: m for m in model.materials}
+    assert by_name["AttrSolid"].attribute_dictionaries == {
+        "all_types": {
+            "null_v": None,
+            "bool_t": True,
+            "bool_f": False,
+            "int_v": -42,
+            "dbl_v": 1.2345678901234567,
+            "len_v": 48.25,
+            "time_v": 1700000500,
+            "str_v": 'before ]]> <mid> & "quotes" \'apos\' café',
+            "pt_v": (1.5, -2.25, 3.75),
+            "vec_v": (0.0, 1.0, -0.5),
+            "arr_v": ["x", 7, [True, None, 2.5, (1.0, 2.0, 3.0)]],
+            "empty_arr": [],
+        },
+        'dict<&>"\'name': {'key<&>"\'name': "ok"},
+        "empty_dict": {},
+    }
+    assert by_name["AttrTex"].attribute_dictionaries == {
+        "tex_meta": {"grade": "A", "tile_in": 12.0},
+    }
+
+    # Invalid material attribute values fail cleanly without mutating the builder
+    bad = create_vff()
+    with pytest.raises(SkpWriteError):
+        bad.add_material("BadFloat", (10, 20, 30), attributes={"x": float("nan")})
+    with pytest.raises(SkpWriteError):
+        bad.add_material("BadCtrl", (10, 20, 30), attributes={"x": "bad\x00char"})
+    assert "BadFloat" not in bad.materials_by_name
+    assert "BadCtrl" not in bad.materials_by_name

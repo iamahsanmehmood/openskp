@@ -1533,7 +1533,7 @@ class VffBuilder:
         is_group: bool = False,
     ) -> ComponentDefinitionBuilder:
         """Start a component definition; add geometry inside a ``with`` block."""
-        guid_bytes = _archive_uuid(guid)
+        guid_bytes = _archive_uuid(guid) if guid else None
         return ComponentDefinitionBuilder(
             self,
             self._unique_definition_name(name),
