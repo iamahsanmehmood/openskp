@@ -2790,7 +2790,10 @@ class SkpBuilder:
     ) -> int:
         """Register a solid-color material and return a handle to pass as
         `add_face`'s ``material`` argument. ``rgba`` is ``(r, g, b)`` or
-        ``(r, g, b, a)``, each 0-255; alpha defaults to 255 (opaque).
+        ``(r, g, b, a)``, each 0-255; alpha defaults to 255 (opaque). An
+        alpha below 255 without ``opacity`` is written as the material's
+        opacity (``a / 255``), since SketchUp ignores the colour's own alpha;
+        an explicit ``opacity`` wins over the alpha.
 
         Calling this again with a name already registered returns the same
         handle rather than creating a duplicate material.
@@ -2814,6 +2817,10 @@ class SkpBuilder:
             rgba = (*rgba, 255)
         if len(rgba) != 4 or not all(isinstance(c, int) and 0 <= c <= 255 for c in rgba):
             raise SkpWriteError("rgba must be 3 or 4 integers in 0-255")
+        if rgba[3] < 255:
+            if opacity is None:
+                opacity = rgba[3] / 255.0
+            rgba = (*rgba[:3], 255)
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         slot = self._material_writer.write_material(
             name, tuple(rgba), opacity=opacity, attribute_dicts=resolved_attribute_dicts

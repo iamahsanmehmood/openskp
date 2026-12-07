@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: `create()` and `create_vff()` write an RGBA alpha as the material's opacity (#837)
+
+- `add_material("Glass", (170, 205, 225, 90))` without `opacity=` gave a material SketchUp showed opaque: `create()` left the alpha only in the colour, with the opacity flag off, and `create_vff()` dropped it. Both writers now write the alpha as the opacity (`a / 255`). An explicit `opacity=` wins over the alpha, as before. `create()` stores the colour's own alpha as 255 in both cases, so OpenSKP and SketchUp read the same colour.
+
 ### Changed — all six languages: the docs say that scene colours are sRGB (#832)
 
 - `gltf_materials` / `gltfMaterials` / `GltfMaterial::base_color_factor` of `Scene` and `InstancedScene` hold the SketchUp colour divided by 255 (sRGB, 0 to 1), not glTF's linear values; only GLB files written by the exporters are linear (#650). This is now said next to the field in every language and in `docs/API_DESIGN.md`. No behaviour changes.
