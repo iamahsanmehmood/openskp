@@ -542,6 +542,28 @@ namespace OpenSkp
             return (nx, ny, nz, d);
         }
 
+        /// <summary>hole in the order SketchUp saves it: reversed when its
+        /// Newell normal points the same way as normal, the outer
+        /// boundary's.</summary>
+        internal static IReadOnlyList<(double X, double Y, double Z)> WoundOpposite(
+            IReadOnlyList<(double X, double Y, double Z)> hole, (double X, double Y, double Z) normal)
+        {
+            int n = hole.Count;
+            double hx = 0, hy = 0, hz = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var (x0, y0, z0) = hole[i];
+                var (x1, y1, z1) = hole[(i + 1) % n];
+                hx += (y0 - y1) * (z0 + z1);
+                hy += (z0 - z1) * (x0 + x1);
+                hz += (x0 - x1) * (y0 + y1);
+            }
+            if (hx * normal.X + hy * normal.Y + hz * normal.Z <= 0) return hole;
+            var reversed = new List<(double X, double Y, double Z)>(hole);
+            reversed.Reverse();
+            return reversed;
+        }
+
         /// <summary>Same fit/tolerance <see cref="PlaneFromPolygon"/> uses,
         /// but returns a bool for "not coplanar" instead of throwing - used
         /// by AddFace's autoTriangulate to decide whether a
@@ -2227,7 +2249,8 @@ namespace OpenSkp
         /// shared automatically across calls via vertexSlots/edgeRegistry
         /// wherever coordinates coincide exactly. holes, if given, is a
         /// sequence of point lists - each an independent closed polygon
-        /// cut out of the face; ground truth shows a hole is just another
+        /// cut out of the face, saved wound opposite to the outer boundary
+        /// as SketchUp saves it, whichever way it is passed; ground truth shows a hole is just another
         /// CLoop in the face's own nloops list, with its own independent
         /// edges - the ONLY difference from the outer boundary loop is its
         /// first flag byte (0 instead of 1).</summary>
@@ -2293,8 +2316,9 @@ namespace OpenSkp
             var (edgeSlots, edgeSenses, newEntitiesStart) = WriteEdgeChain(points, vertexSlots, edgeRegistry, true, hiddenEdges, softEdges, smoothEdges, curveParams);
             int newEntities = newEntitiesStart;
             var holeLoops = new List<(List<int> EdgeSlots, List<int> EdgeSenses)>();
-            foreach (var hole in holes)
+            foreach (var passed in holes)
             {
+                var hole = CreateMath.WoundOpposite(passed, (nx, ny, nz));
                 var (hEdgeSlots, hEdgeSenses, hNew) = WriteEdgeChain(hole, vertexSlots, edgeRegistry, true, hiddenEdges, softEdges, smoothEdges, null);
                 holeLoops.Add((hEdgeSlots, hEdgeSenses));
                 newEntities += hNew;
@@ -4059,8 +4083,9 @@ namespace OpenSkp
         /// quad) rather than rejected. Not compatible with frontUv/backUv.
         ///
         /// holes, if given, is a sequence of point lists - each an
-        /// independent closed polygon (winding direction doesn't matter)
-        /// cut out of the face, e.g. a window opening in a wall. Every
+        /// independent closed polygon cut out of the face, e.g. a window
+        /// opening in a wall. Pass a hole wound either way: it is saved
+        /// wound opposite to the outer boundary, as SketchUp saves it. Every
         /// hole's points must lie on the same plane as points itself. Not
         /// combined with autoTriangulate.</summary>
         public void AddFace(

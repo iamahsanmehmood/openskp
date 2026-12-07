@@ -501,21 +501,52 @@ class TestFaceHoles:
         with pytest.raises(SkpWriteError, match="at least 3 points"):
             builder.add_face(self.WALL, holes=[[(1.0, 1.0, 0.0), (2.0, 2.0, 0.0)]])
 
-    def test_hole_winding_direction_does_not_matter(self):
-        # Ground truth (SDK oracle, both directions tested): a hole's own
-        # winding relative to the outer boundary doesn't affect whether
-        # it's recognized as a hole - confirm both orders self-parse
-        # identically (same loop/edge counts) rather than one silently
-        # producing a different structure.
-        forward = create()
-        forward.add_face(self.WALL, holes=[self.WINDOW])
-        reversed_builder = create()
-        reversed_builder.add_face(self.WALL, holes=[list(reversed(self.WINDOW))])
-        for b in (forward, reversed_builder):
-            ar, root, layers, materials = legacy._walk(b.to_bytes())
-            faces = [v for (_, n, v) in root if n == "CFace"]
-            assert len(faces[0]["loops"]) == 2
-            assert len(faces[0]["loops"][1]["uses"]) == 4
+    @staticmethod
+    def _read_back_loops(builder, tmp_path):
+        from openskp import SkpFile
+        from openskp._face_groups import reconstruct_loop_vertices
+
+        path = tmp_path / "holes.skp"
+        builder.save(str(path))
+        root = SkpFile(str(path)).parse().root
+        edges = {eid: (e.v1_id, e.v2_id) for eid, e in root.edges.items()}
+        (face,) = root.faces.values()
+        return [
+            [
+                (root.vertices[v].x, root.vertices[v].y, root.vertices[v].z)
+                for v in reconstruct_loop_vertices(loop, edges)
+            ]
+            for loop in face.loops
+        ]
+
+    @staticmethod
+    def _newell_z(ring):
+        return sum(
+            (ring[i][0] - ring[(i + 1) % len(ring)][0]) * (ring[i][1] + ring[(i + 1) % len(ring)][1])
+            for i in range(len(ring))
+        )
+
+    @pytest.mark.parametrize("flip_wall", [False, True])
+    @pytest.mark.parametrize("flip_hole", [False, True])
+    def test_hole_is_saved_wound_opposite_to_the_outer_boundary(self, tmp_path, flip_wall, flip_hole):
+        # SketchUp always saves a hole wound opposite to its face's outer
+        # boundary and readers can depend on it (#815), so the writer
+        # reverses a hole passed wound the same way as the boundary.
+        wall = list(reversed(self.WALL)) if flip_wall else self.WALL
+        window = list(reversed(self.WINDOW)) if flip_hole else self.WINDOW
+        builder = create()
+        builder.add_face(wall, holes=[window, self.WINDOW_2])
+        outer, hole, hole_2 = self._read_back_loops(builder, tmp_path)
+        assert outer == wall
+        assert set(hole) == set(self.WINDOW) and set(hole_2) == set(self.WINDOW_2)
+        assert self._newell_z(outer) * self._newell_z(hole) < 0
+        assert self._newell_z(outer) * self._newell_z(hole_2) < 0
+
+    def test_hole_already_wound_opposite_is_written_unchanged(self, tmp_path):
+        builder = create()
+        opposite = list(reversed(self.WINDOW))
+        builder.add_face(self.WALL, holes=[opposite])
+        assert self._read_back_loops(builder, tmp_path)[1] == opposite
 
     def test_hole_in_component_definition(self):
         builder = create()

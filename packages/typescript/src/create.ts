@@ -1752,7 +1752,9 @@ class ArchiveWriter {
   /** Write one planar face and return how many new root-entity-list
    * slots it consumed (edges newly declared, plus the face itself).
    * `points` form a closed polygon in order (do not repeat the first
-   * point). `holes`, if given, cuts out independent closed polygons -
+   * point). `holes`, if given, cuts out independent closed polygons,
+   * each saved wound opposite to the outer boundary as SketchUp saves
+   * it, whichever way it is passed -
    * ground truth (an SDK-authored window-in-a-wall face) shows a hole is
    * just another CLoop, distinguished only by its first flag byte (0
    * instead of 1). */
@@ -1797,7 +1799,8 @@ class ArchiveWriter {
     );
     let newEntities = edgeNewEntities;
     const holeLoops: Array<[number[], number[]]> = [];
-    for (const hole of holes) {
+    for (const passed of holes) {
+      const hole = woundOpposite(passed, [nx, ny, nz]);
       const [hEdgeSlots, hEdgeSenses, hNew] = this.writeEdgeChain(
         hole, vertexSlots, edgeRegistry, true, hiddenEdges, softEdges, smoothEdges, undefined
       );
@@ -1893,6 +1896,21 @@ function planeFromPolygon(points: readonly Point3[]): [number, number, number, n
     }
   }
   return [nx, ny, nz, d];
+}
+
+/** `hole` in the order SketchUp saves it: reversed when its Newell
+ * normal points the same way as `normal`, the outer boundary's. */
+function woundOpposite(hole: readonly Point3[], normal: readonly [number, number, number]): readonly Point3[] {
+  const n = hole.length;
+  let hx = 0, hy = 0, hz = 0;
+  for (let i = 0; i < n; i++) {
+    const [x0, y0, z0] = hole[i];
+    const [x1, y1, z1] = hole[(i + 1) % n];
+    hx += (y0 - y1) * (z0 + z1);
+    hy += (z0 - z1) * (x0 + x1);
+    hz += (x0 - x1) * (y0 + y1);
+  }
+  return hx * normal[0] + hy * normal[1] + hz * normal[2] > 0 ? [...hole].reverse() : hole;
 }
 
 /** Same fit/tolerance planeFromPolygon uses, but returns a bool for "not
@@ -2088,6 +2106,8 @@ export interface AddFaceOptions {
   attributeDicts?: ReadonlyArray<readonly [string, AttributeDict]>;
   /** Fan-triangulate a non-coplanar polygon instead of throwing. */
   autoTriangulate?: boolean;
+  /** Closed polygons cut out of the face. Pass each wound either way: it
+   * is saved wound opposite to the outer boundary, as SketchUp saves it. */
   holes?: Point3[][];
 }
 

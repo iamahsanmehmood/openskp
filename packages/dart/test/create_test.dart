@@ -306,6 +306,61 @@ void main() {
       expect(model.root.edges.length, 8); // 4 boundary + 4 hole, no sharing
     });
 
+    const wall = [
+      (0.0, 0.0, 0.0), (200.0, 0.0, 0.0), (200.0, 100.0, 0.0), (0.0, 100.0, 0.0),
+    ];
+    const window = [
+      (80.0, 30.0, 0.0), (120.0, 30.0, 0.0), (120.0, 70.0, 0.0), (80.0, 70.0, 0.0),
+    ];
+    List<List<Point3>> readBackLoops(List<Point3> wall, List<Point3> hole) {
+      final builder = create();
+      builder.addFace(wall, holes: [hole]);
+      final root = SkpFile.fromBuffer(builder.toBytes()).parse().root;
+      return [
+        for (final loop in root.faces.values.first.loops)
+          [
+            for (final (edgeId, orientation) in loop)
+              () {
+                final edge = root.edges[edgeId]!;
+                final v = root.vertices[orientation == 1 ? edge.v1Id : edge.v2Id]!;
+                return (v.x, v.y, v.z);
+              }(),
+          ],
+      ];
+    }
+
+    double newellZ(List<Point3> ring) {
+      var z = 0.0;
+      for (var i = 0; i < ring.length; i++) {
+        final p = ring[i];
+        final q = ring[(i + 1) % ring.length];
+        z += (p.$1 - q.$1) * (p.$2 + q.$2);
+      }
+      return z;
+    }
+
+    // SketchUp always saves a hole wound opposite to its face's outer
+    // boundary and readers can depend on it (#815), so the writer reverses
+    // a hole passed wound the same way as the boundary.
+    for (final flipWall in [false, true]) {
+      for (final flipHole in [false, true]) {
+        test('a hole is saved wound opposite to the outer boundary '
+            '(wall reversed: $flipWall, hole reversed: $flipHole)', () {
+          final outerIn = flipWall ? wall.reversed.toList() : wall;
+          final holeIn = flipHole ? window.reversed.toList() : window;
+          final loops = readBackLoops(outerIn, holeIn);
+          expect(loops[0], outerIn);
+          expect(loops[1].length, 4);
+          expect(newellZ(loops[0]) * newellZ(loops[1]), lessThan(0));
+        });
+      }
+    }
+
+    test('a hole already wound opposite is written unchanged', () {
+      final opposite = window.reversed.toList();
+      expect(readBackLoops(wall, opposite)[1], opposite);
+    });
+
     test('a hole off the face plane throws', () {
       const wall = [
         (0.0, 0.0, 0.0), (200.0, 0.0, 0.0), (200.0, 100.0, 0.0), (0.0, 100.0, 0.0),

@@ -594,6 +594,22 @@ PlaneResult plane_from_polygon(const std::vector<Point3>& points) {
   return pr;
 }
 
+// `hole` in the order SketchUp saves it: reversed when its Newell normal points the same way as
+// `normal`, the outer boundary's.
+std::vector<Point3> wound_opposite(std::vector<Point3> hole, const Point3& normal) {
+  const std::size_t n = hole.size();
+  double hx = 0, hy = 0, hz = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const Point3& p0 = hole[i];
+    const Point3& p1 = hole[(i + 1) % n];
+    hx += (p0[1] - p1[1]) * (p0[2] + p1[2]);
+    hy += (p0[2] - p1[2]) * (p0[0] + p1[0]);
+    hz += (p0[0] - p1[0]) * (p0[1] + p1[1]);
+  }
+  if (hx * normal[0] + hy * normal[1] + hz * normal[2] > 0) std::reverse(hole.begin(), hole.end());
+  return hole;
+}
+
 // Same fit/tolerance as plane_from_polygon, but returns a bool for "not coplanar" instead of
 // raising - used by add_face's auto_triangulate to decide whether fan-triangulation is needed.
 // Still raises for a collinear/degenerate input.
@@ -1775,7 +1791,8 @@ class ArchiveWriter {
                                   casts_shadows, receives_shadows);
     int new_entities = chain.new_entities;
     std::vector<std::pair<std::vector<int>, std::vector<int>>> hole_loops;
-    for (const auto& hole : holes) {
+    for (const auto& passed : holes) {
+      const auto hole = wound_opposite(passed, {plane.nx, plane.ny, plane.nz});
       auto h_chain = write_edge_chain(hole, vertex_slots, edge_registry, true, hidden_edges,
                                       soft_edges, smooth_edges, std::nullopt, std::nullopt, locked,
                                       casts_shadows, receives_shadows);

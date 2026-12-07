@@ -787,6 +787,93 @@ fn face_with_hole_has_two_loops() {
     assert_eq!(model.root().edges.len(), 8);
 }
 
+const WALL: [Point3; 4] = [
+    [0.0, 0.0, 0.0],
+    [200.0, 0.0, 0.0],
+    [200.0, 100.0, 0.0],
+    [0.0, 100.0, 0.0],
+];
+const WINDOW: [Point3; 4] = [
+    [80.0, 30.0, 0.0],
+    [120.0, 30.0, 0.0],
+    [120.0, 70.0, 0.0],
+    [80.0, 70.0, 0.0],
+];
+
+fn read_back_loops(wall: &[Point3], hole: &[Point3]) -> Vec<Vec<Point3>> {
+    let mut b = create();
+    b.add_face(
+        wall,
+        &FaceOptions {
+            holes: vec![hole.to_vec()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let model = round_trip(&mut b);
+    let root = model.root();
+    let face = root.faces.values().next().unwrap();
+    face.loops
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|co_edge| {
+                    let edge = &root.edges[&co_edge.edge_id];
+                    let start = if co_edge.orientation == 1 {
+                        edge.v1_id
+                    } else {
+                        edge.v2_id
+                    };
+                    let v = &root.vertices[&start];
+                    [v.x, v.y, v.z]
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn newell_z(ring: &[Point3]) -> f64 {
+    (0..ring.len())
+        .map(|i| {
+            let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+            (p[0] - q[0]) * (p[1] + q[1])
+        })
+        .sum()
+}
+
+// SketchUp always saves a hole wound opposite to its face's outer boundary and readers can depend
+// on it (#815), so the writer reverses a hole passed wound the same way as the boundary.
+#[test]
+fn hole_is_saved_wound_opposite_to_the_outer_boundary() {
+    for flip_wall in [false, true] {
+        for flip_hole in [false, true] {
+            let mut wall = WALL.to_vec();
+            let mut window = WINDOW.to_vec();
+            if flip_wall {
+                wall.reverse();
+            }
+            if flip_hole {
+                window.reverse();
+            }
+            let loops = read_back_loops(&wall, &window);
+            assert_eq!(loops.len(), 2);
+            assert_eq!(loops[0], wall);
+            assert_eq!(loops[1].len(), 4);
+            assert!(
+                newell_z(&loops[0]) * newell_z(&loops[1]) < 0.0,
+                "wall reversed: {flip_wall}, hole reversed: {flip_hole}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hole_already_wound_opposite_is_written_unchanged() {
+    let mut opposite = WINDOW.to_vec();
+    opposite.reverse();
+    assert_eq!(read_back_loops(&WALL, &opposite)[1], opposite);
+}
+
 #[test]
 fn auto_triangulate_splits_a_non_planar_quad_into_two_faces() {
     let mut b = create();

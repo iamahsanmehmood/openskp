@@ -778,6 +778,68 @@ TEST(Create, FaceWithHoleHasTwoLoops) {
   EXPECT_EQ(model.root().edges.size(), 8u);
 }
 
+namespace {
+
+std::vector<std::vector<Point3>> read_back_loops(const std::vector<Point3>& wall,
+                                                 const std::vector<Point3>& hole) {
+  auto builder = create();
+  FaceOptions opts;
+  opts.holes = {hole};
+  builder->add_face(wall, opts);
+  SkpModel model = round_trip(*builder);
+  const auto& root = model.root();
+  std::vector<std::vector<Point3>> loops;
+  for (const auto& loop : root.faces.begin()->second.loops) {
+    std::vector<Point3> ring;
+    for (const CoEdge& co_edge : loop) {
+      const Edge& edge = root.edges.at(co_edge.edge_id);
+      const Vertex& v = root.vertices.at(co_edge.orientation == 1 ? edge.v1_id : edge.v2_id);
+      ring.push_back({v.x, v.y, v.z});
+    }
+    loops.push_back(ring);
+  }
+  return loops;
+}
+
+double newell_z(const std::vector<Point3>& ring) {
+  double z = 0;
+  for (std::size_t i = 0; i < ring.size(); ++i) {
+    const Point3& p = ring[i];
+    const Point3& q = ring[(i + 1) % ring.size()];
+    z += (p[0] - q[0]) * (p[1] + q[1]);
+  }
+  return z;
+}
+
+}  // namespace
+
+// SketchUp always saves a hole wound opposite to its face's outer boundary and readers can depend
+// on it (#815), so the writer reverses a hole passed wound the same way as the boundary.
+TEST(Create, HoleIsSavedWoundOppositeToTheOuterBoundary) {
+  for (bool flip_wall : {false, true}) {
+    for (bool flip_hole : {false, true}) {
+      std::vector<Point3> wall = {{0, 0, 0}, {200, 0, 0}, {200, 100, 0}, {0, 100, 0}};
+      std::vector<Point3> window = {{80, 30, 0}, {120, 30, 0}, {120, 70, 0}, {80, 70, 0}};
+      if (flip_wall) std::reverse(wall.begin(), wall.end());
+      if (flip_hole) std::reverse(window.begin(), window.end());
+      auto loops = read_back_loops(wall, window);
+      ASSERT_EQ(loops.size(), 2u);
+      EXPECT_EQ(loops[0], wall);
+      EXPECT_EQ(loops[1].size(), 4u);
+      EXPECT_LT(newell_z(loops[0]) * newell_z(loops[1]), 0)
+          << "wall reversed: " << flip_wall << ", hole reversed: " << flip_hole;
+    }
+  }
+}
+
+TEST(Create, HoleAlreadyWoundOppositeIsWrittenUnchanged) {
+  std::vector<Point3> wall = {{0, 0, 0}, {200, 0, 0}, {200, 100, 0}, {0, 100, 0}};
+  std::vector<Point3> opposite = {{80, 70, 0}, {120, 70, 0}, {120, 30, 0}, {80, 30, 0}};
+  auto loops = read_back_loops(wall, opposite);
+  ASSERT_EQ(loops.size(), 2u);
+  EXPECT_EQ(loops[1], opposite);
+}
+
 TEST(Create, HoleNeedsAtLeast3Points) {
   auto builder = create();
   FaceOptions opts;

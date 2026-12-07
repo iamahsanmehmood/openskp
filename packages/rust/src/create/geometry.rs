@@ -3,6 +3,7 @@
 //! Every formula keeps the exact operation order of the C++ writer: these values are written
 //! straight into the file as f64s, so any reassociation would change output bytes.
 
+use std::borrow::Cow;
 use std::f64::consts::PI;
 
 use super::{Matrix3x3, Point3, Rotation, SkpWriteError, UvPoint};
@@ -311,6 +312,25 @@ pub(super) fn plane_from_polygon(points: &[Point3]) -> Result<Plane, SkpWriteErr
         ));
     }
     Ok(plane)
+}
+
+/// `hole` in the order SketchUp saves it: reversed when its Newell normal points the same way as
+/// `normal`, the outer boundary's.
+pub(super) fn wound_opposite(hole: &[Point3], normal: Point3) -> Cow<'_, [Point3]> {
+    let n = hole.len();
+    let (mut hx, mut hy, mut hz) = (0.0, 0.0, 0.0);
+    for i in 0..n {
+        let p0 = hole[i];
+        let p1 = hole[(i + 1) % n];
+        hx += (p0[1] - p1[1]) * (p0[2] + p1[2]);
+        hy += (p0[2] - p1[2]) * (p0[0] + p1[0]);
+        hz += (p0[0] - p1[0]) * (p0[1] + p1[1]);
+    }
+    if hx * normal[0] + hy * normal[1] + hz * normal[2] > 0.0 {
+        Cow::Owned(hole.iter().rev().copied().collect())
+    } else {
+        Cow::Borrowed(hole)
+    }
 }
 
 /// Same fit/tolerance as [`plane_from_polygon`], but answers instead of failing on a non-planar
