@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python example: a parametric staircase written with `create()` (#798)
+
+- `examples/python/staircase.py` writes a straight staircase from a total rise, a step count, a run per step and a width: one `Step` component definition placed once per step, two `Stringer` instances on a `Stringers` tag, and a wood material. `python examples/python/staircase.py --rise 108 --steps 15 --output stairs.skp` gives 15 steps with 7.2 in. risers. Example and test only; no library code changes.
+
 ### Fixed — Python and TypeScript: seeded VFF component-definition GUIDs and VFF material attribute dictionaries (#285)
 
 - `add_component_definition()` in Python (`packages/python/src/openskp/create_vff.py`) and `addComponentDefinition()` in TypeScript (`packages/typescript/src/create-vff.ts`) now pass `None` / `null` to `Template.add_definition` when no explicit `guid` is supplied instead of generating an unseeded random UUID eagerly, so `guid_seed` / `guidSeed` seeds component-definition GUIDs the same way as group, instance, and model GUIDs — writing the same scene twice with the same seed, `save_time`, and `definition_time` now produces identical bytes in both languages.
