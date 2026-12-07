@@ -749,6 +749,181 @@ export interface MaterialXmlTextureSpec {
   basename: string;
 }
 
+function xmlDouble(value: number): string {
+  const num = Number(value);
+  if (num === 0) return '0';
+  const sign = num < 0 ? '-' : '';
+  const text = String(Math.abs(num));
+  let mant = text;
+  let exp10 = 0;
+  const eIdx = text.indexOf('e');
+  if (eIdx >= 0) {
+    mant = text.slice(0, eIdx);
+    exp10 = parseInt(text.slice(eIdx + 1), 10);
+  }
+  const dotIdx = mant.indexOf('.');
+  let digits: string;
+  if (dotIdx >= 0) {
+    digits = mant.slice(0, dotIdx) + mant.slice(dotIdx + 1);
+    exp10 += dotIdx - 1;
+  } else {
+    digits = mant;
+    exp10 += mant.length - 1;
+  }
+  let leading = 0;
+  while (leading < digits.length && digits[leading] === '0') leading++;
+  digits = digits.slice(leading).replace(/0+$/, '');
+  exp10 -= leading;
+  if (!digits) return '0';
+  if (exp10 >= -4 && exp10 < 16) {
+    if (exp10 < 0) return `${sign}0.${'0'.repeat(-exp10 - 1)}${digits}`;
+    const pos = exp10 + 1;
+    if (pos >= digits.length) return `${sign}${digits}${'0'.repeat(pos - digits.length)}`;
+    return `${sign}${digits.slice(0, pos)}.${digits.slice(pos)}`;
+  }
+  const eSign = exp10 >= 0 ? '+' : '-';
+  const eAbs = Math.abs(exp10);
+  if (digits.length === 1) return `${sign}${digits}e${eSign}${eAbs}`;
+  return `${sign}${digits[0]}.${digits.slice(1)}e${eSign}${eAbs}`;
+}
+
+function xmlCdata(value: string): string {
+  return `<![CDATA[${value.replace(/\]\]>/g, ']]]]><![CDATA[>')}]]>`;
+}
+
+function xmlAttrValueLine(
+  value: unknown,
+  tag: string,
+  keyAttr: string,
+  indent: string,
+  depth = 0
+): string {
+  if (depth > 64) {
+    throw new SkpWriteError('attribute array nesting exceeds maximum depth');
+  }
+  if (value === null) {
+    return `${indent}<${tag}${keyAttr} type="0"/>\n`;
+  }
+  if (typeof value === 'boolean') {
+    return `${indent}<${tag}${keyAttr} type="7">${value ? 1 : 0}</${tag}>\n`;
+  }
+  if (typeof value === 'string') {
+    validateXmlName(value, 'attribute string');
+    return `${indent}<${tag}${keyAttr} type="10">${xmlCdata(value)}</${tag}>\n`;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new SkpWriteError('attribute Float values must be finite');
+    }
+    if (Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31) {
+      return `${indent}<${tag}${keyAttr} type="4">${value === 0 ? 0 : value}</${tag}>\n`;
+    }
+    return `${indent}<${tag}${keyAttr} type="6">${xmlDouble(value)}</${tag}>\n`;
+  }
+  if (isTypedAttributeValue(value)) {
+    switch (value.kind) {
+      case 'null':
+        return `${indent}<${tag}${keyAttr} type="0"/>\n`;
+      case 'bool':
+        return `${indent}<${tag}${keyAttr} type="7">${value.value ? 1 : 0}</${tag}>\n`;
+      case 'int32':
+        if (!Number.isInteger(value.value) || value.value < -(2 ** 31) || value.value >= 2 ** 31) {
+          throw new SkpWriteError('attribute integers must fit a signed 32-bit value');
+        }
+        return `${indent}<${tag}${keyAttr} type="4">${value.value === 0 ? 0 : value.value}</${tag}>\n`;
+      case 'double':
+        if (!Number.isFinite(value.value)) {
+          throw new SkpWriteError('attribute Float values must be finite');
+        }
+        return `${indent}<${tag}${keyAttr} type="6">${xmlDouble(value.value)}</${tag}>\n`;
+      case 'time':
+        if (!Number.isInteger(value.value) || value.value < 0 || value.value >= 2 ** 32) {
+          throw new SkpWriteError('Timestamp must be in [0, 2**32)');
+        }
+        return `${indent}<${tag}${keyAttr} type="9">${value.value}</${tag}>\n`;
+      case 'length':
+        if (!Number.isFinite(value.value)) {
+          throw new SkpWriteError('attribute Length values must be finite');
+        }
+        return `${indent}<${tag}${keyAttr} type="12">${xmlDouble(value.value)}</${tag}>\n`;
+      case 'string':
+        validateXmlName(value.value, 'attribute string');
+        return `${indent}<${tag}${keyAttr} type="10">${xmlCdata(value.value)}</${tag}>\n`;
+      case 'point3d': {
+        const coords = value.value.map(Number);
+        if (coords.length !== 3 || !coords.every(Number.isFinite)) {
+          throw new SkpWriteError('attribute Point3d values must be finite');
+        }
+        return (
+          `${indent}<${tag}${keyAttr} type="17">\n` +
+          `${indent}  <point x="${xmlDouble(coords[0])}" y="${xmlDouble(coords[1])}" z="${xmlDouble(coords[2])}"/>\n` +
+          `${indent}</${tag}>\n`
+        );
+      }
+      case 'vector3d': {
+        const coords = value.value.map(Number);
+        if (coords.length !== 3 || !coords.every(Number.isFinite)) {
+          throw new SkpWriteError('attribute Vector3d values must be finite');
+        }
+        return (
+          `${indent}<${tag}${keyAttr} type="18">\n` +
+          `${indent}  <vector x="${xmlDouble(coords[0])}" y="${xmlDouble(coords[1])}" z="${xmlDouble(coords[2])}"/>\n` +
+          `${indent}</${tag}>\n`
+        );
+      }
+      case 'array': {
+        const items = value.items as readonly unknown[];
+        if (items.length === 0) {
+          return `${indent}<${tag}${keyAttr} type="11" count="0"/>\n`;
+        }
+        let out = `${indent}<${tag}${keyAttr} type="11" count="${items.length}">\n`;
+        for (const el of items) {
+          out += xmlAttrValueLine(el, 'value', '', `${indent}  `, depth + 1);
+        }
+        out += `${indent}</${tag}>\n`;
+        return out;
+      }
+      default:
+        throw new SkpWriteError(`unsupported attribute value type: ${value.kind}`);
+    }
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return `${indent}<${tag}${keyAttr} type="11" count="0"/>\n`;
+    }
+    let out = `${indent}<${tag}${keyAttr} type="11" count="${value.length}">\n`;
+    for (const el of value) {
+      out += xmlAttrValueLine(el, 'value', '', `${indent}  `, depth + 1);
+    }
+    out += `${indent}</${tag}>\n`;
+    return out;
+  }
+  throw new SkpWriteError(`unsupported attribute value type: ${typeof value}`);
+}
+
+function materialAttributeDictionariesXml(attributeDicts?: VffAttributeEntryList): string {
+  const dicts = attributeDicts ?? [];
+  if (dicts.length === 0) return '';
+  let out = `    <n0:AttributeDictionaries count="${dicts.length}">\n`;
+  for (const [dictName, entries] of dicts) {
+    validateXmlName(dictName, 'attribute dictionary');
+    const pairs = Object.entries(entries);
+    if (pairs.length === 0) {
+      out += `      <n0:AttributeDictionary name="${escapeXmlAttr(dictName)}" count="0"/>\n`;
+      continue;
+    }
+    out += `      <n0:AttributeDictionary name="${escapeXmlAttr(dictName)}" count="${pairs.length}">\n`;
+    for (const [key, val] of pairs) {
+      const keyStr = String(key);
+      validateXmlName(keyStr, 'attribute key');
+      out += xmlAttrValueLine(val, 'n0:Attribute', ` key="${escapeXmlAttr(keyStr)}"`, '        ', 0);
+    }
+    out += '      </n0:AttributeDictionary>\n';
+  }
+  out += '    </n0:AttributeDictionaries>\n';
+  return out;
+}
+
 export function materialXml(
   name: string,
   rgb: readonly [number, number, number] = [255, 255, 255],
@@ -756,6 +931,7 @@ export function materialXml(
     layerColor?: boolean;
     opacity?: number;
     texture?: MaterialXmlTextureSpec | null;
+    attributeDicts?: VffAttributeEntryList;
   } = {}
 ): Uint8Array {
   validateXmlName(name, 'material');
@@ -796,6 +972,9 @@ export function materialXml(
       pbrBlock(width, height);
   }
 
+  const attrsBlock = materialAttributeDictionariesXml(options.attributeDicts);
+  const typesNs = attrsBlock ? ' xmlns:n0="http://sketchup.google.com/schemas/1.0/types"' : '';
+
   const text =
     '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n' +
     '<materialDocument xmlns="http://sketchup.google.com/schemas/sketchup/1.0/material" ' +
@@ -803,8 +982,9 @@ export function materialXml(
     `  <mat:material name="${escapeXmlAttr(name)}" type="${typeAttr}" workflow="0" ` +
     `colorRed="${red}" colorGreen="${green}" colorBlue="${blue}" ` +
     `colorizeType="0" trans="${transAttr}" useTrans="${useTrans}" ` +
-    `pbrPromoState="${promo}" hasTexture="${hasTexture}">\n` +
+    `pbrPromoState="${promo}" hasTexture="${hasTexture}"${typesNs}>\n` +
     block +
+    attrsBlock +
     '  </mat:material>\n' +
     '</materialDocument>\n';
   return utf8Encode(text);
@@ -1221,12 +1401,11 @@ export class Template {
     validateXmlName(name, 'material');
     const existing = this.materials.get(name);
     if (existing !== undefined) return existing;
-    const attrRec = attributeContainerRecord(attributeDicts);
     const uniqueName = this.uniqueMaterialName(name);
+    const xml = materialXml(uniqueName, rgb, { opacity, attributeDicts });
     const folder = materialFolderFor(uniqueName, this.materialFolderKeys);
-    const xml = materialXml(uniqueName, rgb, { opacity });
     const id = this.allocId();
-    this.materialList().children!.push(materialRecord(id, folder, 0, attrRec));
+    this.materialList().children!.push(materialRecord(id, folder, 0));
     this.materialIds.set(id, uniqueName);
     this.materialFolders.push(folder);
     this.materialFolderKeys.add(folder.toLowerCase());
@@ -1253,9 +1432,7 @@ export class Template {
     if (width <= 0 || height <= 0) {
       throw new SkpWriteError("a texture's applied size must be positive");
     }
-    const attrRec = attributeContainerRecord(attributeDicts);
     const uniqueName = this.uniqueMaterialName(name);
-    const folder = materialFolderFor(uniqueName, this.materialFolderKeys);
     const xml = materialXml(uniqueName, averageRgb, {
       opacity,
       texture: {
@@ -1264,9 +1441,11 @@ export class Template {
         filename: textureFilename,
         basename: imageName,
       },
+      attributeDicts,
     });
+    const folder = materialFolderFor(uniqueName, this.materialFolderKeys);
     const id = this.allocId();
-    this.materialList().children!.push(materialRecord(id, folder, 0, attrRec));
+    this.materialList().children!.push(materialRecord(id, folder, 0));
     this.materialIds.set(id, uniqueName);
     this.materialFolders.push(folder);
     this.materialFolderKeys.add(folder.toLowerCase());

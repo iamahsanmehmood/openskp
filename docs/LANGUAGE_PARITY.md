@@ -138,6 +138,8 @@ Not every language's `.skp` writer (`create()` / `open_existing()`) is checked d
 | 🎯 **Dart** | C++'s and Python's writer output, byte-for-byte + self round-trip test suite | Asserted byte-identical to C++ across all 4 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ |
 | 🦀 **Rust** *(unpublished)* | C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 4 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
 
+*Floating-point trigonometry note:* `sin` and `cos` (used when writing circles, arcs, and rotations) come from each language runtime's math library (for example C's `glibc` or Windows UCRT `libm` vs JavaScript V8's FDLIBM) and can therefore differ in the last bit (`1` ULP of an IEEE-754 `double`) on some angles across languages or platforms. The cross-writer parity check in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) allows for this by choosing rotation angles and curve segment counts whose `sin`/`cos` values round identically across the tested math libraries, so every non-random byte in the parity scenarios is still compared bit-for-bit without masking geometry floats.
+
 ## 3. What's still outstanding after 1.8.0
 
 What remains open across languages after **1.8.0** is tracked in

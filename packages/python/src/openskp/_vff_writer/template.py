@@ -669,9 +669,55 @@ def _xml_number(value: float) -> str:
     return text or "0"
 
 
+def _xml_double(value: float) -> str:
+    """Format a finite float64 losslessly and identically across Python and TypeScript."""
+    number = float(value)
+    if number == 0.0:
+        return "0"
+    sign = "-" if number < 0.0 else ""
+    text = repr(abs(number))
+    if "e" in text or "E" in text:
+        mant, exp_str = text.lower().split("e", 1)
+        exp10 = int(exp_str)
+    else:
+        mant = text
+        exp10 = 0
+    if "." in mant:
+        int_part, frac_part = mant.split(".", 1)
+        digits = int_part + frac_part
+        exp10 += len(int_part) - 1
+    else:
+        digits = mant
+        exp10 += len(mant) - 1
+    leading = 0
+    while leading < len(digits) and digits[leading] == "0":
+        leading += 1
+    digits = digits[leading:].rstrip("0")
+    exp10 -= leading
+    if not digits:
+        return "0"
+    if -4 <= exp10 < 16:
+        if exp10 < 0:
+            return f"{sign}0.{'0' * (-exp10 - 1)}{digits}"
+        pos = exp10 + 1
+        if pos >= len(digits):
+            return f"{sign}{digits}{'0' * (pos - len(digits))}"
+        return f"{sign}{digits[:pos]}.{digits[pos:]}"
+    e_sign = "+" if exp10 >= 0 else "-"
+    e_abs = abs(exp10)
+    if len(digits) == 1:
+        return f"{sign}{digits}e{e_sign}{e_abs}"
+    return f"{sign}{digits[0]}.{digits[1:]}e{e_sign}{e_abs}"
+
+
 def _xml_attr(value: str) -> str:
     """Escape a value for a double- or single-quoted XML attribute."""
     return _xml_escape(value, {'"': "&quot;", "'": "&apos;"})
+
+
+def _xml_cdata(value: str) -> str:
+    """Wrap *value* in XML CDATA, splitting any embedded ``]]>`` sequence."""
+    return f"<![CDATA[{value.replace(']]>', ']]]]><![CDATA[>')}]]>"
 
 
 def _validate_xml_name(name: str, kind: str) -> None:
@@ -688,6 +734,105 @@ def _validate_xml_name(name: str, kind: str) -> None:
             )
 
 
+def _xml_attr_value_line(
+    value,
+    tag: str,
+    key_attr: str,
+    indent: str,
+    depth: int = 0,
+) -> str:
+    if depth > 64:
+        raise SkpWriteError("attribute array nesting exceeds maximum depth")
+    if value is None:
+        return f'{indent}<{tag}{key_attr} type="0"/>\n'
+    if isinstance(value, bool):
+        return f'{indent}<{tag}{key_attr} type="7">{1 if value else 0}</{tag}>\n'
+    if isinstance(value, Timestamp):
+        number = int(value)
+        if not 0 <= number < 1 << 32:
+            raise SkpWriteError("Timestamp must be in [0, 2**32)")
+        return f'{indent}<{tag}{key_attr} type="9">{number}</{tag}>\n'
+    if isinstance(value, Length):
+        number = float(value)
+        if not math.isfinite(number):
+            raise SkpWriteError("attribute Length values must be finite")
+        return f'{indent}<{tag}{key_attr} type="12">{_xml_double(number)}</{tag}>\n'
+    if isinstance(value, int):
+        if not -(1 << 31) <= value < 1 << 31:
+            raise SkpWriteError("attribute integers must fit a signed 32-bit value")
+        return f'{indent}<{tag}{key_attr} type="4">{value}</{tag}>\n'
+    if isinstance(value, float):
+        number = float(value)
+        if not math.isfinite(number):
+            raise SkpWriteError("attribute Float values must be finite")
+        return f'{indent}<{tag}{key_attr} type="6">{_xml_double(number)}</{tag}>\n'
+    if isinstance(value, str):
+        _validate_xml_name(value, "attribute string")
+        return f'{indent}<{tag}{key_attr} type="10">{_xml_cdata(value)}</{tag}>\n'
+    if isinstance(value, Point3d):
+        coords = [float(value.x), float(value.y), float(value.z)]
+        if not all(math.isfinite(c) for c in coords):
+            raise SkpWriteError("attribute Point3d values must be finite")
+        return (
+            f'{indent}<{tag}{key_attr} type="17">\n'
+            f'{indent}  <point x="{_xml_double(coords[0])}" '
+            f'y="{_xml_double(coords[1])}" z="{_xml_double(coords[2])}"/>\n'
+            f'{indent}</{tag}>\n'
+        )
+    if isinstance(value, Vector3d):
+        coords = [float(value.x), float(value.y), float(value.z)]
+        if not all(math.isfinite(c) for c in coords):
+            raise SkpWriteError("attribute Vector3d values must be finite")
+        return (
+            f'{indent}<{tag}{key_attr} type="18">\n'
+            f'{indent}  <vector x="{_xml_double(coords[0])}" '
+            f'y="{_xml_double(coords[1])}" z="{_xml_double(coords[2])}"/>\n'
+            f'{indent}</{tag}>\n'
+        )
+    if isinstance(value, (list, tuple)):
+        if len(value) == 0:
+            return f'{indent}<{tag}{key_attr} type="11" count="0"/>\n'
+        parts = [f'{indent}<{tag}{key_attr} type="11" count="{len(value)}">\n']
+        for element in value:
+            parts.append(_xml_attr_value_line(element, "value", "", indent + "  ", depth + 1))
+        parts.append(f"{indent}</{tag}>\n")
+        return "".join(parts)
+    raise SkpWriteError(f"unsupported attribute value type: {type(value).__name__}")
+
+
+def _material_attribute_dictionaries_xml(
+    attribute_dicts: Sequence[Tuple[str, Dict[str, object]]],
+) -> str:
+    if not attribute_dicts:
+        return ""
+    parts = [f'    <n0:AttributeDictionaries count="{len(attribute_dicts)}">\n']
+    for dict_name, entries in attribute_dicts:
+        _validate_xml_name(dict_name, "attribute dictionary")
+        if not entries:
+            parts.append(
+                f'      <n0:AttributeDictionary name="{_xml_attr(dict_name)}" count="0"/>\n'
+            )
+            continue
+        parts.append(
+            f'      <n0:AttributeDictionary name="{_xml_attr(dict_name)}" count="{len(entries)}">\n'
+        )
+        for key, val in entries.items():
+            key_str = str(key)
+            _validate_xml_name(key_str, "attribute key")
+            parts.append(
+                _xml_attr_value_line(
+                    val,
+                    "n0:Attribute",
+                    f' key="{_xml_attr(key_str)}"',
+                    "        ",
+                    0,
+                )
+            )
+        parts.append("      </n0:AttributeDictionary>\n")
+    parts.append("    </n0:AttributeDictionaries>\n")
+    return "".join(parts)
+
+
 def _packed_average(rgb: Tuple[int, int, int]) -> int:
     red, green, blue = rgb
     return (0xFF << 24) | (blue << 16) | (green << 8) | red
@@ -700,6 +845,7 @@ def material_xml(
     layer_color: bool = False,
     opacity: float = 1.0,
     texture: Optional[Dict[str, object]] = None,
+    attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
 ) -> bytes:
     """A ``material.xml`` as SketchUp 2025 writes it.
 
@@ -707,6 +853,8 @@ def material_xml(
     (``Layer_<name>``); SketchUp writes ``pbrPromoState`` 0 and "belongs to
     another entity" for those.  An opacity below 1 is stored as
     ``useTrans="1"`` with ``trans = 1 - opacity`` (SketchUp's convention).
+    Material attribute dictionaries live inside ``<n0:AttributeDictionaries>``
+    rather than in ``model.dat``.
     """
     _validate_xml_name(name, "material")
     red, green, blue = (max(0, min(255, int(c))) for c in rgb)
@@ -741,6 +889,12 @@ def material_xml(
             "    </mat:texture>\n"
             + _pbr_block(width, height)
         )
+    attrs_block = _material_attribute_dictionaries_xml(attribute_dicts)
+    types_ns = (
+        ' xmlns:n0="http://sketchup.google.com/schemas/1.0/types"'
+        if attrs_block
+        else ""
+    )
     text = (
         '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n'
         '<materialDocument xmlns="http://sketchup.google.com/schemas/sketchup/1.0/material" '
@@ -748,8 +902,9 @@ def material_xml(
         f'  <mat:material name="{_xml_attr(name)}" type="{type_attr}" workflow="0" '
         f'colorRed="{red}" colorGreen="{green}" colorBlue="{blue}" '
         f'colorizeType="0" trans="{trans_attr}" useTrans="{use_trans}" '
-        f'pbrPromoState="{promo}" hasTexture="{has_texture}">\n'
+        f'pbrPromoState="{promo}" hasTexture="{has_texture}"{types_ns}>\n'
         + block
+        + attrs_block
         + "  </mat:material>\n"
         "</materialDocument>\n"
     )
@@ -1112,19 +1267,21 @@ class Template:
         _validate_xml_name(name, "material")
         if name in self.materials:
             return self.materials[name]
-        attr_rec = _attribute_container(attribute_dicts)
-        name = self._unique_material_name(name)
-        folder = _material_folder_for(name, self._material_folder_keys)
+        unique_name = self._unique_material_name(name)
+        xml = material_xml(
+            unique_name, rgb, opacity=opacity, attribute_dicts=attribute_dicts
+        )
+        folder = _material_folder_for(unique_name, self._material_folder_keys)
         identifier = self.alloc_id()
-        self._material_list().children.append(_material_record(identifier, folder, 0, attr_rec))
-        self.material_ids[identifier] = name
+        self._material_list().children.append(_material_record(identifier, folder, 0))
+        self.material_ids[identifier] = unique_name
         self.material_folders.append(folder)
         self._material_folder_keys.add(folder.lower())
-        self.materials[name] = identifier
-        self._material_names[name.lower()] = name
+        self.materials[unique_name] = identifier
+        self._material_names[unique_name.lower()] = unique_name
         self._add_entry(
             f"materials/{folder}/material.xml",
-            material_xml(name, rgb, opacity=opacity),
+            xml,
         )
         return identifier
 
@@ -1146,18 +1303,27 @@ class Template:
             return self.materials[name]
         if width <= 0 or height <= 0:
             raise SkpWriteError("a texture's applied size must be positive")
-        attr_rec = _attribute_container(attribute_dicts)
-        name = self._unique_material_name(name)
-        folder = _material_folder_for(name, self._material_folder_keys)
-        identifier = self.alloc_id()
-        self._material_list().children.append(
-            _material_record(identifier, folder, 0, attr_rec)
+        unique_name = self._unique_material_name(name)
+        xml = material_xml(
+            unique_name,
+            average_rgb,
+            opacity=opacity,
+            texture={
+                "width": float(width),
+                "height": float(height),
+                "filename": texture_filename,
+                "basename": image_name,
+            },
+            attribute_dicts=attribute_dicts,
         )
-        self.material_ids[identifier] = name
+        folder = _material_folder_for(unique_name, self._material_folder_keys)
+        identifier = self.alloc_id()
+        self._material_list().children.append(_material_record(identifier, folder, 0))
+        self.material_ids[identifier] = unique_name
         self.material_folders.append(folder)
         self._material_folder_keys.add(folder.lower())
-        self.materials[name] = identifier
-        self._material_names[name.lower()] = name
+        self.materials[unique_name] = identifier
+        self._material_names[unique_name.lower()] = unique_name
         self.texture_sizes[identifier] = (float(width), float(height))
         self._add_entry(
             f"materials/{folder}/{image_name}",
@@ -1166,17 +1332,7 @@ class Template:
         )
         self._add_entry(
             f"materials/{folder}/material.xml",
-            material_xml(
-                name,
-                average_rgb,
-                opacity=opacity,
-                texture={
-                    "width": float(width),
-                    "height": float(height),
-                    "filename": texture_filename,
-                    "basename": image_name,
-                },
-            ),
+            xml,
         )
         return identifier
 

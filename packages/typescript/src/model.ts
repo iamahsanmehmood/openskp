@@ -533,13 +533,11 @@ export interface Instance {
    * `InstanceNode.layer` for that resolved value. Resolved for both legacy
    * (pre-2021 MFC) and modern 2021+ (VFF `D007 > D207`) files. */
   layer: string;
-  /** Arbitrary key/value dynamic attributes attached directly to this
-   * instance (SketchUp's Dynamic Components), or `{}`. Populated for
-   * legacy (pre-2021 MFC) files (see legacy.ts's
-   * extractLegacyDynamicProperties); always `{}` for modern (VFF) files,
-   * whose per-instance properties are only resolved lazily during scene
-   * baking (see buildScene's InstanceNode.properties) rather than at
-   * parse time. */
+  /** Arbitrary key/value dynamic attributes (`dynamic_attributes`) attached
+   * directly to this instance (SketchUp's Dynamic Components), or `{}`.
+   * Populated for both legacy (pre-2021 MFC) and modern 2021+ (VFF `6419`)
+   * files; full resolved scene-graph properties are also exposed on
+   * `buildScene`'s `InstanceNode.properties`. */
   properties: Record<string, string>;
   isGroup?: boolean;
   attributeDictionaries?: Record<string, Record<string, VffAttrValue>>;

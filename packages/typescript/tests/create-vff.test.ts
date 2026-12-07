@@ -9,10 +9,14 @@ import {
   SkpWriteError,
   VffBuilder,
   VffComponentDefinitionBuilder,
+  attrArray,
+  attrBool,
   attrDouble,
   attrInt32,
   attrLength,
+  attrNull,
   attrPoint3d,
+  attrString,
   attrTime,
   attrVector3d,
   checkIntegrity,
@@ -37,6 +41,7 @@ import {
   _historyConstant,
   buildZip,
   crc32Bytes,
+  entriesOf,
   findSubarray,
   readZip,
 } from '../src/vff-writer/archive';
@@ -60,6 +65,10 @@ import {
   T_DRAWING,
   T_ENTITY_BASE,
   T_ENTITY_ID,
+  T_MATERIAL,
+  T_MATERIALS,
+  T_MATERIAL_LIST,
+  T_MATERIAL_SECTION,
   T_SECTION,
   T_SECTION_PLANES,
   T_THUMBNAIL,
@@ -1574,5 +1583,138 @@ describe('Core VFF (2021+) writer round-trip', () => {
     for (const tag of new Set(docTags)) {
       expect(allowed.has(tag)).toBe(true);
     }
+  });
+
+  it('seeds component-definition GUIDs deterministically when guidSeed is set', () => {
+    const build = (opts: Record<string, unknown>) => {
+      const b = createVff(opts);
+      const mat = b.addMaterial('Red', [200, 40, 40]);
+      const widget = b.addComponentDefinition('Widget', (def) => {
+        def.addFace(SQUARE, { material: mat });
+      });
+      const assembly = b.addComponentDefinition('Assembly', (def) => {
+        def.addInstance(widget, { translation: [10, 0, 0] });
+        def.addGroup(
+          'SubGroup',
+          (grp) => {
+            grp.addFace(SQUARE, { material: mat });
+          },
+          { translation: [0, 10, 0] }
+        );
+      });
+      b.addInstance(widget, { translation: [20, 0, 0] });
+      b.addInstance(assembly, { translation: [40, 0, 0] });
+      return b.toBytes();
+    };
+
+    const seedA = { guidSeed: 0x12345678, saveTime: 1700000123, definitionTime: 1700000456 };
+    const seedB = { guidSeed: 0x87654321, saveTime: 1700000123, definitionTime: 1700000456 };
+    const run1 = build(seedA);
+    const run2 = build(seedA);
+    const runOther = build(seedB);
+    const unseeded1 = build({});
+    const unseeded2 = build({});
+
+    expect(Buffer.from(run1).equals(Buffer.from(run2))).toBe(true);
+    expect(checkIntegrity(run1)).toBe(true);
+
+    const guidsOf = (buf: Uint8Array) => {
+      const m = parseSkp(buf);
+      const map: Record<string, string> = {};
+      for (const d of m.definitions.values()) map[d.name] = d.guid;
+      return map;
+    };
+    const g1 = guidsOf(run1);
+    const gOther = guidsOf(runOther);
+    const gu1 = guidsOf(unseeded1);
+    const gu2 = guidsOf(unseeded2);
+    expect(g1.Widget).not.toBe(gOther.Widget);
+    expect(g1.Assembly).not.toBe(gOther.Assembly);
+    expect(gu1.Widget).not.toBe(gu2.Widget);
+  });
+
+  it('writes and reads back material attribute dictionaries via material.xml', () => {
+    const b = createVff();
+    const solid = b.addMaterial('AttrSolid', [210, 120, 60], {
+      attributeDicts: [
+        [
+          'all_types',
+          {
+            null_v: attrNull(),
+            bool_t: attrBool(true),
+            bool_f: attrBool(false),
+            int_v: attrInt32(-42),
+            dbl_v: attrDouble(1.2345678901234567),
+            len_v: attrLength(48.25),
+            time_v: attrTime(1700000500),
+            str_v: attrString('before ]]> <mid> & "quotes" \'apos\' café'),
+            pt_v: attrPoint3d(1.5, -2.25, 3.75),
+            vec_v: attrVector3d(0.0, 1.0, -0.5),
+            arr_v: attrArray(['x', 7, [true, null, attrLength(2.5), attrPoint3d(1.0, 2.0, 3.0)]]),
+            empty_arr: [],
+          },
+        ],
+        ['dict<&>"\'name', { 'key<&>"\'name': 'ok' }],
+        ['empty_dict', {}],
+      ],
+    });
+    const textured = b.addTextureMaterial('AttrTex', path.join(WRITER_FIXTURES, 'tex.png'), 12.0, 8.0, 1.0, {
+      attributes: { grade: 'A', tile_in: attrLength(12.0) },
+      attributeDictName: 'tex_meta',
+    });
+    b.addFace(SQUARE, { material: solid, backMaterial: textured });
+    const data = b.toBytes();
+    expect(checkIntegrity(data)).toBe(true);
+
+    const entries = new Map(entriesOf(data).map((e) => [e.name, e.data]));
+    const solidXml = new TextDecoder().decode(entries.get('materials/AttrSolid/material.xml')!);
+    const texXml = new TextDecoder().decode(entries.get('materials/AttrTex/material.xml')!);
+    expect(solidXml).toContain('xmlns:n0="http://sketchup.google.com/schemas/1.0/types"');
+    expect(solidXml).toContain('<n0:AttributeDictionaries ');
+    expect(solidXml).toContain(']]]]><![CDATA[>');
+    expect(texXml).toContain('<n0:AttributeDictionaries ');
+
+    // No 0x05DD attribute block inside model.dat 0x32C8 material records
+    const top = parseRecords(entries.get('model.dat')!, [
+      ...MODEL_CONTAINERS,
+      T_MATERIAL,
+      T_ENTITY_BASE,
+    ]);
+    const matList = top[0].child(T_MATERIALS)!.child(T_MATERIAL_SECTION)!.child(T_MATERIAL_LIST)!;
+    for (const mrec of matList.children!) {
+      const ebase = mrec.child(T_ENTITY_BASE)!;
+      expect(ebase.child(0x05dd)).toBeNull();
+    }
+
+    const model = parseSkp(data);
+    const byName = new Map(model.materials.map((m) => [m.name, m]));
+    expect(byName.get('AttrSolid')?.attributeDictionaries).toEqual({
+      all_types: {
+        null_v: null,
+        bool_t: true,
+        bool_f: false,
+        int_v: -42,
+        dbl_v: 1.2345678901234567,
+        len_v: 48.25,
+        time_v: 1700000500,
+        str_v: 'before ]]> <mid> & "quotes" \'apos\' café',
+        pt_v: [1.5, -2.25, 3.75],
+        vec_v: [0.0, 1.0, -0.5],
+        arr_v: ['x', 7, [true, null, 2.5, [1.0, 2.0, 3.0]]],
+        empty_arr: [],
+      },
+      'dict<&>"\'name': { 'key<&>"\'name': 'ok' },
+      empty_dict: {},
+    });
+    expect(byName.get('AttrTex')?.attributeDictionaries).toEqual({
+      tex_meta: { grade: 'A', tile_in: 12.0 },
+    });
+
+    // Invalid material attributes fail cleanly without registering the material
+    const bad = createVff();
+    expect(() => bad.addMaterial('BadFloat', [10, 20, 30], { attributes: { x: Number.NaN } })).toThrow(SkpWriteError);
+    expect(() => bad.addMaterial('BadCtrl', [10, 20, 30], { attributes: { x: 'bad\x00char' } })).toThrow(SkpWriteError);
+    expect(bad.materialsByName.has('BadFloat')).toBe(false);
+    expect(bad.materialsByName.has('BadCtrl')).toBe(false);
   });
 });
