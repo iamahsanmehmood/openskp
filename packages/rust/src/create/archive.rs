@@ -13,7 +13,7 @@ use super::blank_document::{pack_camera_body, BlankDocument, CameraBodyParams};
 #[cfg(test)]
 use super::blank_document::{pack_skfont_body, DEFAULT_FONT_NAME, DEFAULT_FONT_POINT_SIZE};
 use super::geometry::{
-    cross3, normalize3, plane_from_polygon, plane_tolerance, uv_matrix_for_face,
+    cross3, normalize3, plane_from_polygon, plane_tolerance, uv_matrix_for_face, wound_opposite,
 };
 use super::{
     AttributeValue, Color4, DimensionOptions, GuideOptions, Matrix3x3, OrderedAttributeDict,
@@ -1596,7 +1596,8 @@ impl ArchiveWriter {
         let mut new_entities = outer.new_entities;
         let mut hole_loops = Vec::with_capacity(spec.holes.len());
         for hole in spec.holes {
-            let chain = self.write_edge_chain(hole, topo, true, spec.edges, ChainCurve::None, 0);
+            let hole = wound_opposite(hole, plane.normal());
+            let chain = self.write_edge_chain(&hole, topo, true, spec.edges, ChainCurve::None, 0);
             new_entities += chain.new_entities;
             hole_loops.push(chain);
         }

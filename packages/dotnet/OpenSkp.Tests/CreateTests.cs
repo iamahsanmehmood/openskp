@@ -205,6 +205,60 @@ namespace OpenSkp.Tests
             Assert.Equal(3, face.Loops.Count);
         }
 
+        private static List<List<(double X, double Y, double Z)>> ReadBackLoops(
+            (double, double, double)[] wall, (double, double, double)[] hole)
+        {
+            var builder = SkpCreate.NewFile();
+            builder.AddFace(wall, holes: new[] { hole });
+            var root = SkpFile.Parse(builder.ToBytes()).Root;
+            return root.Faces.Values.Single().Loops.Select(loop => loop.Select(coEdge =>
+            {
+                var edge = root.Edges[coEdge.EdgeId];
+                var v = root.Vertices[coEdge.Orientation == 1 ? edge.V1Id : edge.V2Id];
+                return (v.X, v.Y, v.Z);
+            }).ToList()).ToList();
+        }
+
+        private static double NewellZ(IReadOnlyList<(double X, double Y, double Z)> ring)
+        {
+            double z = 0;
+            for (int i = 0; i < ring.Count; i++)
+            {
+                var p = ring[i];
+                var q = ring[(i + 1) % ring.Count];
+                z += (p.X - q.X) * (p.Y + q.Y);
+            }
+            return z;
+        }
+
+        // SketchUp always saves a hole wound opposite to its face's outer
+        // boundary and readers can depend on it (#815), so the writer
+        // reverses a hole passed wound the same way as the boundary.
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void HoleIsSavedWoundOppositeToTheOuterBoundary(bool flipWall, bool flipHole)
+        {
+            var wall = new (double, double, double)[] { (0, 0, 0), (200, 0, 0), (200, 100, 0), (0, 100, 0) };
+            var window = new (double, double, double)[] { (80, 30, 0), (120, 30, 0), (120, 70, 0), (80, 70, 0) };
+            if (flipWall) Array.Reverse(wall);
+            if (flipHole) Array.Reverse(window);
+            var loops = ReadBackLoops(wall, window);
+            Assert.Equal(wall, loops[0]);
+            Assert.Equal(4, loops[1].Count);
+            Assert.True(NewellZ(loops[0]) * NewellZ(loops[1]) < 0);
+        }
+
+        [Fact]
+        public void HoleAlreadyWoundOppositeIsWrittenUnchanged()
+        {
+            var wall = new (double, double, double)[] { (0, 0, 0), (200, 0, 0), (200, 100, 0), (0, 100, 0) };
+            var opposite = new (double, double, double)[] { (80, 70, 0), (120, 70, 0), (120, 30, 0), (80, 30, 0) };
+            Assert.Equal(opposite, ReadBackLoops(wall, opposite)[1]);
+        }
+
         [Fact]
         public void HoleOffPlaneThrows()
         {

@@ -169,9 +169,10 @@ struct FaceOptions {
   /// `front_uv`/`back_uv` or `holes`. Already-planar input is written as a single face either
   /// way - this only changes behavior for input that would otherwise be rejected.
   bool auto_triangulate = false;
-  /// Independent closed polygons cut out of the face (e.g. a window in a wall). Winding
-  /// direction doesn't matter. Every hole's points must lie on the same plane as the outer
-  /// boundary. Not combined with `auto_triangulate`.
+  /// Independent closed polygons cut out of the face (e.g. a window in a wall). Pass a hole
+  /// wound either way: it is saved wound opposite to the outer boundary, as SketchUp saves it.
+  /// Every hole's points must lie on the same plane as the outer boundary. Not combined with
+  /// `auto_triangulate`.
   std::vector<std::vector<Point3>> holes;
   bool locked = false;
   bool casts_shadows = true;

@@ -567,6 +567,21 @@ double _spanOf(List<Point3> points) {
   return (nx, ny, nz, d);
 }
 
+/// [hole] in the order SketchUp saves it: reversed when its Newell normal
+/// points the same way as [normal], the outer boundary's.
+List<Point3> _woundOpposite(List<Point3> hole, Point3 normal) {
+  final n = hole.length;
+  var hx = 0.0, hy = 0.0, hz = 0.0;
+  for (var i = 0; i < n; i++) {
+    final (x0, y0, z0) = hole[i];
+    final (x1, y1, z1) = hole[(i + 1) % n];
+    hx += (y0 - y1) * (z0 + z1);
+    hy += (z0 - z1) * (x0 + x1);
+    hz += (x0 - x1) * (y0 + y1);
+  }
+  return hx * normal.$1 + hy * normal.$2 + hz * normal.$3 > 0 ? hole.reversed.toList() : hole;
+}
+
 /// Same fit/tolerance [_planeFromPolygon] uses, but returns a bool for "not
 /// coplanar" instead of raising - used by `addFace`'s `autoTriangulate` to
 /// decide whether a fan-triangulation fallback is even needed. Still
@@ -2055,8 +2070,9 @@ class _ArchiveWriter {
   /// [frontUv]/[backUv], if given, explicitly position that side's texture
   /// instead of the default planar projection - exactly 3 (point, (u, v))
   /// pairs, which fully determines an affine mapping. [holes], if given, is
-  /// a sequence of independent closed polygons cut out of the face - ground
-  /// truth shows a hole is just another `CLoop` with its own flag byte (`0`
+  /// a sequence of independent closed polygons cut out of the face, each
+  /// saved wound opposite to the outer boundary as SketchUp saves it,
+  /// whichever way it is passed - ground truth shows a hole is just another `CLoop` with its own flag byte (`0`
   /// instead of `1`) marking it as a hole rather than the boundary.
   int writeFace(
     List<Point3> points,
@@ -2118,7 +2134,7 @@ class _ArchiveWriter {
     final holeLoops = <(List<int>, List<int>)>[];
     for (final hole in holes) {
       final (hEdgeSlots, hEdgeSenses, hNew) = _writeEdgeChain(
-        hole,
+        _woundOpposite(hole, (nx, ny, nz)),
         vertexSlots,
         edgeRegistry,
         true,
@@ -3809,7 +3825,9 @@ class SkpBuilder implements GeometryHost {
   /// several always-planar triangular faces, mirroring real SketchUp's own
   /// behavior for a not-quite-flat polygon. [holes], if given, is a
   /// sequence of point lists cut out of the face - every hole's points
-  /// must lie on the same plane as [points] itself.
+  /// must lie on the same plane as [points] itself. Pass a hole wound
+  /// either way: it is saved wound opposite to the outer boundary, as
+  /// SketchUp saves it.
   void addFace(
     List<Point3> points, {
     int? material,

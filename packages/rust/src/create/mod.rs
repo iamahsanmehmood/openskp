@@ -328,7 +328,8 @@ pub struct FaceOptions {
     /// failing. Already-planar input is still written as one face. Not compatible with
     /// `front_uv`/`back_uv`; ignored when `holes` is non-empty.
     pub auto_triangulate: bool,
-    /// Closed polygons cut out of the face, on the outer boundary's plane. Winding is irrelevant.
+    /// Closed polygons cut out of the face, on the outer boundary's plane. Pass a hole wound
+    /// either way: it is saved wound opposite to the outer boundary, as SketchUp saves it.
     pub holes: Vec<Vec<Point3>>,
 }
 

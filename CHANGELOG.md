@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — all six languages: `create()` saves a hole wound opposite to the face's outer boundary (#815)
+
+- `add_face(..., holes=[...])` saved each hole in the order it was passed. SketchUp itself always saves a hole wound opposite to the outer boundary, and a reader that depends on it could import a hole passed wound the same way as the boundary as an invalid face. The writer now reverses such a hole, so every file it writes winds holes as SketchUp does. Pass a hole wound either way, as before; a hole already wound opposite to the boundary is written byte-for-byte as before. `create_vff()` already did this.
+
 ### Fixed — Python and TypeScript: seeded VFF component-definition GUIDs and VFF material attribute dictionaries (#285)
 
 - `add_component_definition()` in Python (`packages/python/src/openskp/create_vff.py`) and `addComponentDefinition()` in TypeScript (`packages/typescript/src/create-vff.ts`) now pass `None` / `null` to `Template.add_definition` when no explicit `guid` is supplied instead of generating an unseeded random UUID eagerly, so `guid_seed` / `guidSeed` seeds component-definition GUIDs the same way as group, instance, and model GUIDs — writing the same scene twice with the same seed, `save_time`, and `definition_time` now produces identical bytes in both languages.
