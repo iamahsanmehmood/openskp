@@ -177,6 +177,10 @@ openskp info --json model.skp
 openskp info --provenance model.skp
 openskp info --provenance --json model.skp
 
+# Report per-definition and whole-model solids, open/stray edges, unused definitions, and duplicate materials
+openskp info --health model.skp
+openskp info --health --json model.skp
+
 # Write a copy without these traces (input file is never modified)
 openskp scrub model.skp model_clean.skp
 openskp scrub model.skp model_clean.skp --remove location history guids plugin-dictionaries warehouse
@@ -197,6 +201,8 @@ openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
 Programmatically, `openskp.provenance_report("model.skp")` returns a `ProvenanceReport` where every item carries `kind`, `value`, and `source` (`record`, `entity_type`, `entity_name`), and `report.derived` summarizes distinct user folders, drive letters, network shares, implied operating systems, and kept attribute dictionaries holding folder paths (dictionary name, owner, and path count — never the values) without guessing authorship. `openskp.scrub("model.skp", "model_clean.skp", remove=..., keep=..., dry_run=False)` writes a copy without selected provenance traces (never modifying the input file or rebuilding the model) and never alters user-authored names, descriptions, text/dimension labels, kept attribute values, bare filenames, or thumbnail pixels — see [docs/PROVENANCE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PROVENANCE.md).
 
 For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_dataset")` extracts deterministic `models.jsonl`, per-model `arrays/<model_id>.npz` (world-space triangle mesh, per-face `tag`/`material`/`definition`/`instance_path` integer labels, and 4x4 local/world transforms), optional `models.parquet` (`pip install "openskp[parquet]"`), and `summary.json` (reporting `unread_root_entities`, warnings, failures, and timeouts, running one isolated process per file) — see [docs/DATASET.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DATASET.md). OpenSKP ships tools, not collected models: whether a set of models may be used for training depends on where they came from and on their terms.
+
+`openskp.health_report("model.skp")` (or `openskp.health_report(model)`) returns a `ModelHealthReport` with per-definition and whole-model solids (every edge used by two faces, plus `is_manifold` with no nested placements), open/stray/non-manifold/zero-length edges, unused/unreachable/empty definitions, duplicate materials (same colour, texture bytes, and opacity under different names), unused or missing-texture materials, unused tags, and classic partial-read counts, each paired with its binary `HealthSource` — see [docs/HEALTH.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/HEALTH.md).
 
 ## Writing
 
@@ -391,6 +397,7 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.provenance` | Inspect stored provenance records and path-derived summaries (`provenance_report`) |
 | `openskp.scrub` | Write a copy of a `.skp` file with selected provenance traces edited in place (`scrub`) |
 | `openskp.dataset` | Build deterministic JSONL, NumPy `.npz` arrays, and optional Parquet datasets (`dataset.build`) |
+| `openskp.health` | Inspect per-definition and whole-model geometry, definition, material, and tag health (`health_report`) |
 
 ## Requirements
 

@@ -1225,6 +1225,8 @@ class _GeometryBuilder:
         self.dimensions = []
         self.construction_lines = []
         self.construction_points = []
+        self.used_material_ids = set()
+        self.owner_layer_id = None
 
 
 def _find_tag(nodes, target):
@@ -2541,11 +2543,13 @@ def _extract_geometry_nodes(elements, builder):
                 v_id, position, _ = el.record
                 vertices[v_id] = position
             elif tag == 'B80B':
-                e_id, flags, v1, v2, curve_id = el.record
+                e_id, flags, v1, v2, curve_id, edge_mat_id = el.record
                 edges[e_id] = (v1, v2)
                 edge_flags[e_id] = flags
                 if curve_id is not None:
                     builder.edge_curves[e_id] = curve_id
+                if edge_mat_id is not None:
+                    builder.used_material_ids.add(edge_mat_id)
             else:
                 f_id, normal, loop, hidden, material_id, back_material_id = el.record
                 # A subtree can be extracted into more than one builder.
@@ -2580,6 +2584,10 @@ def _extract_geometry_nodes(elements, builder):
                 # 26k edges: 0x06 plain, 0x07 hidden, 0x1E soft+smooth)
                 d007 = _direct_child(el.children, 'D007')
                 if d007:
+                    d107 = _direct_child(d007.children, 'D107')
+                    if d107 and d107.payload:
+                        builder.used_material_ids.add(
+                            parse_var_int(d107.payload, 0, len(d107.payload)))
                     d307 = _direct_child(d007.children, 'D307')
                     if d307 is not None and d307.payload:
                         edge_flags[e_id] = d307.payload[0]
@@ -2816,6 +2824,10 @@ def _extract_geometry_nodes(elements, builder):
                     if layer_node and layer_node.payload
                     else None
                 )
+                mat_node = _find_tag(el.children, 'D107')
+                if mat_node and mat_node.payload:
+                    builder.used_material_ids.add(
+                        parse_var_int(mat_node.payload, 0, len(mat_node.payload)))
                 builder.construction_lines.append({
                     'point': point,
                     'direction': direction,
@@ -2839,6 +2851,10 @@ def _extract_geometry_nodes(elements, builder):
                     if layer_node and layer_node.payload
                     else None
                 )
+                mat_node = _find_tag(el.children, 'D107')
+                if mat_node and mat_node.payload:
+                    builder.used_material_ids.add(
+                        parse_var_int(mat_node.payload, 0, len(mat_node.payload)))
                 builder.construction_points.append({
                     'position': (read_f64(p, 0), read_f64(p, 8), read_f64(p, 16)),
                     'layer_id': cp_layer_id,
@@ -2855,6 +2871,10 @@ def _extract_geometry_nodes(elements, builder):
                 if layer_node and layer_node.payload
                 else None
             )
+            mat_node = _find_tag(el.children, 'D107')
+            if mat_node and mat_node.payload:
+                builder.used_material_ids.add(
+                    parse_var_int(mat_node.payload, 0, len(mat_node.payload)))
             plane = (
                 [0.0, 0.0, 1.0, 0.0]
                 if plane_node is None or len(plane_node.payload) != 32
@@ -3331,6 +3351,20 @@ def _zip_entry_utf8(zf, raw_name: str) -> str:
         return raw_name
 
 
+def _container_own_layer_id(children):
+    """Return the container's own D007/D207 layer id on 7C15 or F601, if set."""
+    c8813 = _direct_child(children, '8813')
+    if c8813 is None:
+        return None
+    d007 = _direct_child(c8813.children, 'D007')
+    if d007 is None:
+        return None
+    d207 = _direct_child(d007.children, 'D207')
+    if d207 is not None and d207.payload:
+        return parse_var_int(d207.payload, 0, len(d207.payload))
+    return None
+
+
 def _extract_texture(zf, xml_name, mat_elem, ns):
     """Extract a material's texture from its ``<mat:texture>`` block.
 
@@ -3346,6 +3380,8 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
         xml_name: Archive name of the ``material.xml`` being parsed.
         mat_elem: Its ``<mat:material>`` element.
         ns: Namespace map for the material schema.
+        names_list: Optional cached ``zf.namelist()`` list.
+        names_set: Optional cached ``set(zf.namelist())``.
 
     Returns:
         Dict with keys ``filename``, ``x_scale``, ``y_scale`` (inches, 0.0
@@ -3474,7 +3510,6 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
             if not filename:
                 filename = base_u8
             break
-
     res = {'filename': filename, 'x_scale': x_scale, 'y_scale': y_scale,
            'data': data}
     if avg_color is not None:
@@ -3564,6 +3599,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
     line_styles = {}
     layer_folder_to_name = {}
     material_id_to_name = {}
+    image_material_folders = set()
     defs_dict = {}
     root_builder = _GeometryBuilder()
     model_attribute_dicts = {}
@@ -3694,12 +3730,16 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                     collect_line_styles_buf(el.payload)
 
             elif tag == 'C832':
-                # Material ID -> name
+                # Material ID -> name, plus CA32 owner_type (0 MaterialManager, 1 Image)
                 dc05 = _find_tag(children, 'DC05')
                 name_node = _find_tag(children, 'CC32')
                 if dc05 and name_node:
                     m_id = entity_key(dc05.payload)
-                    material_id_to_name[m_id] = name_node.payload.decode('utf-8', errors='replace')
+                    m_folder = name_node.payload.decode('utf-8', errors='replace')
+                    material_id_to_name[m_id] = m_folder
+                    ca32 = _direct_child(children, 'CA32')
+                    if ca32 is not None and ca32.payload and ca32.payload[0] == 1:
+                        image_material_folders.add(m_folder)
 
             elif tag == '7C15':
                 # Component definitions
@@ -3746,6 +3786,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         is_group = kind == 1
                 ent_id = _entity_id(el)
                 builder = _GeometryBuilder()
+                builder.owner_layer_id = _container_own_layer_id(children)
                 _extract_geometry_nodes(children, builder)
                 if compact_geometry:
                     builder._compact_geometry()
@@ -3814,6 +3855,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 except Exception:
                     pass
             elif el.tag == 'F601':
+                root_builder.owner_layer_id = _container_own_layer_id(el.children)
                 _extract_geometry_nodes(el.children, root_builder)
                 model_attribute_dicts = entity_attribute_dictionaries(el.children)
         except (SkpParseError, RecursionError, MemoryError):
@@ -3855,6 +3897,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
             layer_colors[tag_name] = rgb
             layer_hidden.setdefault(tag_name, False)
         else:
+            mat_obj['owner_type'] = 1 if folder_name in image_material_folders else 0
             materials[mat_name] = mat_obj
             if folder_name:
                 materials_by_folder[folder_name] = mat_obj
@@ -4051,7 +4094,9 @@ def _read_vff_zip(skp_path: str):
     # Reading the file directly avoids retaining a second, file-sized ZIP
     # buffer throughout parsing. Close it on malformed members as well.
     with zipfile.ZipFile(skp_path, 'r') as zf:
-        logger.debug("Opened ZIP container: %d entries", len(zf.namelist()))
+        zip_names = zf.namelist()
+        zip_names_set = set(zip_names)
+        logger.debug("Opened ZIP container: %d entries", len(zip_names))
 
         # Materials & layer colors
         layer_colors = {}
@@ -4066,7 +4111,7 @@ def _read_vff_zip(skp_path: str):
         materials_by_folder = {}
         raw_material_entries = []
         MAT_NS = {'mat': 'http://sketchup.google.com/schemas/sketchup/1.0/material'}
-        for name in zf.namelist():
+        for name in zip_names:
             if name.endswith('material.xml') and name.startswith('materials/'):
                 _validate_zip_entry_size(zf, name)
                 xml_data = zf.read(name)
@@ -4103,7 +4148,8 @@ def _read_vff_zip(skp_path: str):
                         except ValueError:
                             colorize_type = 0
                         mat_obj = {'name': mat_name, 'color': {'r': r, 'g': g, 'b': b}, 'transparency': trans,
-                                   'colorized': colorized, 'colorize_type': colorize_type}
+                                   'colorized': colorized, 'colorize_type': colorize_type,
+                                   'folder': folder_name}
                         tex = _extract_texture(zf, name, mat_elem, MAT_NS)
                         if tex is not None:
                             mat_obj['texture'] = tex
@@ -4116,7 +4162,7 @@ def _read_vff_zip(skp_path: str):
 
         # Thumbnail
         thumbnail_data = None
-        if 'meta/model_thumbnail.png' in zf.namelist():
+        if 'meta/model_thumbnail.png' in zip_names_set:
             _validate_zip_entry_size(zf, 'meta/model_thumbnail.png')
             thumbnail_data = zf.read('meta/model_thumbnail.png')
 
@@ -4125,7 +4171,7 @@ def _read_vff_zip(skp_path: str):
         units = None
         meta_name = None
         meta_desc = None
-        if 'meta/meta.dat' in zf.namelist():
+        if 'meta/meta.dat' in zip_names_set:
             try:
                 _validate_zip_entry_size(zf, 'meta/meta.dat')
                 meta_bytes = zf.read('meta/meta.dat')
@@ -4141,7 +4187,7 @@ def _read_vff_zip(skp_path: str):
         # Viewers need them to shade unpainted faces the way SketchUp does (an author may e.g. set a green back color so unpainted
         # garden faces read as grass).
         styles = []
-        for name in zf.namelist():
+        for name in zip_names:
             if not (name.startswith('styles/') and name.endswith('style.xml')):
                 continue
             try:

@@ -995,7 +995,7 @@ def _texture_block(ar, r):
     w = r.f64()
     h = r.f64()
     fname = r.utf16()
-    avg = r.raw(9)               # image average RGBA + 00 + the material's paint RGBA
+    avg = r.raw(9)               # image average RGBA + owner_type (0 MaterialManager, 1 Image) + paint RGBA
     r.utf16()
     blob = r.raw(8)              # u32 material type (1 textured, 2 colorized) + u32 colorize mode
     opacity = r.f64()
@@ -1009,7 +1009,8 @@ def _texture_block(ar, r):
     res_tb = {'rgba': (avg[5], avg[6], avg[7], 255), 'opacity': opacity, 'use_opacity': use_op,
               'tex_dib': s, 'tex_data': dib['data'] if s is None else None,
               'tex_w': w, 'tex_h': h, 'tex_file': fname,
-              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0}
+              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0,
+              'owner_type': avg[4]}
     if tex_attrs is not None:
         res_tb['tex_attrs'] = tex_attrs
     return res_tb
@@ -2564,6 +2565,7 @@ class _Builder:
         self.dimensions = []
         self.construction_lines = []
         self.construction_points = []
+        self.used_material_ids = set()
 
 
 def _face_uv_point(normal, pts, c0, c1, c2):
@@ -2782,6 +2784,9 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'is_group': n == 'CGroup',
                 'children': [], 'properties': {}})
         elif k == 'sectionplane':
+            sp_mat = v.get('db', {}).get('mat')
+            if sp_mat:
+                builder.used_material_ids.add(sp_mat)
             builder.section_planes.append({
                 'plane': v.get('plane', [0.0, 0.0, 1.0, 0.0]),
                 'name': v.get('name', ''),
@@ -2833,6 +2838,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             builder.dimensions.append(dim)
         elif k == 'cline':
             db = v.get('db') or {}
+            if db.get('mat'):
+                builder.used_material_ids.add(db['mat'])
             builder.construction_lines.append({
                 'point': v.get('point', (0.0, 0.0, 0.0)),
                 'direction': v.get('direction', (1.0, 0.0, 0.0)),
@@ -2843,6 +2850,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             })
         elif k == 'cpoint':
             db = v.get('db') or {}
+            if db.get('mat'):
+                builder.used_material_ids.add(db['mat'])
             builder.construction_points.append({
                 'position': v.get('pos', (0.0, 0.0, 0.0)),
                 'layer_id': db.get('layer') or None,
@@ -2866,6 +2875,8 @@ def _add_edge(builder, slot, e, slots, pids=None):
     if pids and slot in pids:
         builder.edge_pids[slot] = pids[slot]
     db = e.get('db') or {}
+    if db.get('mat'):
+        builder.used_material_ids.add(db['mat'])
     flags = ((0x08 if db.get('soft') else 0)
              | (0x10 if db.get('smooth') else 0)
              | (0x02 if db.get('casts_shadows', 1) else 0)
@@ -3198,6 +3209,8 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
             'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': rgba[3]},
             'transparency': trans,
             'colorized': colorized, 'colorize_type': v.get('colorize_type', 0),
+            'owner_type': v.get('owner_type', 0),
+            'slot': s,
             'attribute_dictionaries': _extract_legacy_attribute_dictionaries(v.get('attrs')),
         }
         if 'tex_dib' in v:

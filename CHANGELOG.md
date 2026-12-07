@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: model health report (`openskp.health_report` and `openskp info --health`) (#731, #826)
+
+- Added `openskp.health_report(source)` (`ModelHealthReport`, `DefinitionHealth`, `DuplicateMaterialGroup`, `MaterialHealthItem`, `TagHealthItem`, `HealthSource`) and the `openskp info --health [--json] file.skp` CLI option across 2021+ VFF and classic SketchUp 3–2020 MFC `.skp` files (as well as parsed `SkpModel` objects), reporting plain structural facts paired with the exact binary record, TLV tag path, or ZIP entry where each item was found (`docs/HEALTH.md`):
+  - Per definition (`model.root` and every component, group, and image definition in `model.definitions`) and rolled up across the model: solids (`is_solid`, where `face_count > 0` and every edge is used by two face co-edges, plus `is_manifold` with no nested placements), manifold edges (`2` face uses), open edges (`1` face use), stray edges (`0` face uses), non-manifold edges (`3+` face uses), zero-length edges, instance counts, and cycle-safe `O(|D| + |I|)` reachability from `ROOT`;
+  - Unused definitions (`instance_count == 0` anywhere in the file), unreachable definitions (placed only inside unused definitions), and empty definitions;
+  - Duplicate material groups (2+ user materials under distinct names sharing RGB colour, opacity, colourization mode, and raw embedded texture bytes), unused materials (across faces, placements, annotations, edges, section planes, and guides), missing-texture materials, unused non-`Layer0` tags, and classic partial-read (`unread_root_entities`) counts.
+
 ### Fixed — all six languages: `create()` saves a hole wound opposite to the face's outer boundary (#815)
 
 - `add_face(..., holes=[...])` saved each hole in the order it was passed. SketchUp itself always saves a hole wound opposite to the outer boundary, and a reader that depends on it could import a hole passed wound the same way as the boundary as an invalid face. The writer now reverses such a hole, so every file it writes winds holes as SketchUp does. Pass a hole wound either way, as before; a hole already wound opposite to the boundary is written byte-for-byte as before. `create_vff()` already did this.

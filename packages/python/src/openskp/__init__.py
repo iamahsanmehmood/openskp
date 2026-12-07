@@ -28,6 +28,15 @@ from .create_vff import VffBuilder, VffComponentDefinitionBuilder, create_vff
 from .dataset import DatasetBuildSummary, DatasetFailedFile, DatasetPartialFile
 from .edit import open_existing
 from .errors import SkpParseError
+from .health import (
+    DefinitionHealth,
+    DuplicateMaterialGroup,
+    HealthSource,
+    MaterialHealthItem,
+    ModelHealthReport,
+    TagHealthItem,
+    health_report,
+)
 from .instanced_scene import (
     InstancedCurveResource,
     InstancedMeshResource,
@@ -110,6 +119,13 @@ __all__: list[str] = [
     "DatasetBuildSummary",
     "DatasetPartialFile",
     "DatasetFailedFile",
+    "health_report",
+    "ModelHealthReport",
+    "DefinitionHealth",
+    "DuplicateMaterialGroup",
+    "MaterialHealthItem",
+    "TagHealthItem",
+    "HealthSource",
     "__version__",
 ]
 
