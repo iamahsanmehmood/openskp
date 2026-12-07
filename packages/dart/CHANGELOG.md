@@ -15,6 +15,13 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   `null` endpoints on classic component-attached or edge/face/guide dimensions
   now populate, e.g. `capilla_quiroz_v17.skp` goes from 2/28 unresolved to 0/28;
   2021+ VFF files are unchanged) (#840).
+
+- **Classic scenes saved by SketchUp 2025:** `legacy_pages.dart` now accepts
+  capture-flag bit `0x200` (`SUSceneSetUseEnvironment`, mask `0x3FF`), so
+  classic `.skp` files saved down from SketchUp 2025 return all saved scenes,
+  cameras, hidden layers, and hidden entities instead of `0` scenes
+  (**Changed results** for SketchUp 2025 saves in classic format) (#836).
+
 - **2021+ VFF texture image lookup order and PBR map exclusion:**
   `Geometry._extractTexture` now checks `textureFilename` first, then
   `<mat:images><mat:image path>` (with or without leading `./`, in the same

@@ -213,3 +213,50 @@ def test_classic_2015_to_2020_hidden_entities(year: int) -> None:
             if scene_name not in ("Hidden", "HiddenGeometry", "HiddenObjects"):
                 assert pages[scene_name].hidden_entity_ids == []
 
+
+def test_su2025_saved_as_2017_reads_all_four_scenes() -> None:
+    """SketchUp 2025 saving down to VERSION_2017 sets capture-flag bit 0x200
+    (SUSceneSetUseEnvironment, flags 0x3FF) on a non-compact schema-15 CViewPage (#836)."""
+    skp = SkpFile.open(CPP_FIXTURES / "garden_studio_su2017.skp")
+    model = skp.parse()
+    assert [p.name for p in model.pages] == ["Garden", "Deck", "Inside", "Plan"]
+    assert [p.selected for p in model.pages] == [True, False, False, False]
+
+    for p in model.pages:
+        assert p.capture_flags == 0x3FF, p.name
+        assert p.hidden_entity_ids == [], p.name
+        for prop in ALL_USE_PROPS:
+            assert getattr(p, prop) is True, (p.name, prop)
+
+    garden, deck, inside, plan = model.pages
+    assert garden.parallel is False
+    assert garden.fov == pytest.approx(40.0)
+    assert garden.eye == pytest.approx((-374.01574803, -511.81102362, 204.724409448))
+    assert garden.target == pytest.approx((11.811023622, -23.622047244, 47.244094488))
+    assert garden.up == pytest.approx((0.15212912302148635, 0.1924899107618807, 0.9694350747644718))
+    assert garden.hidden_layers == []
+
+    assert deck.parallel is False
+    assert deck.fov == pytest.approx(55.0)
+    assert deck.eye == pytest.approx((181.102362204, -267.716535432, 68.897637795))
+    assert deck.target == pytest.approx((-7.874015748, 15.748031496, 47.244094488))
+    assert deck.up == pytest.approx((-0.03518541093094104, 0.052778116396411556, 0.9979862009503276))
+    assert deck.hidden_layers == []
+
+    assert inside.parallel is False
+    assert inside.fov == pytest.approx(38.0)
+    assert inside.eye == pytest.approx((-236.22047244, -255.90551181, 354.33070866))
+    assert inside.target == pytest.approx((-3.937007874, 55.118110236, 23.622047244))
+    assert inside.up == pytest.approx((0.38804616372763756, 0.5195872361776842, 0.7612156585472339))
+    assert inside.hidden_layers == ["Roof", "Annotations"]
+
+    assert plan.parallel is True
+    assert plan.ortho_height == pytest.approx(669.29133858)
+    assert plan.eye == pytest.approx((0.0, -39.37007874, 1574.8031496))
+    assert plan.target == pytest.approx((0.0, -39.37007874, 0.0))
+    assert plan.up == pytest.approx((0.0, 1.0, 0.0))
+    assert plan.hidden_layers == []
+
+    inst_scene = skp.build_instanced_scene()
+    assert [p.name for p in inst_scene.pages] == ["Garden", "Deck", "Inside", "Plan"]
+
