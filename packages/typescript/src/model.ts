@@ -385,6 +385,10 @@ export interface Edge {
   soft: boolean;
   smooth: boolean;
   hidden: boolean;
+  /** Whether the edge casts shadows (`D307` bit `0x02` in 2021+ files,
+   * `CDrawBase` byte 3 in SketchUp 4–2020 classic files; `true` when absent
+   * or in files older than SketchUp 4). */
+  castsShadows: boolean;
   /** SketchUp's own `Edge#curve` grouping: the id of the Curve this edge
    * belongs to, or null when it belongs to none. Edges sharing a `curveId`
    * were drawn as one continuous multi-segment line or arc; if the curve is
@@ -1041,7 +1045,8 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
     z,
   }));
   const edges: Edge[] = Array.from(d.builder.edges.entries()).map(([eId, [v1, v2]]) => {
-    const flags = d.builder.edgeFlags.get(eId) ?? 0;
+    const rawFlags = d.builder.edgeFlags.get(eId);
+    const flags = rawFlags ?? 0;
     const edgeLayerId = d.builder.edgeLayers?.get(eId);
     return {
       id: eId,
@@ -1050,6 +1055,7 @@ function buildDefinition(id: number, d: ParsedDefinition, layerIdToName?: Map<nu
       soft: (flags & 0x08) !== 0,
       smooth: (flags & 0x10) !== 0,
       hidden: (flags & 0x01) !== 0,
+      castsShadows: rawFlags !== undefined ? (flags & 0x02) !== 0 : true,
       curveId: d.builder.edgeCurves?.get(eId) ?? null,
       persistentId: isLegacy ? (d.builder.edgePids?.get(eId) ?? 0) : eId,
       layer: edgeLayerId != null ? (layerIdToName?.get(edgeLayerId) ?? String(edgeLayerId)) : '',

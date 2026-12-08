@@ -30,6 +30,8 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   `<mat:pbrMR>` (`normal_texture`, `roughness_texture`, `metallic_texture`,
   `occlusion_texture`), matching `SUTextureGetImageRep` (**Changed results**
   for 2025 PBR materials sharing colour textures across folders) (#285).
+- Added `Edge.castsShadows` (default `true`) for both 2021+ VFF (`D307` bit `0x02`, `true` when absent) and classic MFC (`CDrawBase` byte 3; SketchUp 3 files read `true`) files (#835).
+- Classes that **implement** `Edge` need the new `castsShadows` getter.
 
 ## 1.8.0
 

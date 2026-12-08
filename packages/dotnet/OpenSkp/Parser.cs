@@ -225,7 +225,8 @@ namespace OpenSkp
             foreach (var kv in d.Builder.Edges)
             {
                 var (v1, v2) = kv.Value;
-                int flags = d.Builder.EdgeFlags.TryGetValue(kv.Key, out var f) ? f : 0;
+                bool hasFlags = d.Builder.EdgeFlags.TryGetValue(kv.Key, out var f);
+                int flags = hasFlags ? f : 0;
                 long pid = isLegacy
                     ? (d.Builder.EdgePids!.TryGetValue(kv.Key, out var ep) ? ep : 0L)
                     : kv.Key;
@@ -242,6 +243,7 @@ namespace OpenSkp
                     Soft = (flags & 0x08) != 0,
                     Smooth = (flags & 0x10) != 0,
                     Hidden = (flags & 0x01) != 0,
+                    CastsShadows = hasFlags ? (flags & 0x02) != 0 : true,
                     CurveId = d.Builder.EdgeCurves.TryGetValue(kv.Key, out var curveId) ? curveId : (long?)null,
                     PersistentId = pid,
                     Layer = edgeLayer,

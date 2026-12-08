@@ -280,6 +280,11 @@ class Edge {
   final bool smooth;
   final bool hidden;
 
+  /// Whether the edge casts shadows (`D307` bit `0x02` in 2021+ files,
+  /// `CDrawBase` byte 3 in SketchUp 4–2020 classic files; `true` when absent
+  /// or in files older than SketchUp 4).
+  final bool castsShadows;
+
   /// SketchUp's own `Edge#curve` grouping: the id of the Curve this edge
   /// belongs to, or null when it belongs to none. Edges sharing a [curveId]
   /// were drawn as one continuous multi-segment line or arc; if the curve is
@@ -300,6 +305,7 @@ class Edge {
     this.soft = false,
     this.smooth = false,
     this.hidden = false,
+    this.castsShadows = true,
     this.curveId,
     this.persistentId = 0,
     this.layer = '',

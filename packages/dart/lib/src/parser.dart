@@ -255,7 +255,8 @@ class SkpFile {
     final edgePids = d.builder.edgePids;
     for (final entry in d.builder.edges.entries) {
       final (v1, v2) = entry.value;
-      final flags = d.builder.edgeFlags[entry.key] ?? 0;
+      final rawFlags = d.builder.edgeFlags[entry.key];
+      final flags = rawFlags ?? 0;
       final edgeLayerId = d.builder.edgeLayers[entry.key];
       defn.edges[entry.key] = Edge(
         id: entry.key,
@@ -264,6 +265,7 @@ class SkpFile {
         soft: (flags & 0x08) != 0,
         smooth: (flags & 0x10) != 0,
         hidden: (flags & 0x01) != 0,
+        castsShadows: rawFlags != null ? (flags & 0x02) != 0 : true,
         curveId: d.builder.edgeCurves[entry.key],
         persistentId: edgePids != null ? (edgePids[entry.key] ?? 0) : entry.key,
         layer: edgeLayerId != null
