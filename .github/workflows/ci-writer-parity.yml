@@ -1099,7 +1099,7 @@ jobs:
               print("\nAll 6 writers passed cross-writer parity checks.")
           PY
 
-      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript)
+      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript vs .NET)
         env:
           REPO_ROOT: ${{ github.workspace }}
         run: |
@@ -1376,7 +1376,7 @@ jobs:
               ext_tag = b.add_layer("ExtensionLayer", (20, 155, 145))
               b.add_face(
                   [(60, 0, 0), (90, 0, 0), (90, 30, 0), (60, 30, 0)],
-                  material=accent, layer=ext_tag, attributes={"addedBy": "TypeScript"},
+                  material=accent, layer=ext_tag, attributes={"addedBy": "OpenSKP"},
               )
               with b.add_component_definition("ExtensionPost") as post:
                   post.add_face([(0, 0, 0), (6, 0, 0), (6, 6, 0), (0, 6, 0)], material=accent)
@@ -1472,7 +1472,9 @@ jobs:
               py_seeded = work / "py_seeded"
               ts_unseeded = work / "ts_unseeded"
               ts_seeded = work / "ts_seeded"
-              for d in (py_unseeded, py_seeded, ts_unseeded, ts_seeded):
+              net_unseeded = work / "net_unseeded"
+              net_seeded = work / "net_seeded"
+              for d in (py_unseeded, py_seeded, ts_unseeded, ts_seeded, net_unseeded, net_seeded):
                   d.mkdir()
 
               seed_opts = {
@@ -1705,7 +1707,7 @@ jobs:
             const accent = b.addMaterial('ExtensionTeal', [20, 155, 145]);
             const extTag = b.addLayer('ExtensionLayer', {{ color: [20, 155, 145] }});
             b.addFace([[60,0,0],[90,0,0],[90,30,0],[60,30,0]], {{
-              material: accent, layer: extTag, attributes: {{ addedBy: 'TypeScript' }},
+              material: accent, layer: extTag, attributes: {{ addedBy: 'OpenSKP' }},
             }});
             const post = b.addComponentDefinition('ExtensionPost', (def) => {{
               def.addFace([[0,0,0],[6,0,0],[6,6,0],[0,6,0]], {{ material: accent }});
@@ -1756,11 +1758,366 @@ jobs:
           """, encoding="utf-8")
               subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
 
+              # .NET 2021+ VFF parity driver
+              net_vff_dir = work / "net_vff_driver"
+              net_vff_dir.mkdir(parents=True)
+              (net_vff_dir / "VffDriver.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net9.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="{repo / 'packages/dotnet/OpenSkp/OpenSkp.csproj'}" />
+            </ItemGroup>
+          </Project>
+          """, encoding="utf-8")
+              net_program = r"""using System;
+          using System.Collections.Generic;
+          using System.Globalization;
+          using System.IO;
+          using System.Linq;
+          using OpenSkp;
+
+          string pyFixtures = "__PY_FIXTURES__";
+          string writerFixtures = "__WRITER_FIXTURES__";
+          string work = "__WORK__";
+
+          var BOX_POINTS = new (double X, double Y, double Z)[]
+          {
+              (0, 0, 0), (24, 0, 0), (24, 18, 0), (0, 18, 0),
+              (0, 0, 12), (24, 0, 12), (24, 18, 12), (0, 18, 12),
+          };
+          var BOX_FACES = new int[][]
+          {
+              new[] { 0, 3, 2, 1 },
+              new[] { 4, 5, 6, 7 },
+              new[] { 0, 1, 5, 4 },
+              new[] { 1, 2, 6, 5 },
+              new[] { 2, 3, 7, 6 },
+              new[] { 3, 0, 4, 7 },
+          };
+          const string COMP_GUID_2 = "22222222-3333-4444-8555-666666666666";
+
+          byte[] Build1(VffCreateOptions? opts)
+          {
+              var b = SkpCreate.NewVffFile(opts);
+              int brick = b.AddMaterial("BrickRed", (210, 45, 35));
+              int glass = b.AddMaterial("ClearBlue", (90, 160, 230), opacity: 0.55);
+              int backPaint = b.AddMaterial("WarmBack", (240, 210, 170));
+              int walls = b.AddLayer("Walls", (180, 60, 40));
+              int hiddenTag = b.AddLayer("HiddenHelpers", (90, 90, 120), hidden: true);
+              for (int idx = 0; idx < BOX_FACES.Length; idx++)
+              {
+                  var quad = BOX_FACES[idx];
+                  b.AddFace(
+                      quad.Select(i => BOX_POINTS[i]).ToArray(),
+                      material: idx == 1 ? glass : brick,
+                      backMaterial: idx == 0 ? backPaint : (int?)null,
+                      layer: walls,
+                      softEdges: idx == 4,
+                      smoothEdges: idx == 4,
+                      hiddenEdges: idx == 5);
+              }
+              b.AddFace(new (double, double, double)[] { (40, 0, 0), (50, 0, 0), (50, 10, 0), (40, 10, 0) }, layer: hiddenTag, hidden: true);
+              VffComponentDefinitionBuilder crate;
+              using (crate = b.AddComponentDefinition("Crate"))
+              {
+                  for (int idx = 0; idx < BOX_FACES.Length; idx++)
+                  {
+                      var quad = BOX_FACES[idx];
+                      crate.AddFace(
+                          quad.Select(i => (BOX_POINTS[i].X * 0.5, BOX_POINTS[i].Y * 0.5, BOX_POINTS[i].Z * 0.5)).ToArray(),
+                          material: idx < 2 ? glass : brick,
+                          layer: walls);
+                  }
+              }
+              b.AddInstance(crate, name: "Crate_A", translation: (40, 0, 0), layer: walls);
+              b.AddInstance(
+                  crate, name: "Crate_B", translation: (40, 28, 0),
+                  rotation: ((0, 0, 1), Math.PI / 3.0), material: glass, layer: walls);
+              b.AddInstance(crate, name: "Crate_Hidden", translation: (70, 0, 0), layer: hiddenTag, hidden: true);
+              return b.ToBytes();
+          }
+
+          byte[] Build2(VffCreateOptions? opts)
+          {
+              string pngPath = Path.Combine(writerFixtures, "tex.png");
+              byte[] jpgBytes = File.ReadAllBytes(Path.Combine(writerFixtures, "tex.jpg"));
+              var b = SkpCreate.NewVffFile(opts);
+              int pngMat = b.AddTextureMaterial(
+                  "PanelPNG", pngPath, appliedWidth: 12.0, appliedHeight: 8.0, opacity: 0.9, filename: "textures/panel.png",
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("tex_meta", new Dictionary<string, object> { ["grade"] = "A", ["tile_in"] = new AttrLength(12.0) }),
+                      new AttributeDict("empty_meta", new Dictionary<string, object>()),
+                  });
+              int jpgMat = b.AddTextureMaterialBytes(
+                  "StoneJPG", jpgBytes, new VffTextureMaterialOptions
+                  {
+                      AppliedWidth = 16.0, AppliedHeight = 10.0, Filename = "textures/stone.jpg", ImageName = "stone_tile.jpg",
+                  });
+              int tag = b.AddLayer("Cladding", (40, 140, 110));
+              b.AddFace(
+                  new (double, double, double)[] { (0, 0, 0), (48, 0, 0), (48, 0, 36), (0, 0, 36) },
+                  material: pngMat, backMaterial: jpgMat, layer: tag,
+                  holes: new[] { new (double, double, double)[] { (14, 0, 10), (34, 0, 10), (34, 0, 26), (14, 0, 26) } },
+                  frontUv: new[] { new UvCorrespondence((0, 0, 0), (0, 0)), new UvCorrespondence((24, 0, 0), (2, 0)), new UvCorrespondence((0, 0, 16), (0, 2)) },
+                  backUv: new[] { new UvCorrespondence((0, 0, 0), (0, 0)), new UvCorrespondence((16, 0, 0), (1, 0)), new UvCorrespondence((0, 0, 10), (0, 1)) });
+              b.AddFace(
+                  new (double, double, double)[] { (0, 20, 0), (30, 20, 0), (30, 50, 6), (0, 50, 0) },
+                  material: jpgMat, layer: tag, autoTriangulate: true, softEdges: true, smoothEdges: true);
+              VffComponentDefinitionBuilder cutout;
+              using (cutout = b.AddComponentDefinition("BillboardTree", alwaysFacesCamera: true, shadowsFaceSun: true, guid: COMP_GUID_2))
+              {
+                  cutout.AddFace(
+                      new (double, double, double)[] { (-6, 0, 0), (6, 0, 0), (6, 0, 24), (-6, 0, 24) },
+                      material: pngMat,
+                      frontUv: new[] { new UvCorrespondence((-6, 0, 0), (0, 0)), new UvCorrespondence((6, 0, 0), (1, 0)), new UvCorrespondence((-6, 0, 24), (0, 1)) });
+              }
+              VffComponentDefinitionBuilder subPart;
+              using (subPart = b.AddComponentDefinition("SubShelf"))
+              {
+                  subPart.AddFace(new (double, double, double)[] { (0, 0, 0), (20, 0, 0), (20, 10, 0), (0, 10, 0) }, material: jpgMat);
+              }
+              VffComponentDefinitionBuilder bay;
+              using (bay = b.AddComponentDefinition("BayAssembly"))
+              {
+                  bay.AddInstance(subPart, name: "LowerShelf", translation: (0, 0, 4));
+                  bay.AddGroupInstance(subPart, name: "UpperShelfGroup", translation: (0, 0, 16));
+                  using (var grp = bay.AddGroup("SidePanelGroup", translation: (20, 0, 0), layer: tag))
+                  {
+                      grp.AddFace(new (double, double, double)[] { (0, 0, 0), (0, 10, 0), (0, 10, 20), (0, 0, 20) }, material: pngMat);
+                  }
+              }
+              b.AddInstance(cutout, translation: (65, 15, 0), layer: tag);
+              b.AddInstance(bay, translation: (65, 35, 0), layer: tag);
+              using (var grp = b.AddGroup("RootPlinth", translation: (0, 65, 0), layer: tag))
+              {
+                  grp.AddFace(new (double, double, double)[] { (0, 0, 0), (30, 0, 0), (30, 20, 0), (0, 20, 0) }, material: jpgMat);
+              }
+              return b.ToBytes();
+          }
+
+          byte[] Build3(VffCreateOptions? opts)
+          {
+              var o = new VffCreateOptions
+              {
+                  GuidSeed = opts?.GuidSeed,
+                  SaveTime = opts?.SaveTime,
+                  DefinitionTime = opts?.DefinitionTime,
+                  AttributeDicts = new[]
+                  {
+                      new AttributeDict("openskp_project", new Dictionary<string, object>
+                      {
+                          ["title"] = new AttrString("VFF Parity Suite"),
+                          ["revision"] = new AttrInt32(7),
+                          ["scale"] = new AttrDouble(1.25),
+                          ["metric"] = new AttrBool(false),
+                          ["notes"] = AttrNull.Instance,
+                          ["moduleLen"] = new AttrLength(48.0),
+                          ["origin"] = new AttrPoint3d(10.0, 20.0, 30.0),
+                          ["upAxis"] = new AttrVector3d(0.0, 0.0, 1.0),
+                          ["exportedAt"] = new AttrTimestamp(1700000500),
+                          ["tags"] = new object?[] { "structural", 2, new object?[] { true, null } },
+                      }),
+                  },
+              };
+              var b = SkpCreate.NewVffFile(o);
+              b.SetModelAttributes(new Dictionary<string, object> { ["author"] = "OpenSKP", ["verified"] = true }, "openskp_audit");
+              int mat = b.AddMaterial(
+                  "CurveGold", (230, 185, 45),
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("attributes", new Dictionary<string, object>
+                      {
+                          ["finish"] = "satin ]]> <bright>",
+                          ["reflectance"] = 0.75,
+                          ["coatCount"] = 2,
+                          ["metallic"] = true,
+                          ["notes"] = AttrNull.Instance,
+                          ["thickness"] = new AttrLength(0.125),
+                          ["anchor"] = new AttrPoint3d(1.0, 2.0, 3.0),
+                          ["grain"] = new AttrVector3d(0.0, 1.0, 0.0),
+                          ["ratedAt"] = new AttrTimestamp(1700000500),
+                          ["layers"] = new object?[] { "primer", 1, new object?[] { false, null } },
+                          ["emptyList"] = Array.Empty<object>(),
+                      }),
+                      new AttributeDict("extra_mat", new Dictionary<string, object> { ["sku"] = "AU-230" }),
+                  });
+              int curveTag = b.AddLayer("CurvesTag", (25, 120, 200), attributes: new Dictionary<string, object> { ["discipline"] = "A-DETL" });
+              b.AddCircle(
+                  (20, 20, 0), (0, 0, 1), 14.0, numSegments: 7, material: mat, layer: curveTag,
+                  holes: new[] { new (double, double, double)[] { (16, 16, 0), (24, 16, 0), (24, 24, 0), (16, 24, 0) } },
+                  attributes: new Dictionary<string, object> { ["radiusIn"] = new AttrLength(14.0) });
+              var holeCurve = b.AddCircleCurve((60, 20, 0), (0, 0, 1), 5.0, 7);
+              b.AddFace(
+                  new (double, double, double)[] { (48, 8, 0), (72, 8, 0), (72, 32, 0), (48, 32, 0) },
+                  material: mat, layer: curveTag, holes: new[] { holeCurve },
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("face_meta", new Dictionary<string, object> { ["cutout"] = true, ["count"] = 1 }),
+                      new AttributeDict("face_extra", new Dictionary<string, object> { ["code"] = "F-02" }),
+                  });
+              b.AddArc((20, 55, 0), (0, 0, 1), 10.0, 0.0, Math.PI / 2.0, numSegments: 5, smoothEdges: true);
+              b.AddPolyline(new (double, double, double)[] { (45, 50, 0), (55, 60, 4), (68, 52, 8), (78, 62, 12) }, layer: curveTag);
+              b.AddPolyline(new (double, double, double)[] { (90, 45, 0), (104, 45, 0), (104, 59, 0), (90, 59, 0) }, closed: true, layer: curveTag);
+              b.AddPolyline(new (double, double, double)[] { (48, 8, 0), (72, 8, 0), (84, 8, 0), (84, 20, 0) }, layer: curveTag);
+              VffComponentDefinitionBuilder comp;
+              using (comp = b.AddComponentDefinition(
+                  "ProfileUnit",
+                  attributeDicts: new[] { new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(12.0), ["material_code"] = "AU-1" }) }))
+              {
+                  comp.AddCircle((0, 0, 0), (1, 0, 0), 6.0, numSegments: 7, material: mat);
+                  comp.AddArc((0, 18, 0), (1, 0, 0), 6.0, 0.0, Math.PI / 3.0, numSegments: 6);
+                  comp.AddPolyline(new (double, double, double)[] { (0, 30, 0), (0, 38, 6), (0, 46, 0) }, layer: curveTag);
+              }
+              b.AddInstance(
+                  comp, name: "Profile_1", translation: (120, 10, 0), layer: curveTag,
+                  attributeDicts: new[] { new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(18.0), ["copies"] = 3 }) });
+              using (var grp = b.AddGroup(
+                  "AttributedGroup", translation: (120, 45, 0),
+                  attributes: new Dictionary<string, object> { ["bay"] = 2, ["locked_spec"] = false, ["vec"] = new AttrVector3d(1, 0, 0) }))
+              {
+                  grp.AddFace(new (double, double, double)[] { (0, 0, 0), (12, 0, 0), (12, 12, 0), (0, 12, 0) }, material: mat);
+              }
+              return b.ToBytes();
+          }
+
+          byte[] Build4(VffCreateOptions? opts)
+          {
+              var b = SkpCreate.NewVffFile(opts);
+              b.SetGuid("ABCDEF01-2345-4678-9ABC-DEF012345678");
+              b.SetDocumentOptions(new DocumentOptions { LengthUnit = 0, LengthPrecision = 3 });
+              int mat = b.AddMaterial("SlabGrey", (185, 190, 198));
+              int dimTag = b.AddLayer("Dimensions", (200, 40, 40));
+              int secTag = b.AddLayer("Sections", (40, 90, 200));
+              int hideInPlan = b.AddLayer("Furniture", (120, 170, 60));
+              b.AddFace(new (double, double, double)[] { (0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0) }, material: mat);
+              b.AddText("North Corner", (0, 40, 0), (8, 10, 12), layer: dimTag);
+              b.AddText("HUD Note", (0, 0, 0), (0, 0, 0), screenPosition: (0.15, 0.85), displayLeader: false, layer: dimTag);
+              b.AddDimension((0, 0, 0), (60, 0, 0), (0, -10, 0), layer: dimTag, text: "Wall A (60\")");
+              b.AddDimension((60, 0, 0), (60, 40, 0), 8.0, layer: dimTag);
+              b.AddConstructionLine((0, 20, 0), point2: (60, 20, 0), layer: dimTag);
+              b.AddConstructionLine((30, 0, 0), direction: (0, 1, 0), layer: dimTag, hidden: true);
+              b.AddConstructionPoint((30, 20, 6), layer: dimTag);
+              b.AddSectionPlane((0, 0, 12), (0, 0, -1), name: "Plan Cut", symbol: "P1", layer: secTag);
+              b.AddSectionPlane((30, 0, 0), (-1, 0, 0), name: "Active Cross", symbol: "S1", layer: secTag, active: true, locked: true);
+              VffComponentDefinitionBuilder room;
+              using (room = b.AddComponentDefinition("RoomModule"))
+              {
+                  room.AddFace(new (double, double, double)[] { (0, 0, 0), (24, 0, 0), (24, 24, 0), (0, 24, 0) }, material: mat);
+                  room.AddText("Room Origin", (0, 0, 0), (4, 4, 8), layer: dimTag);
+                  room.AddDimension((0, 0, 0), (24, 0, 0), (0, -6, 0), layer: dimTag, text: "Stud A");
+                  room.AddConstructionLine((0, 12, 0), point2: (24, 12, 0), layer: dimTag);
+                  room.AddConstructionPoint((12, 12, 4), layer: dimTag);
+                  room.AddSectionPlane((0, 12, 0), (0, 1, 0), name: "Room Sec", symbol: "R1", layer: secTag, hidden: true);
+              }
+              b.AddInstance(room, translation: (80, 0, 0), layer: hideInPlan);
+              using (var grp = b.AddGroup("ServiceCore", translation: (80, 32, 0)))
+              {
+                  grp.AddFace(new (double, double, double)[] { (0, 0, 0), (16, 0, 0), (16, 16, 0), (0, 16, 0) }, material: mat);
+                  grp.AddText("Core Tag", (8, 8, 0), (4, 4, 6));
+                  grp.AddDimension((0, 0, 0), (16, 0, 0), 5.0);
+                  grp.AddConstructionLine((0, 0, 0), point2: (16, 16, 0));
+                  grp.AddConstructionPoint((8, 8, 8));
+                  grp.AddSectionPlane((0, 0, 6), (0, 0, 1), name: "Core Cut", symbol: "C1");
+              }
+              b.SetCamera((130, -100, 90), (40, 20, 10), perspective: true, fov: 38.0);
+              b.AddScene("Iso Overview", (130, -150, 100), (40, 20, 10), perspective: true, fov: 40.0);
+              b.AddScene(
+                  "Top Plan", (40, 20, 200), (40, 20, 0),
+                  up: (0, 1, 0), perspective: false, orthoHeight: 140.0, hiddenLayers: new[] { hideInPlan });
+              return b.ToBytes();
+          }
+
+          byte[] Build5(VffCreateOptions? opts)
+          {
+              string tmplPath = Path.Combine(pyFixtures, "definition_attribute_dictionaries_2026.skp");
+              var b = SkpCreate.NewVffFile(tmplPath, opts);
+              int accent = b.AddMaterial("ExtensionTeal", (20, 155, 145));
+              int extTag = b.AddLayer("ExtensionLayer", (20, 155, 145));
+              b.AddFace(
+                  new (double, double, double)[] { (60, 0, 0), (90, 0, 0), (90, 30, 0), (60, 30, 0) },
+                  material: accent, layer: extTag, attributes: new Dictionary<string, object> { ["addedBy"] = "OpenSKP" });
+              VffComponentDefinitionBuilder post;
+              using (post = b.AddComponentDefinition("ExtensionPost"))
+              {
+                  post.AddFace(new (double, double, double)[] { (0, 0, 0), (6, 0, 0), (6, 6, 0), (0, 6, 0) }, material: accent);
+              }
+              b.AddInstance(post, translation: (95, 0, 0), layer: extTag);
+              b.AddScene("Extended View", (135, -105, 90), (45, 15, 10), perspective: true, fov: 35.0);
+              return b.ToBytes();
+          }
+
+          var seedOpts = new VffCreateOptions { GuidSeed = 0x12345678, SaveTime = 1700000123L, DefinitionTime = 1700000456L };
+          var scenarios = new (string Name, Func<VffCreateOptions?, byte[]> Fn)[]
+          {
+              ("01_basic_box_and_components.skp", Build1),
+              ("02_textures_uvs_holes_and_nesting.skp", Build2),
+              ("03_curves_and_attributes.skp", Build3),
+              ("04_annotations_scenes_and_camera.skp", Build4),
+              ("05_template_extension.skp", Build5),
+          };
+          foreach (var (name, fn) in scenarios)
+          {
+              byte[] unseeded = fn(null);
+              byte[] seeded = fn(seedOpts);
+              byte[] seededAgain = fn(seedOpts);
+              if (!seeded.SequenceEqual(seededAgain))
+                  throw new Exception($".NET seeded NewVffFile not deterministic on {name}");
+              byte[] pyU = File.ReadAllBytes(Path.Combine(work, "py_unseeded", name));
+              byte[] pyS = File.ReadAllBytes(Path.Combine(work, "py_seeded", name));
+              foreach (var (label, buf) in new[] { ("net_unseeded", unseeded), ("net_seeded", seeded), ("py_unseeded", pyU), ("py_seeded", pyS) })
+              {
+                  if (!SkpCreate.CheckVffIntegrity(buf))
+                      throw new Exception($".NET CheckVffIntegrity failed on {label}/{name}");
+                  SkpModel parsed = SkpFile.Parse(buf);
+                  if (name == "02_textures_uvs_holes_and_nesting.skp")
+                  {
+                      var pm = parsed.Materials.FirstOrDefault(m => m.Name == "PanelPNG") ?? throw new Exception("Missing PanelPNG");
+                      if (!pm.AttributeDictionaries.TryGetValue("tex_meta", out var tm) ||
+                          !Equals(tm["grade"], "A") ||
+                          Math.Abs(Convert.ToDouble(tm["tile_in"], CultureInfo.InvariantCulture) - 12.0) > 1e-9)
+                          throw new Exception($".NET reader missed PanelPNG material attributes on {label}");
+                  }
+                  if (name == "03_curves_and_attributes.skp")
+                  {
+                      var gm = parsed.Materials.FirstOrDefault(m => m.Name == "CurveGold") ?? throw new Exception("Missing CurveGold");
+                      if (!gm.AttributeDictionaries.TryGetValue("attributes", out var ga) ||
+                          !Equals(ga["finish"], "satin ]]> <bright>") ||
+                          !gm.AttributeDictionaries.TryGetValue("extra_mat", out var ge) ||
+                          !Equals(ge["sku"], "AU-230"))
+                          throw new Exception($".NET reader missed CurveGold material attributes on {label}");
+                  }
+                  if (name == "04_annotations_scenes_and_camera.skp")
+                  {
+                      if (parsed.Root.SectionPlanes.Count != 2 || parsed.Root.Dimensions[0].Text != "Wall A (60\")")
+                          throw new Exception($".NET reader missed VFF section planes or dimension text on {label}");
+                  }
+              }
+              File.WriteAllBytes(Path.Combine(work, "net_unseeded", name), unseeded);
+              File.WriteAllBytes(Path.Combine(work, "net_seeded", name), seeded);
+          }
+          """
+              (net_vff_dir / "Program.cs").write_text(
+                  net_program
+                  .replace("__PY_FIXTURES__", str(py_fixtures).replace("\\", "\\\\"))
+                  .replace("__WRITER_FIXTURES__", str(writer_fixtures).replace("\\", "\\\\"))
+                  .replace("__WORK__", str(work).replace("\\", "\\\\")),
+                  encoding="utf-8",
+              )
+              subprocess.check_call(
+                  ["dotnet", "run", "--configuration", "Release", "--project", str(net_vff_dir / "VffDriver.csproj")],
+                  cwd=str(work),
+              )
+
               failures = []
 
               # Verify unseeded builders without set_guid write fresh random UUIDv4 model GUIDs.
               blank_vff_guid = extract_meta_guid(build_blank_vff().data)
-              for prefix in ("py", "ts"):
+              for prefix in ("py", "ts", "net"):
                   seen_guids = []
                   for name, _fn, mask_guid, *_ in SCENARIOS:
                       if not mask_guid:
@@ -1776,52 +2133,13 @@ jobs:
                       failures.append(f"{prefix} reused VFF model GUID across independent create_vff() calls")
 
               for name, _fn, mask_guid, explicit_defs, preserved_defs in SCENARIOS:
-                  # 1. Seeded comparison: 0 masked bytes (69-byte header + all uncompressed ZIP entries)
                   py_s = (py_seeded / name).read_bytes()
-                  ts_s = (ts_seeded / name).read_bytes()
-                  if not check_integrity(py_s) or not check_integrity(ts_s):
-                      failures.append(f"[{name}] Python check_integrity failed on seeded output")
-                  if py_s[:69] != ts_s[:69]:
-                      failures.append(f"[{name}] seeded 69-byte VFF header mismatch")
-                  py_s_entries = read_zip(py_s, 69)
-                  ts_s_entries = read_zip(ts_s, 69)
-                  if [(e.name, e.flag) for e in py_s_entries] != [(e.name, e.flag) for e in ts_s_entries]:
-                      failures.append(f"[{name}] seeded ZIP entry list/flags mismatch")
-                  else:
-                      for pe, te in zip(py_s_entries, ts_s_entries):
-                          if pe.data != te.data:
-                              failures.append(
-                                  f"[{name}] seeded entry {pe.name!r} differs ({len(pe.data)} vs {len(te.data)} B)"
-                              )
-
-                  # 2. Unseeded comparison: mask only random UUIDs and u32 Unix timestamps
                   py_u = (py_unseeded / name).read_bytes()
-                  ts_u = (ts_unseeded / name).read_bytes()
-                  if not check_integrity(py_u) or not check_integrity(ts_u):
-                      failures.append(f"[{name}] Python check_integrity failed on unseeded output")
-                  if py_u[:65] != ts_u[:65]:
-                      failures.append(f"[{name}] unseeded 65-byte VFF header prefix mismatch")
+                  if not check_integrity(py_s) or not check_integrity(py_u):
+                      failures.append(f"[{name}] Python check_integrity failed on Python output")
+                  py_s_entries = read_zip(py_s, 69)
                   py_u_entries = read_zip(py_u, 69)
-                  ts_u_entries = read_zip(ts_u, 69)
-                  if [(e.name, e.flag) for e in py_u_entries] != [(e.name, e.flag) for e in ts_u_entries]:
-                      failures.append(f"[{name}] unseeded ZIP entry list/flags mismatch")
-                  else:
-                      for pe, te in zip(py_u_entries, ts_u_entries):
-                          pd, td = pe.data, te.data
-                          if pe.name == "meta/meta.dat":
-                              pd = mask_meta_dat(pd, mask_guid)
-                              td = mask_meta_dat(td, mask_guid)
-                          elif pe.name == "model.dat":
-                              pd = mask_model_dat(pd, explicit_defs, preserved_defs)
-                              td = mask_model_dat(td, explicit_defs, preserved_defs)
-                          if pd != td:
-                              failures.append(
-                                  f"[{name}] unseeded entry {pe.name!r} differs after masking ({len(pd)} vs {len(td)} B)"
-                              )
-
-                  # 3. Parsed structure parity check (including material attribute dictionaries)
                   mp = SkpFile.open(py_unseeded / name).parse()
-                  mt = SkpFile.open(ts_unseeded / name).parse()
                   summary_py = (
                       [(m.name, m.color, m.attribute_dictionaries) for m in mp.materials],
                       [(l.name, l.hidden) for l in mp.layers],
@@ -1832,16 +2150,6 @@ jobs:
                       len(mp.root.dimensions),
                       len(mp.root.texts),
                   )
-                  summary_ts = (
-                      [(m.name, m.color, m.attribute_dictionaries) for m in mt.materials],
-                      [(l.name, l.hidden) for l in mt.layers],
-                      [(d.name, len(d.faces), d.is_group) for d in mt.definitions.values()],
-                      len(mt.root.faces),
-                      [(p.name, p.selected) for p in mt.pages],
-                      len(mt.root.section_planes),
-                      len(mt.root.dimensions),
-                      len(mt.root.texts),
-                  )
                   if name == "02_textures_uvs_holes_and_nesting.skp":
                       pm = next(m for m in mp.materials if m.name == "PanelPNG")
                       if pm.attribute_dictionaries != {"tex_meta": {"grade": "A", "tile_in": 12.0}, "empty_meta": {}}:
@@ -1850,10 +2158,73 @@ jobs:
                       gm = next(m for m in mp.materials if m.name == "CurveGold")
                       if gm.attribute_dictionaries.get("attributes", {}).get("finish") != "satin ]]> <bright>" or gm.attribute_dictionaries.get("extra_mat") != {"sku": "AU-230"}:
                           failures.append(f"[{name}] CurveGold material attrs mismatch: {gm.attribute_dictionaries}")
-                  if summary_py != summary_ts:
-                      failures.append(f"[{name}] parsed model summary mismatch: {summary_py} vs {summary_ts}")
-                  else:
-                      print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
+
+                  scenario_ok = True
+                  for lang, lang_s_dir, lang_u_dir in (("ts", ts_seeded, ts_unseeded), ("net", net_seeded, net_unseeded)):
+                      # 1. Seeded comparison: 0 masked bytes (69-byte header + all uncompressed ZIP entries)
+                      other_s = (lang_s_dir / name).read_bytes()
+                      if not check_integrity(other_s):
+                          failures.append(f"[{name}] {lang} check_integrity failed on seeded output")
+                          scenario_ok = False
+                      if py_s[:69] != other_s[:69]:
+                          failures.append(f"[{name}] {lang} seeded 69-byte VFF header mismatch")
+                          scenario_ok = False
+                      other_s_entries = read_zip(other_s, 69)
+                      if [(e.name, e.flag) for e in py_s_entries] != [(e.name, e.flag) for e in other_s_entries]:
+                          failures.append(f"[{name}] {lang} seeded ZIP entry list/flags mismatch")
+                          scenario_ok = False
+                      else:
+                          for pe, oe in zip(py_s_entries, other_s_entries):
+                              if pe.data != oe.data:
+                                  failures.append(
+                                      f"[{name}] {lang} seeded entry {pe.name!r} differs ({len(pe.data)} vs {len(oe.data)} B)"
+                                  )
+                                  scenario_ok = False
+
+                      # 2. Unseeded comparison: mask only random UUIDs and u32 Unix timestamps
+                      other_u = (lang_u_dir / name).read_bytes()
+                      if not check_integrity(other_u):
+                          failures.append(f"[{name}] {lang} check_integrity failed on unseeded output")
+                          scenario_ok = False
+                      if py_u[:65] != other_u[:65]:
+                          failures.append(f"[{name}] {lang} unseeded 65-byte VFF header prefix mismatch")
+                          scenario_ok = False
+                      other_u_entries = read_zip(other_u, 69)
+                      if [(e.name, e.flag) for e in py_u_entries] != [(e.name, e.flag) for e in other_u_entries]:
+                          failures.append(f"[{name}] {lang} unseeded ZIP entry list/flags mismatch")
+                          scenario_ok = False
+                      else:
+                          for pe, oe in zip(py_u_entries, other_u_entries):
+                              pd, od = pe.data, oe.data
+                              if pe.name == "meta/meta.dat":
+                                  pd = mask_meta_dat(pd, mask_guid)
+                                  od = mask_meta_dat(od, mask_guid)
+                              elif pe.name == "model.dat":
+                                  pd = mask_model_dat(pd, explicit_defs, preserved_defs)
+                                  od = mask_model_dat(od, explicit_defs, preserved_defs)
+                              if pd != od:
+                                  failures.append(
+                                      f"[{name}] {lang} unseeded entry {pe.name!r} differs after masking ({len(pd)} vs {len(od)} B)"
+                                  )
+                                  scenario_ok = False
+
+                      # 3. Parsed structure parity check (including material attribute dictionaries)
+                      mo = SkpFile.open(lang_u_dir / name).parse()
+                      summary_other = (
+                          [(m.name, m.color, m.attribute_dictionaries) for m in mo.materials],
+                          [(l.name, l.hidden) for l in mo.layers],
+                          [(d.name, len(d.faces), d.is_group) for d in mo.definitions.values()],
+                          len(mo.root.faces),
+                          [(p.name, p.selected) for p in mo.pages],
+                          len(mo.root.section_planes),
+                          len(mo.root.dimensions),
+                          len(mo.root.texts),
+                      )
+                      if summary_py != summary_other:
+                          failures.append(f"[{name}] {lang} parsed model summary mismatch: {summary_py} vs {summary_other}")
+                          scenario_ok = False
+                  if scenario_ok:
+                      print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, py == ts == net, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
 
               if failures:
                   print("\nVFF WRITER PARITY CHECK FAILED:", file=sys.stderr)
@@ -1861,7 +2232,7 @@ jobs:
                       print(f"  - {f}", file=sys.stderr)
                   sys.exit(1)
 
-              print("\nPython and TypeScript 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
+              print("\nPython, TypeScript, and .NET 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
           PY
 
   required:

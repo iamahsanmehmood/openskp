@@ -812,6 +812,36 @@ namespace OpenSkp
                         });
                     }
                 }
+                else if (tag == "5C44")
+                {
+                    // VFF section plane (9313 -> 5C44 -> 5D44 plane, 5E44 name, 5F44 symbol, D007 drawbase).
+                    var planeNode = FindChildTag(el.Children, "5D44");
+                    var nameNode = FindChildTag(el.Children, "5E44");
+                    var symbolNode = FindChildTag(el.Children, "5F44");
+                    var flagsNode = FindChildTag(el.Children, "D307");
+                    bool spHidden = flagsNode != null && flagsNode.Payload.Length > 0 && (flagsNode.Payload[0] & 0x01) != 0;
+                    var layerNode = FindChildTag(el.Children, "D207");
+                    long? spLayerId = layerNode != null && layerNode.Payload.Length > 0
+                        ? Tlv.ParseVarInt(layerNode.Payload, 0, layerNode.Payload.Length)
+                        : (long?)null;
+                    double[] plane = (planeNode != null && planeNode.Payload.Length == 32)
+                        ? new double[]
+                        {
+                            Tlv.ReadF64(planeNode.Payload, 0),
+                            Tlv.ReadF64(planeNode.Payload, 8),
+                            Tlv.ReadF64(planeNode.Payload, 16),
+                            Tlv.ReadF64(planeNode.Payload, 24),
+                        }
+                        : new double[] { 0.0, 0.0, 1.0, 0.0 };
+                    builder.SectionPlanes.Add(new SectionPlane
+                    {
+                        Plane = plane,
+                        Name = nameNode != null ? Encoding.UTF8.GetString(nameNode.Payload) : "",
+                        Label = symbolNode != null ? Encoding.UTF8.GetString(symbolNode.Payload) : "",
+                        Hidden = spHidden,
+                        Layer = spLayerId?.ToString() ?? "",
+                    });
+                }
                 else if (el.Children.Count > 0)
                 {
                     ExtractGeometryFromNodes(el.Children, builder);
@@ -1124,7 +1154,7 @@ namespace OpenSkp
         private static readonly Regex XmlEntityRegex =
             new Regex(@"&(lt|gt|amp|apos|quot|#\d+|#x[0-9a-fA-F]+);", RegexOptions.Compiled);
 
-        private static string? ExtractRawMaterialXmlName(string xmlText)
+        internal static string? ExtractRawMaterialXmlName(string xmlText)
         {
             var tm = MaterialOpenTagRegex.Match(xmlText);
             if (!tm.Success) return null;
@@ -1209,7 +1239,106 @@ namespace OpenSkp
             };
 
             mat.Texture = ExtractTexture(zip, xmlName, matElem);
+            mat.AttributeDictionaries = ParseMaterialXmlAttributeDictionaries(matElem);
             return mat;
+        }
+
+        private static object? DecodeMaterialXmlAttrValue(XElement el, int depth = 0)
+        {
+            if (depth > 64) return null;
+            string vtype = ((string?)el.Attribute("type") ?? "").Trim();
+            if (vtype == "0") return null;
+            if (vtype == "11")
+            {
+                var list = new List<object?>();
+                foreach (var ch in el.Elements())
+                {
+                    list.Add(DecodeMaterialXmlAttrValue(ch, depth + 1));
+                }
+                return list;
+            }
+            if (vtype == "17" || vtype == "18")
+            {
+                foreach (var ch in el.Elements())
+                {
+                    string local = ch.Name.LocalName;
+                    if (local == "point" || local == "vector")
+                    {
+                        if (double.TryParse((string?)ch.Attribute("x") ?? "0", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double x)
+                            && double.TryParse((string?)ch.Attribute("y") ?? "0", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double y)
+                            && double.TryParse((string?)ch.Attribute("z") ?? "0", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double z))
+                        {
+                            return new double[] { x, y, z };
+                        }
+                        return null;
+                    }
+                }
+                return null;
+            }
+            string txt = el.Value;
+            if (vtype == "10" || vtype.Length == 0) return txt;
+            if (vtype == "7")
+            {
+                string s = txt.Trim().ToLowerInvariant();
+                return s != "0" && s != "false" && s.Length > 0;
+            }
+            if (vtype == "2" || vtype == "3" || vtype == "4")
+            {
+                return int.TryParse(txt.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int iv)
+                    ? (object)iv
+                    : null;
+            }
+            if (vtype == "9")
+            {
+                return uint.TryParse(txt.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out uint uv)
+                    ? (object)uv
+                    : null;
+            }
+            if (vtype == "5" || vtype == "6" || vtype == "12")
+            {
+                return double.TryParse(txt.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dv)
+                    ? (object)dv
+                    : null;
+            }
+            if (vtype == "8")
+            {
+                if (long.TryParse(txt.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long rawColor))
+                {
+                    uint packed = unchecked((uint)rawColor);
+                    return new byte[]
+                    {
+                        (byte)(packed & 0xFFu),
+                        (byte)((packed >> 8) & 0xFFu),
+                        (byte)((packed >> 16) & 0xFFu),
+                        (byte)((packed >> 24) & 0xFFu),
+                    };
+                }
+                return null;
+            }
+            return txt;
+        }
+
+        private static Dictionary<string, Dictionary<string, object?>> ParseMaterialXmlAttributeDictionaries(XElement matElem)
+        {
+            var result = new Dictionary<string, Dictionary<string, object?>>();
+            var dictsElem = matElem.Elements().FirstOrDefault(e => e.Name.LocalName == "AttributeDictionaries");
+            if (dictsElem == null) return result;
+            foreach (var ad in dictsElem.Elements())
+            {
+                if (ad.Name.LocalName != "AttributeDictionary") continue;
+                string? dictName = (string?)ad.Attribute("name");
+                if (dictName == null) continue;
+                var entries = new Dictionary<string, object?>();
+                foreach (var attr in ad.Elements())
+                {
+                    if (attr.Name.LocalName != "Attribute") continue;
+                    string? key = (string?)attr.Attribute("key");
+                    if (key == null) continue;
+                    entries[key] = DecodeMaterialXmlAttrValue(attr, 0);
+                }
+                result[dictName] = entries;
+            }
+            return result;
         }
 
         private static double ParseDoubleOr(string? s, double fallback)
