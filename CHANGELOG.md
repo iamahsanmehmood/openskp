@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Python: read `0063` container high-size words and stream `model.dat` without loading it whole (#824, #731)
+
+- Updated `openskp`'s Python VFF reader (`packages/python/src/openskp/_core.py`) and health check (`packages/python/src/openskp/health.py`), and corrected `docs/BINARY_FORMAT.md`:
+  - **`0063` upper-32-bit container size words**: `F401`, `F901`, `7017`, and `7117` now read their trailing `0063` (`u32`) record as the upper 32 bits of the enclosing container's 64-bit payload size (`(high << 32) | low`), keeping the `#629` wrapped-length solver as a cross-check/fallback when `0063` is zero or missing on a >= 4 GiB file.
+  - **Streaming `model.dat` in `full_parse()`**: streams `model.dat` directly from `zf.open('model.dat')` one top-level record / one `7C15` definition at a time (collecting annotations, model face colours, and `color_by_tag` in the same pass, while preserving absolute `model.dat` instance offsets) instead of calling `zf.read('model.dat')`, falling back to a read-only `mmap` over a temporary file when a >= 64 MiB archive needs random-access recovery. Cuts peak committed memory on a 4.05 GiB writer-built model from 8.58 GiB to 4.56 GiB (~4.02 GiB saved, zero temporary disk writes).
+  - **Container size mismatch warnings**: emits `logger.warning` whenever `F401`, `F901`, `7017`, or `7117` declares a size (including a non-zero `0063` on a < 4 GiB file) that disagrees with its content instead of silently returning empty definitions or placed entities; `health_report()` also flags non-zero `0063` overflow on < 4 GiB files as `wrong_size_words`.
+  - Corrected `docs/BINARY_FORMAT.md` where `6300` (`0x0063`) was previously documented as an always-zero preamble word.
+
 ### Fixed — TypeScript, .NET, Dart, C++, and Rust writers: reject NaN and infinite coordinates, placements, curve parameters, and material opacity (#844, #857) (#285)
 
 - Carried Python's non-finite writer input checks (#857, #844) to the other five ports (TypeScript `create.ts`, .NET `Create.cs`, Dart `create.dart`, C++ `create.cpp`, and Rust `src/create/mod.rs` + `src/create/archive.rs`), matching the 2021+ VFF writers (`create-vff.ts`, `CreateVff.cs`) which already validated finite inputs:

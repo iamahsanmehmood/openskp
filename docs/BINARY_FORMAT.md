@@ -1121,7 +1121,7 @@ Every TLV record in the `4,721`-byte empty `model.dat` is listed below in exact 
 | Offset | Record Size | Tag (file order) | Kind | Field & Value | Rationale (`default`) / What Breaks (`format`) |
 |---:|---:|---|---|---|---|
 | 0 (`0x0000`) | 4721 | `F401` | format | Root VFF `model.dat` document container (`27` top-level child records) | Changing `F401` fails `SUModelCreateFromFileWithStatus` with `SU_ERROR_MODEL_INVALID (12)`. |
-| 6 (`0x0006`) | 10 | `6300` | format | ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
+| 6 (`0x0006`) | 10 | `6300` | format | ↳ Enclosing container size high word (`u32`, `0` when `< 4 GiB`) | Upper 32 bits of the enclosing `F401` payload size (`full_size = (high << 32) \| low`); SketchUp writes `1` when `model.dat` exceeds 4 GiB and `SketchUpAPI.dll` fails with `SU_ERROR_MODEL_INVALID (12)` if set non-zero on a `< 4 GiB` file. |
 | 16 (`0x0010`) | 19 | `0A02` | format | ↳ Embedded metadata path UTF-8 string `'meta/meta.dat'` | Binds `model.dat` to `meta/meta.dat` inside the VFF archive. |
 | 35 (`0x0023`) | 202 | `0902` | format | ↳ Model properties attribute section (`1` child `B136`) | Required top-level `ModelProperties` section (`0902`). |
 | 41 (`0x0029`) | 196 | `B136` | format | ↳ ↳ Attribute container wrapper (`1` child `B236`) | Required `CAttributeContainer` TLV wrapper (`B136`). |
@@ -1527,12 +1527,12 @@ Every TLV record in the `4,721`-byte empty `model.dat` is listed below in exact 
 | 4291 (`0x10c3`) | 22 | `EC2C` | format | ↳ ↳ Schema manager container (`ED2C` list + `EE2C` flags) | Required `EC2C` schema-manager container. |
 | 4297 (`0x10c9`) | 6 | `ED2C` | format | ↳ ↳ ↳ Loaded classification schemas (`empty`) | Empty `ED2C` list in an unclassified blank document. |
 | 4303 (`0x10cf`) | 10 | `EE2C` | format | ↳ ↳ ↳ Schema manager flags (`u32 = 0`) | Required `u32 = 0` flags word on `EC2C`. |
-| 4313 (`0x10d9`) | 48 | `F901` | format | ↳ `CDefinitionList` top-level section (`6300` word + `7017` wrapper) | Required `F901` definitions section; omitting fails writer/SDK load. |
-| 4319 (`0x10df`) | 10 | `6300` | format | ↳ ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
-| 4329 (`0x10e9`) | 32 | `7017` | format | ↳ ↳ Definition-list wrapper (`6300` word + `7117` list) | Required `7017` wrapper inside `F901`. |
-| 4335 (`0x10ef`) | 10 | `6300` | format | ↳ ↳ ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
-| 4345 (`0x10f9`) | 16 | `7117` | format | ↳ ↳ ↳ Component/group definitions pool (`6300` header word; definitions append here) | Empty `7117` pool in a blank model with zero definitions. |
-| 4351 (`0x10ff`) | 10 | `6300` | format | ↳ ↳ ↳ ↳ Section header preamble word (`u32 = 0`) | Required `u32 = 0` section header marker before `0A02` and `F901` definition tables. |
+| 4313 (`0x10d9`) | 48 | `F901` | format | ↳ `CDefinitionList` top-level section (`6300` size high word + `7017` wrapper) | Required `F901` definitions section; omitting fails writer/SDK load. |
+| 4319 (`0x10df`) | 10 | `6300` | format | ↳ ↳ Enclosing container size high word (`u32`, `0` when `< 4 GiB`) | Upper 32 bits of `F901`'s 64-bit payload size (`(high << 32) \| low`); `1` when `F901` exceeds 4 GiB. |
+| 4329 (`0x10e9`) | 32 | `7017` | format | ↳ ↳ Definition-list wrapper (`6300` size high word + `7117` list) | Required `7017` wrapper inside `F901`. |
+| 4335 (`0x10ef`) | 10 | `6300` | format | ↳ ↳ ↳ Enclosing container size high word (`u32`, `0` when `< 4 GiB`) | Upper 32 bits of `7017`'s 64-bit payload size (`(high << 32) \| low`); `1` when `7017` exceeds 4 GiB. |
+| 4345 (`0x10f9`) | 16 | `7117` | format | ↳ ↳ ↳ Component/group definitions pool (`6300` size high word; definitions append here) | Empty `7117` pool in a blank model with zero definitions. |
+| 4351 (`0x10ff`) | 10 | `6300` | format | ↳ ↳ ↳ ↳ Enclosing container size high word (`u32`, `0` when `< 4 GiB`) | Upper 32 bits of `7117`'s 64-bit payload size (`(high << 32) \| low`); `1` when `7117` exceeds 4 GiB. |
 | 4361 (`0x1109`) | 62 | `F601` | format | ↳ Root model entities top-level section (`1` child `8813`) | Required `F601` root entities section; omitting fails writer/SDK load. |
 | 4367 (`0x110f`) | 56 | `8813` | format | ↳ ↳ Root entity container (`D007` drawing, `9E13`, `9B13` relationships, `9F13` flags) | Required `8813` entity container where vertices, edges, faces, instances, and groups live. |
 | 4373 (`0x1115`) | 19 | `D007` | format | ↳ ↳ ↳ Drawing-element base container (`DC05` + `D307`) | Required `CDrawingElement` base on `8813`. |
@@ -1584,7 +1584,7 @@ Every TLV record in the `4,721`-byte empty `model.dat` is listed below in exact 
 Every `SURenderingOptions`, `SUShadowInfo`, `SUOptionsProvider`, `SUCamera`, `SUDimensionStyle`, `SUStyles`, `SULayers`, `SULineStyles`, `SUFont`, and `SUModel` getter/setter exposed by `SketchUpAPI.dll` (SketchUp 2025) was queried against `build_blank_vff()`. Records without a standalone C API setter:
 
 - **`meta/meta.dat`**: `7600` (`u16 = 24`, release year code), `7700` (`u16 = 0`, release channel), `7200` (`u8 = 0`, dynamic/live summary byte), and `CD00` (`u64` history session token) have no C API setter.
-- **`model.dat` preamble, style marker, & closing words**: `6300` (`u32 = 0` section header words), `0102` (empty `CDib` placeholder), `0C02` (`u8 = 1`), `0D02` (`u32 = 1`), `706B` (`0`-byte marker on saved `CSkpStyle`), and `0F02` (`u32 = 0` end-of-document trailer).
+- **`model.dat` container high-size words, style marker, & closing words**: `6300` (tag `0x0063`, `u32` upper 32 bits of the enclosing container's 64-bit payload size on `F401`, `F901`, `7017`, and `7117`: `0` under 4 GiB, `1` for 4–8 GiB), `0102` (empty `CDib` placeholder), `0C02` (`u8 = 1`), `0D02` (`u32 = 1`), `706B` (`0`-byte marker on saved `CSkpStyle`), and `0F02` (`u32 = 0` end-of-document trailer).
 - **`SUOptionsManager` (`0002`)**: the empty `'PrintOptions'` `AA61` provider is written on Windows saves but is not returned by `SUOptionsManagerGetOptionsProviderNames`.
 - **`CCamera` (`BC34`)**: `C734` (`u8 = 0`, 2-point window shift flag) and `CE34` (`u8 = 0`, trailing camera byte) have no `SUCameraSet*` setter.
 - **`CRenderingOptions` (`3C73`)**: `59` of the `72` child records toggle via `SURenderingOptionsSetValue`; the remaining `13` (`4C73`, `6473`, `7873`, `7973`, `7A73`, `7B73`, `7C73`–`7F73`, `8273`, and `8673`) are style-backed items (1016, 2008, 8000–8003, 8101, 8103) or read-only in `SURenderingOptionsSetValue`.
