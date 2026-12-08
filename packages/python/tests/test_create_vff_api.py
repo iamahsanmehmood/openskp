@@ -248,3 +248,35 @@ def test_annotation_and_scene_errors_match_create(tmp_path):
         assert classic_error is not None and vff_error is not None, (label, classic_error, vff_error)
         assert type(vff_error) is type(classic_error), (label, vff_error, classic_error)
         assert str(vff_error) == str(classic_error), (label, str(vff_error), str(classic_error))
+
+
+@pytest.mark.parametrize("factory", [create, create_vff], ids=["create", "create_vff"])
+@pytest.mark.parametrize("radius", [-5, -0.001, 0, -0.0])
+def test_circle_and_arc_reject_a_non_positive_radius(factory, radius):
+    builder = factory()
+    definition = builder.add_component_definition("Wheel")
+    for target in (builder, definition):
+        with pytest.raises(SkpWriteError, match="a curve radius must be positive"):
+            target.add_circle((0, 0, 0), (0, 0, 1), radius)
+        with pytest.raises(SkpWriteError, match="a curve radius must be positive"):
+            target.add_arc((0, 0, 0), (0, 0, 1), radius, 0.0, 1.0)
+
+
+def test_circle_curve_rejects_a_non_positive_radius():
+    builder = create_vff()
+    with pytest.raises(SkpWriteError, match="a curve radius must be positive"):
+        builder.add_circle_curve((0, 0, 0), (0, 0, 1), -5)
+
+
+@pytest.mark.parametrize("factory", [create, create_vff], ids=["create", "create_vff"])
+def test_a_rejected_radius_leaves_the_builder_usable(tmp_path, factory):
+    builder = factory()
+    with pytest.raises(SkpWriteError):
+        builder.add_circle((0, 0, 0), (0, 0, 1), -5)
+    with pytest.raises(SkpWriteError):
+        builder.add_arc((0, 0, 0), (0, 0, 1), -5, 0.0, 1.0)
+    builder.add_circle((0, 0, 0), (0, 0, 1), 5)
+    model = parse_bytes(tmp_path, builder.to_bytes())
+    arcs = list(model.root.arcs.values())
+    assert len(arcs) == 1
+    assert arcs[0].x_axis == pytest.approx((5.0, 0.0, 0.0))
