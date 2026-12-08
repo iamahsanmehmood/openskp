@@ -1399,10 +1399,14 @@ def _scan_pages(data: bytes, ar) -> list:
 # it is set, with no CDib tag, no byte after it and no thumbnail; the
 # rendering options are 2 bytes longer (3 in 2017+); the style options have
 # two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes
-# with no PNG after it. A record it can't fully read, or flags outside 0x1FF,
-# make _read_page_list give up, and the narrow _scan_pages above takes over.
+# with no PNG after it. SketchUp 2025 saving down to a classic version (e.g.
+# VERSION_2017) also sets bit 0x200 (SUSceneSetUseEnvironment, added in 2025)
+# with no extra section in classic CViewPage records, and writes schema 15 in
+# the full (non-compact) layout with thumbnails (#836). A record it can't
+# fully read, or flags outside 0x3FF, make _read_page_list give up, and the
+# narrow _scan_pages above takes over.
 _PAGE_DECL_RE = re.compile(rb'\xff\xff(\x0c|\x0d|\x0f)\x00\x09\x00CViewPage')
-_PAGE_KNOWN_FLAGS = 0x1FF
+_PAGE_KNOWN_FLAGS = 0x3FF
 # The rendering options' length by SketchUp major version, measured on the
 # model-level copy of the same block in every fixture from 2014 to 2020
 # (and in the 2020 scene); other versions aren't known, so give up there.

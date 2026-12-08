@@ -253,4 +253,60 @@ describe('Scene capture flags (#660, #661)', () => {
       }
     }
   });
+
+  it('reads all four scenes from a SketchUp 2025 save as 2017 (flags 0x3FF, #836)', () => {
+    const filePath = path.join(CPP_FIXTURES, 'garden_studio_su2017.skp');
+    const model = SkpFile.open(filePath).parse();
+    expect(model.pages.map((p) => p.name)).toEqual(['Garden', 'Deck', 'Inside', 'Plan']);
+    expect(model.pages.map((p) => p.selected)).toEqual([true, false, false, false]);
+
+    for (const p of model.pages) {
+      expect(p.captureFlags).toBe(0x3ff);
+      expect(p.hiddenEntityIds).toEqual([]);
+      for (const prop of ALL_USE_PROPS) {
+        expect(p[prop]).toBe(true);
+      }
+    }
+
+    const [garden, deck, inside, plan] = model.pages;
+    expect(garden.parallel).toBe(false);
+    expect(garden.fov).toBeCloseTo(40, 6);
+    expect(garden.eye![0]).toBeCloseTo(-374.01574803, 6);
+    expect(garden.eye![1]).toBeCloseTo(-511.81102362, 6);
+    expect(garden.eye![2]).toBeCloseTo(204.724409448, 6);
+    expect(garden.target![0]).toBeCloseTo(11.811023622, 6);
+    expect(garden.target![1]).toBeCloseTo(-23.622047244, 6);
+    expect(garden.target![2]).toBeCloseTo(47.244094488, 6);
+    expect(garden.up![0]).toBeCloseTo(0.15212912302148635, 9);
+    expect(garden.up![1]).toBeCloseTo(0.1924899107618807, 9);
+    expect(garden.up![2]).toBeCloseTo(0.9694350747644718, 9);
+    expect(garden.hiddenLayers).toEqual([]);
+
+    expect(deck.parallel).toBe(false);
+    expect(deck.fov).toBeCloseTo(55, 6);
+    expect(deck.eye![0]).toBeCloseTo(181.102362204, 6);
+    expect(deck.eye![1]).toBeCloseTo(-267.716535432, 6);
+    expect(deck.eye![2]).toBeCloseTo(68.897637795, 6);
+    expect(deck.hiddenLayers).toEqual([]);
+
+    expect(inside.parallel).toBe(false);
+    expect(inside.fov).toBeCloseTo(38, 6);
+    expect(inside.eye![0]).toBeCloseTo(-236.22047244, 6);
+    expect(inside.eye![1]).toBeCloseTo(-255.90551181, 6);
+    expect(inside.eye![2]).toBeCloseTo(354.33070866, 6);
+    expect(inside.hiddenLayers).toEqual(['Roof', 'Annotations']);
+
+    expect(plan.parallel).toBe(true);
+    expect(plan.orthoHeight).toBeCloseTo(669.29133858, 6);
+    expect(plan.eye![0]).toBeCloseTo(0, 6);
+    expect(plan.eye![1]).toBeCloseTo(-39.37007874, 6);
+    expect(plan.eye![2]).toBeCloseTo(1574.8031496, 6);
+    expect(plan.target![2]).toBeCloseTo(0, 6);
+    expect(plan.up![1]).toBeCloseTo(1, 9);
+    expect(plan.hiddenLayers).toEqual([]);
+
+    const ab = fs.readFileSync(filePath);
+    const inst = buildInstancedScene(ab.buffer.slice(ab.byteOffset, ab.byteOffset + ab.byteLength));
+    expect(inst.pages?.map((p) => p.name)).toEqual(['Garden', 'Deck', 'Inside', 'Plan']);
+  });
 });

@@ -251,11 +251,12 @@ pub fn scan_pages_for_layers(
 // declarations and objects in the list. That is how the selected-scene ref is
 // matched to its scene.
 //
-// A record this reader can't fully read, or flags outside 0x1FF, make
-// read_page_list give up (None) and parse_legacy falls back to
-// scan_pages_for_layers - the same order as Python.
+// Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section
+// in classic CViewPage records (#836). A record this reader can't fully read,
+// or flags outside 0x3FF, make read_page_list give up (None) and parse_legacy
+// falls back to scan_pages_for_layers - the same order as Python.
 
-const PAGE_KNOWN_FLAGS: u32 = 0x1FF;
+const PAGE_KNOWN_FLAGS: u32 = 0x3FF;
 const PAGE_AXES_LEN: usize = 108;
 const PAGE_TRAILER_LEN: usize = 22;
 const SHADOW_INFO_FIXED_LEN: usize = 62; // after the city and country strings

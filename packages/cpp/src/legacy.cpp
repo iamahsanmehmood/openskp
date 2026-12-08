@@ -2477,7 +2477,7 @@ void fill(GeometryBuilder& b,
 // legacy._scan_pages exactly.
 constexpr uint32_t kPageAllowedFlags[] = {0xc00, 0xc20};
 constexpr uint32_t kPageHiddenLayersBit = 0x20;
-constexpr uint32_t kPageKnownFlags = 0x1FF;
+constexpr uint32_t kPageKnownFlags = 0x3FF;
 
 bool is_allowed_page_flags(uint32_t flags) {
   for (auto f : kPageAllowedFlags)
@@ -2702,9 +2702,10 @@ std::vector<RawPage> scan_pages_for_layers(const ByteBuffer& data, std::size_t s
 // follow from counting the declarations and objects in the list. That is how the selected-scene
 // ref is matched to its scene.
 //
-// A record this reader can't fully read, or flags outside 0x1FF, make read_page_list give up (it
-// returns nullopt) and parse_legacy falls back to scan_pages_for_layers, which finds scene names
-// and hidden layers only - the same order as Python.
+// Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section in classic
+// CViewPage records (#836). A record this reader can't fully read, or flags outside 0x3FF, make
+// read_page_list give up (it returns nullopt) and parse_legacy falls back to scan_pages_for_layers,
+// which finds scene names and hidden layers only - the same order as Python.
 namespace {
 
 constexpr size_t kPageAxesLen = 108;

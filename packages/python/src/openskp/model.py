@@ -558,7 +558,7 @@ class Page:
             under "Properties to save" in SketchUp's Scenes panel), as the
             u32 the file stores, or ``None`` when the reader found none
             (or, in the classic fallback scan, a word with bits above
-            ``0x1FF``, which are not these flags).
+            ``0x3FF``, which are not these flags).
             The ``use_*`` properties below read its bits. It tells an empty
             ``hidden_entity_ids`` that means "this scene hides nothing" from
             one that means "this scene leaves hidden objects alone".
