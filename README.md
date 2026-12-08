@@ -281,7 +281,7 @@ version.
 | Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
-| Dataset builder, provenance report and `openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Dataset builder, provenance report, `openskp scrub`, `openskp info --health`, and `openskp purge` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### Real SketchUp file version support
@@ -835,6 +835,27 @@ openskp info --health --json my_model.skp
 See **[docs/HEALTH.md](docs/HEALTH.md)** for every reported field, source, and
 SketchUp C SDK counterpart.
 
+### Purge Unused Data (Python)
+
+Python includes `openskp.purge(src, dst=None, *, dry_run=False)` and
+`openskp purge` to write a smaller copy of a SketchUp 2021+ (VFF) `.skp` file
+without unused component/group definitions (including nested definitions placed
+only inside other unused definitions), unused paint materials and their embedded
+image files, or thumbnails referenced only by removed definitions — streaming
+`model.dat` one definition at a time so files over 4 GiB can be purged in
+bounded memory while copying every kept record verbatim and never modifying the
+input file:
+
+```bash
+openskp purge my_model.skp --dry-run
+openskp purge my_model.skp my_model_purged.skp
+openskp purge my_model.skp my_model_purged.skp --json
+```
+
+See **[docs/PURGE.md](docs/PURGE.md)** for what is removed and kept (including
+selected-material `30D6` handling and shared texture protection), Python API
+fields, and current limitations.
+
 ---
 
 ## 📖 Documentation
@@ -855,6 +876,7 @@ The full source for each topic also lives here as plain Markdown:
 | [File Provenance](docs/PROVENANCE.md) | Inspect `.skp` provenance traces and write a copy without them (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
 | [Dataset Builder](docs/DATASET.md) | Turn folders of `.skp` files into deterministic JSONL, NumPy `.npz` arrays, and optional Parquet for ML pipelines (`openskp.dataset.build`, `openskp dataset build`) |
 | [Model Health](docs/HEALTH.md) | Per-definition and model-wide solids, open/stray/non-manifold edges, unused definitions, duplicate/unused materials, unused tags, size breakdown and purge estimate, container/TLV damage checks, broken references, and verdict (`health_report`, `openskp info --health`) |
+| [Purge Unused Data](docs/PURGE.md) | Streaming removal of unused definitions, materials, and thumbnails from 2021+ `.skp` files without rebuilding the model (`purge`, `PurgeResult`, `openskp purge`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |
