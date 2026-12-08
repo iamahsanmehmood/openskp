@@ -2362,6 +2362,9 @@ def _parse_pages(node):
                         page['ortho_height'] = struct.unpack('<d', height)[0]
                 page['hidden_layer_ids'] = parse_id_runs(sub(items, 0x7150))
                 page['hidden_entity_ids'] = parse_id_runs(sub(items, 0x714B))
+                style_id_raw = sub(items, 0x714C)
+                if style_id_raw:
+                    page['style_id_bytes'] = style_id_raw
                 # A scene that doesn't save its camera ("Camera Location"
                 # unticked) is still a scene: it keeps its name and hidden
                 # layers, with eye/target/up left None.
@@ -3437,6 +3440,7 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
         return utf8_to_raw.get(cand)
 
     # 1. Image named by textureFilename.
+    matched_entry = None
     if filename:
         fn_clean = _strip_leading_rel_prefix(filename)
         for cand in (
@@ -3449,6 +3453,7 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
             if real_entry:
                 _validate_zip_entry_size(zf, real_entry)
                 data = zf.read(real_entry)
+                matched_entry = real_entry
                 break
 
     # 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
@@ -3468,6 +3473,7 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
                     if real_entry:
                         _validate_zip_entry_size(zf, real_entry)
                         data = zf.read(real_entry)
+                        matched_entry = real_entry
                         if not filename:
                             filename = _zip_entry_utf8(zf, real_entry).rsplit('/', 1)[-1]
                         break
@@ -3505,11 +3511,14 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
                 continue
             _validate_zip_entry_size(zf, entry)
             data = zf.read(entry)
+            matched_entry = entry
             if not filename:
                 filename = base_u8
             break
     res = {'filename': filename, 'x_scale': x_scale, 'y_scale': y_scale,
            'data': data}
+    if matched_entry is not None:
+        res['zip_entry'] = matched_entry
     if avg_color is not None:
         res['avg_color'] = avg_color
     return res
@@ -3604,7 +3613,10 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
     vertex_positions = {}
     page_node = None
     camera = None
-    current_style = {'folder': '', 'working_copy': '', 'modified': False}
+    current_style = {'folder': '', 'working_copy': '', 'modified': False,
+                     'listed': [], 'current_id': None}
+    vff_def_sizes = {}
+    vff_root_bytes = 0
 
     def parse_current_style(catalog: bytes):
         def _field(entry: bytes, wanted: str):
@@ -3615,7 +3627,8 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
 
         listed = []
         current_id = None
-        out = {'folder': '', 'working_copy': '', 'modified': False}
+        out = {'folder': '', 'working_copy': '', 'modified': False,
+               'listed': [], 'current_id': None}
         for ctag, cval in _tlv_flat(catalog):
             if ctag == '7969':
                 for etag, entry in _tlv_flat(cval):
@@ -3636,6 +3649,8 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         nm = _field(entry, '6F6B')
                         if nm is not None:
                             out['working_copy'] = nm.decode('utf-8', errors='replace')
+        out['listed'] = listed
+        out['current_id'] = current_id
         if current_id is not None:
             for eid, folder_name in listed:
                 if eid == current_id:
@@ -3748,6 +3763,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 shadows_face_sun = False
                 is_image = False
                 is_group = False
+                thumb_path: Optional[str] = None
                 for child in children:
                     ctag = child.tag
                     if ctag == '7D15' and len(child.payload) == 16:
@@ -3756,6 +3772,14 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         name = child.payload.decode('utf-8', errors='replace')
                     elif ctag == '7F15':
                         desc = child.payload.decode('utf-8', errors='replace')
+                    elif ctag == '8515' and child.payload:
+                        for t1, v1 in _tlv_flat(child.payload):
+                            if t1 == '1C25':
+                                for t2, v2 in _tlv_flat(v1):
+                                    if t2 == '1E25':
+                                        for t3, v3 in _tlv_flat(v2):
+                                            if t3 == '2A23' and v3:
+                                                thumb_path = v3.decode('utf-8', errors='replace')
                     elif ctag == '581B':
                         # Component behavior flags: sub-TLV 5D1B == 1 marks
                         # "always faces camera" (2D people/tree cut-outs);
@@ -3783,6 +3807,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         is_image = kind == 2
                         is_group = kind == 1
                 ent_id = _entity_id(el)
+                vff_def_sizes[ent_id] = (6 + el.size, thumb_path)
                 builder = _GeometryBuilder()
                 builder.owner_layer_id = _container_own_layer_id(children)
                 _extract_geometry_nodes(children, builder)
@@ -3853,6 +3878,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 except Exception:
                     pass
             elif el.tag == 'F601':
+                vff_root_bytes = 6 + el.size
                 root_builder.owner_layer_id = _container_own_layer_id(el.children)
                 _extract_geometry_nodes(el.children, root_builder)
                 model_attribute_dicts = entity_attribute_dictionaries(el.children)
@@ -3952,6 +3978,12 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
         else (model_props_0902.get('Description') if isinstance(model_props_0902.get('Description'), str) else '')
     )
 
+    current_style['page_style_ids'] = [
+        (p.get('name', ''), p['style_id_bytes'])
+        for p in pages
+        if p.get('style_id_bytes')
+    ]
+
     return {
         'model_name': resolved_model_name,
         'model_description': resolved_model_desc,
@@ -3974,6 +4006,9 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
         'color_by_tag': color_by_tag,
         'unread_root_entities': 0,
         'units': units,
+        'style_catalog': current_style,
+        'vff_def_sizes': vff_def_sizes,
+        'vff_root_bytes': vff_root_bytes,
     }
 
 
