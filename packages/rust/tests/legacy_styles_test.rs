@@ -160,3 +160,53 @@ fn leaves_styles_empty_without_any() {
         .unwrap();
     assert!(model.styles.is_empty());
 }
+
+#[test]
+fn scene_preserves_exact_material_opacity_on_transparency_fixtures() {
+    for year in ["2017", "2020", "2021"] {
+        for on in [false, true] {
+            let name = format!(
+                "style_transparency_{}_{}.skp",
+                if on { "on" } else { "off" },
+                year
+            );
+            let file = SkpFile::open(fixture(&name)).unwrap();
+            let baked = file.build_scene(&ParseOptions::default()).unwrap();
+            assert_eq!(baked.gltf_materials.len(), 1, "{name}");
+            let a = baked.gltf_materials[0]
+                .pbr_metallic_roughness
+                .base_color_factor[3];
+            assert!((a - 0.3).abs() < 1e-12, "{name}: baked alpha={a}");
+
+            let inst = file
+                .build_instanced_scene(&ParseOptions::default())
+                .unwrap();
+            assert_eq!(inst.gltf_materials.len(), 1, "{name}");
+            let ia = inst.gltf_materials[0]
+                .pbr_metallic_roughness
+                .base_color_factor[3];
+            assert!((ia - 0.3).abs() < 1e-12, "{name}: instanced alpha={ia}");
+        }
+    }
+}
+
+#[test]
+fn baked_scene_registers_front_before_back_on_unpainted_fixture() {
+    let baked = SkpFile::open(fixture("SU_File.skp"))
+        .unwrap()
+        .build_scene(&ParseOptions::default())
+        .unwrap();
+    assert_eq!(baked.gltf_materials.len(), 2);
+    assert_eq!(
+        baked.gltf_materials[0]
+            .pbr_metallic_roughness
+            .base_color_factor,
+        [1.0, 1.0, 1.0, 1.0]
+    );
+    assert_eq!(
+        baked.gltf_materials[1]
+            .pbr_metallic_roughness
+            .base_color_factor,
+        [164.0 / 255.0, 178.0 / 255.0, 187.0 / 255.0, 1.0]
+    );
+}

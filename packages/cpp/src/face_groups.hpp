@@ -35,16 +35,15 @@ namespace openskp {
 // size and opacity included) from an enclosing painted component or group;
 // when nothing up the instance path is painted, its color falls back to
 // fallback_color / fallback_back_color (the model's face colors or the
-// effective layer's color). Color includes a 4th (alpha/transparency)
-// component here, unlike the 3-component RGB key in Python/TypeScript/.NET/Dart.
+// effective layer's color). Opacity is kept at full double precision
+// alongside the 3-component RGB key, matching Python's _face_groups.py.
 
-// Color key: (r, g, b, alpha-from-transparency). Richer than the other
-// three ports' 3-component RGB key - an existing C++ characteristic,
-// preserved rather than changed by this extraction.
-using FaceColorKey = std::array<int, 4>;
+// Color key: (r, g, b).
+using FaceColorKey = std::array<int, 3>;
 
 struct GroupKey {
   FaceColorKey color;
+  double transparency{1.0};
   bool double_sided{};
   // The texture is part of the identity, not just the color: two
   // different images can average to the same RGB (real files do this),
@@ -58,10 +57,11 @@ struct GroupKey {
   std::optional<Color3> avg_rgb;
 
   bool operator<(const GroupKey& other) const {
-    return std::tie(color, double_sided, texture_index, unpainted_back, colorized, colorize_type,
-                    material_name, avg_rgb) <
-           std::tie(other.color, other.double_sided, other.texture_index, other.unpainted_back,
-                    other.colorized, other.colorize_type, other.material_name, other.avg_rgb);
+    return std::tie(color, transparency, double_sided, texture_index, unpainted_back, colorized,
+                    colorize_type, material_name,
+                    avg_rgb) < std::tie(other.color, other.transparency, other.double_sided,
+                                        other.texture_index, other.unpainted_back, other.colorized,
+                                        other.colorize_type, other.material_name, other.avg_rgb);
   }
 };
 
@@ -88,6 +88,7 @@ struct FaceLayerSummary {
 
 std::shared_ptr<RawMaterial> find_material(const RawParsed& parsed, std::optional<EntityId> id);
 std::optional<FaceColorKey> material_color(const std::shared_ptr<RawMaterial>& material);
+double material_transparency(const std::shared_ptr<RawMaterial>& material);
 FaceColorKey default_color(const RawParsed& parsed, const std::string& layer);
 std::optional<std::string> face_layer_name(const RawParsed& parsed, const RawFace& f,
                                            const ParseOptions& options = {});

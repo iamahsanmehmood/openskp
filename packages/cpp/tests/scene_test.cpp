@@ -56,8 +56,7 @@ TEST(Scene, UsesOneDoubleSidedPrimitiveWhenFaceMaterialsMatch) {
   ASSERT_EQ(scene.glb_primitives.size(), 1);
   ASSERT_EQ(scene.gltf_materials.size(), 1);
   EXPECT_TRUE(scene.gltf_materials[0].double_sided);
-  EXPECT_DOUBLE_EQ(scene.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3],
-                   128.0 / 255.0);
+  EXPECT_DOUBLE_EQ(scene.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3], 0.5);
 }
 
 TEST(Scene, PreservesDistinctFrontAndBackFaceMaterials) {
@@ -74,11 +73,11 @@ TEST(Scene, PreservesDistinctFrontAndBackFaceMaterials) {
     if (material.pbr_metallic_roughness.base_color_factor[0] == 10.0 / 255.0) {
       found_front = true;
       EXPECT_GT(primitive.normals[1], 0);
-      EXPECT_DOUBLE_EQ(material.pbr_metallic_roughness.base_color_factor[3], 128.0 / 255.0);
+      EXPECT_DOUBLE_EQ(material.pbr_metallic_roughness.base_color_factor[3], 0.5);
     } else if (material.pbr_metallic_roughness.base_color_factor[0] == 40.0 / 255.0) {
       found_back = true;
       EXPECT_LT(primitive.normals[1], 0);
-      EXPECT_DOUBLE_EQ(material.pbr_metallic_roughness.base_color_factor[3], 64.0 / 255.0);
+      EXPECT_DOUBLE_EQ(material.pbr_metallic_roughness.base_color_factor[3], 0.25);
     }
   }
   EXPECT_TRUE(found_front);
@@ -121,8 +120,8 @@ RawParsed triangle_with_raw_alpha(int alpha) {
 TEST(Scene, PropagatesRawColorAlphaByteIntoBaseColorFactor) {
   auto scene = build_scene_raw(triangle_with_raw_alpha(128), {});
   ASSERT_EQ(scene.gltf_materials.size(), 1);
-  EXPECT_NEAR(scene.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3], 128.0 / 255.0,
-              1.0 / 255.0);
+  EXPECT_DOUBLE_EQ(scene.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3],
+                   128.0 / 255.0);
 }
 
 TEST(Scene, LeavesFullyOpaqueRawAlphaByteForByteUnchanged) {
@@ -227,6 +226,83 @@ TEST(Scene, KeepsWindingAndNormalsAlignedForMirroredInstances) {
   auto scene = build_scene_raw(std::move(parsed), {});
   ASSERT_EQ(scene.glb_primitives.size(), 2);
   for (const auto& primitive : scene.glb_primitives) EXPECT_GT(winding_normal_dot(primitive), 0);
+}
+
+TEST(Scene, RegistersUnpaintedFrontMaterialBeforeBackMaterialInBakedScene) {
+  RawParsed parsed;
+  parsed.face_colors = std::make_pair(Color3{255, 255, 255}, Color3{164, 178, 187});
+  parsed.root.builder.vertices = {{1, {0, 0, 0}}, {2, {1, 0, 0}}, {3, {0, 1, 0}}};
+  parsed.root.builder.edges = {{10, {1, 2}}, {11, {2, 3}}, {12, {3, 1}}};
+  RawFace face;
+  face.loops = {{{10, 1}, {11, 1}, {12, 1}}};
+  face.normal = {0, 0, 1};
+  parsed.root.builder.add_face(20, std::move(face));
+
+  auto scene = build_scene_raw(std::move(parsed), {});
+  ASSERT_EQ(scene.glb_primitives.size(), 2u);
+  ASSERT_EQ(scene.gltf_materials.size(), 2u);
+  EXPECT_FALSE(scene.glb_primitives[0].unpainted_back);
+  EXPECT_EQ(scene.glb_primitives[0].material_index, 0u);
+  EXPECT_TRUE(scene.glb_primitives[1].unpainted_back);
+  EXPECT_EQ(scene.glb_primitives[1].material_index, 1u);
+  EXPECT_DOUBLE_EQ(scene.gltf_materials[0].pbr_metallic_roughness.base_color_factor[0], 1.0);
+  EXPECT_DOUBLE_EQ(scene.gltf_materials[1].pbr_metallic_roughness.base_color_factor[0],
+                   164.0 / 255.0);
+}
+
+TEST(Scene, PreservesFullPrecisionMaterialOpacityWithoutByteQuantization) {
+  auto make_parsed = []() {
+    RawParsed parsed;
+    parsed.root.builder.vertices = {{1, {0, 0, 0}}, {2, {1, 0, 0}}, {3, {0, 1, 0}},
+                                    {4, {2, 0, 0}}, {5, {3, 0, 0}}, {6, {2, 1, 0}}};
+    parsed.root.builder.edges = {{10, {1, 2}}, {11, {2, 3}}, {12, {3, 1}},
+                                 {13, {4, 5}}, {14, {5, 6}}, {15, {6, 4}}};
+    RawFace f1;
+    f1.loops = {{{10, 1}, {11, 1}, {12, 1}}};
+    f1.normal = {0, 0, 1};
+    f1.material_id = 100;
+    f1.back_material_id = 100;
+    parsed.root.builder.add_face(20, std::move(f1));
+
+    RawFace f2;
+    f2.loops = {{{13, 1}, {14, 1}, {15, 1}}};
+    f2.normal = {0, 0, 1};
+    f2.material_id = 200;
+    f2.back_material_id = 200;
+    parsed.root.builder.add_face(21, std::move(f2));
+
+    // Both 0.300 and 0.301 round to byte 77 (77/255 = 0.30196078...) under
+    // 8-bit quantization; both must preserve exact double opacity and stay
+    // distinct materials.
+    auto m1 = std::make_shared<RawMaterial>();
+    m1->name = "Glass";
+    m1->r = 40;
+    m1->g = 120;
+    m1->b = 200;
+    m1->transparency = 0.3;
+    parsed.materials.emplace("GlassA", m1);
+    parsed.material_id_to_name.emplace(100, "GlassA");
+
+    auto m2 = std::make_shared<RawMaterial>();
+    m2->name = "Glass";
+    m2->r = 40;
+    m2->g = 120;
+    m2->b = 200;
+    m2->transparency = 0.301;
+    parsed.materials.emplace("GlassB", m2);
+    parsed.material_id_to_name.emplace(200, "GlassB");
+    return parsed;
+  };
+
+  auto baked = build_scene_raw(make_parsed(), {});
+  ASSERT_EQ(baked.gltf_materials.size(), 2u);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3], 0.3);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[1].pbr_metallic_roughness.base_color_factor[3], 0.301);
+
+  auto inst = build_instanced_scene_raw(make_parsed(), {});
+  ASSERT_EQ(inst.gltf_materials.size(), 2u);
+  EXPECT_DOUBLE_EQ(inst.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3], 0.3);
+  EXPECT_DOUBLE_EQ(inst.gltf_materials[1].pbr_metallic_roughness.base_color_factor[3], 0.301);
 }
 
 }  // namespace

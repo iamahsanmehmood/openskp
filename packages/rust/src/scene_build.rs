@@ -400,11 +400,10 @@ impl<'a> Baker<'a> {
             self.mesh_counter += 1;
             if group_count > 1 {
                 geom += &format!(
-                    "_{}_{}_{}_{}{}",
+                    "_{}_{}_{}{}",
                     key.color[0],
                     key.color[1],
                     key.color[2],
-                    key.color[3],
                     if key.double_sided { "_ds" } else { "_ss" }
                 );
             }
@@ -479,7 +478,7 @@ impl<'a> Baker<'a> {
                         f64::from(mat_key.color[0]) / 255.0,
                         f64::from(mat_key.color[1]) / 255.0,
                         f64::from(mat_key.color[2]) / 255.0,
-                        f64::from(mat_key.color[3]) / 255.0,
+                        mat_key.transparency(),
                     ];
                     gm.pbr_metallic_roughness.base_color_texture = mat_key.texture_index;
                     gm.double_sided = mat_key.double_sided;

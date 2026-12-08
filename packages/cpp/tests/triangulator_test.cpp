@@ -119,3 +119,24 @@ TEST(Triangulator, OverlappingHolesMatchIndependentAnalyticalCircleUnionArea) {
   EXPECT_LT(rel_error, 0.05) << "baked area " << baked_area << " vs analytical " << expected_area
                              << " (rel err " << rel_error << ")";
 }
+
+TEST(Triangulator, FallsBackToOuterLoopFanWhenEarcutYieldsNothing) {
+  // Five collinear vertices: earcut_2d clips away every zero-area ear and
+  // returns empty, so triangulate_face_3d falls back to fan triangulation of
+  // loops[0], matching Python's _core.py (Part of #285).
+  std::map<EntityId, Vertex> v{{0, {0, 0, 0, 0}},
+                               {1, {1, 1, 0, 0}},
+                               {2, {2, 2, 0, 0}},
+                               {3, {3, 3, 0, 0}},
+                               {4, {4, 4, 0, 0}}};
+  const auto triangles = triangulate_face_3d(v, {{0, 1, 2, 3, 4}}, {0, 0, 1});
+  ASSERT_EQ(triangles.size(), 3u);
+  EXPECT_EQ(triangles[0], (std::array<EntityId, 3>{0, 1, 2}));
+  EXPECT_EQ(triangles[1], (std::array<EntityId, 3>{0, 2, 3}));
+  EXPECT_EQ(triangles[2], (std::array<EntityId, 3>{0, 3, 4}));
+
+  // A missing vertex on the general path must still yield nothing.
+  EXPECT_TRUE(triangulate_face_3d(v, {{0, 1, 2, 3, 99}}, {0, 0, 1}).empty());
+  // Fewer than 3 vertices in the outer loop must still yield nothing.
+  EXPECT_TRUE(triangulate_face_3d(v, {{0, 1}}, {0, 0, 1}).empty());
+}

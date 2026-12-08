@@ -131,8 +131,7 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
       auto geom = "mesh_" + std::to_string(mesh_counter++) + "_" + safe(path) + "_" + mesh_layer;
       if (groups.size() > 1)
         geom += "_" + std::to_string(kv.first.color[0]) + "_" + std::to_string(kv.first.color[1]) +
-                "_" + std::to_string(kv.first.color[2]) + "_" + std::to_string(kv.first.color[3]) +
-                (kv.first.double_sided ? "_ds" : "_ss");
+                "_" + std::to_string(kv.first.color[2]) + (kv.first.double_sided ? "_ds" : "_ss");
       MeshMetadata meta;
       meta.name =
           path == "ROOT"
@@ -191,7 +190,7 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
         gm.name = kv.first.material_name;
         gm.pbr_metallic_roughness.base_color_factor = {
             kv.first.color[0] / 255., kv.first.color[1] / 255., kv.first.color[2] / 255.,
-            kv.first.color[3] / 255.};
+            kv.first.transparency};
         gm.pbr_metallic_roughness.base_color_texture = kv.first.texture_index;
         gm.double_sided = kv.first.double_sided;
         gm.colorized = kv.first.colorized && kv.first.texture_index.has_value();

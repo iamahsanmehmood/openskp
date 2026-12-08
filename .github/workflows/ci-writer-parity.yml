@@ -2235,7 +2235,7 @@ jobs:
               print("\nPython, TypeScript, and .NET 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
           PY
 
-      - name: Run cross-language instanced-scene order parity check (all 6 ports)
+      - name: Run cross-language scene parity check (instanced + baked, all 6 ports)
         env:
           REPO_ROOT: ${{ github.workspace }}
         run: |
@@ -2252,10 +2252,11 @@ jobs:
           repo = pathlib.Path(os.environ["REPO_ROOT"]).resolve()
 
           def build_synthetic_model(builder, out_path: pathlib.Path) -> None:
-              # Non-RGB-sorted materials plus a nested Parent -> Child hierarchy
-              # where Parent has both its own faces and a child instance, so both
-              # face-encounter grouping order and post-order mesh/material
-              # registration are exercised.
+              # Non-RGB-sorted materials, a nested Parent -> Child hierarchy
+              # (where Parent has both its own faces and a child instance), and
+              # a two-sided front/back face, exercising face-encounter grouping
+              # order, front-before-back registration, and post-order instanced
+              # mesh/material registration.
               white = builder.add_material("White", (240, 235, 230))
               dark = builder.add_material("Dark", (30, 35, 40))
               warm = builder.add_material("Warm", (190, 110, 60))
@@ -2298,53 +2299,75 @@ jobs:
               for child in node.children:
                   dump_py_nodes(child, out)
 
+          def extract_py_mats(raw_mats):
+              mats = []
+              for m in raw_mats:
+                  pbr = m.get("pbrMetallicRoughness") or {}
+                  bcf = pbr.get("baseColorFactor") or [1.0, 1.0, 1.0, 1.0]
+                  tex_obj = pbr.get("baseColorTexture")
+                  has_tex = isinstance(tex_obj, dict) and tex_obj.get("index") is not None
+                  mats.append({
+                      "name": m.get("name") or "",
+                      "rgb": [round(float(x) * 255) for x in bcf[:3]],
+                      "alpha": float(bcf[3]),
+                      "double_sided": bool(m.get("doubleSided", False)),
+                      "has_tex": has_tex,
+                  })
+              return mats
+
           def run_python(paths):
               records = []
               for idx, p in enumerate(paths):
-                  scene = SkpFile.open(p).build_instanced_scene()
+                  skp = SkpFile.open(p)
+                  scene = skp.build_instanced_scene()
                   meshes = [
                       {
                           "id": mr.id,
                           "def_name": mr.definition_name,
                           "prims": [
-                              {"mat": pr.material_index, "unpainted_back": bool(pr.unpainted_back)}
+                              {
+                                  "mat": pr.material_index,
+                                  "unpainted_back": bool(pr.unpainted_back),
+                                  "tris": len(pr.indices) // 3,
+                              }
                               for pr in mr.primitives
                           ],
                       }
                       for mr in scene.mesh_resources
                   ]
-                  mats = []
-                  for m in scene.gltf_materials:
-                      pbr = m.get("pbrMetallicRoughness") or {}
-                      bcf = pbr.get("baseColorFactor") or [1.0, 1.0, 1.0, 1.0]
-                      tex_obj = pbr.get("baseColorTexture")
-                      has_tex = isinstance(tex_obj, dict) and tex_obj.get("index") is not None
-                      mats.append({
-                          "name": m.get("name") or "",
-                          "rgba": [round(float(x) * 255) for x in bcf[:4]],
-                          "double_sided": bool(m.get("doubleSided", False)),
-                          "has_tex": has_tex,
-                      })
                   nodes = []
                   dump_py_nodes(scene.scene_hierarchy, nodes)
                   curves = [
                       {"id": cr.id, "def_name": cr.definition_name, "count": len(cr.curves)}
                       for cr in scene.curve_resources
                   ]
+                  baked = skp.build_scene()
+                  baked_prims = [
+                      {
+                          "mat": int(pr.material_index),
+                          "unpainted_back": bool(pr.unpainted_back),
+                          "tris": len(pr.indices) // 3,
+                      }
+                      for pr in baked.glb_primitives
+                  ]
                   records.append({
                       "idx": idx,
                       "meshes": meshes,
-                      "materials": mats,
+                      "materials": extract_py_mats(scene.gltf_materials),
                       "nodes": nodes,
                       "curves": curves,
+                      "baked_prims": baked_prims,
+                      "baked_materials": extract_py_mats(baked.gltf_materials),
                   })
               return records
 
           def mat_equal(a, b):
               if a["name"] != b["name"] or a["double_sided"] != b["double_sided"] or a["has_tex"] != b["has_tex"]:
                   return False
+              if abs(float(a["alpha"]) - float(b["alpha"])) > 1e-6:
+                  return False
               if not a["has_tex"]:
-                  for x, y in zip(a["rgba"], b["rgba"]):
+                  for x, y in zip(a["rgb"], b["rgb"]):
                       if abs(x - y) > 1:
                           return False
               return True
@@ -2354,27 +2377,41 @@ jobs:
               py_meshes = [(m["id"], m["def_name"]) for m in py_rec["meshes"]]
               ot_meshes = [(m["id"], m["def_name"]) for m in ot_rec["meshes"]]
               if py_meshes != ot_meshes:
-                  errs.append(f"[{label}] {port} mesh order mismatch: py={py_meshes} vs {port}={ot_meshes}")
+                  errs.append(f"[{label}] {port} instanced mesh order mismatch: py={py_meshes} vs {port}={ot_meshes}")
 
-              py_prims = [[(p["mat"], p["unpainted_back"]) for p in m["prims"]] for m in py_rec["meshes"]]
-              ot_prims = [[(p["mat"], p["unpainted_back"]) for p in m["prims"]] for m in ot_rec["meshes"]]
+              py_prims = [[(p["mat"], p["unpainted_back"], p["tris"]) for p in m["prims"]] for m in py_rec["meshes"]]
+              ot_prims = [[(p["mat"], p["unpainted_back"], p["tris"]) for p in m["prims"]] for m in ot_rec["meshes"]]
               if py_prims != ot_prims:
-                  errs.append(f"[{label}] {port} primitive material-index order mismatch: py={py_prims} vs {port}={ot_prims}")
+                  errs.append(f"[{label}] {port} instanced primitive mismatch: py={py_prims} vs {port}={ot_prims}")
 
               py_mat_names = [m["name"] for m in py_rec["materials"]]
               ot_mat_names = [m["name"] for m in ot_rec["materials"]]
               if py_mat_names != ot_mat_names:
-                  errs.append(f"[{label}] {port} material name order mismatch: py={py_mat_names} vs {port}={ot_mat_names}")
+                  errs.append(f"[{label}] {port} instanced material name order mismatch: py={py_mat_names} vs {port}={ot_mat_names}")
               elif len(py_rec["materials"]) != len(ot_rec["materials"]) or any(
                   not mat_equal(a, b) for a, b in zip(py_rec["materials"], ot_rec["materials"])
               ):
-                  errs.append(f"[{label}] {port} material order mismatch (rgba/double_sided/texture)")
+                  errs.append(f"[{label}] {port} instanced material mismatch (rgb/alpha/double_sided/texture)")
 
               if py_rec["nodes"] != ot_rec["nodes"]:
-                  errs.append(f"[{label}] {port} node order mismatch: py_len={len(py_rec['nodes'])} vs {port}_len={len(ot_rec['nodes'])}")
+                  errs.append(f"[{label}] {port} instanced node order mismatch: py_len={len(py_rec['nodes'])} vs {port}_len={len(ot_rec['nodes'])}")
 
               if py_rec["curves"] != ot_rec["curves"]:
                   errs.append(f"[{label}] {port} curve resource order mismatch: py={py_rec['curves']} vs {port}={ot_rec['curves']}")
+
+              py_bprims = [(p["mat"], p["unpainted_back"], p["tris"]) for p in py_rec["baked_prims"]]
+              ot_bprims = [(p["mat"], p["unpainted_back"], p["tris"]) for p in ot_rec["baked_prims"]]
+              if py_bprims != ot_bprims:
+                  errs.append(f"[{label}] {port} baked primitive mismatch: py_len={len(py_bprims)} vs {port}_len={len(ot_bprims)}")
+
+              py_bmats = [m["name"] for m in py_rec["baked_materials"]]
+              ot_bmats = [m["name"] for m in ot_rec["baked_materials"]]
+              if py_bmats != ot_bmats:
+                  errs.append(f"[{label}] {port} baked material name order mismatch: py={py_bmats} vs {port}={ot_bmats}")
+              elif len(py_rec["baked_materials"]) != len(ot_rec["baked_materials"]) or any(
+                  not mat_equal(a, b) for a, b in zip(py_rec["baked_materials"], ot_rec["baked_materials"])
+              ):
+                  errs.append(f"[{label}] {port} baked material mismatch (rgb/alpha/double_sided/texture)")
               return errs
 
           with tempfile.TemporaryDirectory() as tmp:
@@ -2387,6 +2424,10 @@ jobs:
               fixtures = [
                   ("synthetic_order_classic.skp", syn_classic),
                   ("synthetic_order_vff.skp", syn_vff),
+                  ("SU_File.skp", repo / "packages/cpp/tests/fixtures/SU_File.skp"),
+                  ("style_transparency_on_2020.skp", repo / "packages/cpp/tests/fixtures/style_transparency_on_2020.skp"),
+                  ("style_transparency_on_2021.skp", repo / "packages/cpp/tests/fixtures/style_transparency_on_2021.skp"),
+                  ("capilla_quiroz_v17.skp", repo / "packages/cpp/tests/fixtures/capilla_quiroz_v17.skp"),
                   ("gondola_v20.skp", repo / "packages/python/tests/fixtures/gondola_v20.skp"),
                   ("legacy_v2019_synthetic.skp", repo / "packages/python/tests/fixtures/legacy_v2019_synthetic.skp"),
                   ("nesting_2021.skp", repo / "packages/python/tests/fixtures/nesting_2021.skp"),
@@ -2396,7 +2437,7 @@ jobs:
               ]
               for label, path in fixtures:
                   if not path.is_file():
-                      raise FileNotFoundError(f"Missing instanced parity fixture: {path}")
+                      raise FileNotFoundError(f"Missing scene parity fixture: {path}")
 
               manifest = work / "manifest.txt"
               manifest.write_text("\n".join(str(p) for _, p in fixtures) + "\n", encoding="utf-8")
@@ -2408,16 +2449,31 @@ jobs:
               ts_script = work / "instanced_ts.cjs"
               ts_script.write_text(
                   """const fs = require('fs');
-          const { buildInstancedScene } = require(__TS_PKG__);
+          const { buildInstancedScene, buildScene } = require(__TS_PKG__);
           function dumpNodes(node, out) {
             out.push([node.name || '', node.definitionName || '', node.meshResourceId || '', node.curveResourceId || '']);
             for (const c of node.children || []) dumpNodes(c, out);
+          }
+          function mapMats(list) {
+            return list.map(m => {
+              const pbr = (m && m.pbrMetallicRoughness) || {};
+              const bcf = pbr.baseColorFactor || [1, 1, 1, 1];
+              const hasTex = Boolean(pbr.baseColorTexture && typeof pbr.baseColorTexture.index === 'number');
+              return {
+                name: (m && m.name) || '',
+                rgb: bcf.slice(0, 3).map(x => Math.round(Number(x) * 255)),
+                alpha: Number(bcf[3]),
+                double_sided: Boolean(m && m.doubleSided),
+                has_tex: hasTex,
+              };
+            });
           }
           const paths = fs.readFileSync(process.argv[2], 'utf-8').split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
           const out = paths.map((p, idx) => {
             const buf = fs.readFileSync(p);
             const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
             const s = buildInstancedScene(ab);
+            const b = buildScene(ab);
             const nodes = [];
             dumpNodes(s.sceneHierarchy, nodes);
             return JSON.stringify({
@@ -2425,21 +2481,21 @@ jobs:
               meshes: s.meshResources.map(mr => ({
                 id: mr.id,
                 def_name: mr.definitionName || '',
-                prims: mr.primitives.map(pr => ({ mat: pr.materialIndex, unpainted_back: Boolean(pr.unpaintedBack) })),
+                prims: mr.primitives.map(pr => ({
+                  mat: pr.materialIndex,
+                  unpainted_back: Boolean(pr.unpaintedBack),
+                  tris: Math.floor(pr.indices.length / 3),
+                })),
               })),
-              materials: s.gltfMaterials.map(m => {
-                const pbr = (m && m.pbrMetallicRoughness) || {};
-                const bcf = pbr.baseColorFactor || [1, 1, 1, 1];
-                const hasTex = Boolean(pbr.baseColorTexture && typeof pbr.baseColorTexture.index === 'number');
-                return {
-                  name: (m && m.name) || '',
-                  rgba: bcf.slice(0, 4).map(x => Math.round(Number(x) * 255)),
-                  double_sided: Boolean(m && m.doubleSided),
-                  has_tex: hasTex,
-                };
-              }),
+              materials: mapMats(s.gltfMaterials),
               nodes,
               curves: (s.curveResources || []).map(cr => ({ id: cr.id, def_name: cr.definitionName || '', count: cr.curves.length })),
+              baked_prims: b.glbPrimitives.map(pr => ({
+                mat: pr.materialIndex,
+                unpainted_back: Boolean(pr.unpaintedBack),
+                tris: Math.floor(pr.indices.length / 3),
+              })),
+              baked_materials: mapMats(b.gltfMaterials),
             });
           });
           fs.writeFileSync(process.argv[3], out.join('\\n') + '\\n', 'utf-8');
@@ -2481,42 +2537,61 @@ jobs:
               foreach (var c in n.Children) DumpNodes(c, outList);
           }
 
-          var paths = File.ReadAllLines(args[0]).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
-          using var w = new StreamWriter(args[1], false, new System.Text.UTF8Encoding(false));
-          for (int idx = 0; idx < paths.Count; idx++)
+          static List<object> MapMats(IEnumerable<object> rawMats)
           {
-              var s = SkpFile.BuildInstancedScene(paths[idx]);
-              var nodes = new List<string[]>();
-              DumpNodes(s.SceneHierarchy, nodes);
               var materials = new List<object>();
-              foreach (var rawM in s.GltfMaterials)
+              foreach (var rawM in rawMats)
               {
                   var m = rawM as IDictionary<string, object>;
                   string name = m != null && m.TryGetValue("name", out var nv) && nv is string ns ? ns : "";
                   bool ds = m != null && m.TryGetValue("doubleSided", out var dsv) && dsv is bool dsb && dsb;
                   var pbr = m != null && m.TryGetValue("pbrMetallicRoughness", out var pv) ? pv as IDictionary<string, object> : null;
-                  int[] rgba = new[] { 255, 255, 255, 255 };
+                  int[] rgb = new[] { 255, 255, 255 };
+                  double alpha = 1.0;
                   if (pbr != null && pbr.TryGetValue("baseColorFactor", out var bcfObj) && bcfObj is double[] bcf && bcf.Length >= 4)
                   {
-                      rgba = new[] {
-                          (int)Math.Round(bcf[0] * 255.0), (int)Math.Round(bcf[1] * 255.0),
-                          (int)Math.Round(bcf[2] * 255.0), (int)Math.Round(bcf[3] * 255.0),
+                      rgb = new[] {
+                          (int)Math.Round(bcf[0] * 255.0),
+                          (int)Math.Round(bcf[1] * 255.0),
+                          (int)Math.Round(bcf[2] * 255.0),
                       };
+                      alpha = bcf[3];
                   }
                   bool hasTex = pbr != null && pbr.TryGetValue("baseColorTexture", out var tv) && tv is IDictionary<string, object> td && td.ContainsKey("index");
-                  materials.Add(new { name, rgba, double_sided = ds, has_tex = hasTex });
+                  materials.Add(new { name, rgb, alpha, double_sided = ds, has_tex = hasTex });
               }
+              return materials;
+          }
+
+          var paths = File.ReadAllLines(args[0]).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+          using var w = new StreamWriter(args[1], false, new System.Text.UTF8Encoding(false));
+          for (int idx = 0; idx < paths.Count; idx++)
+          {
+              var s = SkpFile.BuildInstancedScene(paths[idx]);
+              var b = SkpFile.BuildScene(paths[idx]);
+              var nodes = new List<string[]>();
+              DumpNodes(s.SceneHierarchy, nodes);
               w.WriteLine(JsonSerializer.Serialize(new
               {
                   idx,
                   meshes = s.MeshResources.Select(mr => new {
                       id = mr.Id,
                       def_name = mr.DefinitionName ?? "",
-                      prims = mr.Primitives.Select(pr => new { mat = pr.MaterialIndex, unpainted_back = pr.UnpaintedBack }).ToList(),
+                      prims = mr.Primitives.Select(pr => new {
+                          mat = pr.MaterialIndex,
+                          unpainted_back = pr.UnpaintedBack,
+                          tris = pr.Indices.Length / 3,
+                      }).ToList(),
                   }).ToList(),
-                  materials,
+                  materials = MapMats(s.GltfMaterials),
                   nodes,
                   curves = s.CurveResources.Select(cr => new { id = cr.Id, def_name = cr.DefinitionName ?? "", count = cr.Curves.Count }).ToList(),
+                  baked_prims = b.GlbPrimitives.Select(pr => new {
+                      mat = pr.MaterialIndex,
+                      unpainted_back = pr.UnpaintedBack,
+                      tris = pr.Indices.Length / 3,
+                  }).ToList(),
+                  baked_materials = MapMats(b.GltfMaterials),
               }));
           }
           """,
@@ -2540,37 +2615,58 @@ jobs:
             for (final c in n.children) dumpNodes(c, out);
           }
 
+          List<Map<String, dynamic>> mapMats(List<Map<String, dynamic>> rawMats) {
+            final materials = <Map<String, dynamic>>[];
+            for (final m in rawMats) {
+              final pbr = (m['pbrMetallicRoughness'] as Map<String, dynamic>?) ?? const {};
+              final bcf = (pbr['baseColorFactor'] as List?) ?? const [1.0, 1.0, 1.0, 1.0];
+              final texObj = pbr['baseColorTexture'] as Map<String, dynamic>?;
+              materials.add({
+                'name': (m['name'] as String?) ?? '',
+                'rgb': [for (var k = 0; k < 3; k++) ((bcf[k] as num).toDouble() * 255.0).round()],
+                'alpha': (bcf[3] as num).toDouble(),
+                'double_sided': m['doubleSided'] == true,
+                'has_tex': texObj != null && texObj['index'] != null,
+              });
+            }
+            return materials;
+          }
+
           void main(List<String> args) {
             final paths = File(args[0]).readAsLinesSync().map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
             final lines = <String>[];
             for (var idx = 0; idx < paths.length; idx++) {
-              final s = SkpFile.open(paths[idx]).buildInstancedScene();
+              final skp = SkpFile.open(paths[idx]);
+              final s = skp.buildInstancedScene();
+              final b = skp.buildScene();
               final nodes = <List<String>>[];
               dumpNodes(s.sceneHierarchy, nodes);
-              final materials = <Map<String, dynamic>>[];
-              for (final m in s.gltfMaterials) {
-                final pbr = (m['pbrMetallicRoughness'] as Map<String, dynamic>?) ?? const {};
-                final bcf = (pbr['baseColorFactor'] as List?) ?? const [1.0, 1.0, 1.0, 1.0];
-                final texObj = pbr['baseColorTexture'] as Map<String, dynamic>?;
-                materials.add({
-                  'name': (m['name'] as String?) ?? '',
-                  'rgba': [for (var k = 0; k < 4; k++) ((bcf[k] as num).toDouble() * 255.0).round()],
-                  'double_sided': m['doubleSided'] == true,
-                  'has_tex': texObj != null && texObj['index'] != null,
-                });
-              }
               lines.add(jsonEncode({
                 'idx': idx,
                 'meshes': [
                   for (final mr in s.meshResources) {
                     'id': mr.id,
                     'def_name': mr.definitionName,
-                    'prims': [for (final pr in mr.primitives) {'mat': pr.materialIndex, 'unpainted_back': pr.unpaintedBack}],
+                    'prims': [
+                      for (final pr in mr.primitives) {
+                        'mat': pr.materialIndex,
+                        'unpainted_back': pr.unpaintedBack,
+                        'tris': pr.indices.length ~/ 3,
+                      }
+                    ],
                   }
                 ],
-                'materials': materials,
+                'materials': mapMats(s.gltfMaterials),
                 'nodes': nodes,
                 'curves': [for (final cr in s.curveResources) {'id': cr.id, 'def_name': cr.definitionName, 'count': cr.curves.length}],
+                'baked_prims': [
+                  for (final pr in b.glbPrimitives) {
+                    'mat': pr.materialIndex,
+                    'unpainted_back': pr.unpaintedBack,
+                    'tris': pr.indices.length ~/ 3,
+                  }
+                ],
+                'baked_materials': mapMats(b.gltfMaterials),
               }));
             }
             File(args[1]).writeAsStringSync(lines.join('\\n') + '\\n');
@@ -2591,6 +2687,7 @@ jobs:
                   """#include <cmath>
           #include <cstdio>
           #include <fstream>
+          #include <iomanip>
           #include <sstream>
           #include <string>
           #include <vector>
@@ -2620,6 +2717,23 @@ jobs:
             for (const auto& c : n.children) dump_nodes(c, os, first);
           }
 
+          static void dump_mats(const std::vector<openskp::GltfMaterial>& mats, std::ostringstream& os) {
+            os << '[';
+            for (std::size_t gi = 0; gi < mats.size(); ++gi) {
+              if (gi) os << ',';
+              const auto& m = mats[gi];
+              const auto& bcf = m.pbr_metallic_roughness.base_color_factor;
+              os << "{\\"name\\":" << jstr(m.name) << ",\\"rgb\\":["
+                 << static_cast<int>(std::llround(bcf[0] * 255.0)) << ','
+                 << static_cast<int>(std::llround(bcf[1] * 255.0)) << ','
+                 << static_cast<int>(std::llround(bcf[2] * 255.0)) << "]"
+                 << ",\\"alpha\\":" << std::setprecision(17) << bcf[3]
+                 << ",\\"double_sided\\":" << (m.double_sided ? "true" : "false")
+                 << ",\\"has_tex\\":" << (m.pbr_metallic_roughness.base_color_texture.has_value() ? "true" : "false") << '}';
+            }
+            os << ']';
+          }
+
           int main(int argc, char** argv) {
             if (argc < 3) return 2;
             std::ifstream in(argv[1]);
@@ -2629,7 +2743,9 @@ jobs:
             while (std::getline(in, line)) {
               while (!line.empty() && (line.back() == '\\r' || line.back() == '\\n')) line.pop_back();
               if (line.empty()) continue;
-              auto s = openskp::SkpFile::open(line).build_instanced_scene();
+              auto skp = openskp::SkpFile::open(line);
+              auto s = skp.build_instanced_scene();
+              auto b = skp.build_scene();
               std::ostringstream os;
               os << "{\\"idx\\":" << idx++ << ",\\"meshes\\":[";
               for (std::size_t mi = 0; mi < s.mesh_resources.size(); ++mi) {
@@ -2640,24 +2756,14 @@ jobs:
                   if (pi) os << ',';
                   const auto& pr = mr.primitives[pi];
                   os << "{\\"mat\\":" << pr.material_index
-                     << ",\\"unpainted_back\\":" << (pr.unpainted_back ? "true" : "false") << '}';
+                     << ",\\"unpainted_back\\":" << (pr.unpainted_back ? "true" : "false")
+                     << ",\\"tris\\":" << (pr.indices.size() / 3) << '}';
                 }
                 os << "]}";
               }
-              os << "],\\"materials\\":[";
-              for (std::size_t gi = 0; gi < s.gltf_materials.size(); ++gi) {
-                if (gi) os << ',';
-                const auto& m = s.gltf_materials[gi];
-                const auto& bcf = m.pbr_metallic_roughness.base_color_factor;
-                os << "{\\"name\\":" << jstr(m.name) << ",\\"rgba\\":["
-                   << static_cast<int>(std::llround(bcf[0] * 255.0)) << ','
-                   << static_cast<int>(std::llround(bcf[1] * 255.0)) << ','
-                   << static_cast<int>(std::llround(bcf[2] * 255.0)) << ','
-                   << static_cast<int>(std::llround(bcf[3] * 255.0)) << "]"
-                   << ",\\"double_sided\\":" << (m.double_sided ? "true" : "false")
-                   << ",\\"has_tex\\":" << (m.pbr_metallic_roughness.base_color_texture.has_value() ? "true" : "false") << '}';
-              }
-              os << "],\\"nodes\\":[";
+              os << "],\\"materials\\":";
+              dump_mats(s.gltf_materials, os);
+              os << ",\\"nodes\\":[";
               bool first = true;
               dump_nodes(s.scene_hierarchy, os, first);
               os << "],\\"curves\\":[";
@@ -2667,7 +2773,17 @@ jobs:
                 os << "{\\"id\\":" << jstr(cr.id) << ",\\"def_name\\":" << jstr(cr.definition_name)
                    << ",\\"count\\":" << cr.curves.size() << '}';
               }
-              os << "]}";
+              os << "],\\"baked_prims\\":[";
+              for (std::size_t pi = 0; pi < b.glb_primitives.size(); ++pi) {
+                if (pi) os << ',';
+                const auto& pr = b.glb_primitives[pi];
+                os << "{\\"mat\\":" << pr.material_index
+                   << ",\\"unpainted_back\\":" << (pr.unpainted_back ? "true" : "false")
+                   << ",\\"tris\\":" << (pr.indices.size() / 3) << '}';
+              }
+              os << "],\\"baked_materials\\":";
+              dump_mats(b.gltf_materials, os);
+              os << "}";
               out << os.str() << '\\n';
             }
             return 0;
@@ -2717,7 +2833,7 @@ jobs:
           use std::fmt::Write as _;
           use std::fs::{self, File};
           use std::io::{BufWriter, Write};
-          use openskp::{InstancedNode, ParseOptions, SkpFile};
+          use openskp::{GltfMaterial, InstancedNode, ParseOptions, SkpFile};
 
           fn jstr(s: &str) -> String {
               let mut out = String::with_capacity(s.len() + 2);
@@ -2749,13 +2865,33 @@ jobs:
               for c in &n.children { dump_nodes(c, out, first); }
           }
 
+          fn dump_mats(mats: &[GltfMaterial], out: &mut String) {
+              out.push('[');
+              for (gi, m) in mats.iter().enumerate() {
+                  if gi > 0 { out.push(','); }
+                  let bcf = m.pbr_metallic_roughness.base_color_factor;
+                  let has_tex = m.pbr_metallic_roughness.base_color_texture.is_some();
+                  let _ = write!(
+                      out, "{{\\"name\\":{},\\"rgb\\":[{},{},{}],\\"alpha\\":{:.17},\\"double_sided\\":{},\\"has_tex\\":{}}}",
+                      jstr(&m.name),
+                      (bcf[0] * 255.0).round() as i32, (bcf[1] * 255.0).round() as i32,
+                      (bcf[2] * 255.0).round() as i32, bcf[3],
+                      if m.double_sided { "true" } else { "false" },
+                      if has_tex { "true" } else { "false" },
+                  );
+              }
+              out.push(']');
+          }
+
           fn main() -> Result<(), Box<dyn std::error::Error>> {
               let args: Vec<String> = env::args().collect();
               let manifest = fs::read_to_string(&args[1])?;
               let mut w = BufWriter::new(File::create(&args[2])?);
               let opts = ParseOptions::default();
               for (idx, line) in manifest.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
-                  let scene = SkpFile::open(line)?.build_instanced_scene(&opts)?;
+                  let skp = SkpFile::open(line)?;
+                  let scene = skp.build_instanced_scene(&opts)?;
+                  let baked = skp.build_scene(&opts)?;
                   let mut s = String::new();
                   let _ = write!(s, "{{\\"idx\\":{idx},\\"meshes\\":[");
                   for (mi, mr) in scene.mesh_resources.iter().enumerate() {
@@ -2764,27 +2900,16 @@ jobs:
                       for (pi, pr) in mr.primitives.iter().enumerate() {
                           if pi > 0 { s.push(','); }
                           let _ = write!(
-                              s, "{{\\"mat\\":{},\\"unpainted_back\\":{}}}",
-                              pr.material_index, if pr.unpainted_back { "true" } else { "false" }
+                              s, "{{\\"mat\\":{},\\"unpainted_back\\":{},\\"tris\\":{}}}",
+                              pr.material_index, if pr.unpainted_back { "true" } else { "false" },
+                              pr.indices.len() / 3
                           );
                       }
                       s.push_str("]}");
                   }
-                  s.push_str("],\\"materials\\":[");
-                  for (gi, m) in scene.gltf_materials.iter().enumerate() {
-                      if gi > 0 { s.push(','); }
-                      let bcf = m.pbr_metallic_roughness.base_color_factor;
-                      let has_tex = m.pbr_metallic_roughness.base_color_texture.is_some();
-                      let _ = write!(
-                          s, "{{\\"name\\":{},\\"rgba\\":[{},{},{},{}],\\"double_sided\\":{},\\"has_tex\\":{}}}",
-                          jstr(&m.name),
-                          (bcf[0] * 255.0).round() as i32, (bcf[1] * 255.0).round() as i32,
-                          (bcf[2] * 255.0).round() as i32, (bcf[3] * 255.0).round() as i32,
-                          if m.double_sided { "true" } else { "false" },
-                          if has_tex { "true" } else { "false" },
-                      );
-                  }
-                  s.push_str("],\\"nodes\\":[");
+                  s.push_str("],\\"materials\\":");
+                  dump_mats(&scene.gltf_materials, &mut s);
+                  s.push_str(",\\"nodes\\":[");
                   let mut first = true;
                   dump_nodes(&scene.scene_hierarchy, &mut s, &mut first);
                   s.push_str("],\\"curves\\":[");
@@ -2792,7 +2917,18 @@ jobs:
                       if ci > 0 { s.push(','); }
                       let _ = write!(s, "{{\\"id\\":{},\\"def_name\\":{},\\"count\\":{}}}", jstr(&cr.id), jstr(&cr.definition_name), cr.curves.len());
                   }
-                  s.push_str("]}");
+                  s.push_str("],\\"baked_prims\\":[");
+                  for (pi, pr) in baked.glb_primitives.iter().enumerate() {
+                      if pi > 0 { s.push(','); }
+                      let _ = write!(
+                          s, "{{\\"mat\\":{},\\"unpainted_back\\":{},\\"tris\\":{}}}",
+                          pr.material_index, if pr.unpainted_back { "true" } else { "false" },
+                          pr.indices.len() / 3
+                      );
+                  }
+                  s.push_str("],\\"baked_materials\\":");
+                  dump_mats(&baked.gltf_materials, &mut s);
+                  s.push('}');
                   writeln!(w, "{s}")?;
               }
               Ok(())
@@ -2833,20 +2969,20 @@ jobs:
                           file_ok = False
                   if file_ok:
                       print(
-                          f"  PASS [instanced-order]: {label} "
-                          f"(meshes={len(py_rec['meshes'])}, "
-                          f"prims={sum(len(m['prims']) for m in py_rec['meshes'])}, "
-                          f"mats={len(py_rec['materials'])}, "
-                          f"nodes={len(py_rec['nodes'])}; all 6 ports match by position)"
+                          f"  PASS [scene-parity]: {label} "
+                          f"(inst_meshes={len(py_rec['meshes'])}, "
+                          f"baked_prims={len(py_rec['baked_prims'])}, "
+                          f"baked_mats={len(py_rec['baked_materials'])}, "
+                          f"tris={sum(p['tris'] for p in py_rec['baked_prims'])}; all 6 ports match by position)"
                       )
 
               if failures:
-                  print("\nINSTANCED-SCENE ORDER PARITY CHECK FAILED:", file=sys.stderr)
+                  print("\nSCENE PARITY CHECK FAILED:", file=sys.stderr)
                   for f in failures:
                       print(f"  - {f}", file=sys.stderr)
                   sys.exit(1)
 
-              print(f"\nAll 6 ports passed instanced-scene order parity checks across all {len(fixtures)} models.")
+              print(f"\nAll 6 ports passed instanced + baked scene parity checks across all {len(fixtures)} models.")
           PY
 
   required:
