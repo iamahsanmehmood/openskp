@@ -65,6 +65,19 @@ print(result.model_data_bytes_before, "->", result.model_data_bytes_after)
 
 `result.to_dict()` returns a JSON-serializable `dict`, and `result.format_text()` returns the plain-ASCII report printed by the CLI.
 
+## TypeScript / Browser API
+
+TypeScript exports `purge(input, { dryRun })` (browser and Node.js, operating on `Uint8Array` / `ArrayBuffer` without mutating the input), `purgeFile(srcPath, dstPath, { dryRun })` (Node.js, atomic write, refuses same-file overwrite), `formatPurgeResult(result)`, and `npx openskp purge INPUT [OUTPUT] [--dry-run] [--json]`:
+
+```typescript
+import { purge } from 'openskp';
+
+const preview = purge(skpBytes, { dryRun: true });
+const { data } = purge(skpBytes);
+```
+
+Because JavaScript operates on an in-memory buffer, `model.dat` sizes of 4 GiB or larger are rejected cleanly and directed to the streaming Python CLI (`openskp purge`).
+
 ## What Is Removed — and What Is Kept
 
 Every rule follows **"when unsure, keep"**:

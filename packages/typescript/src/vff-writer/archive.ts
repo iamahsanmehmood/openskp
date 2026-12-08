@@ -32,7 +32,7 @@ const ZIP64_EXTRA = (() => {
   return buf;
 })();
 
-const VFF_TRAILER_PREFIX = new Uint8Array([0x56, 0x46, 0x46, 0x08, 0x00, 0x01, 0x00]);
+export const VFF_TRAILER_PREFIX = new Uint8Array([0x56, 0x46, 0x46, 0x08, 0x00, 0x01, 0x00]);
 
 export class ZipEntry {
   readonly name: string;
@@ -293,12 +293,38 @@ export function integrityWord(entries: readonly ZipEntry[]): number {
   return crc32Bytes(combined);
 }
 
-function headerWordOffset(data: Uint8Array): number {
+export function headerWordOffset(data: Uint8Array): number {
   const start = findSubarray(data, VFF_TRAILER_PREFIX);
   if (start < 0 || start + 13 > data.length) {
     throw new Error('not a VFF container (no 13-byte header)');
   }
   return start + 9;
+}
+
+/**
+ * Compute SketchUp's VFF header integrity word from ZIP entry CRC-32s.
+ *
+ * Mirrors Python's `_vff_integrity_word_from_crcs`: applies reflected CRC-32
+ * without pre-inversion and with post-inversion to each even-indexed entry's
+ * CRC-32 word, then standard CRC-32 to each odd-indexed entry's
+ * `(crc - 42) >>> 0` word. Matches genuine SketchUp 2021-2026 saves for any
+ * entry count and any `meta/meta.dat` position.
+ */
+export function vffIntegrityWordFromCrcs(crcs: readonly number[]): number {
+  let c = 0;
+  const word = new Uint8Array(4);
+  const view = new DataView(word.buffer);
+  for (let i = 0; i < crcs.length; i += 2) {
+    view.setUint32(0, crcs[i] >>> 0, true);
+    c = (_crcRegister(word, c) ^ 0xffffffff) >>> 0;
+  }
+  for (let i = 1; i < crcs.length; i += 2) {
+    view.setUint32(0, (crcs[i] - 42) >>> 0, true);
+    let reg = (c ^ 0xffffffff) >>> 0;
+    reg = _crcRegister(word, reg);
+    c = (reg ^ 0xffffffff) >>> 0;
+  }
+  return c >>> 0;
 }
 
 export function storedIntegrityWord(data: Uint8Array): number {

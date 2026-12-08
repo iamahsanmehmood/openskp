@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — TypeScript: purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge`, `purgeFile`, `npx openskp purge`) (#825, #731)
+
+- Ported `openskp.purge` for SketchUp 2021+ (VFF) `.skp` files to TypeScript (`packages/typescript/src/purge.ts`, `docs/PURGE.md`), working directly on `Uint8Array` / `ArrayBuffer` in both browsers and Node.js without native dependencies or modifying the input:
+  - Removes unreachable component/group definitions (including nested unused definitions, stripping entity IDs inside removed definitions from scene `714B` hidden-entities lists), unused paint materials and their archive files (preserving `30D6` selected material, `CA32 != 0` layer/image materials, and shared textures), unused tags (never removing `Layer0`, resetting an unused active `3A9A` tag to `Layer0`, stripping removed IDs from scene `7150` lists, and removing unreferenced `materials/Layer_*` folders), empty tag folders recursively (stripping removed IDs from scene `7159` lists), unused styles (keeping active `697A`, working-copy `697B`, scene `714C` styles, and shared style assets), and orphaned definition thumbnails.
+  - Copies untouched archive entries' raw compressed payloads verbatim, handles SketchUp 2021.0/2021.1 files that omit `0063` container size words without inventing them, recomputes the SketchUp 2021–2026 VFF header integrity word (`vffIntegrityWordFromCrcs`), and rejects `>= 4 GiB` `model.dat` buffers with a clear `SkpParseError` directing users to the streaming Python CLI.
+  - Added `purge()`, `purgeFile()` (Node.js atomic `.purge-tmp` write with same-file overwrite protection), `formatPurgeResult()`, and `npx openskp purge FILE [OUTPUT] [--dry-run] [--json]` in `packages/typescript/src/cli.ts`.
+- Verified 100% exact count/size parity against Python's `openskp.purge` across all 33 TypeScript 2021+ VFF test fixtures and 59 SketchUp 2021.0/2021.1 real models (`{21.0.339}`: 52, `{21.0.0}`: 6, `{21.1.332}`: 1), with all outputs opening cleanly in SketchUp 2025's `SketchUpAPI.dll` (`rc=0`, `status=0`).
+
 ### Added — Writer Parity CI: multi-dictionary `attribute_dicts` parity across all six classic writers and all four 2021+ VFF writers (#285)
 
 - Added the 6-way classic `multi_attr_dicts` parity scenario to `.github/workflows/ci-writer-parity.yml` covering model, solid material, textured material (including an empty dictionary), layer, component definition, definition face and circle, nested instance and group instance, root group and instance, and root face and circle with caller-ordered non-alphabetical dictionaries, verifying both parsed dictionary order/values and 0-byte-difference parity across Python, TypeScript, .NET, Dart, C++, and Rust.
