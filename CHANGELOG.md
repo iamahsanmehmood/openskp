@@ -7,10 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — C++ and Rust: full Mapbox Earcut triangulation for multi-hole faces, plus 6-language concave/holed area checks (#285)
+
+- Replaced the hand-rolled ear-clipper in C++ (`packages/cpp/src/earcut.cpp`) and Rust (`packages/rust/src/earcut.rs`) with arena-indexed, dependency-free ports of Mapbox Earcut matching `.NET`'s `Earcut.cs` and Dart's `earcut.dart` (retaining the overlapping-hole filter path): holes are now sorted monotonically in X, bridge vertices are selected with ray-cast visibility checks, and Earcut's Z-order spatial indexing plus cure/split fallback passes are included.
+- Added end-to-end writer-to-scene concave and multi-hole face-area tests (`L`, `U`, 5-tooth comb, rectangle with 3 holes, `L` with 3 holes, `U` with 3 holes, and a tilted 3D `U` with a hole) across all six languages (`packages/python/tests/test_concave_holed_triangulation.py`, `packages/typescript/tests/concave-holed-triangulation.test.ts`, `packages/dotnet/OpenSkp.Tests/TriangulatorTests.cs`, `packages/dart/test/triangulator_test.dart`, `packages/cpp/tests/triangulator_test.cpp`, and `packages/rust/tests/triangulator_test.rs`).
+- **Changed results:** in C++ and Rust, multi-hole faces that previously under-covered now match exact face area (e.g., `Rect_3holes` moves from 10 triangles / 2,230.00 in² to 20 triangles / 5,160.00 in², and `fixtures/Untitled.skp` moves from 16,883 surface triangles / 89.7256 m² to 18,636 surface triangles / 92.7858 m², matching TypeScript, .NET, and Dart). Python (`mapbox-earcut`), TypeScript (`earcut`), .NET (`Earcut.cs`), and Dart (`earcut.dart`) are unchanged and already covered 100% of every tested shape.
+
 ### Fixed — Python: `openskp info` escapes control characters in tag and material names
 
 - `openskp info`'s text output printed tag and material names exactly as the file stored them, so a downloaded `.skp` whose tag name holds a newline forged an extra row in the summary table, and one whose material name holds an ANSI escape sequence drove the terminal. Both lists now go through the same control-character escaping `openskp diff` already applies to the names it prints: `\n`, `\r`, `\t`, other `Cc`/`Zl`/`Zp` characters and `0x7F` are escaped, and a name with leading or trailing whitespace is quoted so its padding stays visible. `--json` output is unchanged, since JSON escapes on its own.
 - **Changed results:** `openskp info` text output only, and only for a name that holds a control character or edge whitespace; every other name prints exactly as before.
+
 ### Fixed — Python: support SketchUp 2021.0/2021.1 files without `0063` container size words in `purge` and `repair`, and strip removed entity IDs from scene `714B` lists (#825, #827, #731)
 
 - Fixed `openskp.purge` (`packages/python/src/openskp/purge.py`) and `openskp.repair` (`packages/python/src/openskp/repair.py`) so SketchUp 2021.0 and 2021.1 VFF files—whose `F401`, `F901`, `7017`, and `7117` containers omit the 10-byte `0063` high-size word—purge and repair cleanly without inventing `0063` records on containers that do not have them.
