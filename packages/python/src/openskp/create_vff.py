@@ -264,6 +264,8 @@ def _curve_points(
     radius = float(radius)
     if not math.isfinite(radius):
         raise SkpWriteError("a curve radius must be finite")
+    if radius <= 0:
+        raise SkpWriteError(f"a curve radius must be positive, got {radius}")
     unit_normal = _normalized(normal)
     u, w = _circle_basis(unit_normal)
     if start_angle is None or end_angle is None:

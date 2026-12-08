@@ -746,7 +746,14 @@ class _GltfMaterialCache:
                 raw_factor[3],
             ]
         elif is_colorized and not colorize_baked:
-            base_color_factor = list(raw_factor)
+            # The unbaked image is multiplied by the material colour, and glTF's
+            # baseColorFactor is linear like the untextured branch above.
+            base_color_factor = [
+                _srgb_to_linear(raw_factor[0]),
+                _srgb_to_linear(raw_factor[1]),
+                _srgb_to_linear(raw_factor[2]),
+                raw_factor[3],
+            ]
         else:
             base_color_factor = [1.0, 1.0, 1.0, raw_factor[3]]
 

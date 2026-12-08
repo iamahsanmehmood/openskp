@@ -262,5 +262,81 @@ TEST_P(SceneCaptureFlags, ResolvesHiddenEntitiesByVersion) {
 INSTANTIATE_TEST_SUITE_P(Years, SceneCaptureFlags,
                          ::testing::Values(2015, 2016, 2017, 2018, 2019, 2020));
 
+TEST(SceneCaptureFlagsSu2025, ReadsAllFourScenesSavedAs2017) {
+  auto skp = SkpFile::open(test::fixture("garden_studio_su2017.skp"));
+  const auto model = skp.parse();
+  ASSERT_EQ(model.pages.size(), 4u);
+  EXPECT_EQ(model.pages[0].name, "Garden");
+  EXPECT_EQ(model.pages[1].name, "Deck");
+  EXPECT_EQ(model.pages[2].name, "Inside");
+  EXPECT_EQ(model.pages[3].name, "Plan");
+  EXPECT_TRUE(model.pages[0].selected);
+  EXPECT_FALSE(model.pages[1].selected);
+  EXPECT_FALSE(model.pages[2].selected);
+  EXPECT_FALSE(model.pages[3].selected);
+
+  for (const auto& p : model.pages) {
+    EXPECT_EQ(p.capture_flags, 0x3FFu) << p.name;
+    EXPECT_TRUE(p.hidden_entity_ids.empty()) << p.name;
+    for (const auto& [prop_name, getter] : all_use_props()) {
+      EXPECT_EQ(getter(p), true) << p.name << "." << prop_name;
+    }
+  }
+
+  const auto& garden = model.pages[0];
+  ASSERT_TRUE(garden.eye.has_value() && garden.target.has_value() && garden.up.has_value());
+  EXPECT_FALSE(garden.parallel);
+  EXPECT_NEAR(garden.fov, 40.0, 1e-6);
+  EXPECT_NEAR((*garden.eye)[0], -374.01574803, 1e-6);
+  EXPECT_NEAR((*garden.eye)[1], -511.81102362, 1e-6);
+  EXPECT_NEAR((*garden.eye)[2], 204.724409448, 1e-6);
+  EXPECT_NEAR((*garden.target)[0], 11.811023622, 1e-6);
+  EXPECT_NEAR((*garden.target)[1], -23.622047244, 1e-6);
+  EXPECT_NEAR((*garden.target)[2], 47.244094488, 1e-6);
+  EXPECT_NEAR((*garden.up)[0], 0.15212912302148635, 1e-9);
+  EXPECT_NEAR((*garden.up)[1], 0.1924899107618807, 1e-9);
+  EXPECT_NEAR((*garden.up)[2], 0.9694350747644718, 1e-9);
+  EXPECT_TRUE(garden.hidden_layers.empty());
+
+  const auto& deck = model.pages[1];
+  ASSERT_TRUE(deck.eye.has_value() && deck.target.has_value() && deck.up.has_value());
+  EXPECT_FALSE(deck.parallel);
+  EXPECT_NEAR(deck.fov, 55.0, 1e-6);
+  EXPECT_NEAR((*deck.eye)[0], 181.102362204, 1e-6);
+  EXPECT_NEAR((*deck.eye)[1], -267.716535432, 1e-6);
+  EXPECT_NEAR((*deck.eye)[2], 68.897637795, 1e-6);
+  EXPECT_NEAR((*deck.target)[0], -7.874015748, 1e-6);
+  EXPECT_NEAR((*deck.target)[1], 15.748031496, 1e-6);
+  EXPECT_NEAR((*deck.target)[2], 47.244094488, 1e-6);
+  EXPECT_TRUE(deck.hidden_layers.empty());
+
+  const auto& inside = model.pages[2];
+  ASSERT_TRUE(inside.eye.has_value() && inside.target.has_value() && inside.up.has_value());
+  EXPECT_FALSE(inside.parallel);
+  EXPECT_NEAR(inside.fov, 38.0, 1e-6);
+  EXPECT_NEAR((*inside.eye)[0], -236.22047244, 1e-6);
+  EXPECT_NEAR((*inside.eye)[1], -255.90551181, 1e-6);
+  EXPECT_NEAR((*inside.eye)[2], 354.33070866, 1e-6);
+  EXPECT_EQ(inside.hidden_layers, (std::vector<std::string>{"Roof", "Annotations"}));
+
+  const auto& plan = model.pages[3];
+  ASSERT_TRUE(plan.eye.has_value() && plan.target.has_value() && plan.up.has_value());
+  EXPECT_TRUE(plan.parallel);
+  EXPECT_NEAR(plan.ortho_height, 669.29133858, 1e-6);
+  EXPECT_NEAR((*plan.eye)[0], 0.0, 1e-6);
+  EXPECT_NEAR((*plan.eye)[1], -39.37007874, 1e-6);
+  EXPECT_NEAR((*plan.eye)[2], 1574.8031496, 1e-6);
+  EXPECT_NEAR((*plan.target)[0], 0.0, 1e-6);
+  EXPECT_NEAR((*plan.target)[1], -39.37007874, 1e-6);
+  EXPECT_NEAR((*plan.target)[2], 0.0, 1e-6);
+  EXPECT_NEAR((*plan.up)[0], 0.0, 1e-9);
+  EXPECT_NEAR((*plan.up)[1], 1.0, 1e-9);
+  EXPECT_NEAR((*plan.up)[2], 0.0, 1e-9);
+  EXPECT_TRUE(plan.hidden_layers.empty());
+
+  const auto inst = skp.build_instanced_scene();
+  EXPECT_EQ(inst.pages.size(), 4u);
+}
+
 }  // namespace
 }  // namespace openskp

@@ -310,3 +310,72 @@ fn classic_2015_to_2020_resolves_hidden_entities_by_version() {
         }
     }
 }
+
+#[test]
+fn su2025_saved_as_2017_reads_all_four_scenes() {
+    let skp = SkpFile::open(cpp_fixture("garden_studio_su2017.skp")).unwrap();
+    let model = skp.parse(&ParseOptions::default()).unwrap();
+    let names: Vec<&str> = model.pages.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Garden", "Deck", "Inside", "Plan"]);
+    let selected: Vec<bool> = model.pages.iter().map(|p| p.selected).collect();
+    assert_eq!(selected, [true, false, false, false]);
+
+    for p in &model.pages {
+        assert_eq!(p.capture_flags, Some(0x3FF), "{}", p.name);
+        assert!(p.hidden_entity_ids.is_empty(), "{}", p.name);
+        for &(prop_name, getter) in &ALL_USE_PROPS {
+            assert_eq!(getter(p), Some(true), "{}.{prop_name}", p.name);
+        }
+    }
+
+    let garden = &model.pages[0];
+    assert!(!garden.parallel);
+    assert!((garden.fov - 40.0).abs() < 1e-6);
+    let ge = garden.eye.expect("garden eye");
+    assert!((ge[0] - (-374.01574803)).abs() < 1e-6);
+    assert!((ge[1] - (-511.81102362)).abs() < 1e-6);
+    assert!((ge[2] - 204.724409448).abs() < 1e-6);
+    let gt = garden.target.expect("garden target");
+    assert!((gt[0] - 11.811023622).abs() < 1e-6);
+    assert!((gt[1] - (-23.622047244)).abs() < 1e-6);
+    assert!((gt[2] - 47.244094488).abs() < 1e-6);
+    let gu = garden.up.expect("garden up");
+    assert!((gu[0] - 0.15212912302148635).abs() < 1e-9);
+    assert!((gu[1] - 0.1924899107618807).abs() < 1e-9);
+    assert!((gu[2] - 0.9694350747644718).abs() < 1e-9);
+    assert!(garden.hidden_layers.is_empty());
+
+    let deck = &model.pages[1];
+    assert!(!deck.parallel);
+    assert!((deck.fov - 55.0).abs() < 1e-6);
+    let de = deck.eye.expect("deck eye");
+    assert!((de[0] - 181.102362204).abs() < 1e-6);
+    assert!((de[1] - (-267.716535432)).abs() < 1e-6);
+    assert!((de[2] - 68.897637795).abs() < 1e-6);
+    assert!(deck.hidden_layers.is_empty());
+
+    let inside = &model.pages[2];
+    assert!(!inside.parallel);
+    assert!((inside.fov - 38.0).abs() < 1e-6);
+    let ie = inside.eye.expect("inside eye");
+    assert!((ie[0] - (-236.22047244)).abs() < 1e-6);
+    assert!((ie[1] - (-255.90551181)).abs() < 1e-6);
+    assert!((ie[2] - 354.33070866).abs() < 1e-6);
+    assert_eq!(inside.hidden_layers, ["Roof", "Annotations"]);
+
+    let plan = &model.pages[3];
+    assert!(plan.parallel);
+    assert!((plan.ortho_height - 669.29133858).abs() < 1e-6);
+    let pe = plan.eye.expect("plan eye");
+    assert!(pe[0].abs() < 1e-6);
+    assert!((pe[1] - (-39.37007874)).abs() < 1e-6);
+    assert!((pe[2] - 1574.8031496).abs() < 1e-6);
+    let pt = plan.target.expect("plan target");
+    assert!(pt[2].abs() < 1e-6);
+    let pu = plan.up.expect("plan up");
+    assert!((pu[1] - 1.0).abs() < 1e-9);
+    assert!(plan.hidden_layers.is_empty());
+
+    let inst = skp.build_instanced_scene(&ParseOptions::default()).unwrap();
+    assert_eq!(inst.pages.len(), 4);
+}

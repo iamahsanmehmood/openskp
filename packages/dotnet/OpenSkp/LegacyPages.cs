@@ -36,12 +36,13 @@ namespace OpenSkp
     // 2017+); the style options have two more value types (3: 2 bytes, 5: 4 bytes); and the trailer
     // is 21 bytes with no PNG after it.
     //
-    // A record this reader can't fully read, or flags outside 0x1FF, make ReadPageList give up (it
-    // returns null). ParseLegacy then falls back to ScanPages, which finds scene names and hidden
-    // layers only - the same order as Python.
+    // Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section in classic
+    // CViewPage records (#836). A record this reader can't fully read, or flags outside 0x3FF, make
+    // ReadPageList give up (it returns null). ParseLegacy then falls back to ScanPages, which finds
+    // scene names and hidden layers only - the same order as Python.
     internal static class LegacyPages
     {
-        private const uint KnownFlags = 0x1FF;
+        private const uint KnownFlags = 0x3FF;
         private const uint HiddenLayersBit = 0x20;
         private static readonly byte[] StrMarker = { 0xFF, 0xFE, 0xFF };
         private const int AxesLen = 108;

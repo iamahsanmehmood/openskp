@@ -2583,11 +2583,12 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
 // options have two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes with no
 // PNG after it.
 //
-// A record this reader can't fully read, or flags outside 0x1FF, make readPageList give up (it
-// returns null). parseLegacy then falls back to scanPages, which finds scene names and hidden
-// layers only - the same order as Python.
+// Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section in classic
+// CViewPage records (#836). A record this reader can't fully read, or flags outside 0x3FF, make
+// readPageList give up (it returns null). parseLegacy then falls back to scanPages, which finds
+// scene names and hidden layers only - the same order as Python.
 const PAGE_DECL_RE = [0xff, 0xff, null, 0x00, 0x09, 0x00, 0x43, 0x56, 0x69, 0x65, 0x77, 0x50, 0x61, 0x67, 0x65];
-const PAGE_KNOWN_FLAGS = 0x1ff;
+const PAGE_KNOWN_FLAGS = 0x3ff;
 const PAGE_ALLOWED_FLAGS = [0xc00, 0xc20];
 const PAGE_HIDDEN_LAYERS_BIT = 0x20;
 // The rendering options' length by SketchUp major version, measured on the model-level copy of the
