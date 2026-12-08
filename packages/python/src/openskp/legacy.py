@@ -3339,7 +3339,10 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
     for s, v in materials:
         rgba = v.get('rgba', (128, 128, 128, 255))
         # the stored f64 is a TRANSPARENCY (0 = opaque), gated by the
-        # trailing use-flag byte; expose opacity like the VFF path
+        # trailing use-flag byte; expose opacity like the VFF path.
+        # SketchUp ignores CMaterial's 4th RGBA byte (it always writes 255
+        # and reads opacity solely from the f64 + use_opacity flag, #837),
+        # so colour alpha stays 255 here just like VFF and textured CMaterial.
         if v.get('use_opacity'):
             trans = min(max(1.0 - v['opacity'], 0.0), 1.0)
         else:
@@ -3347,7 +3350,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         colorized = v.get('colorized', False)
         mat_obj: Dict[str, Any] = {
             'name': v['name'],
-            'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': rgba[3]},
+            'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': 255},
             'transparency': trans,
             'colorized': colorized, 'colorize_type': v.get('colorize_type', 0),
             'owner_type': v.get('owner_type', 0),

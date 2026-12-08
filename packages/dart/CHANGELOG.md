@@ -5,6 +5,16 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Classic `CMaterial` colour alpha without the opacity flag:** `Legacy` now
+  ignores the unused 4th RGBA byte of a solid classic `CMaterial` (`color.a`
+  stays `255`, matching textured `CMaterial`, 2021+ VFF `material.xml`, and
+  SketchUp's own C API) and reads opacity solely from the `opacity` double
+  gated by `use_opacity` (**Changed results:** classic files from external
+  writers with `color.a < 255` and `use_opacity == 0` now read opaque instead
+  of translucent, and `use_opacity == 1` materials with `color.a < 255` are no
+  longer double-multiplied; SketchUp-saved and 2021+ VFF files are unchanged)
+  (#837).
+
 - **2021+ and classic face attribute dictionaries parity tests:** verified
   `Face.attributeDictionaries` against SketchUp's C library across 2021+ VFF
   and classic MFC models (multiple dictionaries, all VFF value types, empty
