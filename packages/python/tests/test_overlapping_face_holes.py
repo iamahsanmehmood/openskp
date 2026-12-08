@@ -213,4 +213,7 @@ class TestOverlappingHolesMergeIntoOneCorrectShape:
         # against the geometric invariant (not just "whatever the code
         # currently outputs") when this test was written.
         assert tris == 18756
-        assert verts == 14869
+        # Went up from 14869 when hard-edge corners stopped sharing a vertex
+        # (#850): corners that were averaged across faces now split per face.
+        # The triangle count is unchanged.
+        assert verts == 14992
