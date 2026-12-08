@@ -177,7 +177,7 @@ openskp info --json model.skp
 openskp info --provenance model.skp
 openskp info --provenance --json model.skp
 
-# Report per-definition and whole-model solids, open/stray edges, unused definitions, and duplicate materials
+# Report geometry/solid health, size breakdown, purge savings, damage, broken refs, and verdict
 openskp info --health model.skp
 openskp info --health --json model.skp
 
@@ -202,7 +202,7 @@ Programmatically, `openskp.provenance_report("model.skp")` returns a `Provenance
 
 For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_dataset")` extracts deterministic `models.jsonl`, per-model `arrays/<model_id>.npz` (world-space triangle mesh, per-face `tag`/`material`/`definition`/`instance_path` integer labels, and 4x4 local/world transforms), optional `models.parquet` (`pip install "openskp[parquet]"`), and `summary.json` (reporting `unread_root_entities`, warnings, failures, and timeouts, running one isolated process per file) — see [docs/DATASET.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DATASET.md). OpenSKP ships tools, not collected models: whether a set of models may be used for training depends on where they came from and on their terms.
 
-`openskp.health_report("model.skp")` (or `openskp.health_report(model)`) returns a `ModelHealthReport` with per-definition and whole-model solids (every edge used by two faces, plus `is_manifold` with no nested placements), open/stray/non-manifold/zero-length edges, unused/unreachable/empty definitions, duplicate materials (same colour, texture bytes, and opacity under different names), unused or missing-texture materials, unused tags, and classic partial-read counts, each paired with its binary `HealthSource` — see [docs/HEALTH.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/HEALTH.md).
+`openskp.health_report("model.skp")` (or `openskp.health_report(model)`) returns a `ModelHealthReport` with per-definition and whole-model solids (every edge used by two faces, plus `is_manifold` with no nested placements), open/stray/non-manifold/zero-length edges, unused/unreachable/empty definitions, duplicate materials (same colour, texture bytes, and opacity under different names), unused or missing-texture materials, unused tags, size breakdown and estimated purge savings (heaviest/unused definitions, textures, and attribute dictionaries), file and container damage checks (`model.dat` over 4 GiB, wrong TLV/ZIP size words, VFF integrity word, bad ZIP CRCs, classic truncation and partial reads), broken definition/material/style references, and a plain verdict (`fine` / `purge would save ...` / `needs repair`), each paired with its binary `HealthSource` — see [docs/HEALTH.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/HEALTH.md).
 
 ## Writing
 
@@ -397,7 +397,7 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.provenance` | Inspect stored provenance records and path-derived summaries (`provenance_report`) |
 | `openskp.scrub` | Write a copy of a `.skp` file with selected provenance traces edited in place (`scrub`) |
 | `openskp.dataset` | Build deterministic JSONL, NumPy `.npz` arrays, and optional Parquet datasets (`dataset.build`) |
-| `openskp.health` | Inspect per-definition and whole-model geometry, definition, material, and tag health (`health_report`) |
+| `openskp.health` | Inspect geometry health, size breakdown, damage, broken references, and verdict (`health_report`) |
 
 ## Requirements
 

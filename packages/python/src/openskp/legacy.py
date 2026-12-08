@@ -178,6 +178,12 @@ class _Archive:
         # _path_ref) that the list has not listed yet, slot -> None in order
         self.inline_stack: list = []
         self.depth: int = 0
+        # Lightweight byte-footprint counters for health_report() (#826)
+        self.attr_dict_stats = {}
+        self.dib_bytes: int = 0
+        self._total_def_bytes: int = 0
+        self._total_attr_bytes: int = 0
+        self.root_bytes: int = 0
 
     def alloc(self, entry) -> int:
         s = self.next_slot
@@ -834,6 +840,8 @@ def _read_attr_container(ar, r):
 
 
 def _read_attr_named(ar, r):
+    start_pos = r.pos
+    nested_before = ar._total_attr_bytes
     pre = _preamble(ar, r)
     r.raw(4)
     dictname = r.utf16()
@@ -898,6 +906,17 @@ def _read_attr_named(ar, r):
     # instance GUID gate below.
     if ar.ver >= 7:
         r.u32()
+    gross = r.pos - start_pos
+    nested = ar._total_attr_bytes - nested_before
+    exclusive = max(0, gross - nested)
+    ar._total_attr_bytes += exclusive
+    slot_stats = ar.attr_dict_stats.get(dictname)
+    if slot_stats is None:
+        ar.attr_dict_stats[dictname] = [1, len(entries), exclusive]
+    else:
+        slot_stats[0] += 1
+        slot_stats[1] += len(entries)
+        slot_stats[2] += exclusive
     res_d = {'k': 'dict', 'name': dictname, 'entries': entries}
     if pre.get('attrs') is not None:
         res_d['sub_attrs'] = pre['attrs']
@@ -1017,6 +1036,7 @@ def _texture_block(ar, r):
 
 
 def _read_material(ar, r):
+    start_pos = r.pos
     pre = _early_preamble(ar, r)
     name = r.utf16()
     texflag = r.u16()
@@ -1030,6 +1050,7 @@ def _read_material(ar, r):
         out.update(rgba=tuple(rgba), opacity=opacity, use_opacity=use_op)
     else:
         out.update(_texture_block(ar, r))
+    out['byte_size'] = r.pos - start_pos
     return out
 
 
@@ -1039,6 +1060,7 @@ def _read_dib(ar, r):
     if length > len(r.data):
         raise LegacyParseError(f"implausible dib length {length} {r.ctx()}")
     data = r.raw(length)
+    ar.dib_bytes += length
     return {'k': 'dib', 'subtype': subtype, 'data': data}
 
 
@@ -2074,6 +2096,8 @@ def _reanchor_on_string_marker(data: bytes, pos: int) -> int:
 
 
 def _read_definition(ar, r):
+    start_pos = r.pos
+    nested_defs_before = ar._total_def_bytes
     # The preamble's attribute container is the DEFINITION's own attribute
     # dictionaries (where SketchUp keeps a dynamic component's formulas and
     # options); kept for full_parse_legacy.
@@ -2163,12 +2187,16 @@ def _read_definition(ar, r):
     # puts one over a component definition, which SketchUp calls a component.
     is_group = len(gap) >= 4 and int.from_bytes(gap[-4:], 'little') == 1
     ar.read_object(r, expect='CThumbnail')
+    gross = r.pos - start_pos
+    nested = ar._total_def_bytes - nested_defs_before
+    exclusive = max(0, gross - nested)
+    ar._total_def_bytes += exclusive
     return {'k': 'definition', 'name': name, 'description': desc,
             'path': src_path, 'load_time': load_time,
             'guid': _guid_from_windows_bytes(guid),
             'ents': ents, 'faces_camera': bool(behavior & 1),
             'shadows_face_sun': bool(behavior & 2), 'is_group': is_group,
-            'attrs': pre['attrs']}
+            'attrs': pre['attrs'], 'byte_size': exclusive}
 
 
 def _read_instance(ar, r):
@@ -2482,7 +2510,10 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
             root_count = retry
     if root_count > 5_000_000:
         raise LegacyParseError("implausible root entity count")
+    root_start = r.pos
+    root_defs_before = ar._total_def_bytes
     root = _read_entity_list(ar, r, root_count, 'root')
+    ar.root_bytes = max(0, (r.pos - root_start) - (ar._total_def_bytes - root_defs_before))
 
     return ar, root, layers, materials
 
@@ -3434,6 +3465,24 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         pages = []
     styles = _read_model_styles(data, tail)
 
+    classic_def_byte_sizes: Dict[int, int] = {}
+    for s, ent in slots.items():
+        if ent[0] == 'obj' and ent[1] == 'CComponentDefinition' and isinstance(ent[2], dict):
+            classic_def_byte_sizes[s] = int(ent[2].get('byte_size', 0))
+    classic_mat_byte_sizes: Dict[int, int] = {
+        s: int(v.get('byte_size', 0)) for s, v in materials
+    }
+    classic_styles_bytes = sum(int(st.get('byte_size', 0)) for st in styles)
+    classic_size_stats = {
+        'file_bytes': len(data),
+        'root_bytes': ar.root_bytes,
+        'def_byte_sizes': classic_def_byte_sizes,
+        'mat_byte_sizes': classic_mat_byte_sizes,
+        'attr_dict_stats': {k: tuple(v) for k, v in ar.attr_dict_stats.items()},
+        'styles_bytes': classic_styles_bytes,
+        'total_dib_bytes': ar.dib_bytes,
+    }
+
     logger.info(
         "Parse complete: %s (%d defs, %.2fs)",
         skp_path, len(defs_dict), time.monotonic() - t0,
@@ -3467,6 +3516,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         # that's a VFF/ZIP-only construct - so there is no known source
         # for the model's unit-system string here.
         'units': None,
+        'classic_size_stats': classic_size_stats,
     }
 
 
@@ -3644,6 +3694,7 @@ def _read_model_style(data: bytes, at: int):
                 'active': False,
                 'working_copy': False,
                 'modified': False,
+                'byte_size': r.pos - (at - 16),
             },
             r.pos,
         )

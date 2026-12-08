@@ -815,14 +815,17 @@ be used for training depends on where they came from and on their terms. See
 
 Python includes `openskp.health_report(path_or_model)` and
 `openskp info --health [--json] file.skp` to inspect per-definition and
-whole-model geometry, definition, material, and tag facts — solids (every edge
-used by two faces, plus manifold status with no nested placements), open edges,
-stray edges, non-manifold edges, zero-length edges, unused/unreachable/empty
-definitions, duplicate materials (identical RGB colour, embedded texture bytes,
-opacity, and colourization mode under different names), unused or
-missing-texture materials, unused tags, and classic partial-read counts — each
-paired with the exact binary record, TLV tag path, or ZIP entry where it was
-found:
+whole-model geometry, definition, material, tag, size, container-damage, and
+reference facts — solids (every edge used by two faces, plus manifold status
+with no nested placements), open/stray/non-manifold/zero-length edges,
+unused/unreachable/empty definitions, duplicate/unused/missing-texture
+materials, unused tags, where the file size goes (heaviest and unused
+definitions, textures, attribute dictionaries, and estimated purge savings),
+damage checks (`model.dat` over 4 GiB, wrong TLV/ZIP size words, VFF integrity
+word, bad ZIP CRCs, classic truncation and partial reads), broken definition,
+material, and style references, and a plain verdict (`fine` / `purge would
+save ...` / `needs repair`) — each paired with the exact binary record, TLV
+tag path, or ZIP entry where it was found:
 
 ```bash
 openskp info --health my_model.skp
@@ -851,7 +854,7 @@ The full source for each topic also lives here as plain Markdown:
 | [Observability Guide](docs/OBSERVABILITY.md) | Progress reporting + structured errors, in depth |
 | [File Provenance](docs/PROVENANCE.md) | Inspect `.skp` provenance traces and write a copy without them (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
 | [Dataset Builder](docs/DATASET.md) | Turn folders of `.skp` files into deterministic JSONL, NumPy `.npz` arrays, and optional Parquet for ML pipelines (`openskp.dataset.build`, `openskp dataset build`) |
-| [Model Health](docs/HEALTH.md) | Per-definition and model-wide solids, open/stray/non-manifold edges, unused definitions, duplicate/unused materials, and unused tags (`health_report`, `openskp info --health`) |
+| [Model Health](docs/HEALTH.md) | Per-definition and model-wide solids, open/stray/non-manifold edges, unused definitions, duplicate/unused materials, unused tags, size breakdown and purge estimate, container/TLV damage checks, broken references, and verdict (`health_report`, `openskp info --health`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

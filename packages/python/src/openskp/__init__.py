@@ -29,12 +29,20 @@ from .dataset import DatasetBuildSummary, DatasetFailedFile, DatasetPartialFile
 from .edit import open_existing
 from .errors import SkpParseError
 from .health import (
+    AttributeDictionarySizeItem,
+    BadCrcEntry,
+    BrokenReference,
+    DamageReport,
     DefinitionHealth,
+    DefinitionSizeItem,
     DuplicateMaterialGroup,
     HealthSource,
     MaterialHealthItem,
     ModelHealthReport,
+    SizeBreakdown,
     TagHealthItem,
+    TextureSizeItem,
+    WrongSizeWord,
     health_report,
 )
 from .instanced_scene import (
@@ -126,6 +134,14 @@ __all__: list[str] = [
     "MaterialHealthItem",
     "TagHealthItem",
     "HealthSource",
+    "DefinitionSizeItem",
+    "TextureSizeItem",
+    "AttributeDictionarySizeItem",
+    "SizeBreakdown",
+    "BadCrcEntry",
+    "WrongSizeWord",
+    "DamageReport",
+    "BrokenReference",
     "__version__",
 ]
 

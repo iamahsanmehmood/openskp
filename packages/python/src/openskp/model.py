@@ -1362,14 +1362,19 @@ class SkpFile:
             and isinstance(root_entry.get("builder"), _core._GeometryBuilder)
         )
         extra_used_mat_ids: set[int] = set()
+        extra_used_mat_ids_by_owner: Dict[Any, set[int]] = {}
         extra_used_layer_ids: set[int] = set()
-        for d_entry in parsed["defs_dict"].values():
+        for owner_key, d_entry in parsed["defs_dict"].items():
             bldr = d_entry["builder"]
-            extra_used_mat_ids.update(getattr(bldr, "used_material_ids", ()))
+            owner_mats = set(getattr(bldr, "used_material_ids", ()))
+            if owner_mats:
+                extra_used_mat_ids.update(owner_mats)
+                extra_used_mat_ids_by_owner[owner_key] = owner_mats
             olid = getattr(bldr, "owner_layer_id", None)
             if olid is not None:
                 extra_used_layer_ids.add(olid)
         mat_sources: Dict[int, Any] = {}
+        mat_texture_entries: Dict[int, str] = {}
         image_owned_mat_ids: set[int] = set()
         for mat_data in parsed["materials"].values():
             mat_obj = mat_for_data.get(id(mat_data))
@@ -1377,15 +1382,26 @@ class SkpFile:
                 mat_sources[id(mat_obj)] = (
                     mat_data.get("folder") if root_is_vff else mat_data.get("slot")
                 )
+                tex_d = mat_data.get("texture")
+                if isinstance(tex_d, dict) and tex_d.get("zip_entry"):
+                    mat_texture_entries[id(mat_obj)] = tex_d["zip_entry"]
                 if mat_data.get("owner_type") == 1:
                     image_owned_mat_ids.add(id(mat_obj))
         model._parse_context = {
             "format": "vff" if root_is_vff else "classic",
+            "file_path": str(self.path),
             "layer_id_to_name": dict(layer_id_to_name),
+            "material_id_to_name": dict(parsed.get("material_id_to_name") or {}),
             "material_sources": mat_sources,
+            "material_texture_entries": mat_texture_entries,
             "extra_used_material_ids": extra_used_mat_ids,
+            "extra_used_material_ids_by_owner": extra_used_mat_ids_by_owner,
             "extra_used_layer_ids": extra_used_layer_ids,
             "image_owned_material_ids": image_owned_mat_ids,
+            "style_catalog": parsed.get("style_catalog"),
+            "vff_def_sizes": parsed.get("vff_def_sizes"),
+            "vff_root_bytes": parsed.get("vff_root_bytes", 0),
+            "classic_size_stats": parsed.get("classic_size_stats"),
         }
 
         # Store raw parsed data for export use

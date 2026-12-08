@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: health report size breakdown, damage checks, broken references, and verdict (#826, #731)
+
+- Extended `openskp.health_report(source)` and `openskp info --health [--json]` with four new areas across 2021+ VFF and classic SketchUp 3–2020 MFC `.skp` files (as well as in-memory `SkpModel` objects), all documented in `docs/HEALTH.md`:
+  - **Size breakdown and purge savings** (`SizeBreakdown`, `DefinitionSizeItem`, `TextureSizeItem`, `AttributeDictionarySizeItem`): reports file size, `model.dat` raw/compressed bytes, heaviest definitions, unused/unreachable definitions, heaviest and unused textures (reachability-aware so textures used only inside unused definitions count as purgeable), attribute dictionary byte footprints across VFF `model.dat` (`B436`+`B536`), VFF `materials/*/material.xml` (`<n0:AttributeDictionary>`), and classic `CAttributeNamed` records, styles, thumbnails, and estimated disk bytes freed by purging (`purge_savings_bytes`).
+  - **File and container damage checks** (`DamageReport`, `WrongSizeWord`, `BadCrcEntry`): checks `model.dat` over 4 GiB and 32-bit wrapped TLV container length words (`F401`, `F901`, `7017`, `7117`), overflowing or trailing TLV record size words in `model.dat` and `meta/meta.dat`, ZIP local/central/decompressed size mismatches and truncated ZIP/MFC streams, the universal SketchUp 2021–2026 VFF header integrity word, and streaming O(1)-RAM CRC-32 / DEFLATE verification of every VFF ZIP entry. Damaged `.skp` files whose full `parse()` fails with `SkpParseError` still return a structured `ModelHealthReport` carrying all container/TLV findings and `parse_error` (non-SKP files and missing paths still raise).
+  - **Broken references** (`BrokenReference`): reports instances referencing missing definitions, entities or VFF `C832` catalog entries referencing missing or malformed materials, and missing/malformed styles (VFF active/listed/working-copy `style.xml`, VFF scene `0702 > 7148 > 4C71` style IDs, and SketchUp 6+ classic files with no `CSkpStyle` records).
+  - **Plain verdict line** (`verdict` and plain ASCII `verdict_text`): `"fine"`, `"purge would save <size>"`, or `"needs repair (<reasons>)"`, printed first by `format_text()` and included in `to_dict()` / `--json`.
+
 ### Fixed — C++, .NET, Dart, Rust and TypeScript: hard-edge vertex normals are no longer averaged across faces (#850)
 
 - The local face-group vertex deduplication key in C++ (`packages/cpp/src/face_groups.hpp`, `packages/cpp/src/face_groups.cpp`), .NET (`packages/dotnet/OpenSkp/FaceGroups.cs`), Dart (`packages/dart/lib/src/face_groups.dart`), Rust (`packages/rust/src/face_groups.rs`), and TypeScript (`packages/typescript/src/face-groups.ts`) now includes the face side's normal quantized to 6 decimal places (ties-to-even integer millionths, folding `-0.0` to `0`), matching Python PR #859.
