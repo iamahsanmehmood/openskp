@@ -64,7 +64,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Attribute dicts: typed value decoding, **VFF (2021+) format** (`AD38`/`AA38`/`AF38`/`A938`/`A738`/`AC38`/`B438`/`B538`/`AE38`) | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 |
 | Attribute dicts surfaced in GLB/JSON metadata export (not just IFC Psets) | ✅ (GLB sidecar + JSON) | ✅ (JSON) | ✅ (JSON) | ✅ (JSON) | ✅ (JSON) | ✅ (JSON) |
 | VFF pages/scenes + dimension & text parsing (`offset_vector`, leaders/screen text, `layer`/`hidden`, VFF component ownership) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| VFF 2021+ section planes (plane, name, label, hidden) | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| VFF 2021+ section planes (plane, name, label, hidden) | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
 | Legacy (pre-2021) pages/scenes reading (`CViewPage`, SketchUp 2018 schema-12 compact layout fallback, `hidden_entity_ids` + `persistent_id`, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Selected scene (`Page.selected`, VFF `6D62` + classic `CViewPage` trailing ref) and model saved view (`SkpModel.camera`, VFF `FA01 > 34BC` + classic prefix `CCamera`, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Classic text labels attached to a vertex inside nested components (`TextEntity.point` lifted through instance path, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -98,8 +98,8 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Writer: linear dimensions (`offset_vector`, `layer`, `hidden`, `text`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: section planes (root + component definitions, `layer`, `hidden`, `locked`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: construction lines/points (root + component definitions, `layer` + `hidden`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer for 2021+ files (`create_vff()` / `createVff()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Writer: scenes (`add_scene`: camera + hidden layers) | ✅ | ❌ *(classic; `createVff()` writes scenes)* | ❌ | ❌ | ✅ | ❌ |
+| Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Writer: scenes (`add_scene`: camera + hidden layers) | ✅ | ❌ *(classic; `createVff()` writes scenes)* | ❌ *(classic; `NewVffFile()` writes scenes)* | ❌ | ✅ | ❌ |
 | Editor (`open_existing()`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SKP-to-code generator (`to_*_code()`), round-tripping `applied_width`/opacity/`filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Export** | | | | | | |
@@ -134,9 +134,9 @@ Not every language's `.skp` writer (`create()` / `open_existing()`) is checked d
 | Language | What the writer is checked against | Automated cross-writer CI check | Measured byte differences |
 |:---|:---|:---|:---|
 | ⚙️ **C++** | SketchUp's C library via [`packages/cpp/tools/check_native_skp.py`](../packages/cpp/tools/check_native_skp.py) (including `--resave` to modern VFF) + native binary invariants + self round-trip test suite | Unified reference baseline for all six classic writers across 4 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | Baseline (masks only random UUIDs at `0x34..0x43`, definition/instance UUIDs, and `u32` definition timestamps) |
-| 🐍 **Python** | SketchUp's C library (`SketchUpAPI`, including `--resave` to modern VFF and direct VFF `create_vff()` validation) during feature development + C++'s classic writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across all 4 scenarios, and 2021+ `create_vff()` reference baseline for TypeScript across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) |
+| 🐍 **Python** | SketchUp's C library (`SketchUpAPI`, including `--resave` to modern VFF and direct VFF `create_vff()` validation) during feature development + C++'s classic writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across all 4 scenarios, and 2021+ `create_vff()` reference baseline for TypeScript and .NET across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) |
 | 📘 **TypeScript** | SketchUp's C library (`SketchUpAPI` on 2021+ `createVff()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across 4 scenarios, and 2021+ `createVff()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
-| 🚀 **.NET** | C++'s and Python's writer output, byte-for-byte + self round-trip test suite | Asserted byte-identical to C++ across all 4 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ |
+| 🚀 **.NET** | SketchUp's C library (`SketchUpAPI` on 2021+ `NewVffFile()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `NewFile()` asserted byte-identical to C++ across all 4 scenarios, and 2021+ `NewVffFile()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
 | 🎯 **Dart** | C++'s and Python's writer output, byte-for-byte + self round-trip test suite | Asserted byte-identical to C++ across all 4 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ |
 | 🦀 **Rust** *(unpublished)* | C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 4 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
 
@@ -149,7 +149,7 @@ What remains open across languages after **1.8.0** is tracked in
 
 | Item | Present in | Needs porting to |
 |:---|:---|:---|
-| Writer for 2021+ VFF files (`create_vff()` / `createVff()`: faces, solid/textured materials, UVs, tags, components, groups, curves, attribute dictionaries, texts/dimensions, guides, section planes, scenes/camera) | Python (`create_vff.py`), TypeScript (`create-vff.ts`) | .NET, Dart, C++, Rust *(plus VFF `add_image`, vertex-attached dimensions, and VFF `open_existing()`)* |
+| Writer for 2021+ VFF files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, solid/textured materials, UVs, tags, components, groups, curves, attribute dictionaries, texts/dimensions, guides, section planes, scenes/camera) | Python (`create_vff.py`), TypeScript (`create-vff.ts`), .NET (`CreateVff.cs`) | Dart, C++, Rust *(plus VFF `add_image`, vertex-attached dimensions, and VFF `open_existing()`)* |
 | Writer: scenes (`add_scene`: camera + hidden layers) | Python (`create.py`), C++ (`create.cpp`) | TypeScript, .NET, Dart, Rust |
 | Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571)) | Python (`cli.py`), TypeScript (`cli.ts`) | .NET, Dart, C++, Rust |
 | IFC `IFCELEMENTASSEMBLY` wrapper grouping and 3-arg custom `classifier(name, layer, path)` | Python (`export/ifc.py`) | TypeScript, .NET, Dart, C++, Rust — 2-arg custom `classifier` and no `IFCELEMENTASSEMBLY` |
@@ -172,9 +172,10 @@ constructs the same **SketchUp 2017 (`{17.0.1}`)** classic MFC `CArchive`
 blank document in code (`5,796` bytes; no bundled `.skp` template or byte blob)
 and splices entities at the positions returned by that builder. These writers never
 emit VFF (2021+) or any classic version other than SketchUp 2017 (Python's
-separate `create_vff()` and TypeScript's `createVff()` write 2021+
-VFF files from their own code-built blank document with no bundled `.skp`
-template); SketchUp 2017 and every newer SketchUp release open classic output
+separate `create_vff()`, TypeScript's `createVff()`, and .NET's
+`SkpCreate.NewVffFile()` write 2021+ VFF files from their own code-built blank
+document with no bundled `.skp` template); SketchUp 2017 and every newer
+SketchUp release open classic output
 natively. `open_existing()`
 accepts any classic MFC (pre-2021) file `parse()` reads, replays it through
 `create()`, and writes a new SketchUp 2017 (`{17.0.1}`) file (rejecting VFF

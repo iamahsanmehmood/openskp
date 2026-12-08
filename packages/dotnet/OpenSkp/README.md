@@ -57,14 +57,17 @@ Python writer (see [Writing](#-writing) below and
   (153,586 definitions) with zero special configuration.
 - **Structured observability** — opt-in progress reporting and
   location-carrying parse errors for debugging malformed or unusual files.
-- **Write support** — build new legacy-format `.skp` files from scratch:
-  geometry (including true, editable circular/arc curves, freeform
+- **Write support** — build new classic (`SkpCreate.NewFile()`, SketchUp 2017)
+  or modern 2021+ VFF (`SkpCreate.NewVffFile()`, SketchUp 2021+) `.skp` files
+  from scratch: geometry (including true, editable circular/arc curves, freeform
   polylines, faces with holes cut out, and non-planar auto-triangulation),
-  materials (solid + PNG/JPEG textures), layers, nested component
-  definitions and groups, instance rotation/visibility, and custom
-  attribute dictionaries — or load and extend an existing file with
-  `SkpEdit.OpenExisting()`. No SDK at runtime; checked byte-for-byte in CI
-  against the SDK-validated Python writer (see
+  materials (solid + PNG/JPEG textures with positioned UVs), layers/tags, nested
+  component definitions and groups, instance rotation/visibility, annotations
+  (texts, dimensions, construction lines/points, section planes), camera/scenes
+  (in VFF), and custom attribute dictionaries — or load and extend an existing
+  classic file with `SkpEdit.OpenExisting()` or an existing 2021+ VFF file with
+  `SkpCreate.NewVffFile(templatePath)`. No SDK at runtime; checked byte-for-byte
+  in CI against the SDK-validated Python writer (see
   [Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)
   and [Writing](#-writing) below).
 
@@ -233,6 +236,31 @@ builder.AddFace(
     material: red, layer: roof);
 
 builder.Save("output.skp");
+```
+
+### Writing modern 2021+ VFF files (`SkpCreate.NewVffFile`)
+
+`SkpCreate.NewVffFile()` writes native SketchUp 2021+ VFF `.skp` files (from OpenSKP's
+code-built blank 2021+ document or by extending an existing 2021+ VFF file), including
+scenes, camera orientation, active section planes, and material attribute dictionaries
+stored in `material.xml` — verified byte-for-byte against Python's `create_vff()` and
+against SketchUp's C library (`SUModelFixErrors == 0`):
+
+```csharp
+using OpenSkp;
+
+var vff = SkpCreate.NewVffFile();
+int wallMat = vff.AddMaterial("Brick", (200, 70, 50));
+int walls = vff.AddLayer("Walls", (180, 60, 40));
+
+vff.AddFace(
+    new (double, double, double)[] { (0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0) },
+    material: wallMat, layer: walls);
+vff.AddSectionPlane((0, 0, 12), (0, 0, -1), name: "Plan Cut", symbol: "P1", active: true);
+vff.SetCamera((120, -100, 90), (30, 20, 0), perspective: true, fov: 38.0);
+vff.AddScene("Top Plan", (30, 20, 180), (30, 20, 0), up: (0, 1, 0), perspective: false, orthoHeight: 120.0);
+
+vff.Save("modern_2021.skp");
 ```
 
 ### Editing an existing file
