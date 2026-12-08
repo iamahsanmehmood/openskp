@@ -169,6 +169,8 @@ export type {
 export { openExisting } from './edit';
 export { purge, purgeFile, formatPurgeResult } from './purge';
 export type { PurgeOptions, PurgeResult, PurgeFileResult } from './purge';
+export { repair, repairFile, formatRepairResult } from './repair';
+export type { RepairOptions, RepairResult, RepairFileResult } from './repair';
 
 declare const process: any;
 

@@ -47,12 +47,27 @@ print(result.written, result.repaired, result.fixes, result.unrepaired)
 
 `result.to_dict()` returns a JSON-serializable `dict`, and `result.format_text()` returns the plain-ASCII report printed by the CLI.
 
+## TypeScript / Browser API
+
+TypeScript exports `repair(input, { dryRun })` (browser and Node.js, operating on `Uint8Array` / `ArrayBuffer` without mutating the input), `repairFile(srcPath, dstPath, { dryRun })` (Node.js, atomic `.repair-tmp` write, refuses same-file overwrite), `formatRepairResult(result)`, and `npx openskp repair INPUT [OUTPUT] [--dry-run] [--json]`:
+
+```typescript
+import { repair } from 'openskp';
+
+const preview = repair(damagedBytes, { dryRun: true });
+console.log(preview.fixes, preview.unrepaired);
+
+const { data, written } = repair(damagedBytes);
+```
+
+Because JavaScript operates on an in-memory buffer, archives with `model.dat` entries of 4 GiB or larger are directed to the streaming Python CLI (`openskp repair`).
+
 ## What Is Repaired Today
 
 Each supported repair is verified against SketchUp 2025's C API (`SketchUpAPI.dll`, `SUModelCreateFromFileWithStatus == 0` and `SUModelFixErrors == 0`):
 
 - **Missing, cut, or damaged ZIP archive directory**: walks intact local `PK\x03\x04` headers from the start of the embedded VFF ZIP archive, verifies every entry's DEFLATE stream, CRC-32, and uncompressed length (including ZIP64 local headers), and writes a clean Central Directory and End of Central Directory record (with ZIP64 records when needed). Damaged non-essential archive entries (such as a corrupted texture image) are omitted and reported in `unrepaired` while all intact entries are preserved.
-- **Wrong outer container sizes in `model.dat`**: walks the actual top-level TLV records inside `F401` and the `7C15` definition records inside `F901 > 7017 > 7117` from offset 0 to end-of-stream, verifying exact record boundaries without trusting stored container sizes, and recomputes both the 32-bit length words and the `0063` upper-32-bit size words on `F401`, `F901`, `7017`, and `7117`.
+- **Wrong outer container sizes in `model.dat`**: walks the actual top-level TLV records inside `F401` and the `7C15` definition records inside `F901 > 7017 > 7117` from offset 0 to end-of-stream, verifying exact record boundaries without trusting stored container sizes, and recomputes both the 32-bit length words and optional `0063` upper-32-bit size words on `F401`, `F901`, `7017`, and `7117` (preserving SketchUp 2021.0/2021.1 files that omit `0063` without inventing `0063` records).
 - **Wrong VFF header integrity word**: recomputes the 4-byte SketchUp 2021–2026 header integrity word from the output archive's entry CRC-32s.
 
 ## What Is Reported Instead of Guessed

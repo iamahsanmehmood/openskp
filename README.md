@@ -281,8 +281,9 @@ version.
 | Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
-| Dataset builder, provenance report, `openskp scrub`, `openskp info --health`, and `openskp repair` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Dataset builder, provenance report, `openskp scrub`, and `openskp info --health` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge` / `openskp purge`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Repair damaged 2021+ `.skp` files (`repair` / `openskp repair`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### Real SketchUp file version support
@@ -860,15 +861,16 @@ selected-material `30D6` handling, active-tag reset, scene tag/folder/style
 preservation, and shared asset protection), Python API fields, and current
 limitations.
 
-### Repair Damaged Files (Python)
+### Repair Damaged Files (Python and TypeScript)
 
-Python includes `openskp.repair(src, dst=None, *, dry_run=False)` and
-`openskp repair` to write a repaired copy of a damaged SketchUp 2021+ (VFF)
-`.skp` file without modifying the input — rebuilding a missing or cut ZIP
-archive directory from intact local entries, recomputing wrong `F401` / `F901` /
-`7017` / `7117` container sizes and `0063` upper-32-bit size words in
-`model.dat`, and recomputing the VFF header integrity word, while explicitly
-reporting any damage that cannot be repaired safely instead of guessing:
+Python (`openskp.repair`, `openskp repair`) and TypeScript (`repair`,
+`repairFile`, `npx openskp repair` — browser and Node.js) write a repaired copy
+of a damaged SketchUp 2021+ (VFF) `.skp` file without modifying the input —
+rebuilding a missing or cut ZIP archive directory from intact local entries,
+recomputing wrong `F401` / `F901` / `7017` / `7117` container sizes and optional
+`0063` upper-32-bit size words in `model.dat`, and recomputing the VFF header
+integrity word, while explicitly reporting any damage that cannot be repaired
+safely instead of guessing:
 
 ```bash
 openskp repair broken.skp --dry-run
