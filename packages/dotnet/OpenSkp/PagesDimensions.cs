@@ -403,10 +403,17 @@ namespace OpenSkp
             string layer = "";
             long? materialId = null;
             bool hidden = false;
+            string textStr = "";
             var baseB = TlvFindInt(body, 0x59D8);
             if (baseB != null)
             {
-                var drawB = TlvFindInt(TlvItemsInt(baseB), 0x07D0);
+                var baseItems = TlvItemsInt(baseB);
+                var textB = TlvFindInt(baseItems, 0x59D9);
+                if (textB != null && textB.Length > 0)
+                {
+                    textStr = System.Text.Encoding.UTF8.GetString(textB);
+                }
+                var drawB = TlvFindInt(baseItems, 0x07D0);
                 if (drawB != null)
                 {
                     var props = TlvItemsInt(drawB);
@@ -469,6 +476,7 @@ namespace OpenSkp
                 Layer = layer,
                 MaterialId = materialId,
                 Hidden = hidden,
+                Text = textStr,
             };
         }
 

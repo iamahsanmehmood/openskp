@@ -146,7 +146,7 @@ namespace OpenSkp
     /// <summary>3D point convenience alias - a plain (X, Y, Z) tuple in
     /// inches, matching the rest of this codebase's own tuple convention
     /// (see Scene.cs).</summary>
-    public static class SkpCreate
+    public static partial class SkpCreate
     {
         /// <summary>Start building a new legacy-format (v17) .skp file from
         /// scratch.
