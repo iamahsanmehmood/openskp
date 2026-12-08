@@ -1356,6 +1356,38 @@ class SkpFile:
             model.face_front_color, model.face_back_color = face_colors
         model.color_by_tag = bool(parsed.get("color_by_tag", False))
 
+        root_entry = parsed["defs_dict"].get("ROOT")
+        root_is_vff = bool(
+            root_entry is not None
+            and isinstance(root_entry.get("builder"), _core._GeometryBuilder)
+        )
+        extra_used_mat_ids: set[int] = set()
+        extra_used_layer_ids: set[int] = set()
+        for d_entry in parsed["defs_dict"].values():
+            bldr = d_entry["builder"]
+            extra_used_mat_ids.update(getattr(bldr, "used_material_ids", ()))
+            olid = getattr(bldr, "owner_layer_id", None)
+            if olid is not None:
+                extra_used_layer_ids.add(olid)
+        mat_sources: Dict[int, Any] = {}
+        image_owned_mat_ids: set[int] = set()
+        for mat_data in parsed["materials"].values():
+            mat_obj = mat_for_data.get(id(mat_data))
+            if mat_obj is not None:
+                mat_sources[id(mat_obj)] = (
+                    mat_data.get("folder") if root_is_vff else mat_data.get("slot")
+                )
+                if mat_data.get("owner_type") == 1:
+                    image_owned_mat_ids.add(id(mat_obj))
+        model._parse_context = {
+            "format": "vff" if root_is_vff else "classic",
+            "layer_id_to_name": dict(layer_id_to_name),
+            "material_sources": mat_sources,
+            "extra_used_material_ids": extra_used_mat_ids,
+            "extra_used_layer_ids": extra_used_layer_ids,
+            "image_owned_material_ids": image_owned_mat_ids,
+        }
+
         # Store raw parsed data for export use
         self._parsed = parsed
 

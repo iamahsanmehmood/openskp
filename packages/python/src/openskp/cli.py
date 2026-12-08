@@ -8,7 +8,7 @@ import pathlib
 import sys
 from collections.abc import Sequence
 
-from . import SkpFile, SkpParseError, __version__, dataset, provenance_report, scrub
+from . import SkpFile, SkpParseError, __version__, dataset, health_report, provenance_report, scrub
 from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
 SUPPORTED_FORMATS: tuple[str, ...] = (
@@ -25,7 +25,7 @@ SUPPORTED_FORMATS: tuple[str, ...] = (
 
 
 def _cmd_info(args: argparse.Namespace) -> int:
-    """Inspect a ``.skp`` file and print summary or provenance information."""
+    """Inspect a ``.skp`` file and print summary, provenance, or health information."""
     src = pathlib.Path(args.file)
     if getattr(args, "provenance", False):
         try:
@@ -37,6 +37,18 @@ def _cmd_info(args: argparse.Namespace) -> int:
             print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
         else:
             print(report.format_text())
+        return 0
+
+    if getattr(args, "health", False):
+        try:
+            hreport = health_report(src)
+        except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if getattr(args, "json", False):
+            print(json.dumps(hreport.to_dict(), indent=2, ensure_ascii=False))
+        else:
+            print(hreport.format_text())
         return 0
 
     try:
@@ -246,13 +258,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     info_parser = subparsers.add_parser(
         "info",
-        help="Show metadata, entity counts, tags, and materials for a .skp file",
+        help="Show metadata, entity counts, provenance, or model health for a .skp file",
     )
     info_parser.add_argument("file", help="Path to the input .skp file")
-    info_parser.add_argument(
+    info_mode = info_parser.add_mutually_exclusive_group()
+    info_mode.add_argument(
         "--provenance",
         action="store_true",
         help="Report stored provenance records and derived path summary",
+    )
+    info_mode.add_argument(
+        "--health",
+        action="store_true",
+        help="Report per-definition and whole-model geometry, definition, material, and tag health",
     )
     info_parser.add_argument(
         "--json",
