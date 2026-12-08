@@ -12,8 +12,9 @@
 //! An unpainted face side inherits `fallback_material` (texture image, tile
 //! size and opacity included) from an enclosing painted component or group;
 //! when nothing up the instance path is painted, its color falls back to
-//! `fallback_color` / `fallback_back_color`. The color key carries a 4th
-//! (alpha) component.
+//! `fallback_color` / `fallback_back_color`. Opacity is kept at full `f64`
+//! precision alongside the 3-component RGB key, matching Python's
+//! `_face_groups.py`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,15 +25,26 @@ use crate::observability::ParseStage;
 use crate::scene::SceneTexture;
 use crate::triangulator::triangulate_with;
 
-/// Color key: (r, g, b, alpha-from-transparency).
-pub type FaceColorKey = [i32; 4];
+/// Color key: (r, g, b).
+pub type FaceColorKey = [i32; 3];
+
+/// Canonical `f64` bit pattern for an opacity in `[0.0, 1.0]` with `-0.0`
+/// normalized to `+0.0`.
+pub fn transparency_bits(v: f64) -> u64 {
+    if v == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
 
 /// A face group's identity. Ordered like the C++ `std::tie(color,
-/// double_sided, texture_index, unpainted_back, colorized, colorize_type,
-/// material_name)` (an absent texture sorts first).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+/// transparency, double_sided, texture_index, unpainted_back, colorized,
+/// colorize_type, material_name, avg_rgb)` (an absent texture sorts first).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GroupKey {
     pub color: FaceColorKey,
+    pub transparency_bits: u64,
     pub double_sided: bool,
     /// The texture is part of the identity, not just the color: two different
     /// images can average to the same RGB.
@@ -44,6 +56,29 @@ pub struct GroupKey {
     pub colorize_type: i32,
     pub material_name: String,
     pub avg_rgb: Option<[u8; 3]>,
+}
+
+impl Default for GroupKey {
+    fn default() -> Self {
+        Self {
+            color: [0; 3],
+            transparency_bits: 1.0f64.to_bits(),
+            double_sided: false,
+            texture_index: None,
+            unpainted_back: false,
+            colorized: false,
+            colorize_type: 0,
+            material_name: String::new(),
+            avg_rgb: None,
+        }
+    }
+}
+
+impl GroupKey {
+    /// The group's full-precision opacity in `[0.0, 1.0]`.
+    pub fn transparency(&self) -> f64 {
+        f64::from_bits(self.transparency_bits)
+    }
 }
 
 /// A vertex is keyed by (source vertex id, u, v, quantized normal): UVs and
@@ -97,22 +132,34 @@ pub fn find_material(parsed: &RawParsed, id: Option<EntityId>) -> Option<&RawMat
         .map(|m| &**m)
 }
 
-/// A material's color key. Opacity combines the RGBA color record's alpha
-/// byte and the XML material's transparency; the untouched one defaults to
-/// fully opaque.
+/// A material's RGB color key.
 pub fn material_color(material: Option<&RawMaterial>) -> Option<FaceColorKey> {
     let material = material?;
-    let combined =
-        (f64::from(material.a.clamp(0, 255)) / 255.0) * material.transparency.clamp(0.0, 1.0);
-    Some([
-        material.r,
-        material.g,
-        material.b,
-        (combined * 255.0).round() as i32,
-    ])
+    Some([material.r, material.g, material.b])
 }
 
-/// The layer's color (or SketchUp's default grey), fully opaque.
+/// A material's full-precision opacity in `[0.0, 1.0]`. Combines the RGBA
+/// color record's alpha byte and the XML material's transparency; the
+/// untouched one defaults to fully opaque.
+pub fn material_transparency(material: Option<&RawMaterial>) -> f64 {
+    let Some(material) = material else {
+        return 1.0;
+    };
+    let color_alpha = f64::from(material.a.clamp(0, 255)) / 255.0;
+    let mat_trans = if material.transparency.is_finite() {
+        material.transparency.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let combined = color_alpha * mat_trans;
+    if combined == 0.0 {
+        0.0
+    } else {
+        combined
+    }
+}
+
+/// The layer's color (or SketchUp's default grey).
 pub fn default_color(parsed: &RawParsed, layer: &str) -> FaceColorKey {
     let color = parsed
         .layer_colors
@@ -123,7 +170,6 @@ pub fn default_color(parsed: &RawParsed, layer: &str) -> FaceColorKey {
         i32::from(color[0]),
         i32::from(color[1]),
         i32::from(color[2]),
-        255,
     ]
 }
 
@@ -140,8 +186,8 @@ pub fn unpainted_style_colors(
                 return Ok(None);
             };
             Ok(Some((
-                [i32::from(f[0]), i32::from(f[1]), i32::from(f[2]), 255],
-                [i32::from(b[0]), i32::from(b[1]), i32::from(b[2]), 255],
+                [i32::from(f[0]), i32::from(f[1]), i32::from(f[2])],
+                [i32::from(b[0]), i32::from(b[1]), i32::from(b[2])],
             )))
         }
         other => Err(SkpParseError::at_stage(
@@ -617,6 +663,7 @@ pub fn build_local_face_groups(
             let col = tex.is_some() && front_raw_col;
             let key = GroupKey {
                 color: front,
+                transparency_bits: transparency_bits(material_transparency(front_mat)),
                 double_sided: true,
                 texture_index: tex,
                 unpainted_back: false,
@@ -632,6 +679,7 @@ pub fn build_local_face_groups(
             let fcol = ftex.is_some() && front_raw_col;
             let key = GroupKey {
                 color: front,
+                transparency_bits: transparency_bits(material_transparency(front_mat)),
                 double_sided: false,
                 texture_index: ftex,
                 unpainted_back: false,
@@ -652,6 +700,7 @@ pub fn build_local_face_groups(
             let bcol = btex.is_some() && back_raw_col;
             let key = GroupKey {
                 color: back,
+                transparency_bits: transparency_bits(material_transparency(back_mat)),
                 double_sided: false,
                 texture_index: btex,
                 unpainted_back: front_mat.is_none() && back_mat.is_none(),

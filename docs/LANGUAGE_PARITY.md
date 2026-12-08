@@ -76,7 +76,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Edge shadow casting (`Edge.casts_shadows` / `castsShadows` / `CastsShadows`, 2021+ VFF `D307` bit `0x02` & classic `CDrawBase` byte 3; [#814](https://github.com/iamahsanmehmood/openskp/pull/814), [#835](https://github.com/iamahsanmehmood/openskp/issues/835)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `mesh_index[...].properties` & `attribute_dictionaries` populated (VFF + classic) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Scene building & observability** | | | | | | |
-| Scene baking / triangulation (`build_scene()`, hidden faces/placements skipped by default + `include_hidden`, `Scene.pages`, `Scene.unread_root_entities`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Scene baking / triangulation (`build_scene()`, hidden faces/placements skipped by default + `include_hidden`, `Scene.pages`, `Scene.unread_root_entities`, unified Python-reference material order and exact material opacity verified in CI) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Instancing-preserving scene output (`build_instanced_scene()`, `InstancedNode.hidden`, hidden faces skipped in mesh resources by default + `include_hidden`, `InstancedScene.pages`, `unread_root_entities`, unified Python-reference mesh/primitive/material/node order verified in CI) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes: painted-instance material inheritance, colorized texture baking (`Scene` & `InstancedScene`), skipped-texture warning & `original_textures` ([#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(Pillow)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG, JPEG & BMP/GIF/TGA built-in)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* |
 | Scenes: per-side UVs when front and back share a texture with different placement (explicit or inherited from painted instance, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -84,7 +84,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Scenes: `InstanceNode.definition_attribute_dictionaries` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Loose-edge curve support in scenes (`curve_sets`, `curve_resources`, `include_curve_sets`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Public typed model: `Edge.layer`/`Edge.curve_id`/`Face.layer`, `loose_edge_runs()` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Earcut-based triangulation (concave-quad diagonal check + overlapping-hole fallback) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Earcut-based triangulation (concave-quad diagonal check + overlapping-hole and empty-earcut fan fallback) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Large-file `F901 > 7017 > 7117` per-definition streaming ([#264](https://github.com/iamahsanmehmood/openskp/issues/264)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Opt-in progress reporting, structured parse errors, no unsolicited stderr/console output | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Writing** | | | | | | |

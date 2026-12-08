@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::curves::{prepare_def_curves, round6, solve_run_arc_indexed, INCHES_TO_M};
 use crate::errors::SkpParseError;
 use crate::face_groups::{
-    build_local_face_groups, default_color, find_material, material_color, unpainted_style_colors,
-    FaceColorKey, FaceGroupContext, GroupKey, TextureRegistry,
+    build_local_face_groups, default_color, find_material, material_color, material_transparency,
+    unpainted_style_colors, FaceColorKey, FaceGroupContext, GroupKey, TextureRegistry,
 };
 use crate::instanced_scene::{
     InstancedCurveResource, InstancedMeshResource, InstancedNode, InstancedScene, LocalCurve,
@@ -18,7 +18,7 @@ use crate::internal::{
     build_pages, emit_log, emit_progress, fold_scale, multiply_matrices, GeometryBuilder,
     RawMaterial, RawParsed,
 };
-use crate::model::{EntityId, Vec3};
+use crate::model::{format_double, EntityId, Vec3};
 use crate::observability::{LogLevel, ParseOptions, ParseStage, PROGRESS_INTERVAL};
 use crate::scene::{CurveArc, GltfMaterial};
 use crate::scene_build::{
@@ -135,22 +135,26 @@ fn resource_key<'a>(
     byte_keyer: &mut ByteContentKeyer<'a>,
 ) -> String {
     let mut key = format!(
-        "{}|{},{},{},{}",
+        "{}|{},{},{}",
         defid
             .map(|d| d.to_string())
             .unwrap_or_else(|| "ROOT".into()),
         front[0],
         front[1],
-        front[2],
-        front[3]
+        front[2]
     );
     if back != front {
-        let [r, g, b, a] = *back;
-        key.push_str(&format!("/{r},{g},{b},{a}"));
+        let [r, g, b] = *back;
+        key.push_str(&format!("/{r},{g},{b}"));
     }
     if let Some(m) = inherited_material {
         key.push('|');
         key.push_str(&m.name);
+        let alpha = material_transparency(Some(m));
+        if alpha != 1.0 {
+            key.push('|');
+            key.push_str(&format_double(alpha));
+        }
         if m.colorized {
             key.push_str(&format!(":colorized:{}", m.colorize_type));
         }
@@ -225,7 +229,7 @@ impl<'a> Instancer<'a> {
             f64::from(mat_key.color[0]) / 255.0,
             f64::from(mat_key.color[1]) / 255.0,
             f64::from(mat_key.color[2]) / 255.0,
-            f64::from(mat_key.color[3]) / 255.0,
+            mat_key.transparency(),
         ];
         gm.pbr_metallic_roughness.base_color_texture = mat_key.texture_index;
         gm.double_sided = mat_key.double_sided;

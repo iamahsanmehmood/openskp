@@ -104,6 +104,11 @@ std::shared_ptr<RawMaterial> find_material(const RawParsed& parsed, std::optiona
 
 std::optional<FaceColorKey> material_color(const std::shared_ptr<RawMaterial>& material) {
   if (!material) return {};
+  return FaceColorKey{material->r, material->g, material->b};
+}
+
+double material_transparency(const std::shared_ptr<RawMaterial>& material) {
+  if (!material) return 1.0;
   // Two independent SketchUp mechanisms can reduce a material's opacity:
   // the plain RGBA color record's alpha byte (material->a), and the newer
   // XML material definition's own trans/useTrans attribute (already
@@ -111,16 +116,17 @@ std::optional<FaceColorKey> material_color(const std::shared_ptr<RawMaterial>& m
   // populates one of the two, but multiplying both is safe either way: the
   // untouched one defaults to fully-opaque (255 or 1.0), so it never
   // silently darkens a material that only used the other mechanism.
-  const double combined =
-      (std::clamp(material->a, 0, 255) / 255.0) * std::clamp(material->transparency, 0.0, 1.0);
-  return FaceColorKey{material->r, material->g, material->b,
-                      static_cast<int>(std::lround(combined * 255.0))};
+  const double color_alpha = std::clamp(material->a, 0, 255) / 255.0;
+  const double mat_trans =
+      std::isfinite(material->transparency) ? std::clamp(material->transparency, 0.0, 1.0) : 1.0;
+  const double combined = color_alpha * mat_trans;
+  return combined == 0.0 ? 0.0 : combined;
 }
 
 FaceColorKey default_color(const RawParsed& parsed, const std::string& layer) {
   auto found = parsed.layer_colors.find(layer);
   auto color = found == parsed.layer_colors.end() ? Color3{136, 136, 136} : found->second;
-  return {color[0], color[1], color[2], 255};
+  return {color[0], color[1], color[2]};
 }
 
 std::optional<std::string> face_layer_name(const RawParsed& parsed, const RawFace& f,
@@ -173,8 +179,8 @@ std::optional<std::pair<FaceColorKey, FaceColorKey>> unpainted_style_colors(
   }
   if (unpainted_faces != "style" || !parsed.face_colors) return std::nullopt;
   const auto& [front, back] = *parsed.face_colors;
-  return std::pair<FaceColorKey, FaceColorKey>{{front[0], front[1], front[2], 255},
-                                               {back[0], back[1], back[2], 255}};
+  return std::pair<FaceColorKey, FaceColorKey>{{front[0], front[1], front[2]},
+                                               {back[0], back[1], back[2]}};
 }
 
 // Identifies an image's MIME type from its magic bytes. Returns nullopt
@@ -474,23 +480,23 @@ std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed&
       const auto tex = ctx.texture_index_for(front_mat);
       const bool col = front_mat && tex.has_value() && front_mat->colorized;
       const int ctype = col ? front_mat->colorize_type : 0;
-      add_side({front, true, tex, false, col, ctype, front_mat ? front_mat->name : std::string{},
-                avg_rgb_for(front_mat, col)},
+      add_side({front, material_transparency(front_mat), true, tex, false, col, ctype,
+                front_mat ? front_mat->name : std::string{}, avg_rgb_for(front_mat, col)},
                false, front_uv, tw, th);
     } else {
       const auto [ftw, fth] = tile_size(front_mat);
       const auto ftex = ctx.texture_index_for(front_mat);
       const bool fcol = front_mat && ftex.has_value() && front_mat->colorized;
       const int fctype = fcol ? front_mat->colorize_type : 0;
-      add_side({front, false, ftex, false, fcol, fctype,
+      add_side({front, material_transparency(front_mat), false, ftex, false, fcol, fctype,
                 front_mat ? front_mat->name : std::string{}, avg_rgb_for(front_mat, fcol)},
                false, front_uv, ftw, fth);
       const auto [btw, bth] = tile_size(back_mat);
       const auto btex = ctx.texture_index_for(back_mat);
       const bool bcol = back_mat && btex.has_value() && back_mat->colorized;
       const int bctype = bcol ? back_mat->colorize_type : 0;
-      add_side({back, false, btex, !front_mat && !back_mat, bcol, bctype,
-                back_mat ? back_mat->name : std::string{}, avg_rgb_for(back_mat, bcol)},
+      add_side({back, material_transparency(back_mat), false, btex, !front_mat && !back_mat, bcol,
+                bctype, back_mat ? back_mat->name : std::string{}, avg_rgb_for(back_mat, bcol)},
                true, back_uv, btw, bth);
     }
   }

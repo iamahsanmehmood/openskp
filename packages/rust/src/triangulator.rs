@@ -146,5 +146,17 @@ pub(crate) fn triangulate_with(
         }
         projected.push(p);
     }
-    earcut_2d(projected)
+    let triangles = earcut_2d(projected);
+    if !triangles.is_empty() {
+        return triangles;
+    }
+    // Fan triangulation fallback for outer loop when earcut yields no triangles
+    // (e.g. degenerate or self-touching polygons), matching Python's _core.py.
+    let outer = &loops[0];
+    if outer.len() < 3 {
+        return Vec::new();
+    }
+    (1..outer.len() - 1)
+        .map(|i| [outer[0], outer[i], outer[i + 1]])
+        .collect()
 }
