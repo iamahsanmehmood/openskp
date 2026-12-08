@@ -210,6 +210,16 @@ std::vector<std::uint8_t> parse_jpeg_sof0_sampling_factors(const ByteBuffer& jpe
   return {};
 }
 
+// What the writers emit for a colorized material whose texture stayed unbaked:
+// the sRGB material colour as a linear glTF baseColorFactor, alpha as is.
+double srgb_to_linear(double c) {
+  return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+std::vector<double> linear_factor(double r, double g, double b, double a) {
+  return {srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a};
+}
+
 TEST(ColorizedTexturesGlb, BakesShiftTintAndOpacityWithoutMutatingScene) {
   TempTestDir tmp("openskp-colorize-quads");
   const ByteBuffer skp_bytes = build_colorize_quads_skp(tmp.path, /*repeats_per_material=*/3);
@@ -535,7 +545,7 @@ TEST(ColorizedTexturesGlb, CorruptColorizedTextureWarnsOnceAndStaysSilentOnStder
   ASSERT_EQ(model.materials.size(), 1u);
   EXPECT_EQ(model.materials[0].pbrMetallicRoughness.baseColorTexture.index, 0);
   EXPECT_EQ(model.materials[0].pbrMetallicRoughness.baseColorFactor,
-            (std::vector<double>{200.0 / 255.0, 90.0 / 255.0, 20.0 / 255.0, 1.0}));
+            linear_factor(200.0 / 255.0, 90.0 / 255.0, 20.0 / 255.0, 1.0));
 }
 
 std::uint32_t crc32_ieee(const std::uint8_t* data, std::size_t len) {
@@ -704,10 +714,10 @@ TEST(ColorizedTexturesGlb, OversizeColorizedTextureSkipsDecodeKeepsSourceBytesAn
       ASSERT_EQ(model.materials.size(), 2u);
       EXPECT_EQ(model.materials[0].pbrMetallicRoughness.baseColorTexture.index, 0);
       EXPECT_EQ(model.materials[0].pbrMetallicRoughness.baseColorFactor,
-                (std::vector<double>{200.0 / 255.0, 90.0 / 255.0, 20.0 / 255.0, 1.0}));
+                linear_factor(200.0 / 255.0, 90.0 / 255.0, 20.0 / 255.0, 1.0));
       EXPECT_EQ(model.materials[1].pbrMetallicRoughness.baseColorTexture.index, 0);
       EXPECT_EQ(model.materials[1].pbrMetallicRoughness.baseColorFactor,
-                (std::vector<double>{30.0 / 255.0, 160.0 / 255.0, 60.0 / 255.0, 0.5}));
+                linear_factor(30.0 / 255.0, 160.0 / 255.0, 60.0 / 255.0, 0.5));
     }
   }
 }
@@ -1217,6 +1227,86 @@ TEST(ColorizedTexturesGlb, WriterAvgColorFixtureUsesStoredAvgColorAndFallsBackWh
       }
     }
   }
+}
+
+TEST(ColorizedTexturesGlb, UnbakedFallbackWritesLinearBaseColorFactor) {
+  // A colorized material whose image does not decode keeps the untinted image
+  // and is multiplied by its colour, which baseColorFactor carries as linear.
+  const std::vector<SceneTexture> textures{
+      {ByteBuffer{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0}, "image/png", "broken.png"}};
+  GltfMaterial grey{
+      "GreyTint", "broken.png", {{128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 0.5}, 0.0, 0.8},
+      false,      true,         1};
+  grey.pbr_metallic_roughness.base_color_texture = std::size_t{0};
+  GltfMaterial dark{"DarkShift", "broken.png", {{10.0 / 255.0, 200.0 / 255.0, 1.0, 1.0}, 0.0, 0.8},
+                    false,       true,         0};
+  dark.pbr_metallic_roughness.base_color_texture = std::size_t{0};
+  const std::vector<GltfMaterial> mats{grey, dark};
+
+  const auto resolved = resolve_gltf_textures(textures, mats, true, {});
+  ASSERT_EQ(resolved.by_material.size(), 2u);
+  for (const auto& rm : resolved.by_material) {
+    EXPECT_TRUE(rm.gltf_texture_index.has_value());
+    EXPECT_FALSE(rm.colorize_baked);
+  }
+
+  Scene baked;
+  baked.gltf_materials = mats;
+  baked.textures = textures;
+  InstancedScene instanced;
+  instanced.gltf_materials = mats;
+  instanced.textures = textures;
+  InstancedMeshResource res;
+  res.id = "res_0";
+  res.definition_name = "Def";
+  for (std::size_t i = 0; i < mats.size(); ++i) {
+    baked.glb_primitives.push_back({
+        {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F},
+        {0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F},
+        {0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F},
+        {0, 1, 2},
+        i,
+        "tri_" + std::to_string(i),
+    });
+    res.primitives.push_back({
+        {0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F},
+        {0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F},
+        {0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F},
+        {0, 1, 2},
+        i,
+        false,
+    });
+  }
+  instanced.mesh_resources.push_back(std::move(res));
+  instanced.scene_hierarchy.name = "ROOT";
+  instanced.scene_hierarchy.mesh_resource_id = "res_0";
+
+  for (const auto& glb_bytes :
+       {to_glb(baked, GlbOptions{true}), to_instanced_glb(instanced, InstancedGlbOptions{true})}) {
+    const auto model = load_glb_model(glb_bytes);
+    ASSERT_EQ(model.materials.size(), 2u);
+    ASSERT_EQ(model.images.size(), 1u);
+
+    const auto& grey_pbr = model.materials[0].pbrMetallicRoughness;
+    EXPECT_GE(grey_pbr.baseColorTexture.index, 0);
+    ASSERT_EQ(grey_pbr.baseColorFactor.size(), 4u);
+    EXPECT_NEAR(grey_pbr.baseColorFactor[0], 0.2158, 1e-4);
+    EXPECT_NEAR(grey_pbr.baseColorFactor[1], srgb_to_linear(128.0 / 255.0), 1e-12);
+    EXPECT_NEAR(grey_pbr.baseColorFactor[2], srgb_to_linear(128.0 / 255.0), 1e-12);
+    EXPECT_DOUBLE_EQ(grey_pbr.baseColorFactor[3], 0.5);
+
+    const auto& dark_pbr = model.materials[1].pbrMetallicRoughness;
+    EXPECT_GE(dark_pbr.baseColorTexture.index, 0);
+    ASSERT_EQ(dark_pbr.baseColorFactor.size(), 4u);
+    EXPECT_NEAR(dark_pbr.baseColorFactor[0], (10.0 / 255.0) / 12.92, 1e-12);
+    EXPECT_NEAR(dark_pbr.baseColorFactor[1], srgb_to_linear(200.0 / 255.0), 1e-12);
+    EXPECT_DOUBLE_EQ(dark_pbr.baseColorFactor[2], 1.0);
+    EXPECT_DOUBLE_EQ(dark_pbr.baseColorFactor[3], 1.0);
+  }
+
+  // Scene materials keep their sRGB colour.
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[0].pbr_metallic_roughness.base_color_factor[0],
+                   128.0 / 255.0);
 }
 
 }  // namespace
