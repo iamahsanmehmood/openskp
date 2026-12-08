@@ -112,6 +112,7 @@ def decode_record(data, start, size, tag):
             _integer(data, following + 6, first_width),
             _integer(data, second + 6, second_width),
             curve_id,
+            material_id,
         )
 
     if size < 94:
