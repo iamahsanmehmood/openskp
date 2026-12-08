@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python and C++: GLB `baseColorFactor` of a colorized texture that could not be baked is linear (#849)
+
+- When a colorized material's texture is not baked (Python: Pillow is not installed; C++: the image is corrupt or over the decode size limit), the GLB writers keep the untinted image and multiply it by the material colour. That colour was written to `baseColorFactor` as stored, in sRGB, although glTF defines the factor as linear, so the tint rendered too light. `packages/python/src/openskp/export/glb.py`, `packages/cpp/src/glb.cpp`, and `packages/cpp/src/instanced_glb.cpp` now convert RGB with the existing sRGB-to-linear helper, as they already do for untextured materials. Alpha is unchanged.
+- **Changed results:** only GLB files exported through this fallback change. Baked colorized textures (white factor), plain textures, and untextured materials are written as before.
+
 ### Fixed — all six languages: classic linear dimensions attached to geometry inside components, groups, edges, faces, and guides (#840)
 
 - Classic (`CDimensionLinear`) endpoint resolution in Python (`packages/python/src/openskp/legacy.py`), TypeScript (`packages/typescript/src/legacy.ts`), .NET (`packages/dotnet/OpenSkp/Legacy.cs`), Dart (`packages/dart/lib/src/legacy.dart`), C++ (`packages/cpp/src/legacy.cpp`), and Rust (`packages/rust/src/legacy/archive.rs`, `packages/rust/src/legacy/mod.rs`) now preserves and follows the full connection record instead of dropping endpoints whenever the instance path is non-empty or the target is not a bare `CVertex`.
