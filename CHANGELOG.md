@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: `add_circle` and `add_arc` accept a zero or negative radius (#845)
+
+- `add_circle` and `add_arc` in `create()` and `create_vff()`, on the builder and on a component definition or group, and `create_vff()`'s `add_circle_curve`, now raise `SkpWriteError` (`a curve radius must be positive`) for a radius of zero or below. A negative radius used to be written into the arc record as given, and the curve came out as the circle of radius `abs(radius)` turned half a turn about its normal. A zero radius was already refused for a circle and for `create_vff()`'s arc, by later checks with less direct messages (`face points are collinear or degenerate`, `a curve has a repeated adjacent point`); `create()`'s `add_arc` accepted it and wrote an arc with every point on the centre.
+
 ### Fixed — Python and C++: GLB `baseColorFactor` of a colorized texture that could not be baked is linear (#849)
 
 - When a colorized material's texture is not baked (Python: Pillow is not installed; C++: the image is corrupt or over the decode size limit), the GLB writers keep the untinted image and multiply it by the material colour. That colour was written to `baseColorFactor` as stored, in sRGB, although glTF defines the factor as linear, so the tint rendered too light. `packages/python/src/openskp/export/glb.py`, `packages/cpp/src/glb.cpp`, and `packages/cpp/src/instanced_glb.cpp` now convert RGB with the existing sRGB-to-linear helper, as they already do for untextured materials. Alpha is unchanged.
