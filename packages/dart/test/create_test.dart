@@ -385,14 +385,60 @@ void main() {
       expect(builder.materialsByName['Red'], a);
     });
 
-    test('solid material color round-trips', () {
+    test('rgba alpha below 255 becomes opacity and stores alpha 255; explicit opacity wins (#841)', () {
       final builder = create();
-      final red = builder.addMaterial('Red', [255, 10, 20, 200]);
-      builder.addFace(square, material: red);
+      final glass = builder.addMaterial('Glass', [170, 205, 225, 90]);
+      final explicit = builder.addMaterial('Explicit', [170, 205, 225, 90], opacity: 0.5);
+      final solid = builder.addMaterial('Solid', [10, 20, 30]);
+      builder.addFace(square, material: glass);
+      builder.addFace(
+        [(0.0, 0.0, 10.0), (100.0, 0.0, 10.0), (100.0, 100.0, 10.0), (0.0, 100.0, 10.0)],
+        material: explicit,
+      );
+      builder.addFace(
+        [(0.0, 0.0, 20.0), (100.0, 0.0, 20.0), (100.0, 100.0, 20.0), (0.0, 100.0, 20.0)],
+        material: solid,
+      );
       final model = SkpFile.fromBuffer(builder.toBytes()).parse();
-      final mat = model.materials.single;
-      expect(mat.name, 'Red');
-      expect(mat.color, (255, 10, 20, 200));
+      final byName = {for (final m in model.materials) m.name: m};
+      expect(byName['Glass']!.color, (170, 205, 225, 255));
+      expect(byName['Glass']!.transparency, closeTo(90 / 255, 1e-9));
+      expect(byName['Explicit']!.color, (170, 205, 225, 255));
+      expect(byName['Explicit']!.transparency, closeTo(0.5, 1e-9));
+      expect(byName['Solid']!.color, (10, 20, 30, 255));
+      expect(byName['Solid']!.transparency, 1.0);
+    });
+
+    test('addCircle and addArc reject a non-positive radius and leave builder usable (#856)', () {
+      for (final radius in [-5.0, -0.001, 0.0, -0.0]) {
+        final builder = create();
+        builder.addComponentDefinition('Wheel', (def) {
+          expect(
+            () => def.addCircle((0, 0, 0), (0, 0, 1), radius),
+            throwsA(isA<SkpWriteError>().having((e) => e.message, 'message', contains('a curve radius must be positive'))),
+          );
+          expect(
+            () => def.addArc((0, 0, 0), (0, 0, 1), radius, 0.0, 1.0),
+            throwsA(isA<SkpWriteError>().having((e) => e.message, 'message', contains('a curve radius must be positive'))),
+          );
+          def.addFace([(0, 0, 0), (1, 0, 0), (1, 1, 0)]);
+        });
+        expect(
+          () => builder.addCircle((0, 0, 0), (0, 0, 1), radius),
+          throwsA(isA<SkpWriteError>().having((e) => e.message, 'message', contains('a curve radius must be positive'))),
+        );
+        expect(
+          () => builder.addArc((0, 0, 0), (0, 0, 1), radius, 0.0, 1.0),
+          throwsA(isA<SkpWriteError>().having((e) => e.message, 'message', contains('a curve radius must be positive'))),
+        );
+      }
+
+      final usable = create();
+      expect(() => usable.addCircle((0, 0, 0), (0, 0, 1), -5.0), throwsA(isA<SkpWriteError>()));
+      expect(() => usable.addArc((0, 0, 0), (0, 0, 1), -5.0, 0.0, 1.0), throwsA(isA<SkpWriteError>()));
+      usable.addCircle((0, 0, 0), (0, 0, 1), 5.0);
+      final model = SkpFile.fromBuffer(usable.toBytes()).parse();
+      expect(model.root.faces.length, 1);
     });
 
     test('front and back materials are independent', () {

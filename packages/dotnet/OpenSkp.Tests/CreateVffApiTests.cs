@@ -213,5 +213,61 @@ namespace OpenSkp.Tests
             Assert.Throws<SkpWriteException>(() => b.AddScene("S", (10, 0, 0), (0, 0, 0), up: (1, 0, 0)));
             Assert.Throws<SkpWriteException>(() => b.AddScene("S", (10, 0, 0), (0, 0, 0), hiddenLayers: new[] { 9999 }));
         }
+
+        [Fact]
+        public void CircleAndArcRejectNonPositiveRadiusInClassicAndVff()
+        {
+            foreach (double radius in new[] { -5.0, -0.001, 0.0, -0.0 })
+            {
+                var classic = SkpCreate.NewFile();
+                using (var wheel = classic.AddComponentDefinition("Wheel"))
+                {
+                    var ex1 = Assert.Throws<SkpWriteException>(() => wheel.AddCircle((0, 0, 0), (0, 0, 1), radius));
+                    Assert.Contains("a curve radius must be positive", ex1.Message);
+                    var ex2 = Assert.Throws<SkpWriteException>(() => wheel.AddArc((0, 0, 0), (0, 0, 1), radius, 0.0, 1.0));
+                    Assert.Contains("a curve radius must be positive", ex2.Message);
+                    wheel.AddFace(new (double, double, double)[] { (0, 0, 0), (1, 0, 0), (1, 1, 0) });
+                }
+                var ex3 = Assert.Throws<SkpWriteException>(() => classic.AddCircle((0, 0, 0), (0, 0, 1), radius));
+                Assert.Contains("a curve radius must be positive", ex3.Message);
+                var ex4 = Assert.Throws<SkpWriteException>(() => classic.AddArc((0, 0, 0), (0, 0, 1), radius, 0.0, 1.0));
+                Assert.Contains("a curve radius must be positive", ex4.Message);
+
+                var vff = SkpCreate.NewVffFile();
+                using (var wheel = vff.AddComponentDefinition("Wheel"))
+                {
+                    var ex5 = Assert.Throws<SkpWriteException>(() => wheel.AddCircle((0, 0, 0), (0, 0, 1), radius));
+                    Assert.Contains("a curve radius must be positive", ex5.Message);
+                    var ex6 = Assert.Throws<SkpWriteException>(() => wheel.AddArc((0, 0, 0), (0, 0, 1), radius, 0.0, 1.0));
+                    Assert.Contains("a curve radius must be positive", ex6.Message);
+                    var ex7 = Assert.Throws<SkpWriteException>(() => wheel.AddCircleCurve((0, 0, 0), (0, 0, 1), radius));
+                    Assert.Contains("a curve radius must be positive", ex7.Message);
+                }
+                var ex8 = Assert.Throws<SkpWriteException>(() => vff.AddCircle((0, 0, 0), (0, 0, 1), radius));
+                Assert.Contains("a curve radius must be positive", ex8.Message);
+                var ex9 = Assert.Throws<SkpWriteException>(() => vff.AddArc((0, 0, 0), (0, 0, 1), radius, 0.0, 1.0));
+                Assert.Contains("a curve radius must be positive", ex9.Message);
+                var ex10 = Assert.Throws<SkpWriteException>(() => vff.AddCircleCurve((0, 0, 0), (0, 0, 1), radius));
+                Assert.Contains("a curve radius must be positive", ex10.Message);
+            }
+        }
+
+        [Fact]
+        public void RejectedRadiusLeavesClassicAndVffBuildersUsable()
+        {
+            var classic = SkpCreate.NewFile();
+            Assert.Throws<SkpWriteException>(() => classic.AddCircle((0, 0, 0), (0, 0, 1), -5.0));
+            Assert.Throws<SkpWriteException>(() => classic.AddArc((0, 0, 0), (0, 0, 1), -5.0, 0.0, 1.0));
+            classic.AddCircle((0, 0, 0), (0, 0, 1), 5.0);
+            var classicModel = SkpFile.Parse(classic.ToBytes());
+            Assert.Single(classicModel.Root.Faces);
+
+            var vff = SkpCreate.NewVffFile();
+            Assert.Throws<SkpWriteException>(() => vff.AddCircle((0, 0, 0), (0, 0, 1), -5.0));
+            Assert.Throws<SkpWriteException>(() => vff.AddArc((0, 0, 0), (0, 0, 1), -5.0, 0.0, 1.0));
+            vff.AddCircle((0, 0, 0), (0, 0, 1), 5.0);
+            var vffModel = SkpFile.Parse(vff.ToBytes());
+            Assert.Single(vffModel.Root.Faces);
+        }
     }
 }

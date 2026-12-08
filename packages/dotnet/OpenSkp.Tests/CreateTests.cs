@@ -1016,6 +1016,31 @@ namespace OpenSkp.Tests
         }
 
         [Fact]
+        public void RgbaAlphaBelow255BecomesOpacityAndExplicitOpacityWins()
+        {
+            var builder = SkpCreate.NewFile();
+            int glass = builder.AddMaterial("Glass", (170, 205, 225, 90));
+            int explicitMat = builder.AddMaterial("Explicit", (170, 205, 225, 90), opacity: 0.5);
+            int solid = builder.AddMaterial("Solid", (10, 20, 30));
+            builder.AddFace(Square(), material: glass);
+            builder.AddFace(
+                new (double, double, double)[] { (0, 0, 10), (100, 0, 10), (100, 100, 10), (0, 100, 10) },
+                material: explicitMat);
+            builder.AddFace(
+                new (double, double, double)[] { (0, 0, 20), (100, 0, 20), (100, 100, 20), (0, 100, 20) },
+                material: solid);
+
+            var model = SkpFile.Parse(builder.ToBytes());
+            var byName = model.Materials.ToDictionary(m => m.Name);
+            Assert.Equal((170, 205, 225, 255), byName["Glass"].Color);
+            Assert.InRange(byName["Glass"].Transparency, 90.0 / 255.0 - 1e-9, 90.0 / 255.0 + 1e-9);
+            Assert.Equal((170, 205, 225, 255), byName["Explicit"].Color);
+            Assert.InRange(byName["Explicit"].Transparency, 0.5 - 1e-9, 0.5 + 1e-9);
+            Assert.Equal((10, 20, 30, 255), byName["Solid"].Color);
+            Assert.Equal(1.0, byName["Solid"].Transparency);
+        }
+
+        [Fact]
         public void CircleIsRealArcCurveFace()
         {
             var builder = SkpCreate.NewFile();

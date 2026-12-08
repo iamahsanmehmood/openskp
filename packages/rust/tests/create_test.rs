@@ -439,6 +439,77 @@ fn texture_files_must_exist_and_be_png_or_jpeg() {
 }
 
 #[test]
+fn rgba_alpha_below_255_becomes_opacity_and_explicit_opacity_wins() {
+    let mut b = create();
+    let glass = b.add_material("Glass", [170, 205, 225, 90], None).unwrap();
+    let explicit = b
+        .add_material("Explicit", [170, 205, 225, 90], Some(0.5))
+        .unwrap();
+    let solid = b.add_material("Solid", [10, 20, 30], None).unwrap();
+    b.add_face(
+        &[
+            [0.0, 0.0, 0.0],
+            [100.0, 0.0, 0.0],
+            [100.0, 100.0, 0.0],
+            [0.0, 100.0, 0.0],
+        ],
+        &FaceOptions {
+            material: Some(glass),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_face(
+        &[
+            [0.0, 0.0, 10.0],
+            [100.0, 0.0, 10.0],
+            [100.0, 100.0, 10.0],
+            [0.0, 100.0, 10.0],
+        ],
+        &FaceOptions {
+            material: Some(explicit),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_face(
+        &[
+            [0.0, 0.0, 20.0],
+            [100.0, 0.0, 20.0],
+            [100.0, 100.0, 20.0],
+            [0.0, 100.0, 20.0],
+        ],
+        &FaceOptions {
+            material: Some(solid),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let bytes = b.to_bytes().unwrap();
+    let model = openskp::SkpFile::from_buffer(bytes)
+        .parse(&openskp::ParseOptions::default())
+        .unwrap();
+    assert_eq!(model.materials.len(), 3);
+    let find_mat = |name: &str| {
+        model
+            .materials
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap_or_else(|| panic!("missing material {name}"))
+    };
+    let mat_glass = find_mat("Glass");
+    assert_eq!(mat_glass.color, [170, 205, 225, 255]);
+    assert!((mat_glass.transparency - 90.0 / 255.0).abs() < 1e-9);
+    let mat_explicit = find_mat("Explicit");
+    assert_eq!(mat_explicit.color, [170, 205, 225, 255]);
+    assert!((mat_explicit.transparency - 0.5).abs() < 1e-9);
+    let mat_solid = find_mat("Solid");
+    assert_eq!(mat_solid.color, [10, 20, 30, 255]);
+    assert_eq!(mat_solid.transparency, 1.0);
+}
+
+#[test]
 fn curve_parameter_validation() {
     let mut b = create();
     let circle = |n| CircleOptions {
