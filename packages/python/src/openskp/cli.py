@@ -192,7 +192,7 @@ def _cmd_convert(args: argparse.Namespace) -> int:
 
 
 def _cmd_purge(args: argparse.Namespace) -> int:
-    """Write a copy of a ``.skp`` file without unused definitions, materials, or thumbnails."""
+    """Write a copy of a ``.skp`` file without unused definitions, materials, tags, styles, or thumbnails."""
     dry_run = bool(getattr(args, "dry_run", False))
     if args.output is None and not dry_run:
         print("Error: give an output path, or --dry-run to only report", file=sys.stderr)
@@ -385,7 +385,8 @@ def build_parser() -> argparse.ArgumentParser:
         "purge",
         help=(
             "Write a copy of a SketchUp 2021+ .skp file without unused component "
-            "definitions, materials, and thumbnails (the input is never modified)"
+            "definitions, materials, tags, empty tag folders, styles, and thumbnails "
+            "(the input is never modified)"
         ),
     )
     purge_parser.add_argument("input", help="Path to the input .skp file (SketchUp 2021 or later)")

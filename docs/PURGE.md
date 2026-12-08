@@ -1,6 +1,6 @@
 # Purging Unused Data (`openskp purge`)
 
-`openskp.purge(src, dst=None, *, dry_run=False)` and `openskp purge` write a copy of a SketchUp 2021+ (VFF) `.skp` file without unused component/group definitions, unused paint materials and their embedded image files, or thumbnails referenced only by removed definitions — without rebuilding the model and without modifying the input file.
+`openskp.purge(src, dst=None, *, dry_run=False)` and `openskp purge` write a copy of a SketchUp 2021+ (VFF) `.skp` file without unused component/group definitions, unused paint materials and their embedded image files, unused tags (layers), empty tag folders, unused styles and their archive folders, or thumbnails referenced only by removed definitions — without rebuilding the model and without modifying the input file.
 
 ## Why It Exists
 
@@ -35,7 +35,14 @@ print(preview.format_text())
 
 # Write a purged copy
 result = openskp.purge("model.skp", "model_purged.skp")
-print(result.definitions_removed, result.materials_removed, result.archive_entries_removed)
+print(
+    result.definitions_removed,
+    result.materials_removed,
+    result.tags_removed,
+    result.tag_folders_removed,
+    result.styles_removed,
+    result.archive_entries_removed,
+)
 print(result.model_data_bytes_before, "->", result.model_data_bytes_after)
 ```
 
@@ -50,7 +57,10 @@ print(result.model_data_bytes_before, "->", result.model_data_bytes_after)
 | `definitions_before`, `definitions_removed` | `int` | Definition count before purge and count removed |
 | `definition_bytes_removed` | `int` | Uncompressed bytes of removed `7C15` definition records |
 | `materials_before`, `materials_removed` | `int` | Material count in `F701` before purge and count removed |
-| `archive_entries_removed` | `int` | Embedded ZIP entries removed (`materials/...` and `thumbnails/...`) |
+| `tags_before`, `tags_removed` | `int` | Tag (layer) count in `F801` before purge and count removed |
+| `tag_folders_before`, `tag_folders_removed` | `int` | Non-root tag folder count in `F801` before purge and count removed |
+| `styles_before`, `styles_removed` | `int` | Style count in `0602` before purge and count removed |
+| `archive_entries_removed` | `int` | Embedded ZIP entries removed (`materials/...`, `styles/...`, and `thumbnails/...`) |
 | `notes` | `list[str]` | Non-fatal notes (for example, if the input's integrity word did not match the known rule) |
 
 `result.to_dict()` returns a JSON-serializable `dict`, and `result.format_text()` returns the plain-ASCII report printed by the CLI.
@@ -63,8 +73,22 @@ Every rule follows **"when unsure, keep"**:
 - **Paint materials (`F701 > 30D4 > 30D5 > C832`) and their files (`materials/<folder>/...`)**:
   - A material is removed only when its `CA32` owner byte is `0` (user paint material) and no root record or kept definition references its ID (`D107` entity/front material or `AF0D` back material).
   - **Selected material (`30D6`)**: the material currently selected in SketchUp is kept by default, matching SketchUp's own *Purge Unused*. Whenever a `30D6` tag points to a material ID that is not among the kept materials, `30D6` is omitted from `30D4` because SketchUp's C API refuses files with a dangling `30D6` reference.
-  - **Non-paint materials (`CA32 != 0`) and external material folders**: tag-colour materials (such as `Layer_*` folders referenced in `F801`) and image-backing materials are never removed, even when a user paint material shares the same XML `name` attribute.
+  - **Non-paint materials (`CA32 != 0`) and external material folders**: image-backing materials and kept tag-colour materials (such as `Layer_*` folders referenced in `F801`) are never removed, even when a user paint material shares the same XML `name` attribute.
   - **Shared textures**: a removed material's archive folder is dropped only when no kept `material.xml` references `materials/<folder>/` (protecting colourized copies and SketchUp 2025 PBR materials that share another material's image file).
+- **Tags / layers (`F801 > 3A98 > 3A99 > 3C8C`) and their tag-colour files (`materials/Layer_<folder>/...`)**:
+  - `Layer0` (Untagged) is never removed.
+  - Any other tag is kept if any root entity, hidden entity, nested entity, edge, instance, or kept definition references its ID (`D207`), and removed if unused or used only inside definitions removed in the same pass.
+  - If the active tag (`3A9A`) is removed as unused, `3A9A` is reset to `Layer0`'s entity ID, matching SketchUp's own *Purge Unused*.
+  - Removed tag IDs are stripped from scene hidden-tag lists (`0702 > 6D60 > 6D61 > 7148 > 7150`) and from tag folder member lists (`3E84`).
+  - A removed tag's `3C8F > 32C8 > 32CC` `materials/<folder>/` archive entries are removed only when no kept material, kept tag, or kept `material.xml` still references that folder.
+- **Empty tag folders (`F801 > 3A98 > 3A9B > 3E80`)**:
+  - Non-root tag folders with no remaining tags and no non-empty child folders — including folders that become empty once unused tags or empty subfolders are removed — are pruned recursively (matching SketchUp's `layers.purge_unused_folders` / `SUModelPurgeEmptyLayerFolders`).
+  - Removed folder IDs are stripped from scene hidden-folder lists (`0702 > 6D60 > 6D61 > 7148 > 7159`).
+  - Any folder carrying an unexpected TLV subtag is kept conservatively.
+- **Styles (`0602 > 6978 > 6979 > 6B6C`) and their files (`styles/<folder>/...`)**:
+  - Keeps the active style (`697A`), its working-copy style (`697B > 6B6C`), and every style referenced by a scene (`0702 > 6D60 > 6D61 > 7148 > 714C`).
+  - Removes all other styles and drops their `styles/<folder>/...` ZIP entries only when no kept style record, working copy, or kept `style.xml` references `styles/<folder>/`.
+  - Never leaves a model with zero styles if the active style ID is missing or unresolvable.
 - **Definition thumbnails (`thumbnails/...`)**: dropped only when referenced (`2A23`) exclusively by removed definitions and not by the root model or any kept definition.
 - **Container sizes and integrity word**:
   - Container sizes are read as 64-bit values combining each outer container's 32-bit header size with its `0063` upper-32-bit size word (`F401`, `F901`, `7017`, `7117`), and rewritten with updated low/high words when purged (so a file that started over 4 GiB drops back to `0063 = 0` once under 4 GiB).
@@ -81,4 +105,3 @@ Every rule follows **"when unsure, keep"**:
 
 - **2021+ VFF files only**: pre-2021 classic MFC `.skp` files raise `ValueError` (`not a SketchUp 2021+ file`).
 - **Output under 4 GiB**: input `model.dat` may exceed 4 GiB, provided the purged output fits under 4 GiB (ZIP64 output is planned separately under `#825`).
-- **Not purged yet**: unused tags/layers and unused styles remain untouched (planned separately under `#825`).
