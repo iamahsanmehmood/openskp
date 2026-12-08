@@ -1400,10 +1400,14 @@ def _scan_pages(data: bytes, ar) -> list:
 # it is set, with no CDib tag, no byte after it and no thumbnail; the
 # rendering options are 2 bytes longer (3 in 2017+); the style options have
 # two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes
-# with no PNG after it. A record it can't fully read, or flags outside 0x1FF,
-# make _read_page_list give up, and the narrow _scan_pages above takes over.
+# with no PNG after it. SketchUp 2025 saving down to a classic version (e.g.
+# VERSION_2017) also sets bit 0x200 (SUSceneSetUseEnvironment, added in 2025)
+# with no extra section in classic CViewPage records, and writes schema 15 in
+# the full (non-compact) layout with thumbnails (#836). A record it can't
+# fully read, or flags outside 0x3FF, make _read_page_list give up, and the
+# narrow _scan_pages above takes over.
 _PAGE_DECL_RE = re.compile(rb'\xff\xff(\x0c|\x0d|\x0f)\x00\x09\x00CViewPage')
-_PAGE_KNOWN_FLAGS = 0x1FF
+_PAGE_KNOWN_FLAGS = 0x3FF
 # The rendering options' length by SketchUp major version, measured on the
 # model-level copy of the same block in every fixture from 2014 to 2020
 # (and in the 2020 scene); other versions aren't known, so give up there.
@@ -1709,18 +1713,28 @@ def _read_dimlinear(ar, r):
 
     def _connection():
         block = r.raw(32)
-        pt = (struct.unpack_from('<3d', block, 8)
-              if struct.unpack_from('<I', block, 0)[0] == 1 else None)
-        ref = _path_ref(ar, r)
-        path = _connection_paths(ar, r)
-        if path[0] is not None or path[1] or path[2]:
-            # Do not expose definition-local vertex coordinates as owner/world
-            # points until the nested instance path can also be resolved.
-            return None, None, path
-        return pt, ref, path
+        conn_kind = struct.unpack_from('<I', block, 0)[0]
+        params = struct.unpack_from('<3d', block, 8)
+        ref, ref_new = _path_ref_full(ar, r)
+        extra, first, second, first_new = _connection_paths_full(ar, r)
+        path = (extra, first, second)
+        if extra is not None or second:
+            # Multi-entity intersection paths are not resolved yet; consume
+            # them cleanly without leaking local coordinates.
+            return None, None, None, path
+        if conn_kind == 1:
+            if first:
+                return None, None, None, path
+            return params, None, None, path
+        if ref is None or any(p is None for p in first):
+            return None, None, None, path
+        conn = (conn_kind, (ref, ref_new), list(zip(first, first_new)), params)
+        # Preserve legacy 'connect' slot only for unnested attachments.
+        flat_ref = ref if not first else None
+        return None, flat_ref, conn, path
 
-    a, c1, path1 = _connection()
-    b, c2, path2 = _connection()
+    a, c1, conn1, path1 = _connection()
+    b, c2, conn2, path2 = _connection()
     b72 = r.raw(72 if ar.ver >= 6 else 68)   # SketchUp 4 and 5: no trailing u32
     normal = struct.unpack_from('<3d', b72, 0)
     plane_x = struct.unpack_from('<3d', b72, 24)
@@ -1740,7 +1754,8 @@ def _read_dimlinear(ar, r):
             -plane_x[2] * offset + 0.0,
         )
     out = {'k': 'dimension', 'db': db, 'text': text,
-           'connect': (c1, c2), 'paths': (path1, path2),
+           'connect': (c1, c2), 'connections': (conn1, conn2),
+           'paths': (path1, path2),
            'offset': offset, 'plane_x': plane_x, 'normal': normal,
            'offset_vector': offset_vector}
     if a is not None:
@@ -2625,15 +2640,12 @@ def _face_uv_point(normal, pts, c0, c1, c2):
     return (rx, ry, rz)
 
 
-def _resolve_legacy_face_anchor(face_anchor, slots):
-    face_slot, path_slots, (c0, c1, c2) = face_anchor
-    fent = slots.get(face_slot)
-    if not (fent and fent[0] == 'obj' and isinstance(fent[2], dict) and fent[2].get('k') == 'face'):
-        return None
-    fval = fent[2]
+def _face_anchor_local_point(fval, slots, params):
     plane = fval.get('plane')
     loops = fval.get('loops')
-    if not (plane and len(plane) >= 3 and loops and loops[0].get('uses')):
+    c0, c1, c2 = params
+    if not (plane and len(plane) >= 3 and loops and loops[0].get('uses')
+            and math.isfinite(c0) and math.isfinite(c1) and math.isfinite(c2)):
         return None
     pts = []
     for u in loops[0]['uses']:
@@ -2651,12 +2663,95 @@ def _resolve_legacy_face_anchor(face_anchor, slots):
         if len(xyz) < 3:
             return None
         pts.append((xyz[0], xyz[1], xyz[2]))
-    pt = _face_uv_point((plane[0], plane[1], plane[2]), pts, c0, c1, c2)
+    return _face_uv_point((plane[0], plane[1], plane[2]), pts, c0, c1, c2)
+
+
+def _resolve_legacy_face_anchor(face_anchor, slots):
+    face_slot, path_slots, params = face_anchor
+    fent = slots.get(face_slot)
+    if not (fent and fent[0] == 'obj' and isinstance(fent[2], dict) and fent[2].get('k') == 'face'):
+        return None
+    pt = _face_anchor_local_point(fent[2], slots, params)
     if pt is None:
         return None
     for inst_slot in reversed(path_slots):
         ient = slots.get(inst_slot)
         if not (ient and ient[0] == 'obj' and isinstance(ient[2], dict) and ient[2].get('k') == 'instance'):
+            return None
+        xf = ient[2].get('xf')
+        if not xf or len(xf) < 13:
+            return None
+        pt = _transform_point(pt, xf)
+        if not (math.isfinite(pt[0]) and math.isfinite(pt[1]) and math.isfinite(pt[2])):
+            return None
+    return pt
+
+
+def _resolve_dimension_endpoint(conn, slots, ar=None):
+    """Resolve an attached classic CDimensionLinear connection into the
+    dimension's owner coordinates by evaluating the target entity's local point
+    and composing the instance transforms along its path (innermost first)."""
+    if conn is None:
+        return None
+    kind, (ref_slot, ref_walker), path, params = conn
+    target_slot = (
+        ref_slot if ref_walker or ar is None
+        else ar._translate_ref(ref_slot)
+    )
+    if target_slot is None:
+        return None
+    ent = slots.get(target_slot)
+    if not (ent and ent[0] == 'obj' and isinstance(ent[2], dict)):
+        return None
+    val = ent[2]
+    pt = None
+    if kind == 2:
+        if ent[1] == 'CVertex' and 'xyz' in val and len(val['xyz']) >= 3:
+            xyz = val['xyz']
+            pt = (xyz[0], xyz[1], xyz[2])
+    elif kind == 3:
+        if val.get('k') == 'cpoint' and 'pos' in val and len(val['pos']) >= 3:
+            pos = val['pos']
+            pt = (pos[0], pos[1], pos[2])
+    elif kind in (4, 5):
+        if val.get('k') == 'edge':
+            v1_ent = slots.get(val.get('v1'))
+            v2_ent = slots.get(val.get('v2'))
+            if (v1_ent and v1_ent[0] == 'obj' and v1_ent[1] == 'CVertex'
+                    and isinstance(v1_ent[2], dict) and 'xyz' in v1_ent[2]
+                    and v2_ent and v2_ent[0] == 'obj' and v2_ent[1] == 'CVertex'
+                    and isinstance(v2_ent[2], dict) and 'xyz' in v2_ent[2]):
+                p1 = v1_ent[2]['xyz']
+                p2 = v2_ent[2]['xyz']
+                t = 0.5 if kind == 4 else params[0]
+                if len(p1) >= 3 and len(p2) >= 3 and math.isfinite(t):
+                    pt = (
+                        p1[0] + t * (p2[0] - p1[0]),
+                        p1[1] + t * (p2[1] - p1[1]),
+                        p1[2] + t * (p2[2] - p1[2]),
+                    )
+    elif kind == 6:
+        if val.get('k') == 'cline' and 'point' in val and 'direction' in val:
+            t = params[0]
+            p0 = val['point']
+            d = val['direction']
+            if math.isfinite(t) and len(p0) >= 3 and len(d) >= 3:
+                pt = (p0[0] + t * d[0], p0[1] + t * d[1], p0[2] + t * d[2])
+    elif kind == 7:
+        if val.get('k') == 'face':
+            pt = _face_anchor_local_point(val, slots, params)
+    if pt is None or not (math.isfinite(pt[0]) and math.isfinite(pt[1]) and math.isfinite(pt[2])):
+        return None
+    for inst_slot, is_walker in reversed(path):
+        resolved = (
+            inst_slot if is_walker or ar is None
+            else ar._translate_ref(inst_slot)
+        )
+        if resolved is None:
+            return None
+        ient = slots.get(resolved)
+        if not (ient and ient[0] == 'obj' and isinstance(ient[2], dict)
+                and ient[2].get('k') == 'instance'):
             return None
         xf = ient[2].get('xf')
         if not xf or len(xf) < 13:
@@ -2814,15 +2909,23 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             })
         elif k == 'dimension':
             # endpoints: FREE connections carry them inline; anchored ones
-            # resolve to their vertices (inches)
+            # resolve their target entity and compose any nested instance path
+            # into the dimension's owner coordinates (inches).
             pts = [v.get('a'), v.get('b')]
-            for i, cs in enumerate(v.get('connect', ())[:2]):
-                if pts[i] is not None:
-                    continue
-                ent = slots.get(cs) if cs is not None else None
-                val = ent[2] if ent and ent[0] == 'obj' else None
-                if isinstance(val, dict) and 'xyz' in val:
-                    pts[i] = tuple(val['xyz'])
+            conns = v.get('connections')
+            if conns:
+                for i, conn in enumerate(conns[:2]):
+                    if pts[i] is not None:
+                        continue
+                    pts[i] = _resolve_dimension_endpoint(conn, slots, ar)
+            else:
+                for i, cs in enumerate(v.get('connect', ())[:2]):
+                    if pts[i] is not None:
+                        continue
+                    ent = slots.get(cs) if cs is not None else None
+                    val = ent[2] if ent and ent[0] == 'obj' else None
+                    if isinstance(val, dict) and 'xyz' in val:
+                        pts[i] = tuple(val['xyz'])
             dim = {
                 'text': v.get('text', ''),
                 'hidden': bool(v.get('db', {}).get('hidden', False)),

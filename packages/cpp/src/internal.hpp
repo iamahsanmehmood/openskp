@@ -334,12 +334,6 @@ RawParsed parse_legacy(const ByteBuffer&, const ParseOptions&);
 // one - two same-named types in nested scopes are different types in
 // C++, so this can't be split into "forward-declared here, defined
 // there" without every V-typed field silently binding to the wrong one.
-struct LegacyDimension {
-  Dimension geometry;
-  std::optional<std::uint64_t> connect1;
-  std::optional<std::uint64_t> connect2;
-};
-
 struct LegacyFaceAnchor {
   std::uint64_t face{};
   std::vector<std::uint64_t> path;
@@ -353,6 +347,24 @@ struct LegacyFaceAnchor {
 struct LegacyPathEntry {
   std::uint64_t slot{};
   bool walker{};
+};
+
+// One attached connection of a classic CDimensionLinear: the target entity
+// (vertex, edge, construction point/line, or face), its connection kind/params,
+// and the instance path from the dimension's owner down to the target.
+struct LegacyDimConnection {
+  std::uint32_t kind{};
+  LegacyPathEntry target{};
+  std::vector<LegacyPathEntry> path;
+  Vec3 params{};
+};
+
+struct LegacyDimension {
+  Dimension geometry;
+  std::optional<std::uint64_t> connect1;
+  std::optional<std::uint64_t> connect2;
+  std::optional<LegacyDimConnection> connection1;
+  std::optional<LegacyDimConnection> connection2;
 };
 
 // A classic text label. One attached to a vertex stores no point: `vertex` is

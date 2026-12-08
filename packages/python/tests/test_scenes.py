@@ -297,8 +297,9 @@ def test_read_page_list_without_scenes_is_empty():
 
 
 def test_read_page_list_gives_up_on_unknown_capture_flags():
+    # Bit 0x400 sits above _PAGE_KNOWN_FLAGS (0x3FF, including 0x200 environment).
     data = (bytes(8) + struct.pack("<I", 1)
-            + _schema12_record("Front", 0x221, (10.0, -20.0, 5.0), [5], True) + b"\x00\x00")
+            + _schema12_record("Front", 0x421, (10.0, -20.0, 5.0), [5], True) + b"\x00\x00")
     ar = legacy._Archive(data, 17)
     ar.r.pos = 0
     assert legacy._read_page_list(data, ar) is None

@@ -5,6 +5,23 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Classic linear dimensions attached inside components/groups and on edges,
+  faces, and guides:** `Dimension.a` and `Dimension.b` in classic (SketchUp 3 to
+  2020) files now follow instance paths (`CComponentInstance` / `CGroup`,
+  including nested, mirrored, scaled, uniform-scale, and component-owned child
+  paths) into the dimension owner's coordinate space and resolve `CVertex`,
+  `CConstructionPoint`, `CEdge` midpoint/parametric, `CConstructionLine`
+  parametric, and `CFace` anchor connections (**Changed results:** previously
+  `null` endpoints on classic component-attached or edge/face/guide dimensions
+  now populate, e.g. `capilla_quiroz_v17.skp` goes from 2/28 unresolved to 0/28;
+  2021+ VFF files are unchanged) (#840).
+
+- **Classic scenes saved by SketchUp 2025:** `legacy_pages.dart` now accepts
+  capture-flag bit `0x200` (`SUSceneSetUseEnvironment`, mask `0x3FF`), so
+  classic `.skp` files saved down from SketchUp 2025 return all saved scenes,
+  cameras, hidden layers, and hidden entities instead of `0` scenes
+  (**Changed results** for SketchUp 2025 saves in classic format) (#836).
+
 - **2021+ VFF texture image lookup order and PBR map exclusion:**
   `Geometry._extractTexture` now checks `textureFilename` first, then
   `<mat:images><mat:image path>` (with or without leading `./`, in the same

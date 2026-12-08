@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import * as fs from 'fs';
+import * as path from 'path';
 import { create, SkpWriteError, Point3 } from '../src/create';
 import { parseSkp } from '../src/index';
 
@@ -246,5 +248,240 @@ describe('legacy dimension geometry and vector offsets (#481)', () => {
     expect(defDims).toHaveLength(1);
     expectPoint(model.root.dimensions[0].offsetVector, [0, 0, 3]);
     expectPoint(defDims[0].offsetVector, [0, 0, 2]);
+  });
+
+  it('resolves component-attached dimension paths in owner coordinates (#840)', () => {
+    const patchAttached = (
+      bytes: Uint8Array,
+      markerX: number,
+      connKind: number,
+      params: Point3,
+      targetRef: Uint8Array,
+      pathRefs: Uint8Array[]
+    ): Uint8Array => {
+      const needle = concat(connection([markerX, 0, 0]), new Uint8Array([0, 0, 0, 0]), u32(0), u32(0));
+      const at = locate(bytes, needle);
+      const repl = concat(
+        u32(connKind),
+        u32(4),
+        pointBytes(params),
+        targetRef,
+        new Uint8Array([0, 0]),
+        u32(pathRefs.length),
+        ...pathRefs,
+        u32(0)
+      );
+      return concat(bytes.subarray(0, at), repl, bytes.subarray(at + needle.length));
+    };
+
+    const builder = create();
+    const dLeft = builder.addComponentDefinition('LeftPost', (d) => {
+      d.addPolyline([
+        [1, 2, 3],
+        [11, 22, 33],
+      ]);
+    });
+    const dRight = builder.addComponentDefinition('RightPost', (d) => {
+      d.addPolyline([
+        [2, 4, 6],
+        [7, 9, 11],
+      ]);
+    });
+    const dInner = builder.addComponentDefinition('InnerBlock', (d) => {
+      d.addPolyline([
+        [1, 1, 1],
+        [5, 7, 9],
+      ]);
+    });
+    const dOuter = builder.addComponentDefinition('OuterFrame', (d) => {
+      d.addPolyline([
+        [0, 0, 0],
+        [20, 0, 0],
+      ]);
+      d.addInstance(dInner, {
+        name: 'inner_inst',
+        translation: [10, 20, 5],
+        matrix3x3: [2, 0, 0, 0, 0, -1, 0, 1, 0],
+      });
+      d.addDimension([1001, 0, 0], [1002, 0, 0], 5, { text: 'outer_to_inner' });
+      d.addDimension([1003, 0, 0], [1004, 0, 0], 5, { text: 'outer_own_to_inner' });
+    });
+    const dMir = builder.addComponentDefinition('MirrorPlate', (d) => {
+      d.addFace([
+        [1, 2, 3],
+        [11, 2, 3],
+        [11, 12, 3],
+        [1, 12, 3],
+      ]);
+      d.addConstructionPoint([4, 5, 6]);
+      d.addConstructionLine([1, 2, 3], { point2: [11, 2, 3] });
+    });
+    const c30 = Math.cos(Math.PI / 6);
+    const s30 = Math.sin(Math.PI / 6);
+    builder.addGroup(
+      (g) => {
+        g.addPolyline([
+          [3, 4, 5],
+          [13, 14, 15],
+        ]);
+      },
+      {
+        name: 'PanelGroup',
+        translation: [20, -30, 10],
+        matrix3x3: [c30, 0, s30, 0, 1, 0, -s30, 0, c30],
+      }
+    );
+
+    builder.addInstance(dLeft, {
+      name: 'left_inst',
+      translation: [100, 200, 30],
+      matrix3x3: [0, -1, 0, 1, 0, 0, 0, 0, 1],
+    });
+    builder.addInstance(dRight, {
+      name: 'right_inst',
+      translation: [300, -100, 40],
+      matrix3x3: [-1, 0, 0, 0, -1, 0, 0, 0, 1],
+    });
+    const c45 = Math.cos(Math.PI / 4);
+    const s45 = Math.sin(Math.PI / 4);
+    builder.addInstance(dOuter, {
+      name: 'outer_inst',
+      translation: [-50, 40, 15],
+      matrix3x3: [c45, -s45, 0, s45, c45, 0, 0, 0, 1],
+    });
+    builder.addInstance(dMir, {
+      name: 'mirror_inst',
+      translation: [50, -20, 5],
+      matrix3x3: [-2, 0, 0, 0, 3, 0, 0, 0, 0.5],
+    });
+    builder.addInstance(dMir, {
+      name: 'uscale_inst',
+      translation: [10, 20, 30],
+    });
+
+    const specs: Array<[string, number, number]> = [
+      ['root_component', 2001, 2002],
+      ['root_nested_2lvl', 2003, 2004],
+      ['root_group', 2005, 2006],
+      ['root_mirrored_scaled', 2007, 2008],
+      ['root_uniform_scale', 2009, 2010],
+      ['root_two_components', 2011, 2012],
+      ['root_mixed_free_comp', 2013, 2014],
+      ['root_edge_mid_and_param', 2015, 2016],
+      ['root_guide_and_face', 2017, 2018],
+      ['root_bad_path', 2019, 2020],
+    ];
+    for (const [label, x1, x2] of specs) {
+      builder.addDimension([x1, 0, 0], [x2, 0, 0], 5, { text: label });
+    }
+    builder.addConstructionPoint([101, 102, 103]);
+
+    let bytes: Uint8Array = new Uint8Array(builder.toBytes());
+    // Patch uscale_inst homogeneous uniform scale xf[12] = 2.5
+    const xfAt = locate(bytes, f64s([10, 20, 30, 1]));
+    bytes.set(f64s([2.5]), xfAt + 24);
+
+    // Deterministic store-map slots from OpenSKP's classic writer
+    const eLeft = 16;
+    const vLeft1 = 18;
+    const vLeft2 = 19;
+    const vRight2 = 28;
+    const vIn1 = 35;
+    const vIn2 = 36;
+    const vOut2 = 44;
+    const instInner = 46;
+    const vMir1 = 59;
+    const vMir2 = 60;
+    const vMir3 = 62;
+    const faceMir = 67;
+    const cpointMir = 76;
+    const clineMir = 78;
+    const vGrp1 = 85;
+    const vGrp2 = 86;
+    const instGrp = 90;
+    const instLeft = 91;
+    const instRight = 93;
+    const instOuter = 95;
+    const instMirror = 97;
+    const instUscale = 99;
+
+    bytes = patchAttached(bytes, 1001, 2, [0, 0, 0], ref(vIn1), [ref(instInner)]);
+    bytes = patchAttached(bytes, 1002, 2, [0, 0, 0], ref(vIn2), [ref(instInner)]);
+    bytes = patchAttached(bytes, 1003, 2, [0, 0, 0], ref(vOut2), []);
+    bytes = patchAttached(bytes, 1004, 2, [0, 0, 0], ref(vIn2), [ref(instInner)]);
+
+    bytes = patchAttached(bytes, 2001, 2, [0, 0, 0], ref(vLeft1), [ref(instLeft)]);
+    bytes = patchAttached(bytes, 2002, 2, [0, 0, 0], ref(vLeft2), [ref(instLeft)]);
+    bytes = patchAttached(bytes, 2003, 2, [0, 0, 0], ref(vIn1), [ref(instOuter), ref(instInner)]);
+    bytes = patchAttached(bytes, 2004, 2, [0, 0, 0], ref(vIn2), [ref(instOuter), ref(instInner)]);
+    bytes = patchAttached(bytes, 2005, 2, [0, 0, 0], ref(vGrp1), [ref(instGrp)]);
+    bytes = patchAttached(bytes, 2006, 2, [0, 0, 0], ref(vGrp2), [ref(instGrp)]);
+    bytes = patchAttached(bytes, 2007, 2, [0, 0, 0], ref(vMir1), [ref(instMirror)]);
+    bytes = patchAttached(bytes, 2008, 2, [0, 0, 0], ref(vMir3), [ref(instMirror)]);
+    bytes = patchAttached(bytes, 2009, 2, [0, 0, 0], ref(vMir1), [ref(instUscale)]);
+    bytes = patchAttached(bytes, 2010, 2, [0, 0, 0], ref(vMir3), [ref(instUscale)]);
+    bytes = patchAttached(bytes, 2011, 2, [0, 0, 0], ref(vLeft1), [ref(instLeft)]);
+    bytes = patchAttached(bytes, 2012, 2, [0, 0, 0], ref(vRight2), [ref(instRight)]);
+    bytes = patchAttached(bytes, 2013, 1, [7, 8, 9], new Uint8Array([0, 0]), []);
+    bytes = patchAttached(bytes, 2014, 2, [0, 0, 0], ref(vLeft2), [ref(instLeft)]);
+    bytes = patchAttached(bytes, 2015, 4, [0, 0, 0], ref(eLeft), [ref(instLeft)]);
+    bytes = patchAttached(bytes, 2016, 5, [0.25, 0, 0], ref(eLeft), [ref(instLeft)]);
+    bytes = patchAttached(bytes, 2017, 3, [0, 0, 0], ref(cpointMir), [ref(instUscale)]);
+    bytes = patchAttached(bytes, 2018, 7, [0.2, 0.7, 0], ref(faceMir), [ref(instUscale)]);
+    bytes = patchAttached(bytes, 2019, 2, [0, 0, 0], ref(vMir2), [ref(9999, true)]);
+    bytes = patchAttached(bytes, 2020, 6, [3, 0, 0], ref(clineMir), [ref(instUscale)]);
+
+    const model = parseSkp(toBuffer(bytes));
+    expectTail(model);
+    const byText = new Map(model.root.dimensions.map((d) => [d.text, d]));
+
+    expectPoint(byText.get('root_component')!.a, [98, 201, 33]);
+    expectPoint(byText.get('root_component')!.b, [78, 211, 63]);
+
+    const s2 = Math.SQRT2 / 2;
+    expectPoint(byText.get('root_nested_2lvl')!.a, [-50 - 7 * s2, 40 + 31 * s2, 21]);
+    expectPoint(byText.get('root_nested_2lvl')!.b, [-50 + 9 * s2, 40 + 31 * s2, 27]);
+
+    expectPoint(byText.get('root_group')!.a, [20 + 3 * c30 + 5 * s30, -26, 10 - 3 * s30 + 5 * c30]);
+    expectPoint(byText.get('root_group')!.b, [20 + 13 * c30 + 15 * s30, -16, 10 - 13 * s30 + 15 * c30]);
+
+    expectPoint(byText.get('root_mirrored_scaled')!.a, [48, -14, 6.5]);
+    expectPoint(byText.get('root_mirrored_scaled')!.b, [28, 16, 6.5]);
+
+    expectPoint(byText.get('root_uniform_scale')!.a, [27.5, 55, 82.5]);
+    expectPoint(byText.get('root_uniform_scale')!.b, [52.5, 80, 82.5]);
+
+    expectPoint(byText.get('root_two_components')!.a, [98, 201, 33]);
+    expectPoint(byText.get('root_two_components')!.b, [293, -109, 51]);
+
+    expectPoint(byText.get('root_mixed_free_comp')!.a, [7, 8, 9]);
+    expectPoint(byText.get('root_mixed_free_comp')!.b, [78, 211, 63]);
+
+    expectPoint(byText.get('root_edge_mid_and_param')!.a, [88, 206, 48]);
+    expectPoint(byText.get('root_edge_mid_and_param')!.b, [93, 203.5, 40.5]);
+
+    expectPoint(byText.get('root_guide_and_face')!.a, [35, 62.5, 90]);
+    expectPoint(byText.get('root_guide_and_face')!.b, [32.5, 72.5, 82.5]);
+
+    expect(byText.get('root_bad_path')!.a).toBeNull();
+    expectPoint(byText.get('root_bad_path')!.b, [35, 55, 82.5]);
+
+    const outerDef = Array.from(model.definitions.values()).find((d) => d.name === 'OuterFrame');
+    expect(outerDef).toBeDefined();
+    const outerByText = new Map(outerDef!.dimensions.map((d) => [d.text, d]));
+    expectPoint(outerByText.get('outer_to_inner')!.a, [12, 19, 6]);
+    expectPoint(outerByText.get('outer_to_inner')!.b, [20, 11, 12]);
+    expectPoint(outerByText.get('outer_own_to_inner')!.a, [20, 0, 0]);
+    expectPoint(outerByText.get('outer_own_to_inner')!.b, [20, 11, 12]);
+  });
+
+  it('resolves all 28 classic dimensions in capilla_quiroz_v17.skp (#840)', () => {
+    const buf = fs.readFileSync(path.join(__dirname, 'fixtures', 'capilla_quiroz_v17.skp'));
+    const model = parseSkp(toBuffer(new Uint8Array(buf)));
+    expect(model.root.dimensions).toHaveLength(28);
+    expect(model.root.dimensions.filter((d) => d.a == null || d.b == null)).toHaveLength(0);
+    const expectedMid: Point3 = [-312.4080734876256, 19.749055477327147, 39.179562728371565];
+    expectPoint(model.root.dimensions[12].b, expectedMid);
+    expectPoint(model.root.dimensions[13].a, expectedMid);
   });
 });

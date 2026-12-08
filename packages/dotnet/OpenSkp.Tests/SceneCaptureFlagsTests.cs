@@ -296,5 +296,70 @@ namespace OpenSkp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void Su2025SavedAs2017ReadsAllFourScenes()
+        {
+            var path = CppFixturePath("garden_studio_su2017.skp");
+            var model = SkpFile.Open(path);
+            Assert.Equal(new[] { "Garden", "Deck", "Inside", "Plan" }, model.Pages.Select(p => p.Name).ToArray());
+            Assert.Equal(new[] { true, false, false, false }, model.Pages.Select(p => p.Selected).ToArray());
+
+            foreach (var p in model.Pages)
+            {
+                Assert.Equal(0x3FFu, p.CaptureFlags);
+                Assert.Empty(p.HiddenEntityIds);
+                foreach (var (_, getter) in AllUseProps)
+                {
+                    Assert.Equal(true, getter(p));
+                }
+            }
+
+            var garden = model.Pages[0];
+            Assert.False(garden.Parallel);
+            Assert.Equal(40.0, garden.Fov, 6);
+            Assert.NotNull(garden.Eye);
+            Assert.Equal(-374.01574803, garden.Eye!.Value.X, 6);
+            Assert.Equal(-511.81102362, garden.Eye.Value.Y, 6);
+            Assert.Equal(204.724409448, garden.Eye.Value.Z, 6);
+            Assert.NotNull(garden.Target);
+            Assert.Equal(11.811023622, garden.Target!.Value.X, 6);
+            Assert.Equal(-23.622047244, garden.Target.Value.Y, 6);
+            Assert.Equal(47.244094488, garden.Target.Value.Z, 6);
+            Assert.NotNull(garden.Up);
+            Assert.Equal(0.15212912302148635, garden.Up!.Value.X, 9);
+            Assert.Equal(0.1924899107618807, garden.Up.Value.Y, 9);
+            Assert.Equal(0.9694350747644718, garden.Up.Value.Z, 9);
+            Assert.Empty(garden.HiddenLayers);
+
+            var deck = model.Pages[1];
+            Assert.False(deck.Parallel);
+            Assert.Equal(55.0, deck.Fov, 6);
+            Assert.Equal(181.102362204, deck.Eye!.Value.X, 6);
+            Assert.Equal(-267.716535432, deck.Eye.Value.Y, 6);
+            Assert.Equal(68.897637795, deck.Eye.Value.Z, 6);
+            Assert.Empty(deck.HiddenLayers);
+
+            var inside = model.Pages[2];
+            Assert.False(inside.Parallel);
+            Assert.Equal(38.0, inside.Fov, 6);
+            Assert.Equal(-236.22047244, inside.Eye!.Value.X, 6);
+            Assert.Equal(-255.90551181, inside.Eye.Value.Y, 6);
+            Assert.Equal(354.33070866, inside.Eye.Value.Z, 6);
+            Assert.Equal(new[] { "Roof", "Annotations" }, inside.HiddenLayers);
+
+            var plan = model.Pages[3];
+            Assert.True(plan.Parallel);
+            Assert.Equal(669.29133858, plan.OrthoHeight, 6);
+            Assert.Equal(0.0, plan.Eye!.Value.X, 6);
+            Assert.Equal(-39.37007874, plan.Eye.Value.Y, 6);
+            Assert.Equal(1574.8031496, plan.Eye.Value.Z, 6);
+            Assert.Equal(0.0, plan.Target!.Value.Z, 6);
+            Assert.Equal(1.0, plan.Up!.Value.Y, 9);
+            Assert.Empty(plan.HiddenLayers);
+
+            var inst = SkpFile.BuildInstancedScene(path);
+            Assert.Equal(4, inst.Pages.Count);
+        }
     }
 }

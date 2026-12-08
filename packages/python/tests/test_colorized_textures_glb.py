@@ -6,8 +6,8 @@ into the exported texture image while keeping the untinted image internally. ``S
 (with ``extras.sketchup.colorized``), while ``openskp.export.glb`` and
 ``openskp.export.instanced_glb`` bake colorized textures once per material when ``textures=True``
 and Pillow is installed, setting ``baseColorFactor`` to ``[1.0, 1.0, 1.0, opacity]``.
-When Pillow is not installed, GLB export stays as before (untinted PNG/JPEG with material factor)
-and emits one warning on the ``openskp`` logger.
+When Pillow is not installed, GLB export stays as before (untinted PNG/JPEG with the material
+colour as a linear ``baseColorFactor``) and emits one warning on the ``openskp`` logger.
 """
 
 from __future__ import annotations
@@ -403,11 +403,13 @@ def test_without_pillow_stays_as_today_with_one_warning_and_silent_stderr(
         for m in tree["materials"]
         if "baseColorTexture" in m.get("pbrMetallicRoughness", {})
     ]
+    # The unbaked factor is the sRGB material colour converted to linear, alpha as is (#849).
+    lin = glb._srgb_to_linear
     expected_factors = [
         [1.0, 1.0, 1.0, 1.0],
-        [30 / 255, 160 / 255, 60 / 255, 1.0],
-        [200 / 255, 90 / 255, 20 / 255, 1.0],
-        [10 / 255, 20 / 255, 230 / 255, 0.5],
+        [lin(30 / 255), lin(160 / 255), lin(60 / 255), 1.0],
+        [lin(200 / 255), lin(90 / 255), lin(20 / 255), 1.0],
+        [lin(10 / 255), lin(20 / 255), lin(230 / 255), 0.5],
     ]
     assert len(factors) == 4
     for exp in expected_factors:
