@@ -3380,8 +3380,6 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
         xml_name: Archive name of the ``material.xml`` being parsed.
         mat_elem: Its ``<mat:material>`` element.
         ns: Namespace map for the material schema.
-        names_list: Optional cached ``zf.namelist()`` list.
-        names_set: Optional cached ``set(zf.namelist())``.
 
     Returns:
         Dict with keys ``filename``, ``x_scale``, ``y_scale`` (inches, 0.0

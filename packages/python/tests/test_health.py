@@ -385,6 +385,7 @@ def test_cli_info_health_text_json_and_errors(tmp_path: pathlib.Path, capsys) ->
     rc_txt = openskp.main(["info", "--health", str(skp_path)])
     assert rc_txt == 0
     txt_out = capsys.readouterr().out
+    assert txt_out.isascii()
     assert "Solids (2 faces/edge):" in txt_out
     assert "ClosedPrism" in txt_out
     assert "UnusedPart" in txt_out

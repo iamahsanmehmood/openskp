@@ -439,7 +439,7 @@ class ModelHealthReport:
             )
             lines.append(
                 f"  - {d.name} [{d.kind}; {d.source.record}]: "
-                f"{', '.join(status_parts)} — "
+                f"{', '.join(status_parts)} - "
                 f"faces={d.face_count}, edges={d.edge_count} "
                 f"(2f={d.manifold_edge_count}, open={d.open_edge_count}, "
                 f"stray={d.stray_edge_count}, 3+f={d.non_manifold_edge_count}"
