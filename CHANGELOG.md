@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: read face attribute dictionaries in 2021+ (VFF) files (#285)
+
+- Python's 2021+ VFF face parser (`packages/python/src/openskp/_core.py`, `AC0D > D007 > DC05`) now extracts face attribute dictionaries via `extract_attribute_dictionaries(d007)` (guarded on the `B436` tag bytes so unmarked and UV-only faces pay no extra TLV parse cost and stay compact in `PackedFaces`) and exposes them on `Face.attribute_dictionaries`, matching TypeScript, .NET, Dart, C++, and Rust (all five of which already read 2021+ face attribute dictionaries) and matching SketchUp's C library (`SUFaceToEntity` / `SUEntityGetAttributeDictionaries`).
+- Added matching 2021+ VFF and classic MFC face attribute dictionary tests across all six languages (`test_face_attribute_dictionaries.py`, `face-attribute-dictionaries.test.ts`, `FaceAttributeDictionariesTests.cs`, `face_attribute_dictionaries_test.dart`, `face_attribute_dictionaries_test.cpp`, `face_attribute_dictionaries_test.rs`) along with a writer-authored VFF fixture (`face_attribute_dictionaries_vff.skp`) covering UV-positioned faces with multiple dictionaries, empty dictionaries, plain faces, and component-definition faces.
+- **Changed results (Python 2021+ `Face.attribute_dictionaries`):** faces in SketchUp 2021+ files now carry their decoded attribute dictionaries instead of returning `{}`; classic (pre-2021) face attribute dictionaries and all other five languages' outputs are unchanged.
+
 ### Fixed — Python: `create()` rejects NaN and infinite coordinates, and both writers reject a non-finite material opacity (#844)
 
 - `create()` saved a NaN or an infinite number passed in geometry or in a placement, and the file read back with it. These calls now raise `SkpWriteError` and write nothing, as `create_vff()` and the classic writer's own `add_construction_point`, `add_text` and `add_dimension` already did: an `add_face` point (also in `holes`), an `add_polyline` point, the `center`, `normal` and `radius` of `add_circle` and `add_arc`, the `add_arc` angles, and the `translation`, `matrix3x3` and `rotation` of `add_instance`, `add_group_instance`, `add_group` and `add_image`, at the root and inside a component definition.

@@ -16,6 +16,7 @@ add_executable(
   dxf_export_test.cpp
   dxf_unicode_safety_test.cpp
   edit_test.cpp
+  face_attribute_dictionaries_test.cpp
   face_instance_hidden_test.cpp
   fragments_export_test.cpp
   geometry_test.cpp
