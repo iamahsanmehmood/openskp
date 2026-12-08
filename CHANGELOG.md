@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — C++, .NET, Dart, Rust and TypeScript: hard-edge vertex normals are no longer averaged across faces (#850)
+
+- The local face-group vertex deduplication key in C++ (`packages/cpp/src/face_groups.hpp`, `packages/cpp/src/face_groups.cpp`), .NET (`packages/dotnet/OpenSkp/FaceGroups.cs`), Dart (`packages/dart/lib/src/face_groups.dart`), Rust (`packages/rust/src/face_groups.rs`), and TypeScript (`packages/typescript/src/face-groups.ts`) now includes the face side's normal quantized to 6 decimal places (ties-to-even integer millionths, folding `-0.0` to `0`), matching Python PR #859.
+- Previously, two faces meeting at a hard edge whose default UV projection landed on the same `(u, v)` coordinate (for example, any corner at the origin `(0, 0, 0)`, which projects to `(0, 0)` on every axis-aligned face) shared one output vertex and summed their face normals, shading flat corners diagonally. Coplanar faces with the same normal still share vertices.
+- In TypeScript, corners joined by a smooth edge (`SMOOTH_EDGE = 0x10`, #456) continue to share their smoothed surface normal via `smooth.root`; only hard-edge corners carry the quantized side normal in their key.
+- **Changed results:** baked and instanced scenes (`build_scene` / `build_instanced_scene` and downstream GLB/OBJ/PLY/Fragments exports) emit distinct vertices with single-face normals at hard-edge corners where UVs coincide (for example, a plain box at the origin emits 24 vertices instead of 19, and two 90° triangles at the origin emit 6 vertices instead of 4). Triangle counts are unchanged.
+
 ### Added — TypeScript, .NET, Dart, C++ and Rust: `Edge.casts_shadows` (#835)
 
 - Ported `Edge.casts_shadows` (#814) to the remaining five languages: `Edge.castsShadows` in TypeScript (`packages/typescript/src/model.ts`) and Dart (`packages/dart/lib/src/model.dart`), `Edge.CastsShadows` in .NET (`packages/dotnet/OpenSkp/Model.cs`), `Edge::casts_shadows` in C++ (already populated in `packages/cpp`, now covered by the shared fixture tests and cross-language verification), and `Edge::casts_shadows` in Rust (`packages/rust/src/model.rs`).

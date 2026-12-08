@@ -72,6 +72,11 @@ std::pair<double, double> compute_face_uv(const Vec3& p, const Vec3& xr, const V
   return {(u / q) / tile_w, (v / q) / tile_h};
 }
 
+std::int64_t quantize_normal(double c) noexcept {
+  return (std::isfinite(c) && std::abs(c) <= 1e12) ? static_cast<std::int64_t>(std::llrint(c * 1e6))
+                                                   : 0;
+}
+
 std::vector<EntityId> loop_vertices(const std::vector<CoEdge>& loop, const GeometryBuilder& b) {
   std::vector<EntityId> v;
   for (auto& c : loop) {
@@ -406,6 +411,10 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
                               const std::optional<std::array<double, 9>>& uv_transform,
                               double tile_w, double tile_h) {
       auto& group = groups[key];
+      const Vec3 side_normal = reverse ? Vec3{-f.normal[0], -f.normal[1], -f.normal[2]} : f.normal;
+      const std::int64_t nx = quantize_normal(side_normal[0]);
+      const std::int64_t ny = quantize_normal(side_normal[1]);
+      const std::int64_t nz = quantize_normal(side_normal[2]);
       for (auto triangle : triangles) {
         if (reverse) std::swap(triangle[1], triangle[2]);
         std::array<size_t, 3> indices{};
@@ -413,7 +422,7 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
           auto id = triangle[vertex];
           const auto& pos = b.vertices.at(id);
           const auto [u, v] = compute_face_uv(pos, xr, yr, uv_transform, tile_w, tile_h);
-          const FaceVKey vkey{id, u, v};
+          const FaceVKey vkey{id, u, v, nx, ny, nz};
           auto it = group.map.find(vkey);
           if (it == group.map.end()) {
             it = group.map.emplace(vkey, group.verts.size()).first;
@@ -422,8 +431,7 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
           }
           indices[vertex] = it->second;
           auto& normal = group.normals[vkey];
-          for (int axis = 0; axis < 3; ++axis)
-            normal[axis] += reverse ? -f.normal[axis] : f.normal[axis];
+          for (int axis = 0; axis < 3; ++axis) normal[axis] += side_normal[axis];
         }
         if (reverse) {
           group.back_tris.push_back(static_cast<std::uint32_t>(group.tris.size()));

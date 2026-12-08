@@ -73,6 +73,16 @@ export interface FaceGroupContext {
   frontSideOnly?: boolean;
 }
 
+function quantizeNormal(c: number): number {
+  if (!Number.isFinite(c) || Math.abs(c) > 1e12) return 0;
+  const scaled = c * 1e6;
+  const rounded = Math.round(scaled);
+  if (rounded - scaled === 0.5 && Math.abs(rounded) % 2 === 1) {
+    return rounded - 1 || 0;
+  }
+  return rounded || 0;
+}
+
 const IDENTITY_UV_TRANSFORM: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 function uvTransformsEqual(
@@ -288,12 +298,14 @@ export function buildLocalFaceGroups(
     const sideNormal: [number, number, number] = reverse
       ? [-fn[0], -fn[1], -fn[2]]
       : fn;
+    const normalKey = `${quantizeNormal(sideNormal[0])},${quantizeNormal(sideNormal[1])},${quantizeNormal(sideNormal[2])}`;
 
-    // Vertices are deduped per (vId, uv) rather than just vId: UVs are
-    // inherently per-face, so a vertex position shared by two faces
-    // that disagree on texture mapping must become two distinct
-    // output vertices (glTF requires position/normal/uv aligned per
-    // index).
+    // Vertices are deduped per (vId, uv, quantized normal) on hard edges
+    // (or per smooth surface root when joined by a smooth edge): UVs and
+    // hard-edge normals are per-face, so a vertex position shared by two
+    // faces that disagree on texture mapping or face normal becomes two
+    // distinct output vertices instead of averaging normals across a hard
+    // edge (#850; glTF requires position/normal/uv aligned per index).
     const faceLocalMap = new Map<number, number>();
     for (const tri of triangles) {
       const triIds = reverse ? [tri[0], tri[2], tri[1]] : tri;
@@ -313,7 +325,9 @@ export function buildLocalFaceGroups(
               ? [-smooth.n[0], -smooth.n[1], -smooth.n[2]]
               : smooth.n
             : sideNormal;
-          const key = smooth ? `${vId},${u},${v},${smooth.root}` : `${vId},${u},${v}`;
+          const key = smooth
+            ? `${vId},${u},${v},${smooth.root}`
+            : `${vId},${u},${v},${normalKey}`;
           idx = group.localVMap.get(key);
           if (idx === undefined) {
             group.localVerts.push(p);

@@ -5,6 +5,16 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Hard-edge vertex normals:** `buildLocalFaceGroups` now includes the
+  face side's normal (quantized to 6 decimal places, ties-to-even) in the
+  vertex deduplication key, so faces meeting at a hard edge whose UVs
+  coincide (such as corners at the origin) split into separate output
+  vertices carrying each face's own normal instead of averaging across
+  the crease (**Changed results:** scene and export vertex counts increase
+  at previously merged hard-edge corners, e.g. a plain box at the origin
+  now emits 24 vertices instead of 19; triangle counts are unchanged)
+  (#850).
+
 - **Classic linear dimensions attached inside components/groups and on edges,
   faces, and guides:** `Dimension.a` and `Dimension.b` in classic (SketchUp 3 to
   2020) files now follow instance paths (`CComponentInstance` / `CGroup`,
