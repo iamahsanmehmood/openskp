@@ -841,7 +841,8 @@ Python includes `openskp.purge(src, dst=None, *, dry_run=False)` and
 `openskp purge` to write a smaller copy of a SketchUp 2021+ (VFF) `.skp` file
 without unused component/group definitions (including nested definitions placed
 only inside other unused definitions), unused paint materials and their embedded
-image files, or thumbnails referenced only by removed definitions — streaming
+image files, unused tags (layers), empty tag folders, unused styles and their
+archive folders, or thumbnails referenced only by removed definitions — streaming
 `model.dat` one definition at a time so files over 4 GiB can be purged in
 bounded memory while copying every kept record verbatim and never modifying the
 input file:
@@ -853,8 +854,9 @@ openskp purge my_model.skp my_model_purged.skp --json
 ```
 
 See **[docs/PURGE.md](docs/PURGE.md)** for what is removed and kept (including
-selected-material `30D6` handling and shared texture protection), Python API
-fields, and current limitations.
+selected-material `30D6` handling, active-tag reset, scene tag/folder/style
+preservation, and shared asset protection), Python API fields, and current
+limitations.
 
 ---
 
@@ -876,7 +878,7 @@ The full source for each topic also lives here as plain Markdown:
 | [File Provenance](docs/PROVENANCE.md) | Inspect `.skp` provenance traces and write a copy without them (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
 | [Dataset Builder](docs/DATASET.md) | Turn folders of `.skp` files into deterministic JSONL, NumPy `.npz` arrays, and optional Parquet for ML pipelines (`openskp.dataset.build`, `openskp dataset build`) |
 | [Model Health](docs/HEALTH.md) | Per-definition and model-wide solids, open/stray/non-manifold edges, unused definitions, duplicate/unused materials, unused tags, size breakdown and purge estimate, container/TLV damage checks, broken references, and verdict (`health_report`, `openskp info --health`) |
-| [Purge Unused Data](docs/PURGE.md) | Streaming removal of unused definitions, materials, and thumbnails from 2021+ `.skp` files without rebuilding the model (`purge`, `PurgeResult`, `openskp purge`) |
+| [Purge Unused Data](docs/PURGE.md) | Streaming removal of unused definitions, materials, tags, empty tag folders, styles, and thumbnails from 2021+ `.skp` files without rebuilding the model (`purge`, `PurgeResult`, `openskp purge`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

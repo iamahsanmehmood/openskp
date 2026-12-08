@@ -397,21 +397,454 @@ def test_purge_keeps_shared_texture_folder_for_kept_material(tmp_path):
 
 
 def test_purge_preserves_layer_material_with_same_xml_name(tmp_path):
-    """A user paint material named ``Layer_Foo`` (unused) must not delete the
-    layer material folder ``materials/Layer_Foo_1/material.xml`` referenced in F801."""
-    src = FIXTURES / "sdk_saved_layer_named_material_2021.skp"
-    # Verify fixture has both Layer_Foo and Layer_Foo_1 folders
-    before = _entry_names(src)
+    """When a user paint material named ``Layer_Foo`` is unused while tag ``Foo``
+    (backed by ``materials/Layer_Foo_1/material.xml``) is used, purging removes
+    only the unused paint material and keeps the tag's material folder; when tag
+    ``Foo`` itself is also unused, both folders are removed cleanly."""
+    # 1. Tag Foo used + unused paint material Layer_Foo -> Layer_Foo dropped, Layer_Foo_1 kept
+    src_used = tmp_path / "used_tag_layer_foo.skp"
+    b = openskp.create_vff()
+    ly_foo = b.add_layer("Foo", (30, 140, 200))
+    b.add_material("Layer_Foo", (200, 10, 10, 255))
+    b.add_face(SQUARE, layer=ly_foo)
+    b.save(str(src_used))
+
+    dst_used = tmp_path / "purged_used_tag_layer_foo.skp"
+    res_used = purge(src_used, dst_used)
+    assert res_used.materials_removed == 1
+    assert res_used.tags_removed == 0
+    assert {ly.name for ly in SkpFile.open(dst_used).parse().layers} == {"Layer0", "Foo"}
+    assert health_report(dst_used).damage.has_damage is False
+
+    # 2. Fixture where both tag Foo and paint material Layer_Foo are unused -> both purged
+    src_fix = FIXTURES / "sdk_saved_layer_named_material_2021.skp"
+    before = _entry_names(src_fix)
     assert "materials/Layer_Foo/material.xml" in before
     assert "materials/Layer_Foo_1/material.xml" in before
 
-    dst = tmp_path / "purged_layer_named.skp"
+    dst_fix = tmp_path / "purged_layer_named.skp"
+    res_fix = purge(src_fix, dst_fix)
+    after_fix = _entry_names(dst_fix)
+    assert res_fix.materials_removed == 1
+    assert res_fix.tags_removed == 1
+    assert "materials/Layer_Foo/material.xml" not in after_fix
+    assert "materials/Layer_Foo_1/material.xml" not in after_fix
+    assert "materials/Layer_Layer0/material.xml" in after_fix
+    assert res_fix.notes == []
+    assert health_report(dst_fix).verdict == "fine"
+
+
+def _pack_id_runs(ids: list[int]) -> bytes:
+    out = bytearray()
+    for val in ids:
+        raw = val.to_bytes((val.bit_length() + 7) // 8 or 1, "little")
+        out.append(len(raw))
+        out += raw
+    return bytes(out)
+
+
+def _make_folder_record(folder_id: int, name: str, layer_ids: list[int], children: list[bytes] = ()) -> bytes:
+    raw_id = folder_id.to_bytes((folder_id.bit_length() + 7) // 8 or 1, "little")
+    body = (
+        _pack(0x05DC, _pack(0x05DE, raw_id))
+        + _pack(0x3E81, name.encode("utf-8"))
+        + _pack(0x3E83, b"".join(children))
+        + _pack(0x3E84, _pack_id_runs(layer_ids))
+        + _pack(0x3E82, b"\x00")
+        + _pack(0x3E85, b"\x00")
+    )
+    return _pack(0x3E80, body)
+
+
+def _read_active_layer_id(skp_path: pathlib.Path) -> int:
+    md = _model_data(skp_path)
+    f8 = next(p for t, p in (_children(md[16:]) or ()) if t == 0x01F8)
+    mgr = _children((_children(f8) or ())[0][1]) or ()
+    raw = next(b for t, b in mgr if t == 0x3A9A)
+    return int.from_bytes(raw, "little")
+
+
+def _read_folder_names(skp_path: pathlib.Path) -> list[str]:
+    md = _model_data(skp_path)
+    f8 = next(p for t, p in (_children(md[16:]) or ()) if t == 0x01F8)
+    mgr = _children((_children(f8) or ())[0][1]) or ()
+    b9 = next(b for t, b in mgr if t == 0x3A9B)
+
+    def walk(buf: bytes, is_root: bool) -> list[str]:
+        names: list[str] = []
+        for t, p in _children(buf) or ():
+            if t != 0x3E80:
+                continue
+            fields = _children(p) or ()
+            if not is_root:
+                nm = next((v.decode("utf-8") for ft, v in fields if ft == 0x3E81), "")
+                names.append(nm)
+            for ft, v in fields:
+                if ft == 0x3E83:
+                    names.extend(walk(v, False))
+        return names
+
+    return sorted(walk(b9, True))
+
+
+def test_purge_removes_unused_tags_keeps_hidden_nested_layer0_and_resets_active(tmp_path):
+    """Unused tags, tags used only by unused definitions, the unused active tag
+    (reset to Layer0), and tags only hidden in a scene (stripped from 7150) are
+    removed in one pass; Layer0 and tags on visible, hidden, nested, edge, or
+    instance entities stay."""
+    src_raw = tmp_path / "tags_raw.skp"
+    b = openskp.create_vff()
+    t_root = b.add_layer("Tag_Root", (200, 40, 40))
+    t_hidden = b.add_layer("Tag_Hidden", (40, 200, 40))
+    t_nested = b.add_layer("Tag_Nested", (40, 40, 200))
+    t_inst = b.add_layer("Tag_Instance", (200, 200, 40))
+    t_edge = b.add_layer("Tag_Edge", (200, 40, 200))
+    t_unused_def = b.add_layer("Tag_OnlyInUnusedDef", (120, 120, 120))
+    b.add_layer("Tag_Unused", (10, 20, 30))
+    b.add_layer("Tag_UnusedActive", (40, 50, 60))
+    t_unused_scene = b.add_layer("Tag_UnusedInScene", (70, 80, 90))
+
+    b.add_face(SQUARE, layer=t_root)
+    b.add_face([(20, 0, 0), (30, 0, 0), (30, 10, 0), (20, 10, 0)], layer=t_hidden, hidden=True)
+    b.add_polyline([(40, 0, 0), (50, 0, 0)], layer=t_edge)
+
+    d_inner = b.add_component_definition("Inner")
+    d_inner.add_face(SQUARE, layer=t_nested)
+    d_inner.close()
+
+    d_outer = b.add_component_definition("Outer")
+    d_outer.add_instance(d_inner)
+    d_outer.close()
+    b.add_instance(d_outer, translation=(0, 30, 0), layer=t_inst)
+
+    d_orphan = b.add_component_definition("Orphan")
+    d_orphan.add_face(SQUARE, layer=t_unused_def)
+    d_orphan.close()
+
+    b.add_scene("Scene_1", (50, -50, 50), (0, 0, 0), hidden_layers=[t_root, t_unused_scene])
+    b.save(str(src_raw))
+
+    # Set active layer (3A9A) to Tag_UnusedActive
+    skp_r = SkpFile.open(src_raw)
+    skp_r.parse()
+    lmap = skp_r._parsed["layer_id_to_name"]
+    name_to_id = {nm: lid for lid, nm in lmap.items()}
+    active_unused_id = name_to_id["Tag_UnusedActive"]
+    layer0_id = name_to_id["Layer0"]
+
+    def set_active_layer(entries):
+        out = []
+        for e in entries:
+            data = e.data
+            if e.name == "model.dat":
+                top = _children(data[16:]) or ()
+                new_top = []
+                for t, p in top:
+                    if t == 0x01F8:
+                        mgr = _children((_children(p) or ())[0][1]) or ()
+                        raw_act = active_unused_id.to_bytes(
+                            (active_unused_id.bit_length() + 7) // 8 or 1, "little"
+                        )
+                        new_mgr = [
+                            (mt, raw_act if mt == 0x3A9A else mb)
+                            for mt, mb in mgr
+                        ]
+                        p = _pack(0x3A98, b"".join(_pack(mt, mb) for mt, mb in new_mgr))
+                    new_top.append((t, p))
+                data = _pack(0x01F4, data[6:16] + b"".join(_pack(t, p) for t, p in new_top))
+            out.append(type(e)(e.name, data, e.flag, e.internal_attr))
+        return out
+
+    src = _rewrite_vff(src_raw, tmp_path / "tags_bloated.skp", set_active_layer)
+    assert _read_active_layer_id(src) == active_unused_id
+
+    # Dry-run reports tags accurately without writing
+    dry = purge(src, dry_run=True)
+    assert dry.written is False
+    assert (dry.definitions_before, dry.definitions_removed) == (3, 1)
+    assert (dry.tags_before, dry.tags_removed) == (10, 4)
+    assert "Tags:         10 -> 6 (4 unused)" in dry.format_text()
+
+    dst = tmp_path / "tags_purged.skp"
     res = purge(src, dst)
-    after = _entry_names(dst)
-    # Layer_Foo_1 belongs to layer Foo in F801 and must always be kept.
-    assert "materials/Layer_Foo_1/material.xml" in after
+    assert res.written is True
+    assert (res.definitions_before, res.definitions_removed) == (3, 1)
+    assert (res.tags_before, res.tags_removed) == (10, 4)
     assert res.notes == []
-    assert health_report(dst).damage.has_damage is False
+
+    # Layer0 + 5 used tags kept; 4 unused tags removed; active layer reset to Layer0
+    m_after = SkpFile.open(dst).parse()
+    assert {ly.name for ly in m_after.layers} == {
+        "Layer0",
+        "Tag_Root",
+        "Tag_Hidden",
+        "Tag_Nested",
+        "Tag_Instance",
+        "Tag_Edge",
+    }
+    assert _read_active_layer_id(dst) == layer0_id
+
+    # Scene_1 keeps Tag_Root hidden and drops Tag_UnusedInScene
+    assert len(m_after.pages) == 1
+    assert sorted(m_after.pages[0].hidden_layers) == ["Tag_Root"]
+
+    # Layer_* material folders for removed tags are dropped from the ZIP
+    after_entries = _entry_names(dst)
+    for removed_tag in ("Tag_OnlyInUnusedDef", "Tag_Unused", "Tag_UnusedActive", "Tag_UnusedInScene"):
+        assert f"materials/Layer_{removed_tag}/material.xml" not in after_entries
+    for kept_tag in ("Layer0", "Tag_Root", "Tag_Hidden", "Tag_Nested", "Tag_Instance", "Tag_Edge"):
+        assert f"materials/Layer_{kept_tag}/material.xml" in after_entries
+
+    assert _scene(dst) == _scene(src)
+    hr = health_report(dst)
+    assert hr.verdict == "fine"
+    assert hr.unused_tag_count == 0
+    assert hr.broken_reference_count == 0
+    assert hr.damage.has_damage is False
+
+
+def test_purge_prunes_empty_and_becomes_empty_tag_folders_and_cleans_scene_7159(tmp_path):
+    """Empty tag folders and nested folders whose tags are all purged are removed
+    from F801 > 3A9B, and their IDs are stripped from scene 7159 hidden-folder runs."""
+    src_raw = tmp_path / "folders_raw.skp"
+    b = openskp.create_vff()
+    t_used = b.add_layer("Tag_InFolderUsed", (200, 50, 50))
+    t_deep_used = b.add_layer("Tag_DeepUsed", (50, 200, 50))
+    b.add_layer("Tag_InFolderUnused", (50, 50, 200))
+    b.add_layer("Tag_DeepUnused", (150, 150, 50))
+    b.add_face(SQUARE, layer=t_used)
+    b.add_face([(20, 0, 0), (30, 0, 0), (30, 10, 0), (20, 10, 0)], layer=t_deep_used)
+    b.add_scene("Scene_1", (50, -50, 50), (0, 0, 0), hidden_layers=[t_used])
+    b.save(str(src_raw))
+
+    skp_r = SkpFile.open(src_raw)
+    skp_r.parse()
+    lmap = skp_r._parsed["layer_id_to_name"]
+    lid = {nm: i for i, nm in lmap.items()}
+
+    f_empty_id = 5001
+    f_kept_id = 5003
+    root_folder_body = (
+        _pack(0x3E81, b"")
+        + _pack(
+            0x3E83,
+            b"".join(
+                [
+                    _make_folder_record(f_empty_id, "Folder_Empty", []),
+                    _make_folder_record(5002, "Folder_BecomesEmpty", [lid["Tag_InFolderUnused"]]),
+                    _make_folder_record(f_kept_id, "Folder_Kept", [lid["Tag_InFolderUsed"]]),
+                    _make_folder_record(
+                        5004,
+                        "Folder_NestedParent",
+                        [],
+                        children=[
+                            _make_folder_record(5005, "Folder_NestedEmpty", []),
+                            _make_folder_record(5006, "Folder_NestedKept", [lid["Tag_DeepUsed"]]),
+                        ],
+                    ),
+                    _make_folder_record(
+                        5007,
+                        "Folder_EmptyParent",
+                        [],
+                        children=[
+                            _make_folder_record(5008, "Folder_EmptyChild", [lid["Tag_DeepUnused"]]),
+                        ],
+                    ),
+                ]
+            ),
+        )
+        + _pack(0x3E84, b"")
+        + _pack(0x3E82, b"\x00")
+        + _pack(0x3E85, b"\x00")
+    )
+
+    def inject_folders_and_scene_7159(entries):
+        out = []
+        for e in entries:
+            data = e.data
+            if e.name == "model.dat":
+                top = _children(data[16:]) or ()
+                new_top = []
+                for t, p in top:
+                    if t == 0x01F8:
+                        mgr = _children((_children(p) or ())[0][1]) or ()
+                        new_mgr = [
+                            (mt, _pack(0x3E80, root_folder_body) if mt == 0x3A9B else mb)
+                            for mt, mb in mgr
+                        ]
+                        p = _pack(0x3A98, b"".join(_pack(mt, mb) for mt, mb in new_mgr))
+                    elif t == 0x0207:
+                        # Inject 7159 hiding Folder_Empty (5001) and Folder_Kept (5003)
+                        t60 = _children(p) or ()
+                        out60 = []
+                        for a, b60 in t60:
+                            if a == 0x6D60:
+                                out61 = []
+                                for c, d61 in _children(b60) or ():
+                                    if c == 0x6D61:
+                                        out48 = []
+                                        for e48, f48 in _children(d61) or ():
+                                            if e48 == 0x7148:
+                                                kids48 = [
+                                                    (k, v) for k, v in (_children(f48) or ()) if k != 0x7159
+                                                ]
+                                                kids48.append((0x7159, _pack_id_runs([f_empty_id, f_kept_id])))
+                                                f48 = b"".join(_pack(k, v) for k, v in kids48)
+                                            out48.append(_pack(e48, f48))
+                                        d61 = b"".join(out48)
+                                    out61.append(_pack(c, d61))
+                                b60 = b"".join(out61)
+                            out60.append(_pack(a, b60))
+                        p = b"".join(out60)
+                    new_top.append((t, p))
+                data = _pack(0x01F4, data[6:16] + b"".join(_pack(t, p) for t, p in new_top))
+            out.append(type(e)(e.name, data, e.flag, e.internal_attr))
+        return out
+
+    src = _rewrite_vff(src_raw, tmp_path / "folders_bloated.skp", inject_folders_and_scene_7159)
+    assert len(_read_folder_names(src)) == 8
+
+    dry = purge(src, dry_run=True)
+    assert (dry.tags_before, dry.tags_removed) == (5, 2)
+    assert (dry.tag_folders_before, dry.tag_folders_removed) == (8, 5)
+    assert "Tag folders:  8 -> 3 (5 empty)" in dry.format_text()
+
+    dst = tmp_path / "folders_purged.skp"
+    res = purge(src, dst)
+    assert (res.tag_folders_before, res.tag_folders_removed) == (8, 5)
+    assert _read_folder_names(dst) == ["Folder_Kept", "Folder_NestedKept", "Folder_NestedParent"]
+
+    # Verify scene 7159 stripped Folder_Empty (5001) and kept Folder_Kept (5003)
+    md = _model_data(dst)
+    p07 = next(p for t, p in (_children(md[16:]) or ()) if t == 0x0207)
+    p60 = next(p for t, p in (_children(p07) or ()) if t == 0x6D60)
+    p61 = next(p for t, p in (_children(p60) or ()) if t == 0x6D61)
+    p48 = next(p for t, p in (_children(p61) or ()) if t == 0x7148)
+    raw_7159 = next(v for k, v in (_children(p48) or ()) if k == 0x7159)
+    assert raw_7159 == _pack_id_runs([f_kept_id])
+    assert health_report(dst).verdict == "fine"
+
+
+def test_purge_removes_unused_styles_keeps_active_working_copy_and_scene_style(tmp_path):
+    """Unused styles and their styles/<folder>/* archive entries are removed;
+    the active style (697A), its working copy (697B), any style used by a scene
+    (0702 > 714C), and any style folder referenced by a kept style.xml stay."""
+    from openskp._vff_writer.archive import ZipEntry
+
+    src_raw = tmp_path / "styles_raw.skp"
+    b = openskp.create_vff()
+    b.add_face(SQUARE)
+    b.add_scene("Scene_1", (50, -50, 50), (0, 0, 0))
+    b.save(str(src_raw))
+
+    def style_rec(sid: int, guid16: bytes, folder: str) -> bytes:
+        raw_id = sid.to_bytes((sid.bit_length() + 7) // 8 or 1, "little")
+        return _pack(
+            0x6B6C,
+            _pack(0x05DC, _pack(0x05DE, raw_id))
+            + _pack(0x6B6D, guid16)
+            + _pack(0x6B6E, b"")
+            + _pack(0x6B6F, folder.encode("utf-8")),
+        )
+
+    def inject_styles(entries):
+        base_style_xml = next(e.data for e in entries if e.name.endswith("/style.xml"))
+        out = [e for e in entries if not e.name.startswith("styles/")]
+        active_xml = base_style_xml.replace(
+            b"</styleDocument>",
+            b"<!-- ref styles/Style_UnusedShared/shared.png --></styleDocument>",
+        )
+        out.append(ZipEntry("styles/Style_Active/style.xml", active_xml))
+        out.append(ZipEntry("styles/Style_Active_1/style.xml", base_style_xml))
+        out.append(ZipEntry("styles/Style_SceneOnly/style.xml", base_style_xml))
+        out.append(ZipEntry("styles/Style_Unused1/style.xml", base_style_xml))
+        out.append(ZipEntry("styles/Style_Unused1/watermark.png", TINY_PNG, flag=0))
+        out.append(ZipEntry("styles/Style_UnusedShared/style.xml", base_style_xml))
+        out.append(ZipEntry("styles/Style_UnusedShared/shared.png", TINY_PNG, flag=0))
+
+        for idx, e in enumerate(out):
+            if e.name != "model.dat":
+                continue
+            md = e.data
+            top = _children(md[16:]) or ()
+            new_top = []
+            for t, p in top:
+                if t == 0x0206:
+                    cat = (
+                        style_rec(101, b"\x01" * 16, "Style_Active")
+                        + style_rec(102, b"\x02" * 16, "Style_SceneOnly")
+                        + style_rec(103, b"\x03" * 16, "Style_Unused1")
+                        + style_rec(104, b"\x04" * 16, "Style_UnusedShared")
+                    )
+                    work = _pack(
+                        0x6B6C,
+                        _pack(0x6B6D, b"\x01" * 16)
+                        + _pack(0x6B6E, b"")
+                        + _pack(0x6B6F, b"Style_Active_1"),
+                    )
+                    mgr = (
+                        _pack(0x6979, cat)
+                        + _pack(0x697A, bytes([101]))
+                        + _pack(0x697B, work)
+                        + _pack(0x697C, b"\x00")
+                    )
+                    p = _pack(0x6978, mgr)
+                elif t == 0x0207:
+                    # Point Scene_1 (714C) to Style_SceneOnly (102)
+                    t60 = _children(p) or ()
+                    out60 = []
+                    for a, b60 in t60:
+                        if a == 0x6D60:
+                            out61 = []
+                            for c, d61 in _children(b60) or ():
+                                if c == 0x6D61:
+                                    out48 = []
+                                    for e48, f48 in _children(d61) or ():
+                                        if e48 == 0x7148:
+                                            kids48 = [
+                                                (k, v) for k, v in (_children(f48) or ()) if k != 0x714C
+                                            ]
+                                            kids48.append((0x714C, bytes([102])))
+                                            f48 = b"".join(_pack(k, v) for k, v in kids48)
+                                        out48.append(_pack(e48, f48))
+                                    d61 = b"".join(out48)
+                                out61.append(_pack(c, d61))
+                            b60 = b"".join(out61)
+                        out60.append(_pack(a, b60))
+                    p = b"".join(out60)
+                new_top.append((t, p))
+            out[idx] = type(e)(
+                e.name,
+                _pack(0x01F4, md[6:16] + b"".join(_pack(t, p) for t, p in new_top)),
+                e.flag,
+                e.internal_attr,
+            )
+        return out
+
+    src = _rewrite_vff(src_raw, tmp_path / "styles_bloated.skp", inject_styles)
+
+    dry = purge(src, dry_run=True)
+    assert (dry.styles_before, dry.styles_removed) == (4, 2)
+    assert "Styles:       4 -> 2 (2 unused)" in dry.format_text()
+
+    dst = tmp_path / "styles_purged.skp"
+    res = purge(src, dst)
+    assert (res.styles_before, res.styles_removed) == (4, 2)
+    assert res.notes == []
+
+    after_entries = _entry_names(dst)
+    assert "styles/Style_Active/style.xml" in after_entries
+    assert "styles/Style_Active_1/style.xml" in after_entries
+    assert "styles/Style_SceneOnly/style.xml" in after_entries
+    assert "styles/Style_Unused1/style.xml" not in after_entries
+    assert "styles/Style_Unused1/watermark.png" not in after_entries
+    # Shared asset referenced by kept Style_Active/style.xml is protected
+    assert "styles/Style_UnusedShared/shared.png" in after_entries
+
+    hr = health_report(dst)
+    assert hr.damage.has_damage is False
+    assert hr.broken_reference_count == 0
+    assert hr.verdict == "fine"
 
 
 def test_purge_preserves_non_ascii_utf8_zip_filenames(tmp_path):
@@ -609,11 +1042,17 @@ def test_result_text_and_dict(tmp_path):
     result = purge(src, tmp_path / "purged.skp")
     as_dict = result.to_dict()
     assert as_dict["definitions_removed"] == 2
+    assert as_dict["tags_before"] == 1 and as_dict["tags_removed"] == 0
+    assert as_dict["tag_folders_before"] == 0 and as_dict["tag_folders_removed"] == 0
+    assert as_dict["styles_before"] == 1 and as_dict["styles_removed"] == 0
     assert json.loads(json.dumps(as_dict)) == as_dict
     text = result.format_text()
     assert text.isascii()
     assert "Definitions:  5 -> 3 (2 unused" in text
     assert "Materials:    8 -> 5 (3 unused)" in text
+    assert "Tags:         1 -> 1 (0 unused)" in text
+    assert "Tag folders:  0 -> 0 (0 empty)" in text
+    assert "Styles:       1 -> 1 (0 unused)" in text
 
 
 def test_cli_purge(tmp_path, capsys):
@@ -623,6 +1062,7 @@ def test_cli_purge(tmp_path, capsys):
     assert openskp.main(["purge", str(src), "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "not written (dry run)" in out
+    assert "Tags:" in out and "Styles:" in out
     assert not dst.exists()
 
     assert openskp.main(["purge", str(src), str(dst), "--json"]) == 0
@@ -630,6 +1070,8 @@ def test_cli_purge(tmp_path, capsys):
     assert report["written"] is True
     assert report["definitions_removed"] == 2
     assert report["materials_removed"] == 3
+    assert report["tags_removed"] == 0
+    assert report["styles_removed"] == 0
     assert _names(dst) == (USED_DEFINITIONS, USED_MATERIALS)
 
 

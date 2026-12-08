@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: purge unused tags, empty tag folders, and unused styles (`openskp.purge` and `openskp purge`) (#825, #731)
+
+- Extended `openskp.purge(src, dst=None, *, dry_run=False)` (`PurgeResult`) and `openskp purge` for SketchUp 2021+ (VFF) `.skp` files to also remove unused tags (layers), empty tag folders, and unused styles in the same streaming pass (`docs/PURGE.md`):
+  - **Unused tags (`F801 > 3A98 > 3A99 > 3C8C`)**: keeps `Layer0` and every tag referenced (`D207`) by any root entity, hidden entity, nested entity, edge, instance, or kept definition; removes unused tags (including tags used only inside definitions removed in the same pass and tags referenced only in scene hidden-tag lists `0702 > 7150`, stripping removed IDs from `7150` and folder `3E84` lists), resets an unused active tag (`3A9A`) to `Layer0`, and removes unreferenced `materials/Layer_*` archive folders when no kept tag, material, or `material.xml` references them.
+  - **Empty tag folders (`F801 > 3A98 > 3A9B > 3E80`)**: recursively prunes non-root tag folders that hold no kept tags or non-empty subfolders (including folders emptied by tag/subfolder removal) and strips removed folder IDs from scene hidden-folder lists (`0702 > 7159`), matching SketchUp's `layers.purge_unused_folders` / `SUModelPurgeEmptyLayerFolders`.
+  - **Unused styles (`0602 > 6978 > 6979 > 6B6C`)**: keeps the active style (`697A`), its working-copy style (`697B`), and every style referenced by a scene (`0702 > 714C`); removes all other styles and drops their `styles/<folder>/*` archive entries when not referenced by any kept style or `style.xml`.
+  - Extended `PurgeResult` (and `--dry-run`, `--json`, and `format_text()`) with `tags_before`, `tags_removed`, `tag_folders_before`, `tag_folders_removed`, `styles_before`, and `styles_removed`.
+
 ### Fixed — C++ and Rust: empty-earcut fan fallback, exact material opacity, and baked scene parity with Python (#285)
 
 - Aligned `build_scene()` and `build_instanced_scene()` in C++ (`packages/cpp/src/triangulator.cpp`, `face_groups.{hpp,cpp}`, `scene.cpp`, `instanced_scene.cpp`) and Rust (`packages/rust/src/triangulator.rs`, `face_groups.rs`, `scene_build.rs`, `instanced_scene_build.rs`) with Python's reference behavior on three scene differences (TypeScript, .NET, and Dart already matched Python):

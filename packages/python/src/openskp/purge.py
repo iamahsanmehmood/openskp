@@ -1,10 +1,11 @@
-"""Remove unused definitions, materials, and thumbnails from SketchUp 2021+ files (``openskp purge``).
+"""Remove unused definitions, materials, tags, tag folders, styles, and thumbnails from SketchUp 2021+ files (``openskp purge``).
 
-A ``.skp`` file keeps every component and group definition until someone runs
-*Purge Unused* in SketchUp, even after all of its placements were deleted. A
-file that has had models imported and deleted many times can accumulate far
-more unused data than active model geometry, sometimes pushing ``model.dat``
-past 4 GiB so SketchUp cannot open or save it.
+A ``.skp`` file keeps every component and group definition, paint material,
+tag, tag folder, and style until someone runs *Purge Unused* in SketchUp, even
+after all placements or references were deleted. A file that has had models
+imported and deleted many times can accumulate far more unused data than active
+model geometry, sometimes pushing ``model.dat`` past 4 GiB so SketchUp cannot
+open or save it.
 
 :func:`purge` writes a new copy of a SketchUp 2021+ (VFF) ``.skp`` file without:
 
@@ -14,6 +15,16 @@ past 4 GiB so SketchUp cannot open or save it.
   still referenced by a kept material, such as a shared PBR or colourized
   texture, and keeping the material currently selected in SketchUp via tag
   ``30D6`` — or omitting ``30D6`` if its material is not kept);
+- unused tags (including tags used only inside removed definitions, tags that
+  are only hidden in a scene, and an unused active tag — resetting the active
+  tag to ``Layer0`` and stripping removed tag IDs from scene hidden-tag lists)
+  along with their ``materials/Layer_*`` archive files, while never removing
+  ``Layer0``;
+- empty tag folders (including folders that become empty once their unused
+  tags or empty subfolders are removed, stripping removed folder IDs from scene
+  hidden-folder lists);
+- unused styles and their ``styles/<folder>/...`` archive files (keeping the
+  active style, its working copy, and every style referenced by a scene);
 - definition thumbnails referenced only by removed definitions.
 
 Every kept record and archive entry is copied byte for byte without rebuilding
@@ -63,27 +74,43 @@ __all__ = ["PurgeResult", "purge"]
 
 _F401 = 0x01F4          # model.dat's single top-level record
 _F701 = 0x01F7          # materials section
+_F801 = 0x01F8          # layers (tags & tag folders) section
 _F901 = 0x01F9          # definitions section
+_0602 = 0x0206          # styles section
+_0702 = 0x0207          # scenes (pages) section
 _7017 = 0x1770          # definitions wrapper
 _7117 = 0x1771          # list of definitions
 _7C15 = 0x157C          # one component, group, or image definition
 _SIZE_HIGH = 0x0063     # upper 32 bits of the enclosing container's size
+_05DC, _05DE = 0x05DC, 0x05DE
 _D430, _D530, _D630, _C832 = 0x30D4, 0x30D5, 0x30D6, 0x32C8
 _CA32, _CC32 = 0x32CA, 0x32CC
+_3A98, _3A99, _3A9A, _3A9B = 0x3A98, 0x3A99, 0x3A9A, 0x3A9B
+_3C8C, _3C8D, _3C8F = 0x3C8C, 0x3C8D, 0x3C8F
+_3E80, _3E81, _3E82, _3E83, _3E84, _3E85 = 0x3E80, 0x3E81, 0x3E82, 0x3E83, 0x3E84, 0x3E85
+_KNOWN_FOLDER_TAGS = frozenset((_05DC, _3E81, _3E82, _3E83, _3E84, _3E85))
+_6978, _6979, _697A, _697B = 0x6978, 0x6979, 0x697A, 0x697B
+_6B6C, _6B6F = 0x6B6C, 0x6B6F
+_6D60, _6D61, _7148 = 0x6D60, 0x6D61, 0x7148
+_714C, _7150, _7159 = 0x714C, 0x7150, 0x7159
 
 _WRAP = 1 << 32
 _CHUNK = 1 << 24  # 16 MiB streaming read buffer
+_EMPTY_FROZENSET: FrozenSet[int] = frozenset()
 
 # Conservative reference patterns: tag + 1..8 byte little-endian entity id.
 # 6719 = placed definition ref (instance/group/image);
-# D107 = front/entity material ref; AF0D = face back-material ref.
+# D107 = front/entity material ref; AF0D = face back-material ref;
+# D207 = entity/container layer (tag) ref.
 # Byte-scanning can only over-approximate references (never miss a real one),
 # which obeys the "when unsure, keep" rule.
 _DEF_REF = re.compile(rb"\x67\x19([\x01-\x08])\x00\x00\x00", re.DOTALL)
 _MAT_REF = re.compile(rb"(?:\xd1\x07|\xaf\x0d)([\x01-\x08])\x00\x00\x00", re.DOTALL)
+_LAYER_REF = re.compile(rb"\xd2\x07([\x01-\x08])\x00\x00\x00", re.DOTALL)
 _PATH_REF = re.compile(rb"\x2a\x23(....)", re.DOTALL)
 _CC32_REF = re.compile(rb"\xcc\x32(....)", re.DOTALL)
 _XML_MATERIAL_PATH = re.compile(rb"materials/([^/\"<>]+)/")
+_XML_STYLE_PATH = re.compile(rb"styles/([^/\"<>]+)/")
 
 # zlib's default compression level (6): SketchUp writes with level 1 (fast),
 # which expands rewritten model.dat; level 6 produces smaller files in a few
@@ -110,6 +137,12 @@ class PurgeResult:
     materials_removed: int
     archive_entries_removed: int
     notes: List[str] = field(default_factory=list)
+    tags_before: int = 0
+    tags_removed: int = 0
+    tag_folders_before: int = 0
+    tag_folders_removed: int = 0
+    styles_before: int = 0
+    styles_removed: int = 0
 
     def to_dict(self) -> Dict[str, object]:
         return asdict(self)
@@ -126,6 +159,13 @@ class PurgeResult:
             f"({self.definitions_removed:,} unused, {fmt(self.definition_bytes_removed)})",
             f"Materials:    {self.materials_before:,} -> "
             f"{self.materials_before - self.materials_removed:,} ({self.materials_removed:,} unused)",
+            f"Tags:         {self.tags_before:,} -> "
+            f"{self.tags_before - self.tags_removed:,} ({self.tags_removed:,} unused)",
+            f"Tag folders:  {self.tag_folders_before:,} -> "
+            f"{self.tag_folders_before - self.tag_folders_removed:,} "
+            f"({self.tag_folders_removed:,} empty)",
+            f"Styles:       {self.styles_before:,} -> "
+            f"{self.styles_before - self.styles_removed:,} ({self.styles_removed:,} unused)",
             f"Other files:  {self.archive_entries_removed:,} removed",
         ]
         if self.written:
@@ -167,9 +207,7 @@ def _thumbnail_refs(buf: bytes) -> Set[str]:
 
 
 def _cc32_strings(buf: bytes) -> Set[str]:
-    """Collect UTF-8 folder names from ``CC32`` records outside ``F701``
-    (for example, tag-colour materials inside ``F801``) so they are never
-    dropped."""
+    """Collect UTF-8 folder names from ``CC32`` records."""
     found: Set[str] = set()
     buf_len = len(buf)
     for match in _CC32_REF.finditer(buf):
@@ -203,6 +241,49 @@ def _pack(tag: int, payload: bytes) -> bytes:
 def _size_fields(size: int) -> Tuple[int, bytes]:
     """Split a 64-bit container payload size into ``(low_u32, 0063_record)``."""
     return size & 0xFFFFFFFF, struct.pack("<HII", _SIZE_HIGH, 4, size >> 32)
+
+
+def _entity_id_and_raw(fields: Sequence[Tuple[int, bytes]]) -> Tuple[Optional[int], Optional[bytes]]:
+    """Extract ``(int_id, raw_05DE_bytes)`` from direct ``05DC > 05DE`` fields."""
+    for tag, body in fields:
+        if tag == _05DC:
+            sub = _children(body)
+            if sub is not None:
+                for stag, sbody in sub:
+                    if stag == _05DE and 0 < len(sbody) <= 8:
+                        return int.from_bytes(sbody, "little"), sbody
+            elif 0 < len(body) <= 8:
+                return int.from_bytes(body, "little"), body
+        elif tag == _05DE and 0 < len(body) <= 8:
+            return int.from_bytes(body, "little"), body
+    return None, None
+
+
+def _filter_id_runs(
+    raw: bytes,
+    *,
+    keep_ids: Optional[Set[int]] = None,
+    drop_ids: Optional[Set[int]] = None,
+) -> Optional[Tuple[bytes, int]]:
+    """Filter ``(u8 len, len-byte LE var-int)`` ID runs (used by ``3E84``, ``7150``, ``7159``).
+
+    Returns ``(filtered_bytes, kept_count)``, or ``None`` if *raw* is malformed.
+    """
+    out = bytearray()
+    kept = 0
+    pos = 0
+    n_raw = len(raw)
+    while pos < n_raw:
+        ln = raw[pos]
+        if ln == 0 or ln > 8 or pos + 1 + ln > n_raw:
+            return None
+        val = int.from_bytes(raw[pos + 1 : pos + 1 + ln], "little")
+        keep = (val in keep_ids) if keep_ids is not None else (drop_ids is None or val not in drop_ids)
+        if keep:
+            out += raw[pos : pos + 1 + ln]
+            kept += 1
+        pos += 1 + ln
+    return bytes(out), kept
 
 
 class _Stream:
@@ -254,11 +335,12 @@ class _Stream:
         return start + 6 + ((high << 32) | low)
 
 
-@dataclass
+@dataclass(slots=True)
 class _Definition:
     size: int
     children: Tuple[int, ...]
     materials: FrozenSet[int]
+    layers: FrozenSet[int]
     thumbnails: Tuple[str, ...]
 
 
@@ -274,6 +356,7 @@ class _Survey:
     definitions: Dict[int, _Definition]
     root_definitions: Set[int]
     root_materials: Set[int]
+    root_layers: Set[int]
     root_thumbnails: Set[str]
     external_material_folders: Set[str]
 
@@ -299,6 +382,7 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
             definitions={},
             root_definitions=set(),
             root_materials=set(),
+            root_layers=set(),
             root_thumbnails=set(),
             external_material_folders=set(),
         )
@@ -309,11 +393,13 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
             if tag != _F901:
                 payload = stream.read(low)
                 target.append((tag, payload))
-                if tag != _F701:
+                if tag not in (_F701, _F801, _0602):
                     survey.root_definitions |= _refs(_DEF_REF, payload)
                     survey.root_materials |= _refs(_MAT_REF, payload)
                     survey.root_thumbnails |= _thumbnail_refs(payload)
                     survey.external_material_folders |= _cc32_strings(payload)
+                    if tag != _0702:
+                        survey.root_layers |= _refs(_LAYER_REF, payload)
                 continue
             if survey.has_definitions:
                 raise _bad("the file has two definition sections")
@@ -344,13 +430,17 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
                     # references count as part of the root model.
                     survey.root_definitions |= _refs(_DEF_REF, record)
                     survey.root_materials |= _refs(_MAT_REF, record)
+                    survey.root_layers |= _refs(_LAYER_REF, record)
                     survey.root_thumbnails |= _thumbnail_refs(record)
                     survey.external_material_folders |= _cc32_strings(record)
                     continue
+                d_mats = _refs(_MAT_REF, record)
+                d_layers = _refs(_LAYER_REF, record)
                 survey.definitions[ident] = _Definition(
                     size=len(record),
                     children=tuple(_refs(_DEF_REF, record) - {ident}),
-                    materials=frozenset(_refs(_MAT_REF, record)),
+                    materials=frozenset(d_mats) if d_mats else _EMPTY_FROZENSET,
+                    layers=frozenset(d_layers) if d_layers else _EMPTY_FROZENSET,
                     thumbnails=tuple(_thumbnail_refs(record)),
                 )
             target = survey.after
@@ -448,6 +538,391 @@ def _filter_materials(
         else:
             rebuilt += _pack(tag, body)
     return _pack(_D430, bytes(rebuilt)), total, removed, kept
+
+
+def _filter_folder_node(
+    body: bytes,
+    kept_layer_ids: Set[int],
+    *,
+    is_root: bool,
+    counts: List[int],
+    removed_folder_ids: Set[int],
+) -> Optional[Tuple[Optional[bytes], bool]]:
+    """Recursively filter a ``3E80`` layer-folder record.
+
+    Strips removed layer IDs from ``3E84`` and prunes empty non-root ``3E80``
+    folders (matching SketchUp's ``Purge Unused`` / ``purge_unused_folders``).
+    Returns ``(rebuilt_body_or_None_if_pruned, has_content)``, or ``None`` if
+    framing is unrecognized.
+    """
+    fields = _children(body)
+    if fields is None:
+        return None
+    if not is_root:
+        counts[0] += 1  # folders_before
+
+    folder_id, _ = _entity_id_and_raw(fields)
+    has_unknown_content = False
+    kept_child_folders = 0
+    kept_direct_layers = 0
+    rebuilt = bytearray()
+
+    for tag, val in fields:
+        if tag == _3E83:
+            sub_folders = _children(val)
+            if sub_folders is None:
+                return None
+            out_sub = bytearray()
+            for stag, sbody in sub_folders:
+                if stag != _3E80:
+                    out_sub += _pack(stag, sbody)
+                    has_unknown_content = True
+                    continue
+                child_res = _filter_folder_node(
+                    sbody,
+                    kept_layer_ids,
+                    is_root=False,
+                    counts=counts,
+                    removed_folder_ids=removed_folder_ids,
+                )
+                if child_res is None:
+                    return None
+                new_child, _ = child_res
+                if new_child is not None:
+                    out_sub += _pack(_3E80, new_child)
+                    kept_child_folders += 1
+            rebuilt += _pack(_3E83, bytes(out_sub))
+        elif tag == _3E84:
+            filtered_runs = _filter_id_runs(val, keep_ids=kept_layer_ids)
+            if filtered_runs is None:
+                return None
+            new_runs, n_layers = filtered_runs
+            kept_direct_layers += n_layers
+            rebuilt += _pack(_3E84, new_runs)
+        else:
+            if tag not in _KNOWN_FOLDER_TAGS and val:
+                has_unknown_content = True
+            rebuilt += _pack(tag, val)
+
+    has_content = kept_child_folders > 0 or kept_direct_layers > 0 or has_unknown_content
+    if not is_root and not has_content:
+        counts[1] += 1  # folders_removed
+        if folder_id is not None:
+            removed_folder_ids.add(folder_id)
+        return None, False
+    return bytes(rebuilt), has_content
+
+
+def _filter_layers(
+    payload: bytes,
+    used_layers: Set[int],
+) -> Optional[Tuple[bytes, int, int, int, int, Set[int], Set[int], List[str], List[str]]]:
+    """Drop unused tags and empty tag folders from the ``F801`` layer manager.
+
+    Always keeps ``Layer0`` (Untagged), resets active tag ``3A9A`` to
+    ``Layer0`` when the active tag is removed, strips removed tag IDs from
+    folder ``3E84`` lists, and recursively drops empty non-root ``3E80``
+    folders.
+
+    Returns ``(new_payload, tags_before, tags_removed, folders_before,
+    folders_removed, removed_layer_ids, removed_folder_ids,
+    removed_layer_mat_folders, kept_layer_mat_folders)``, or ``None`` if the
+    layout is unrecognized.
+    """
+    top = _children(payload)
+    if top is None or len(top) != 1 or top[0][0] != _3A98:
+        return None
+    manager = _children(top[0][1])
+    if manager is None:
+        return None
+
+    tags_before = 0
+    tags_removed = 0
+    kept_layer_ids: Set[int] = set()
+    removed_layer_ids: Set[int] = set()
+    kept_mat_folders: List[str] = []
+    removed_mat_folders: List[str] = []
+    layer0_id: Optional[int] = None
+    layer0_raw: Optional[bytes] = None
+    first_id: Optional[int] = None
+    first_raw: Optional[bytes] = None
+
+    # Pass 1: locate Layer0 before filtering 3A99.
+    parsed_lists: Dict[int, List[Tuple[int, bytes]]] = {}
+    for idx, (tag, body) in enumerate(manager):
+        if tag != _3A99:
+            continue
+        layers = _children(body)
+        if layers is None:
+            return None
+        parsed_lists[idx] = layers
+        for ltag, rec in layers:
+            if ltag != _3C8C:
+                continue
+            fields = _children(rec)
+            if fields is None:
+                continue
+            ident, raw_id = _entity_id_and_raw(fields)
+            name = next(
+                (b.decode("utf-8", errors="replace") for t, b in fields if t == _3C8D),
+                "",
+            )
+            if first_id is None and ident is not None and raw_id is not None:
+                first_id, first_raw = ident, raw_id
+            if name == "Layer0" and ident is not None and raw_id is not None:
+                layer0_id, layer0_raw = ident, raw_id
+
+    if layer0_id is None:
+        layer0_id, layer0_raw = first_id, first_raw
+    if layer0_id is None or layer0_raw is None:
+        return None
+
+    # Pass 2: filter 3C8C records in 3A99.
+    filtered_lists: Dict[int, bytes] = {}
+    for idx, layers in parsed_lists.items():
+        out = bytearray()
+        for ltag, rec in layers:
+            if ltag != _3C8C:
+                out += _pack(ltag, rec)
+                continue
+            tags_before += 1
+            fields = _children(rec)
+            if fields is None:
+                out += _pack(ltag, rec)
+                kept_mat_folders.extend(_cc32_strings(rec))
+                continue
+            ident, _ = _entity_id_and_raw(fields)
+            name = next(
+                (b.decode("utf-8", errors="replace") for t, b in fields if t == _3C8D),
+                "",
+            )
+            mat_folders = sorted(
+                f for t, b in fields if t == _3C8F for f in _cc32_strings(b)
+            )
+            keep_this = (
+                ident is None
+                or name == "Layer0"
+                or ident == layer0_id
+                or ident in used_layers
+            )
+            if keep_this:
+                out += _pack(ltag, rec)
+                if ident is not None:
+                    kept_layer_ids.add(ident)
+                kept_mat_folders.extend(mat_folders)
+            else:
+                tags_removed += 1
+                removed_layer_ids.add(ident)
+                removed_mat_folders.extend(mat_folders)
+        filtered_lists[idx] = bytes(out)
+
+    if not kept_layer_ids:
+        return None
+
+    # Pass 3: rebuild 3A98 (resetting 3A9A to Layer0 if removed, pruning 3A9B folders).
+    folder_counts = [0, 0]  # [before, removed]
+    removed_folder_ids: Set[int] = set()
+    rebuilt = bytearray()
+    for idx, (tag, body) in enumerate(manager):
+        if tag == _3A99:
+            rebuilt += _pack(_3A99, filtered_lists[idx])
+        elif tag == _3A9A:
+            if 0 < len(body) <= 8:
+                active_id = int.from_bytes(body, "little")
+                if active_id not in kept_layer_ids:
+                    rebuilt += _pack(_3A9A, layer0_raw)
+                else:
+                    rebuilt += _pack(_3A9A, body)
+            else:
+                rebuilt += _pack(_3A9A, body)
+        elif tag == _3A9B:
+            roots = _children(body)
+            if roots is None:
+                return None
+            out_roots = bytearray()
+            for rtag, rbody in roots:
+                if rtag != _3E80:
+                    out_roots += _pack(rtag, rbody)
+                    continue
+                res_root = _filter_folder_node(
+                    rbody,
+                    kept_layer_ids,
+                    is_root=True,
+                    counts=folder_counts,
+                    removed_folder_ids=removed_folder_ids,
+                )
+                if res_root is None:
+                    return None
+                new_root, _ = res_root
+                assert new_root is not None
+                out_roots += _pack(_3E80, new_root)
+            rebuilt += _pack(_3A9B, bytes(out_roots))
+        else:
+            rebuilt += _pack(tag, body)
+
+    return (
+        _pack(_3A98, bytes(rebuilt)),
+        tags_before,
+        tags_removed,
+        folder_counts[0],
+        folder_counts[1],
+        removed_layer_ids,
+        removed_folder_ids,
+        removed_mat_folders,
+        kept_mat_folders,
+    )
+
+
+def _collect_scene_style_ids(records: Sequence[Tuple[int, bytes]]) -> Set[int]:
+    """Collect every style ID referenced by ``714C`` inside ``0702`` scenes."""
+    used: Set[int] = set()
+    for tag, payload in records:
+        if tag != _0702:
+            continue
+        for t60, p60 in _children(payload) or ():
+            if t60 != _6D60:
+                continue
+            for t61, p61 in _children(p60) or ():
+                if t61 != _6D61:
+                    continue
+                for t48, p48 in _children(p61) or ():
+                    if t48 != _7148:
+                        continue
+                    for k, v in _children(p48) or ():
+                        if k == _714C and 0 < len(v) <= 8:
+                            used.add(int.from_bytes(v, "little"))
+    return used
+
+
+def _filter_pages(
+    payload: bytes,
+    removed_layer_ids: Set[int],
+    removed_folder_ids: Set[int],
+) -> Optional[bytes]:
+    """Strip removed tag IDs from ``7150`` and removed folder IDs from ``7159`` in ``0702`` scenes."""
+    if not removed_layer_ids and not removed_folder_ids:
+        return payload
+    top = _children(payload)
+    if top is None:
+        return None
+    out_top = bytearray()
+    for t60, p60 in top:
+        if t60 != _6D60:
+            out_top += _pack(t60, p60)
+            continue
+        kids60 = _children(p60)
+        if kids60 is None:
+            return None
+        out60 = bytearray()
+        for t61, p61 in kids60:
+            if t61 != _6D61:
+                out60 += _pack(t61, p61)
+                continue
+            kids61 = _children(p61)
+            if kids61 is None:
+                return None
+            out61 = bytearray()
+            for t48, p48 in kids61:
+                if t48 != _7148:
+                    out61 += _pack(t48, p48)
+                    continue
+                kids48 = _children(p48)
+                if kids48 is None:
+                    return None
+                out48 = bytearray()
+                for k, v in kids48:
+                    if k == _7150 and removed_layer_ids and v:
+                        res = _filter_id_runs(v, drop_ids=removed_layer_ids)
+                        out48 += _pack(k, res[0] if res is not None else v)
+                    elif k == _7159 and removed_folder_ids and v:
+                        res = _filter_id_runs(v, drop_ids=removed_folder_ids)
+                        out48 += _pack(k, res[0] if res is not None else v)
+                    else:
+                        out48 += _pack(k, v)
+                out61 += _pack(_7148, bytes(out48))
+            out60 += _pack(_6D61, bytes(out61))
+        out_top += _pack(_6D60, bytes(out60))
+    return bytes(out_top)
+
+
+def _filter_styles(
+    payload: bytes,
+    scene_style_ids: Set[int],
+) -> Optional[Tuple[bytes, int, int, List[str], List[str]]]:
+    """Drop unused styles from ``0602 > 6978 > 6979``, keeping the active style
+    (``697A``), its working copy (``697B``), and every style referenced by a scene.
+
+    Returns ``(new_payload, styles_before, styles_removed, removed_folders,
+    kept_folders)``, or ``None`` if the record layout is unrecognized or no
+    style would remain.
+    """
+    top = _children(payload)
+    if top is None or len(top) != 1 or top[0][0] != _6978:
+        return None
+    manager = _children(top[0][1])
+    if manager is None:
+        return None
+
+    used_style_ids: Set[int] = set(scene_style_ids)
+    working_folders: List[str] = []
+    for tag, body in manager:
+        if tag == _697A and 0 < len(body) <= 8:
+            used_style_ids.add(int.from_bytes(body, "little"))
+        elif tag == _697B:
+            for wtag, wbody in _children(body) or ():
+                if wtag == _6B6C:
+                    for ft, fb in _children(wbody) or ():
+                        if ft == _6B6F and fb:
+                            working_folders.append(fb.decode("utf-8", errors="replace"))
+
+    if not used_style_ids:
+        return None
+
+    styles_before = 0
+    styles_removed = 0
+    kept_count = 0
+    removed_folders: List[str] = []
+    kept_folders: List[str] = list(working_folders)
+    rebuilt = bytearray()
+
+    for tag, body in manager:
+        if tag != _6979:
+            rebuilt += _pack(tag, body)
+            continue
+        catalog = _children(body)
+        if catalog is None:
+            return None
+        out = bytearray()
+        for stag, rec in catalog:
+            if stag != _6B6C:
+                out += _pack(stag, rec)
+                continue
+            styles_before += 1
+            fields = _children(rec)
+            if fields is None:
+                out += _pack(stag, rec)
+                kept_count += 1
+                continue
+            ident, _ = _entity_id_and_raw(fields)
+            folder = next(
+                (b.decode("utf-8", errors="replace") for t, b in fields if t == _6B6F),
+                "",
+            )
+            if ident is None or ident in used_style_ids:
+                out += _pack(stag, rec)
+                kept_count += 1
+                if folder:
+                    kept_folders.append(folder)
+            else:
+                styles_removed += 1
+                if folder:
+                    removed_folders.append(folder)
+        rebuilt += _pack(_6979, bytes(out))
+
+    # Never write a model with zero styles (SketchUp refuses it).
+    if styles_before > 0 and kept_count == 0:
+        return None
+    return _pack(_6978, bytes(rebuilt)), styles_before, styles_removed, removed_folders, kept_folders
 
 
 def _raw_entry_and_name(fp, info: zipfile.ZipInfo, zip_at: int) -> Tuple[bytes, bytes]:
@@ -639,7 +1114,7 @@ def purge(
     *,
     dry_run: bool = False,
 ) -> PurgeResult:
-    """Write a copy of *src* to *dst* without unused definitions, materials, or thumbnails.
+    """Write a copy of *src* to *dst* without unused definitions, materials, tags, tag folders, styles, or thumbnails.
 
     With ``dry_run=True`` (or ``dst=None``), nothing is written and the returned
     :class:`PurgeResult` reports what would be removed. *src* is never modified,
@@ -703,37 +1178,112 @@ def _purge(
         removed_bytes = sum(survey.definitions[i].size for i in unused)
 
         used_materials = set(survey.root_materials)
+        used_layers = set(survey.root_layers)
         used_thumbnails = set(survey.root_thumbnails)
         dropped_thumbnails: Set[str] = set()
         for ident, definition in survey.definitions.items():
             if ident in used:
                 used_materials |= definition.materials
+                used_layers |= definition.layers
                 used_thumbnails.update(definition.thumbnails)
             else:
                 dropped_thumbnails.update(definition.thumbnails)
         dropped_thumbnails -= used_thumbnails
 
+        before = list(survey.before)
+        after = list(survey.after)
+
+        # 1. Filter paint materials (F701)
         materials_before = 0
         removed_materials: List[str] = []
         kept_materials: List[str] = []
-        before = list(survey.before)
-        for index, (tag, payload) in enumerate(before):
-            if tag != _F701:
-                continue
-            filtered = _filter_materials(payload, used_materials)
-            if filtered is None:
-                notes.append("materials were left as they are: their record has an unknown layout")
-                continue
-            new_payload, materials_before, removed_materials, kept_materials = filtered
-            before[index] = (tag, new_payload)
+        for section in (before, after):
+            for index, (tag, payload) in enumerate(section):
+                if tag != _F701:
+                    continue
+                filtered = _filter_materials(payload, used_materials)
+                if filtered is None:
+                    notes.append("materials were left as they are: their record has an unknown layout")
+                    continue
+                new_payload, materials_before, removed_materials, kept_materials = filtered
+                section[index] = (tag, new_payload)
 
-        # Match removed C832 records directly by their CC32 folder name, never
-        # dropping folders owned by kept materials, layer/image materials
-        # outside F701, or folders referenced by any kept material.xml (such as
-        # colourized copies or PBR materials sharing another material's image).
-        protected_folders: Set[str] = set(kept_materials) | set(survey.external_material_folders)
+        # 2. Filter tags and empty tag folders (F801)
+        tags_before = 0
+        tags_removed = 0
+        tag_folders_before = 0
+        tag_folders_removed = 0
+        removed_layer_ids: Set[int] = set()
+        removed_folder_ids: Set[int] = set()
+        removed_layer_mat_folders: List[str] = []
+        kept_layer_mat_folders: List[str] = []
+        for section in (before, after):
+            for index, (tag, payload) in enumerate(section):
+                if tag != _F801:
+                    continue
+                filtered_layers = _filter_layers(payload, used_layers)
+                if filtered_layers is None:
+                    notes.append("tags were left as they are: their record has an unknown layout")
+                    kept_layer_mat_folders.extend(_cc32_strings(payload))
+                    continue
+                (
+                    new_payload,
+                    tags_before,
+                    tags_removed,
+                    tag_folders_before,
+                    tag_folders_removed,
+                    removed_layer_ids,
+                    removed_folder_ids,
+                    removed_layer_mat_folders,
+                    kept_layer_mat_folders,
+                ) = filtered_layers
+                section[index] = (tag, new_payload)
+
+        # 3. Strip removed tag/folder IDs from scenes (0702) and gather scene-used style IDs
+        scene_style_ids = _collect_scene_style_ids(before) | _collect_scene_style_ids(after)
+        if removed_layer_ids or removed_folder_ids:
+            for section in (before, after):
+                for index, (tag, payload) in enumerate(section):
+                    if tag != _0702:
+                        continue
+                    new_pages = _filter_pages(payload, removed_layer_ids, removed_folder_ids)
+                    if new_pages is not None:
+                        section[index] = (tag, new_pages)
+
+        # 4. Filter unused styles (0602)
+        styles_before = 0
+        styles_removed = 0
+        removed_style_folders: List[str] = []
+        kept_style_folders: List[str] = []
+        for section in (before, after):
+            for index, (tag, payload) in enumerate(section):
+                if tag != _0602:
+                    continue
+                filtered_styles = _filter_styles(payload, scene_style_ids)
+                if filtered_styles is None:
+                    notes.append("styles were left as they are: their record has an unknown layout")
+                    continue
+                (
+                    new_payload,
+                    styles_before,
+                    styles_removed,
+                    removed_style_folders,
+                    kept_style_folders,
+                ) = filtered_styles
+                section[index] = (tag, new_payload)
+
+        # Match removed C832 records (paint materials + removed tags' Layer_*
+        # materials) directly by their CC32 folder name, never dropping folders
+        # owned by kept materials, kept tags, external records, or referenced
+        # by any kept material.xml (colourized / PBR shared textures).
+        protected_folders: Set[str] = (
+            set(kept_materials)
+            | set(kept_layer_mat_folders)
+            | set(survey.external_material_folders)
+        )
         xml_text: Dict[str, bytes] = {}
         xml_name_to_folders: Dict[str, Set[str]] = {}
+        style_xml_text: Dict[str, bytes] = {}
         for info, u8_name in zip(infos, u8_names):
             if u8_name.startswith("materials/") and u8_name.endswith("/material.xml"):
                 parts = u8_name.split("/")
@@ -744,34 +1294,57 @@ def _purge(
                     raw_name = _extract_raw_material_xml_name(text)
                     if raw_name is not None:
                         xml_name_to_folders.setdefault(raw_name, set()).add(folder)
+            elif u8_name.startswith("styles/") and u8_name.endswith("/style.xml"):
+                parts = u8_name.split("/")
+                if len(parts) == 3:
+                    style_xml_text[parts[1]] = zf.read(info)
 
-        drop_folders: Set[str] = set()
-        for cand in {f for f in removed_materials if f} - protected_folders:
+        drop_mat_folders: Set[str] = set()
+        candidate_mat_folders = (
+            {f for f in removed_materials if f} | {f for f in removed_layer_mat_folders if f}
+        ) - protected_folders
+        for cand in candidate_mat_folders:
             if cand in xml_text:
-                drop_folders.add(cand)
+                drop_mat_folders.add(cand)
             else:
                 matches = xml_name_to_folders.get(cand)
                 if matches and len(matches) == 1:
                     only_folder = next(iter(matches))
                     if only_folder not in protected_folders:
-                        drop_folders.add(only_folder)
+                        drop_mat_folders.add(only_folder)
 
         kept_xml_folders: Set[str] = set()
         for folder, text in xml_text.items():
-            if folder not in drop_folders:
+            if folder not in drop_mat_folders:
                 kept_xml_folders.add(folder)
                 for match in _XML_MATERIAL_PATH.finditer(text):
                     ref_folder = match.group(1).decode("utf-8", errors="replace")
                     kept_xml_folders.add(ref_folder)
                     kept_xml_folders.add(unquote(ref_folder))
-        drop_folders -= kept_xml_folders
-        drop_folders -= protected_folders
+        drop_mat_folders -= kept_xml_folders
+        drop_mat_folders -= protected_folders
+
+        protected_style_folders: Set[str] = set(kept_style_folders)
+        drop_style_folders: Set[str] = {f for f in removed_style_folders if f} - protected_style_folders
+        for folder, text in style_xml_text.items():
+            if folder not in drop_style_folders:
+                protected_style_folders.add(folder)
+                for match in _XML_STYLE_PATH.finditer(text):
+                    ref_folder = match.group(1).decode("utf-8", errors="replace")
+                    protected_style_folders.add(ref_folder)
+                    protected_style_folders.add(unquote(ref_folder))
+        drop_style_folders -= protected_style_folders
 
         def dropped(u8_name: str) -> bool:
             if u8_name in dropped_thumbnails:
                 return True
             parts = u8_name.split("/")
-            return len(parts) >= 3 and parts[0] == "materials" and parts[1] in drop_folders
+            if len(parts) >= 3:
+                if parts[0] == "materials" and parts[1] in drop_mat_folders:
+                    return True
+                if parts[0] == "styles" and parts[1] in drop_style_folders:
+                    return True
+            return False
 
         kept_pairs = [
             (info, u8_name) for info, u8_name in zip(infos, u8_names) if not dropped(u8_name)
@@ -785,7 +1358,7 @@ def _purge(
         wrapper_payload = 10 + 6 + list_payload
         section_payload = 10 + 6 + wrapper_payload
         before_bytes = b"".join(_pack(t, p) for t, p in before)
-        after_bytes = b"".join(_pack(t, p) for t, p in survey.after)
+        after_bytes = b"".join(_pack(t, p) for t, p in after)
         if survey.has_definitions:
             root_payload = 10 + len(before_bytes) + 6 + section_payload + len(after_bytes)
         else:
@@ -805,6 +1378,12 @@ def _purge(
             definition_bytes_removed=removed_bytes,
             materials_before=materials_before,
             materials_removed=len(removed_materials),
+            tags_before=tags_before,
+            tags_removed=tags_removed,
+            tag_folders_before=tag_folders_before,
+            tag_folders_removed=tag_folders_removed,
+            styles_before=styles_before,
+            styles_removed=styles_removed,
             archive_entries_removed=entries_removed,
             notes=notes,
         )
