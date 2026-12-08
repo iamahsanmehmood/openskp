@@ -39,7 +39,7 @@ class LocalFaceGroup {
   final List<List<double>> normalsAccum = [];
   final List<List<int>> localFaces = [];
   final List<int> backTriangles = [];
-  final Map<(int, double, double), int> localVMap = {};
+  final Map<(int, double, double, int, int, int), int> localVMap = {};
 
   LocalFaceGroup(
     this.color,
@@ -103,6 +103,16 @@ class FaceGroupContext {
     this.definitionId,
     this.includeHidden = false,
   });
+}
+
+int _quantizeNormal(double c) {
+  if (!c.isFinite || c.abs() > 1e12) return 0;
+  final scaled = c * 1e6;
+  final rounded = scaled.round();
+  if ((scaled - rounded).abs() == 0.5 && rounded.isOdd) {
+    return scaled > 0 ? rounded - 1 : rounded + 1;
+  }
+  return rounded;
 }
 
 const List<double> _identityUvTransform = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -268,11 +278,15 @@ Map<FaceGroupKey, LocalFaceGroup> buildLocalFaceGroups(GeometryBuilder builder, 
     final tileW = (tex != null && tex.xScale > 1e-9) ? tex.xScale : 1.0;
     final tileH = (tex != null && tex.yScale > 1e-9) ? tex.yScale : 1.0;
     final sideNormal = reverse ? (-fn.$1, -fn.$2, -fn.$3) : fn;
+    final nx = _quantizeNormal(sideNormal.$1);
+    final ny = _quantizeNormal(sideNormal.$2);
+    final nz = _quantizeNormal(sideNormal.$3);
 
-    // Vertices are deduped per (vId, uv) rather than just vId: UVs are
-    // inherently per-face, so a vertex position shared by two faces that
-    // disagree on texture mapping must become two distinct output
-    // vertices (glTF requires position/normal/uv aligned per index).
+    // Vertices are deduped per (vId, uv, quantized normal): UVs and
+    // hard-edge normals are per-face, so a vertex position shared by two
+    // faces that disagree on texture mapping or face normal becomes two
+    // distinct output vertices instead of averaging normals across a hard
+    // edge (#850; glTF requires position/normal/uv aligned per index).
     final faceLocalMap = <int, int>{};
     for (final tri in triangles) {
       final triIds = reverse ? [tri[0], tri[2], tri[1]] : tri;
@@ -283,7 +297,7 @@ Map<FaceGroupKey, LocalFaceGroup> buildLocalFaceGroups(GeometryBuilder builder, 
         if (idx == null) {
           final p = builder.vertices[vId]!;
           final (u, v) = computeFaceUv(p, xr, yr, uvTransform, tileW, tileH);
-          final vkey = (vId, u, v);
+          final vkey = (vId, u, v, nx, ny, nz);
           idx = group.localVMap[vkey];
           if (idx == null) {
             group.localVerts.add(p);

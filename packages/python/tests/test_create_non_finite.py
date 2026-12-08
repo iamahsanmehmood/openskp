@@ -51,12 +51,14 @@ def _placements(bad):
 @pytest.mark.parametrize("index", range(len(_geometry_calls(0.0))))
 def test_create_rejects_non_finite_geometry(bad, index):
     label, call = _geometry_calls(bad)[index]
+    # -inf is caught first by the positive radius check
+    expected = "positive" if label.endswith("radius") and bad < 0 else "finite"
 
-    with pytest.raises(SkpWriteError, match="finite"):
+    with pytest.raises(SkpWriteError, match=expected):
         call(create())
 
     builder = create()
-    with pytest.raises(SkpWriteError, match="finite"):
+    with pytest.raises(SkpWriteError, match=expected):
         with builder.add_component_definition("Part") as part:
             call(part)
 

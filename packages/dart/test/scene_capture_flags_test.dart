@@ -246,5 +246,67 @@ void main() {
         }
       });
     }
+
+    test(
+        'reads all four scenes from a SketchUp 2025 save as 2017 (flags 0x3FF, #836)',
+        () {
+      final skp = SkpFile.open(_cppFixture('garden_studio_su2017.skp'));
+      final model = skp.parse();
+      expect(model.pages.map((p) => p.name).toList(),
+          equals(['Garden', 'Deck', 'Inside', 'Plan']));
+      expect(model.pages.map((p) => p.selected).toList(),
+          equals([true, false, false, false]));
+
+      for (final p in model.pages) {
+        expect(p.captureFlags, equals(0x3FF), reason: p.name);
+        expect(p.hiddenEntityIds, isEmpty, reason: p.name);
+        for (final (propName, getter) in _allUseProps) {
+          expect(getter(p), isTrue, reason: '${p.name}.$propName');
+        }
+      }
+
+      final garden = model.pages[0];
+      expect(garden.parallel, isFalse);
+      expect(garden.fov, closeTo(40.0, 1e-6));
+      expect(garden.eye!.$1, closeTo(-374.01574803, 1e-6));
+      expect(garden.eye!.$2, closeTo(-511.81102362, 1e-6));
+      expect(garden.eye!.$3, closeTo(204.724409448, 1e-6));
+      expect(garden.target!.$1, closeTo(11.811023622, 1e-6));
+      expect(garden.target!.$2, closeTo(-23.622047244, 1e-6));
+      expect(garden.target!.$3, closeTo(47.244094488, 1e-6));
+      expect(garden.up!.$1, closeTo(0.15212912302148635, 1e-9));
+      expect(garden.up!.$2, closeTo(0.1924899107618807, 1e-9));
+      expect(garden.up!.$3, closeTo(0.9694350747644718, 1e-9));
+      expect(garden.hiddenLayers, isEmpty);
+
+      final deck = model.pages[1];
+      expect(deck.parallel, isFalse);
+      expect(deck.fov, closeTo(55.0, 1e-6));
+      expect(deck.eye!.$1, closeTo(181.102362204, 1e-6));
+      expect(deck.eye!.$2, closeTo(-267.716535432, 1e-6));
+      expect(deck.eye!.$3, closeTo(68.897637795, 1e-6));
+      expect(deck.hiddenLayers, isEmpty);
+
+      final inside = model.pages[2];
+      expect(inside.parallel, isFalse);
+      expect(inside.fov, closeTo(38.0, 1e-6));
+      expect(inside.eye!.$1, closeTo(-236.22047244, 1e-6));
+      expect(inside.eye!.$2, closeTo(-255.90551181, 1e-6));
+      expect(inside.eye!.$3, closeTo(354.33070866, 1e-6));
+      expect(inside.hiddenLayers, equals(['Roof', 'Annotations']));
+
+      final plan = model.pages[3];
+      expect(plan.parallel, isTrue);
+      expect(plan.orthoHeight, closeTo(669.29133858, 1e-6));
+      expect(plan.eye!.$1, closeTo(0.0, 1e-6));
+      expect(plan.eye!.$2, closeTo(-39.37007874, 1e-6));
+      expect(plan.eye!.$3, closeTo(1574.8031496, 1e-6));
+      expect(plan.target!.$3, closeTo(0.0, 1e-6));
+      expect(plan.up!.$2, closeTo(1.0, 1e-9));
+      expect(plan.hiddenLayers, isEmpty);
+
+      final inst = skp.buildInstancedScene();
+      expect(inst.pages.length, equals(4));
+    });
   });
 }

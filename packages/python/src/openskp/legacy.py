@@ -178,6 +178,12 @@ class _Archive:
         # _path_ref) that the list has not listed yet, slot -> None in order
         self.inline_stack: list = []
         self.depth: int = 0
+        # Lightweight byte-footprint counters for health_report() (#826)
+        self.attr_dict_stats = {}
+        self.dib_bytes: int = 0
+        self._total_def_bytes: int = 0
+        self._total_attr_bytes: int = 0
+        self.root_bytes: int = 0
 
     def alloc(self, entry) -> int:
         s = self.next_slot
@@ -834,6 +840,8 @@ def _read_attr_container(ar, r):
 
 
 def _read_attr_named(ar, r):
+    start_pos = r.pos
+    nested_before = ar._total_attr_bytes
     pre = _preamble(ar, r)
     r.raw(4)
     dictname = r.utf16()
@@ -898,6 +906,17 @@ def _read_attr_named(ar, r):
     # instance GUID gate below.
     if ar.ver >= 7:
         r.u32()
+    gross = r.pos - start_pos
+    nested = ar._total_attr_bytes - nested_before
+    exclusive = max(0, gross - nested)
+    ar._total_attr_bytes += exclusive
+    slot_stats = ar.attr_dict_stats.get(dictname)
+    if slot_stats is None:
+        ar.attr_dict_stats[dictname] = [1, len(entries), exclusive]
+    else:
+        slot_stats[0] += 1
+        slot_stats[1] += len(entries)
+        slot_stats[2] += exclusive
     res_d = {'k': 'dict', 'name': dictname, 'entries': entries}
     if pre.get('attrs') is not None:
         res_d['sub_attrs'] = pre['attrs']
@@ -995,7 +1014,7 @@ def _texture_block(ar, r):
     w = r.f64()
     h = r.f64()
     fname = r.utf16()
-    avg = r.raw(9)               # image average RGBA + 00 + the material's paint RGBA
+    avg = r.raw(9)               # image average RGBA + owner_type (0 MaterialManager, 1 Image) + paint RGBA
     r.utf16()
     blob = r.raw(8)              # u32 material type (1 textured, 2 colorized) + u32 colorize mode
     opacity = r.f64()
@@ -1009,13 +1028,15 @@ def _texture_block(ar, r):
     res_tb = {'rgba': (avg[5], avg[6], avg[7], 255), 'opacity': opacity, 'use_opacity': use_op,
               'tex_dib': s, 'tex_data': dib['data'] if s is None else None,
               'tex_w': w, 'tex_h': h, 'tex_file': fname,
-              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0}
+              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0,
+              'owner_type': avg[4]}
     if tex_attrs is not None:
         res_tb['tex_attrs'] = tex_attrs
     return res_tb
 
 
 def _read_material(ar, r):
+    start_pos = r.pos
     pre = _early_preamble(ar, r)
     name = r.utf16()
     texflag = r.u16()
@@ -1029,6 +1050,7 @@ def _read_material(ar, r):
         out.update(rgba=tuple(rgba), opacity=opacity, use_opacity=use_op)
     else:
         out.update(_texture_block(ar, r))
+    out['byte_size'] = r.pos - start_pos
     return out
 
 
@@ -1038,6 +1060,7 @@ def _read_dib(ar, r):
     if length > len(r.data):
         raise LegacyParseError(f"implausible dib length {length} {r.ctx()}")
     data = r.raw(length)
+    ar.dib_bytes += length
     return {'k': 'dib', 'subtype': subtype, 'data': data}
 
 
@@ -1085,23 +1108,23 @@ def _read_thumbnail(ar, r):
 def _read_image(ar, r):
     """CImage: an Image entity — instance-shaped: a back-ref to the
     (already walked) CComponentDefinition holding the image's face and
-    texture, a 3x4 placement, a constant 1.0, the source path string
-    (empty in every sample), and a 16-byte GUID. It appears as a normal
-    entity-list item inside the definition that owns the image (typically
-    a face-me/photo definition), whose own tail the ordinary definition
-    reader then consumes. Calibrated byte-exact on two real files — an
-    80 MB v18 and a 661 MB v17 — both previously rejected outright with
-    "no reader for class CImage"."""
+    texture, a 3x4 placement, a constant 1.0, an optional source path
+    string (from SketchUp 5 onward), and a 16-byte GUID (from SketchUp
+    2014 / ver >= 14 onward, matching CComponentInstance and CGroup;
+    #853). It appears as a normal entity-list item inside the definition
+    that owns the image (typically a face-me/photo definition) or at the
+    model root, whose own tail the ordinary definition reader then
+    consumes."""
     _preamble(ar, r)
     db = _drawbase(ar, r)
     ds, dn, _ = ar.read_object(r)             # the image's definition
     xform = r.f64s(12)
     r.f64()                                    # constant 1.0
-    src_path = r.utf16()                       # source path
-    guid = r.raw(16)
+    src_path = r.utf16() if (ar.ver >= _FIRST_NAMED_INSTANCE or r.peek(3) == _STR_MARKER) else ''
+    guid = r.raw(16) if ar.ver >= 14 else b''
     return {'k': 'image', 'db': db, 'def': ds, 'xform': xform,
             'path': src_path,
-            'guid': _guid_from_windows_bytes(guid)}
+            'guid': _guid_from_windows_bytes(guid) if len(guid) == 16 else ''}
 
 
 def _read_relationship(ar, r):
@@ -1399,10 +1422,14 @@ def _scan_pages(data: bytes, ar) -> list:
 # it is set, with no CDib tag, no byte after it and no thumbnail; the
 # rendering options are 2 bytes longer (3 in 2017+); the style options have
 # two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes
-# with no PNG after it. A record it can't fully read, or flags outside 0x1FF,
-# make _read_page_list give up, and the narrow _scan_pages above takes over.
+# with no PNG after it. SketchUp 2025 saving down to a classic version (e.g.
+# VERSION_2017) also sets bit 0x200 (SUSceneSetUseEnvironment, added in 2025)
+# with no extra section in classic CViewPage records, and writes schema 15 in
+# the full (non-compact) layout with thumbnails (#836). A record it can't
+# fully read, or flags outside 0x3FF, make _read_page_list give up, and the
+# narrow _scan_pages above takes over.
 _PAGE_DECL_RE = re.compile(rb'\xff\xff(\x0c|\x0d|\x0f)\x00\x09\x00CViewPage')
-_PAGE_KNOWN_FLAGS = 0x1FF
+_PAGE_KNOWN_FLAGS = 0x3FF
 # The rendering options' length by SketchUp major version, measured on the
 # model-level copy of the same block in every fixture from 2014 to 2020
 # (and in the 2020 scene); other versions aren't known, so give up there.
@@ -2069,6 +2096,8 @@ def _reanchor_on_string_marker(data: bytes, pos: int) -> int:
 
 
 def _read_definition(ar, r):
+    start_pos = r.pos
+    nested_defs_before = ar._total_def_bytes
     # The preamble's attribute container is the DEFINITION's own attribute
     # dictionaries (where SketchUp keeps a dynamic component's formulas and
     # options); kept for full_parse_legacy.
@@ -2158,12 +2187,16 @@ def _read_definition(ar, r):
     # puts one over a component definition, which SketchUp calls a component.
     is_group = len(gap) >= 4 and int.from_bytes(gap[-4:], 'little') == 1
     ar.read_object(r, expect='CThumbnail')
+    gross = r.pos - start_pos
+    nested = ar._total_def_bytes - nested_defs_before
+    exclusive = max(0, gross - nested)
+    ar._total_def_bytes += exclusive
     return {'k': 'definition', 'name': name, 'description': desc,
             'path': src_path, 'load_time': load_time,
             'guid': _guid_from_windows_bytes(guid),
             'ents': ents, 'faces_camera': bool(behavior & 1),
             'shadows_face_sun': bool(behavior & 2), 'is_group': is_group,
-            'attrs': pre['attrs']}
+            'attrs': pre['attrs'], 'byte_size': exclusive}
 
 
 def _read_instance(ar, r):
@@ -2454,7 +2487,13 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
                 r.pos = root_count_at
     if def_count > 1_000_000:
         raise LegacyParseError("implausible definition count")
+    # Older SketchUp files (e.g. v7) can write a definition count that is
+    # higher than the definitions that actually follow, jumping straight to
+    # the root entity count (#853). Stop once the cursor no longer points at
+    # a CComponentDefinition record so the root count is not misread.
     for _ in range(def_count):
+        if not _definition_starts_at(ar, r.pos):
+            break
         ar.read_object(r, expect='CComponentDefinition')
 
     # trailing definitions, back-to-back
@@ -2477,7 +2516,10 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
             root_count = retry
     if root_count > 5_000_000:
         raise LegacyParseError("implausible root entity count")
+    root_start = r.pos
+    root_defs_before = ar._total_def_bytes
     root = _read_entity_list(ar, r, root_count, 'root')
+    ar.root_bytes = max(0, (r.pos - root_start) - (ar._total_def_bytes - root_defs_before))
 
     return ar, root, layers, materials
 
@@ -2575,6 +2617,7 @@ class _Builder:
         self.dimensions = []
         self.construction_lines = []
         self.construction_points = []
+        self.used_material_ids = set()
 
 
 def _face_uv_point(normal, pts, c0, c1, c2):
@@ -2873,6 +2916,9 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'is_group': n == 'CGroup',
                 'children': [], 'properties': {}})
         elif k == 'sectionplane':
+            sp_mat = v.get('db', {}).get('mat')
+            if sp_mat:
+                builder.used_material_ids.add(sp_mat)
             builder.section_planes.append({
                 'plane': v.get('plane', [0.0, 0.0, 1.0, 0.0]),
                 'name': v.get('name', ''),
@@ -2932,6 +2978,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             builder.dimensions.append(dim)
         elif k == 'cline':
             db = v.get('db') or {}
+            if db.get('mat'):
+                builder.used_material_ids.add(db['mat'])
             builder.construction_lines.append({
                 'point': v.get('point', (0.0, 0.0, 0.0)),
                 'direction': v.get('direction', (1.0, 0.0, 0.0)),
@@ -2942,6 +2990,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             })
         elif k == 'cpoint':
             db = v.get('db') or {}
+            if db.get('mat'):
+                builder.used_material_ids.add(db['mat'])
             builder.construction_points.append({
                 'position': v.get('pos', (0.0, 0.0, 0.0)),
                 'layer_id': db.get('layer') or None,
@@ -2965,6 +3015,8 @@ def _add_edge(builder, slot, e, slots, pids=None):
     if pids and slot in pids:
         builder.edge_pids[slot] = pids[slot]
     db = e.get('db') or {}
+    if db.get('mat'):
+        builder.used_material_ids.add(db['mat'])
     flags = ((0x08 if db.get('soft') else 0)
              | (0x10 if db.get('smooth') else 0)
              | (0x02 if db.get('casts_shadows', 1) else 0)
@@ -3297,6 +3349,8 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
             'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': rgba[3]},
             'transparency': trans,
             'colorized': colorized, 'colorize_type': v.get('colorize_type', 0),
+            'owner_type': v.get('owner_type', 0),
+            'slot': s,
             'attribute_dictionaries': _extract_legacy_attribute_dictionaries(v.get('attrs')),
         }
         if 'tex_dib' in v:
@@ -3417,6 +3471,24 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         pages = []
     styles = _read_model_styles(data, tail)
 
+    classic_def_byte_sizes: Dict[int, int] = {}
+    for s, ent in slots.items():
+        if ent[0] == 'obj' and ent[1] == 'CComponentDefinition' and isinstance(ent[2], dict):
+            classic_def_byte_sizes[s] = int(ent[2].get('byte_size', 0))
+    classic_mat_byte_sizes: Dict[int, int] = {
+        s: int(v.get('byte_size', 0)) for s, v in materials
+    }
+    classic_styles_bytes = sum(int(st.get('byte_size', 0)) for st in styles)
+    classic_size_stats = {
+        'file_bytes': len(data),
+        'root_bytes': ar.root_bytes,
+        'def_byte_sizes': classic_def_byte_sizes,
+        'mat_byte_sizes': classic_mat_byte_sizes,
+        'attr_dict_stats': {k: tuple(v) for k, v in ar.attr_dict_stats.items()},
+        'styles_bytes': classic_styles_bytes,
+        'total_dib_bytes': ar.dib_bytes,
+    }
+
     logger.info(
         "Parse complete: %s (%d defs, %.2fs)",
         skp_path, len(defs_dict), time.monotonic() - t0,
@@ -3450,6 +3522,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         # that's a VFF/ZIP-only construct - so there is no known source
         # for the model's unit-system string here.
         'units': None,
+        'classic_size_stats': classic_size_stats,
     }
 
 
@@ -3627,6 +3700,7 @@ def _read_model_style(data: bytes, at: int):
                 'active': False,
                 'working_copy': False,
                 'modified': False,
+                'byte_size': r.pos - (at - 16),
             },
             r.pos,
         )

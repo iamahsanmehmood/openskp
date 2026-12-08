@@ -536,6 +536,16 @@ def _circle_basis(
     return u, w
 
 
+def _positive_radius(radius: float) -> float:
+    """``radius`` as a float, refusing zero and negative values: a negative
+    radius would be stored as given and flip the curve half a turn about
+    its normal."""
+    radius = float(radius)
+    if radius <= 0:
+        raise SkpWriteError(f"a curve radius must be positive, got {radius}")
+    return radius
+
+
 def _circle_points(
     center: Point3,
     normal: Tuple[float, float, float],
@@ -2331,7 +2341,7 @@ class ComponentDefinitionBuilder:
             raise SkpWriteError(f"num_segments must be between 3 and 255, got {num_segments}")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         _check_finite_curve(center, normal, radius)
         writer = self._skp._definition_writer
         u, w = _circle_basis(normal)
@@ -2371,7 +2381,7 @@ class ComponentDefinitionBuilder:
             raise SkpWriteError("start_angle and end_angle must differ - use add_circle for a full circle")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         _check_finite_curve(center, normal, radius, float(start_angle), float(end_angle))
         writer = self._skp._definition_writer
         u, w = _circle_basis(normal)
@@ -3642,7 +3652,7 @@ class SkpBuilder:
             raise SkpWriteError(f"num_segments must be between 3 and 255, got {num_segments}")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         _check_finite_curve(center, normal, radius)
         self._ensure_geometry_writer()
         u, w = _circle_basis(normal)
@@ -3702,7 +3712,7 @@ class SkpBuilder:
             raise SkpWriteError("start_angle and end_angle must differ - use add_circle for a full circle")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         _check_finite_curve(center, normal, radius, float(start_angle), float(end_angle))
         self._ensure_geometry_writer()
         u, w = _circle_basis(normal)

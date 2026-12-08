@@ -12,6 +12,7 @@
 
 pub mod codegen;
 pub mod create;
+pub mod dae_export;
 pub mod dxf_export;
 pub mod edit;
 pub mod errors;
@@ -21,6 +22,7 @@ pub mod ifc_export;
 pub mod instanced_glb;
 pub mod instanced_scene;
 pub mod json_export;
+pub mod kmz_export;
 pub mod model;
 pub mod obj_export;
 pub mod observability;
@@ -60,6 +62,10 @@ pub mod legacy;
 pub mod scene_build;
 
 pub use codegen::to_rust_code;
+pub use dae_export::{
+    dae_ncname, dae_xml_attr, dae_xml_text, export_dae, to_dae, BoxedPrimitiveFilter, DaeDocument,
+    DaeOptions, PrimitiveFilter,
+};
 pub use dxf_export::{export_dxf, to_dxf, DxfError};
 pub use edit::{open_existing, OpenExistingError, OpenExistingResult};
 pub use errors::SkpParseError;
@@ -77,6 +83,11 @@ pub use instanced_scene::{
     LocalPrimitive, SceneBounds,
 };
 pub use json_export::{export_json, to_json, to_json_string, JsonKind, JsonValue};
+pub use kmz_export::{
+    default_kmz_include, export_kmz, is_kmz_location_tag, location_from_attributes,
+    location_from_model, to_kml, to_kmz_bytes, GeoLocation, KmlOptions, KmzError, KmzOptions,
+    ALTITUDE_MODES,
+};
 pub use model::{
     loose_edge_runs, stringify_attr_dict, stringify_attr_dictionaries, ArcCurve, AttributeKind,
     ByteBuffer, CoEdge, Color3, Color4, ConstructionLine, ConstructionPoint, Definition, Dimension,

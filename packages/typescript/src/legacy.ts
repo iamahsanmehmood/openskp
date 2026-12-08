@@ -746,7 +746,10 @@ function earlyPreamble(ar: Archive, r: R): { attrs: any; pid: number; attrsSlot:
   return preamble(ar, r);
 }
 
-function drawbase(ar: Archive, r: R): { mat: number; hidden: number; soft: number; smooth: number; layer: number } {
+function drawbase(
+  ar: Archive,
+  r: R,
+): { mat: number; hidden: number; castsShadows: number; receivesShadows: number; soft: number; smooth: number; layer: number } {
   // SketchUp 3's draw block is 5 bytes, and they were identical for every
   // entity in the calibration file - painted and unpainted faces, edges,
   // groups - so nothing in them is decodable from what we have. Material
@@ -778,11 +781,13 @@ function drawbase(ar: Archive, r: R): { mat: number; hidden: number; soft: numbe
     layer = r.u16();
   }
   if (ar.ver < FIRST_V4) {
-    return { mat: 0, hidden: 0, soft: 0, smooth: 0, layer };
+    return { mat: 0, hidden: 0, castsShadows: 1, receivesShadows: 1, soft: 0, smooth: 0, layer };
   }
   return {
     mat: view.getUint16(0, true),
     hidden: b[2],
+    castsShadows: b[3],
+    receivesShadows: b[4],
     soft: b[5],
     smooth: b[6],
     layer,
@@ -1370,20 +1375,26 @@ function readThumbnail(ar: Archive, r: R): any {
 
 /** CImage: an Image entity - instance-shaped: a back-ref to the (already
  * walked) CComponentDefinition holding the image's face and texture, a 3x4
- * placement, a constant 1.0, the source path string (empty in every
- * sample), and a 16-byte GUID. It appears as a normal entity-list item
- * inside the definition that owns the image (typically a face-me/photo
- * definition), whose own tail the ordinary definition reader then
- * consumes. */
+ * placement, a constant 1.0, an optional source path string (SketchUp 5+),
+ * and a 16-byte GUID (SketchUp 2014+ / ver >= 14, matching
+ * CComponentInstance and CGroup; #853). */
 function readImage(ar: Archive, r: R): any {
   preamble(ar, r);
   const db = drawbase(ar, r);
   const [ds] = ar.readObject(r); // the image's definition
   const xform = r.f64s(12);
   r.f64(); // constant 1.0
-  r.utf16(); // source path
-  const guid = r.raw(16);
-  return { k: 'image', db, def: ds, xform, guid: guidFromWindowsBytes(guid) };
+  if (ar.ver >= FIRST_NAMED_INSTANCE || bytesEqual(r.peek(3), STR_MARKER)) {
+    r.utf16(); // source path (SketchUp 5+)
+  }
+  const guid = ar.ver >= 14 ? r.raw(16) : new Uint8Array(0);
+  return {
+    k: 'image',
+    db,
+    def: ds,
+    xform,
+    guid: guid.length === 16 ? guidFromWindowsBytes(guid) : '',
+  };
 }
 
 /** A reference-to-entity tag: dimension connection points and text leader
@@ -2512,7 +2523,14 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
   if (defCount > 1_000_000) {
     throw new LegacyParseError('implausible definition count');
   }
+  // Older SketchUp files (e.g. v7) can write a definition count that is
+  // higher than the definitions that actually follow, jumping straight to
+  // the root entity count (#853). Stop once the cursor no longer points at
+  // a CComponentDefinition record so the root count is not misread.
   for (let i = 0; i < defCount; i++) {
+    if (!definitionStartsAt(ar, r.data, r.pos)) {
+      break;
+    }
     ar.readObject(r, 'CComponentDefinition');
   }
 
@@ -2578,11 +2596,12 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
 // options have two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes with no
 // PNG after it.
 //
-// A record this reader can't fully read, or flags outside 0x1FF, make readPageList give up (it
-// returns null). parseLegacy then falls back to scanPages, which finds scene names and hidden
-// layers only - the same order as Python.
+// Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section in classic
+// CViewPage records (#836). A record this reader can't fully read, or flags outside 0x3FF, make
+// readPageList give up (it returns null). parseLegacy then falls back to scanPages, which finds
+// scene names and hidden layers only - the same order as Python.
 const PAGE_DECL_RE = [0xff, 0xff, null, 0x00, 0x09, 0x00, 0x43, 0x56, 0x69, 0x65, 0x77, 0x50, 0x61, 0x67, 0x65];
-const PAGE_KNOWN_FLAGS = 0x1ff;
+const PAGE_KNOWN_FLAGS = 0x3ff;
 const PAGE_ALLOWED_FLAGS = [0xc00, 0xc20];
 const PAGE_HIDDEN_LAYERS_BIT = 0x20;
 // The rendering options' length by SketchUp major version, measured on the model-level copy of the
@@ -3223,10 +3242,13 @@ function addEdge(
     builder.edgePids.set(slot, pid);
   }
   const db = e.db || {};
-  const flags = (db.soft ? 0x08 : 0) | (db.smooth ? 0x10 : 0) | (db.hidden ? 0x01 : 0);
-  if (flags) {
-    builder.edgeFlags.set(slot, flags);
-  }
+  const flags =
+    (db.soft ? 0x08 : 0) |
+    (db.smooth ? 0x10 : 0) |
+    ((db.castsShadows ?? 1) ? 0x02 : 0) |
+    ((db.receivesShadows ?? 1) ? 0x04 : 0) |
+    (db.hidden ? 0x01 : 0);
+  builder.edgeFlags.set(slot, flags);
   if (db.layer) {
     builder.edgeLayers.set(slot, db.layer);
   }

@@ -106,9 +106,14 @@ class OPENSKP_EXPORT SkpFile {
   /// @throws SkpParseError if parsing or scene construction fails, including recursive definitions.
   InstancedScene build_instanced_scene(const ParseOptions& options = {}) const;
 
+  /// Source path when opened via `SkpFile::open`, or empty when created via `from_buffer`.
+  const std::filesystem::path& path() const noexcept { return path_; }
+
  private:
-  explicit SkpFile(ByteBuffer data) : data_(std::move(data)) {}
+  explicit SkpFile(ByteBuffer data, std::filesystem::path path = {})
+      : data_(std::move(data)), path_(std::move(path)) {}
 
   ByteBuffer data_;
+  std::filesystem::path path_;
 };
 }  // namespace openskp

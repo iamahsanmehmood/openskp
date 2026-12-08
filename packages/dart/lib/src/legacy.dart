@@ -688,7 +688,13 @@ class Archive {
 // ── shared record blocks ───────────────────────────────────────────────────
 
 class DrawBase {
-  int mat = 0, hidden = 0, soft = 0, smooth = 0, layer = 0;
+  int mat = 0,
+      hidden = 0,
+      castsShadows = 1,
+      receivesShadows = 1,
+      soft = 0,
+      smooth = 0,
+      layer = 0;
 }
 
 class PreambleResult {
@@ -1071,6 +1077,8 @@ class LegacyReaders {
     return DrawBase()
       ..mat = Tlv.readU16(b, 0)
       ..hidden = b[2]
+      ..castsShadows = b[3]
+      ..receivesShadows = b[4]
       ..soft = b[5]
       ..smooth = b[6]
       ..layer = layer;
@@ -1648,21 +1656,25 @@ class LegacyReaders {
 
   /// CImage: an Image entity - instance-shaped: a back-ref to the (already
   /// walked) CComponentDefinition holding the image's face and texture, a
-  /// 3x4 placement, a constant 1.0, the source path string (empty in every
-  /// sample), and a 16-byte GUID. It appears as a normal entity-list item
-  /// inside the definition that owns the image (typically a
-  /// face-me/photo definition), whose own tail the ordinary definition
-  /// reader then consumes.
+  /// 3x4 placement, a constant 1.0, an optional source path string
+  /// (SketchUp 5+), and a 16-byte GUID (SketchUp 2014+ / ver >= 14,
+  /// matching CComponentInstance and CGroup; #853).
   static Object readImage(Archive ar, LR r) {
     preamble(ar, r);
     final db = drawbase(ar, r);
     final (ds, _, __) = ar.readObject(r); // the image's definition
     final xform = r.f64s(12);
     r.f64(); // constant 1.0
-    r.utf16(); // source path
-    final guid = r.raw(16);
+    if (ar.ver >= firstNamedInstance ||
+        _bytesEqualAt(r.peek(3), 0, _strMarker)) {
+      r.utf16(); // source path (SketchUp 5+)
+    }
+    final guid = ar.ver >= 14 ? r.raw(16) : Uint8List(0);
     return ImageRec(
-        db: db, def: ds, xform: xform, guid: Geometry.guidFromWindowsBytes(guid));
+        db: db,
+        def: ds,
+        xform: xform,
+        guid: guid.length == 16 ? Geometry.guidFromWindowsBytes(guid) : '');
   }
 
   /// A reference-to-entity tag: dimension connection points and text
@@ -2751,7 +2763,14 @@ class Legacy {
     if (defCount > 1000000) {
       throw LegacyParseError('implausible definition count');
     }
+    // Older SketchUp files (e.g. v7) can write a definition count that is
+    // higher than the definitions that actually follow, jumping straight to
+    // the root entity count (#853). Stop once the cursor no longer points at
+    // a CComponentDefinition record so the root count is not misread.
     for (int i = 0; i < defCount; i++) {
+      if (!definitionStartsAt(ar, r.data, r.pos)) {
+        break;
+      }
       ar.readObject(r, 'CComponentDefinition');
     }
 
@@ -2811,10 +2830,10 @@ class Legacy {
     final db = e.db;
     final flags = (db.soft != 0 ? 0x08 : 0) |
         (db.smooth != 0 ? 0x10 : 0) |
+        (db.castsShadows != 0 ? 0x02 : 0) |
+        (db.receivesShadows != 0 ? 0x04 : 0) |
         (db.hidden != 0 ? 0x01 : 0);
-    if (flags != 0) {
-      builder.edgeFlags[slot] = flags;
-    }
+    builder.edgeFlags[slot] = flags;
     if (db.layer != 0) {
       builder.edgeLayers[slot] = db.layer;
     }

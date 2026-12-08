@@ -28,6 +28,23 @@ from .create_vff import VffBuilder, VffComponentDefinitionBuilder, create_vff
 from .dataset import DatasetBuildSummary, DatasetFailedFile, DatasetPartialFile
 from .edit import open_existing
 from .errors import SkpParseError
+from .health import (
+    AttributeDictionarySizeItem,
+    BadCrcEntry,
+    BrokenReference,
+    DamageReport,
+    DefinitionHealth,
+    DefinitionSizeItem,
+    DuplicateMaterialGroup,
+    HealthSource,
+    MaterialHealthItem,
+    ModelHealthReport,
+    SizeBreakdown,
+    TagHealthItem,
+    TextureSizeItem,
+    WrongSizeWord,
+    health_report,
+)
 from .instanced_scene import (
     InstancedCurveResource,
     InstancedMeshResource,
@@ -45,6 +62,7 @@ from .provenance import (
     ProvenanceSource,
     provenance_report,
 )
+from .purge import PurgeResult, purge
 from .scene import Scene, InstanceNode, MeshMetadata, GlbPrimitive, SceneTexture
 from .scrub import (
     ALL_SCRUB_CATEGORIES,
@@ -99,6 +117,8 @@ __all__: list[str] = [
     "ProvenanceItem",
     "ProvenanceSource",
     "DerivedPathSummary",
+    "purge",
+    "PurgeResult",
     "scrub",
     "ScrubResult",
     "ScrubActionItem",
@@ -110,6 +130,21 @@ __all__: list[str] = [
     "DatasetBuildSummary",
     "DatasetPartialFile",
     "DatasetFailedFile",
+    "health_report",
+    "ModelHealthReport",
+    "DefinitionHealth",
+    "DuplicateMaterialGroup",
+    "MaterialHealthItem",
+    "TagHealthItem",
+    "HealthSource",
+    "DefinitionSizeItem",
+    "TextureSizeItem",
+    "AttributeDictionarySizeItem",
+    "SizeBreakdown",
+    "BadCrcEntry",
+    "WrongSizeWord",
+    "DamageReport",
+    "BrokenReference",
     "__version__",
 ]
 

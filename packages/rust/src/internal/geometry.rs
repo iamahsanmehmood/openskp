@@ -385,7 +385,7 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
             {
                 f.back_material_id = Some(varint_all(&x.payload)? as EntityId);
             }
-            b.faces.insert(id, f);
+            b.add_face(id, f);
         } else if tag == "6419" {
             let mut i = RawInstance {
                 offset: e.offset,

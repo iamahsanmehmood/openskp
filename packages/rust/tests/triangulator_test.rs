@@ -184,3 +184,22 @@ fn overlapping_holes_match_independent_analytical_circle_union_area() {
         "baked area {baked_area} vs analytical {expected_area} (rel err {rel_error})"
     );
 }
+
+#[test]
+fn falls_back_to_outer_loop_fan_when_earcut_yields_nothing() {
+    // Five collinear vertices: earcut_2d clips away every zero-area ear and
+    // returns empty, so triangulate_face_3d falls back to fan triangulation of
+    // loops[0], matching Python's _core.py (Part of #285).
+    let v = vertices(&[
+        (0, 0.0, 0.0, 0.0),
+        (1, 1.0, 0.0, 0.0),
+        (2, 2.0, 0.0, 0.0),
+        (3, 3.0, 0.0, 0.0),
+        (4, 4.0, 0.0, 0.0),
+    ]);
+    let triangles = triangulate_face_3d(&v, &[vec![0, 1, 2, 3, 4]], [0.0, 0.0, 1.0]);
+    assert_eq!(triangles, [[0, 1, 2], [0, 2, 3], [0, 3, 4]]);
+
+    // Fewer than 3 vertices in the outer loop must still yield nothing.
+    assert!(triangulate_face_3d(&v, &[vec![0, 1]], [0.0, 0.0, 1.0]).is_empty());
+}

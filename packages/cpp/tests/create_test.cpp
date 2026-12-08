@@ -390,6 +390,40 @@ TEST(Create, OmittedOpacityStaysFullyOpaque) {
   EXPECT_DOUBLE_EQ(model.materials[0].transparency, 1.0);
 }
 
+TEST(Create, RgbaAlphaBelow255BecomesOpacityAndExplicitOpacityWins) {
+  auto builder = create();
+  int glass = builder->add_material("Glass", Color4{170, 205, 225, 90});
+  int explicit_mat = builder->add_material("Explicit", Color4{170, 205, 225, 90}, 0.5);
+  int solid = builder->add_material("Solid", Color3{10, 20, 30});
+  FaceOptions f1;
+  f1.material = glass;
+  builder->add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, f1);
+  FaceOptions f2;
+  f2.material = explicit_mat;
+  builder->add_face({{0, 0, 10}, {100, 0, 10}, {100, 100, 10}, {0, 100, 10}}, f2);
+  FaceOptions f3;
+  f3.material = solid;
+  builder->add_face({{0, 0, 20}, {100, 0, 20}, {100, 100, 20}, {0, 100, 20}}, f3);
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.materials.size(), 3u);
+  auto find_mat = [&](const std::string& name) -> const Material& {
+    for (const auto& m : model.materials) {
+      if (m.name == name) return m;
+    }
+    throw std::runtime_error("missing material: " + name);
+  };
+  const auto& mat_glass = find_mat("Glass");
+  EXPECT_EQ(mat_glass.color, (Color4{170, 205, 225, 255}));
+  EXPECT_NEAR(mat_glass.transparency, 90.0 / 255.0, 1e-9);
+  const auto& mat_explicit = find_mat("Explicit");
+  EXPECT_EQ(mat_explicit.color, (Color4{170, 205, 225, 255}));
+  EXPECT_NEAR(mat_explicit.transparency, 0.5, 1e-9);
+  const auto& mat_solid = find_mat("Solid");
+  EXPECT_EQ(mat_solid.color, (Color4{10, 20, 30, 255}));
+  EXPECT_DOUBLE_EQ(mat_solid.transparency, 1.0);
+}
+
 TEST(Create, AddImagePlacesARealImageEntityNotAPlainTexturedFace) {
   auto tmp_path = std::filesystem::temp_directory_path() / "openskp_create_test_image.png";
   {
@@ -894,6 +928,27 @@ TEST(Create, ArcProducesEdgesButNoFace) {
   EXPECT_EQ(model.root().faces.size(), 0u);
   EXPECT_EQ(model.root().vertices.size(), 9u);  // num_segments + 1 endpoints
   EXPECT_EQ(model.root().edges.size(), 8u);
+}
+
+TEST(Create, CircleAndArcRejectNonPositiveRadiusAndLeaveBuilderUsable) {
+  for (double r : {-5.0, -0.001, 0.0, -0.0}) {
+    auto builder = create();
+    {
+      auto& wheel = builder->add_component_definition("Wheel");
+      EXPECT_THROW(wheel.add_circle({0, 0, 0}, {0, 0, 1}, r), SkpWriteError);
+      EXPECT_THROW(wheel.add_arc({0, 0, 0}, {0, 0, 1}, r, 0.0, 1.0), SkpWriteError);
+      wheel.add_face({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}});
+    }
+    EXPECT_THROW(builder->add_circle({0, 0, 0}, {0, 0, 1}, r), SkpWriteError);
+    EXPECT_THROW(builder->add_arc({0, 0, 0}, {0, 0, 1}, r, 0.0, 1.0), SkpWriteError);
+  }
+
+  auto usable = create();
+  EXPECT_THROW(usable->add_circle({0, 0, 0}, {0, 0, 1}, -5.0), SkpWriteError);
+  EXPECT_THROW(usable->add_arc({0, 0, 0}, {0, 0, 1}, -5.0, 0.0, 1.0), SkpWriteError);
+  usable->add_circle({0, 0, 0}, {0, 0, 1}, 5.0);
+  SkpModel model = round_trip(*usable);
+  EXPECT_EQ(model.root().faces.size(), 1u);
 }
 
 TEST(Create, PolylineProducesEdgesButNoFace) {

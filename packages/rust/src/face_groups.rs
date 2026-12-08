@@ -12,8 +12,9 @@
 //! An unpainted face side inherits `fallback_material` (texture image, tile
 //! size and opacity included) from an enclosing painted component or group;
 //! when nothing up the instance path is painted, its color falls back to
-//! `fallback_color` / `fallback_back_color`. The color key carries a 4th
-//! (alpha) component.
+//! `fallback_color` / `fallback_back_color`. Opacity is kept at full `f64`
+//! precision alongside the 3-component RGB key, matching Python's
+//! `_face_groups.py`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,15 +25,26 @@ use crate::observability::ParseStage;
 use crate::scene::SceneTexture;
 use crate::triangulator::triangulate_with;
 
-/// Color key: (r, g, b, alpha-from-transparency).
-pub type FaceColorKey = [i32; 4];
+/// Color key: (r, g, b).
+pub type FaceColorKey = [i32; 3];
+
+/// Canonical `f64` bit pattern for an opacity in `[0.0, 1.0]` with `-0.0`
+/// normalized to `+0.0`.
+pub fn transparency_bits(v: f64) -> u64 {
+    if v == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        v.to_bits()
+    }
+}
 
 /// A face group's identity. Ordered like the C++ `std::tie(color,
-/// double_sided, texture_index, unpainted_back, colorized, colorize_type,
-/// material_name)` (an absent texture sorts first).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+/// transparency, double_sided, texture_index, unpainted_back, colorized,
+/// colorize_type, material_name, avg_rgb)` (an absent texture sorts first).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GroupKey {
     pub color: FaceColorKey,
+    pub transparency_bits: u64,
     pub double_sided: bool,
     /// The texture is part of the identity, not just the color: two different
     /// images can average to the same RGB.
@@ -46,15 +58,55 @@ pub struct GroupKey {
     pub avg_rgb: Option<[u8; 3]>,
 }
 
-/// A vertex is keyed by (source vertex id, u, v): UVs are per-face, so a
-/// position shared by two faces that disagree on texture mapping becomes two
-/// output vertices. The doubles are stored as bits with `-0.0` folded into
-/// `0.0`, matching the C++ `std::map`'s `<` equivalence.
-pub type FaceVKey = (EntityId, u64, u64);
+impl Default for GroupKey {
+    fn default() -> Self {
+        Self {
+            color: [0; 3],
+            transparency_bits: 1.0f64.to_bits(),
+            double_sided: false,
+            texture_index: None,
+            unpainted_back: false,
+            colorized: false,
+            colorize_type: 0,
+            material_name: String::new(),
+            avg_rgb: None,
+        }
+    }
+}
 
-fn vkey(id: EntityId, u: f64, v: f64) -> FaceVKey {
+impl GroupKey {
+    /// The group's full-precision opacity in `[0.0, 1.0]`.
+    pub fn transparency(&self) -> f64 {
+        f64::from_bits(self.transparency_bits)
+    }
+}
+
+/// A vertex is keyed by (source vertex id, u, v, quantized normal): UVs and
+/// hard-edge normals are per-face, so a position shared by two faces that
+/// disagree on texture mapping or face normal becomes two output vertices
+/// instead of averaging normals across a hard edge (#850). The UV doubles are
+/// stored as bits with `-0.0` folded into `0.0`, matching the C++ `std::map`'s
+/// `<` equivalence.
+pub type FaceVKey = (EntityId, u64, u64, i64, i64, i64);
+
+fn quantize_normal(c: f64) -> i64 {
+    if c.is_finite() && c.abs() <= 1e12 {
+        (c * 1_000_000.0).round_ties_even() as i64
+    } else {
+        0
+    }
+}
+
+fn vkey(id: EntityId, u: f64, v: f64, normal_key: (i64, i64, i64)) -> FaceVKey {
     let bits = |x: f64| if x == 0.0 { 0u64 } else { x.to_bits() };
-    (id, bits(u), bits(v))
+    (
+        id,
+        bits(u),
+        bits(v),
+        normal_key.0,
+        normal_key.1,
+        normal_key.2,
+    )
 }
 
 /// One group's local-space mesh. `verts`, `uvs` and `normals` (accumulated,
@@ -80,22 +132,34 @@ pub fn find_material(parsed: &RawParsed, id: Option<EntityId>) -> Option<&RawMat
         .map(|m| &**m)
 }
 
-/// A material's color key. Opacity combines the RGBA color record's alpha
-/// byte and the XML material's transparency; the untouched one defaults to
-/// fully opaque.
+/// A material's RGB color key.
 pub fn material_color(material: Option<&RawMaterial>) -> Option<FaceColorKey> {
     let material = material?;
-    let combined =
-        (f64::from(material.a.clamp(0, 255)) / 255.0) * material.transparency.clamp(0.0, 1.0);
-    Some([
-        material.r,
-        material.g,
-        material.b,
-        (combined * 255.0).round() as i32,
-    ])
+    Some([material.r, material.g, material.b])
 }
 
-/// The layer's color (or SketchUp's default grey), fully opaque.
+/// A material's full-precision opacity in `[0.0, 1.0]`. Combines the RGBA
+/// color record's alpha byte and the XML material's transparency; the
+/// untouched one defaults to fully opaque.
+pub fn material_transparency(material: Option<&RawMaterial>) -> f64 {
+    let Some(material) = material else {
+        return 1.0;
+    };
+    let color_alpha = f64::from(material.a.clamp(0, 255)) / 255.0;
+    let mat_trans = if material.transparency.is_finite() {
+        material.transparency.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let combined = color_alpha * mat_trans;
+    if combined == 0.0 {
+        0.0
+    } else {
+        combined
+    }
+}
+
+/// The layer's color (or SketchUp's default grey).
 pub fn default_color(parsed: &RawParsed, layer: &str) -> FaceColorKey {
     let color = parsed
         .layer_colors
@@ -106,7 +170,6 @@ pub fn default_color(parsed: &RawParsed, layer: &str) -> FaceColorKey {
         i32::from(color[0]),
         i32::from(color[1]),
         i32::from(color[2]),
-        255,
     ]
 }
 
@@ -123,8 +186,8 @@ pub fn unpainted_style_colors(
                 return Ok(None);
             };
             Ok(Some((
-                [i32::from(f[0]), i32::from(f[1]), i32::from(f[2]), 255],
-                [i32::from(b[0]), i32::from(b[1]), i32::from(b[2]), 255],
+                [i32::from(f[0]), i32::from(f[1]), i32::from(f[2])],
+                [i32::from(b[0]), i32::from(b[1]), i32::from(b[2])],
             )))
         }
         other => Err(SkpParseError::at_stage(
@@ -438,7 +501,9 @@ fn loop_vertices(lp: &[CoEdge], b: &GeometryBuilder) -> Vec<EntityId> {
     v
 }
 
-/// Groups a definition's faces by resolved material identity, in local space.
+/// Groups a definition's faces by resolved material identity, in local space,
+/// preserving first-encounter (face-order) group ordering to match Python's
+/// insertion-ordered dict.
 ///
 /// A face whose front and back resolve to the same material, or are both
 /// unpainted with the same color, is emitted once with `double_sided` set;
@@ -452,11 +517,23 @@ pub fn build_local_face_groups(
     parsed: &RawParsed,
     b: &GeometryBuilder,
     ctx: &mut FaceGroupContext<'_>,
-) -> Result<BTreeMap<GroupKey, Group>, Error> {
-    let mut groups: BTreeMap<GroupKey, Group> = BTreeMap::new();
+) -> Result<Vec<(GroupKey, Group)>, Error> {
+    let mut groups: Vec<(GroupKey, Group)> = Vec::new();
+    let mut group_index: BTreeMap<GroupKey, usize> = BTreeMap::new();
     let fallback_back = ctx.fallback_back_color.unwrap_or(ctx.fallback_color);
 
-    for f in b.faces.values() {
+    let fallback_ids: Vec<EntityId>;
+    let face_ids: &[EntityId] = if !b.face_order.is_empty() {
+        &b.face_order
+    } else {
+        fallback_ids = b.faces.keys().copied().collect();
+        &fallback_ids
+    };
+
+    for fid in face_ids {
+        let Some(f) = b.faces.get(fid) else {
+            continue;
+        };
         if !ctx.include_hidden && f.hidden {
             continue;
         }
@@ -499,7 +576,26 @@ pub fn build_local_face_groups(
                             tile_h: f64|
          -> Result<(), Error> {
             let inv = uv_transform.as_ref().map(invert_3x3);
-            let group = groups.entry(key).or_default();
+            let group_idx = match group_index.get(&key) {
+                Some(&idx) => idx,
+                None => {
+                    let idx = groups.len();
+                    groups.push((key.clone(), Group::default()));
+                    group_index.insert(key, idx);
+                    idx
+                }
+            };
+            let group = &mut groups[group_idx].1;
+            let side_normal = if reverse {
+                [-f.normal[0], -f.normal[1], -f.normal[2]]
+            } else {
+                f.normal
+            };
+            let normal_key = (
+                quantize_normal(side_normal[0]),
+                quantize_normal(side_normal[1]),
+                quantize_normal(side_normal[2]),
+            );
             for &triangle in &triangles {
                 let mut triangle = triangle;
                 if reverse {
@@ -511,15 +607,18 @@ pub fn build_local_face_groups(
                         Error::out_of_range(format!("map::at: vertex {id} not found"))
                     })?;
                     let (u, v) = compute_face_uv(&pos, &xr, &yr, inv.as_ref(), tile_w, tile_h);
-                    let index = *group.map.entry(vkey(id, u, v)).or_insert_with(|| {
-                        group.verts.push(pos);
-                        group.uvs.push([u as f32, v as f32]);
-                        group.normals.push([0.0; 3]);
-                        group.verts.len() - 1
-                    });
+                    let index = *group
+                        .map
+                        .entry(vkey(id, u, v, normal_key))
+                        .or_insert_with(|| {
+                            group.verts.push(pos);
+                            group.uvs.push([u as f32, v as f32]);
+                            group.normals.push([0.0; 3]);
+                            group.verts.len() - 1
+                        });
                     *slot = index;
-                    for (sum, &axis) in group.normals[index].iter_mut().zip(&f.normal) {
-                        *sum += if reverse { -axis } else { axis };
+                    for (sum, &axis) in group.normals[index].iter_mut().zip(&side_normal) {
+                        *sum += axis;
                     }
                 }
                 if reverse {
@@ -564,6 +663,7 @@ pub fn build_local_face_groups(
             let col = tex.is_some() && front_raw_col;
             let key = GroupKey {
                 color: front,
+                transparency_bits: transparency_bits(material_transparency(front_mat)),
                 double_sided: true,
                 texture_index: tex,
                 unpainted_back: false,
@@ -579,6 +679,7 @@ pub fn build_local_face_groups(
             let fcol = ftex.is_some() && front_raw_col;
             let key = GroupKey {
                 color: front,
+                transparency_bits: transparency_bits(material_transparency(front_mat)),
                 double_sided: false,
                 texture_index: ftex,
                 unpainted_back: false,
@@ -599,6 +700,7 @@ pub fn build_local_face_groups(
             let bcol = btex.is_some() && back_raw_col;
             let key = GroupKey {
                 color: back,
+                transparency_bits: transparency_bits(material_transparency(back_mat)),
                 double_sided: false,
                 texture_index: btex,
                 unpainted_back: front_mat.is_none() && back_mat.is_none(),

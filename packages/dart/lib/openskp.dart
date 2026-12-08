@@ -23,6 +23,26 @@ export 'src/obj_export.dart' show toObj, toMtl, exportObj;
 export 'src/stl_export.dart' show toStlAscii, toStlBinary, exportStl;
 export 'src/ply_export.dart' show toPlyAscii, toPlyBinary, exportPly;
 export 'src/dxf_export.dart' show toDxf, exportDxf, metresToInches;
+export 'src/dae_export.dart'
+    show
+        DaeDocument,
+        PrimitiveFilter,
+        toDae,
+        exportDae,
+        daeXmlText,
+        daeXmlAttr,
+        daeNcName;
+export 'src/kmz_export.dart'
+    show
+        GeoLocation,
+        locationTags,
+        altitudeModes,
+        locationFromAttributes,
+        locationFromModel,
+        defaultKmzInclude,
+        toKml,
+        toKmzBytes,
+        exportKmz;
 export 'src/ifc_export.dart'
     show toIfc, exportIfc, generateIfcGuid, classifyElement, metresToMm, stepText;
 export 'src/errors.dart' show SkpParseException;

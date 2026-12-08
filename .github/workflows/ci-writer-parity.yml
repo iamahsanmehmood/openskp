@@ -215,6 +215,13 @@ jobs:
                   b.add_section_plane((0, 0, 40), (0, 0, 1), layer=cuts, hidden=True, locked=True)
                   b.add_section_plane((0, 40, 0), (0, 1, 0))
                   b.save("py_options_and_dims.skp")
+
+                  b = create()
+                  glass = b.add_material("Glass", (170, 205, 225, 90))
+                  explicit_glass = b.add_material("ExplicitGlass", (170, 205, 225, 90), opacity=0.5)
+                  b.add_face([(0, 0, 0), (50, 0, 0), (50, 50, 0), (0, 50, 0)], material=glass)
+                  b.add_face([(60, 0, 0), (110, 0, 0), (110, 50, 0), (60, 50, 0)], material=explicit_glass)
+                  b.save("py_rgba_opacity.skp")
               finally:
                   os.chdir(prev_cwd)
 
@@ -301,6 +308,14 @@ jobs:
             b.addSectionPlane([0, 0, 40], [0, 0, 1], {{ layer: cuts, hidden: true, locked: true }});
             b.addSectionPlane([0, 40, 0], [0, 1, 0]);
             b.save('ts_options_and_dims.skp');
+          }}
+          {{
+            const b = create();
+            const glass = b.addMaterial('Glass', [170, 205, 225, 90]);
+            const explicitGlass = b.addMaterial('ExplicitGlass', [170, 205, 225, 90], 0.5);
+            b.addFace([[0, 0, 0], [50, 0, 0], [50, 50, 0], [0, 50, 0]], {{ material: glass }});
+            b.addFace([[60, 0, 0], [110, 0, 0], [110, 50, 0], [60, 50, 0]], {{ material: explicitGlass }});
+            b.save('ts_rgba_opacity.skp');
           }}
           """, encoding="utf-8")
               subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
@@ -420,6 +435,14 @@ jobs:
               b.AddSectionPlane((0, 40, 0), (0, 1, 0));
               b.Save("dotnet_options_and_dims.skp");
           }
+          {
+              var b = SkpCreate.NewFile();
+              int glass = b.AddMaterial("Glass", (170, 205, 225, 90));
+              int explicitGlass = b.AddMaterial("ExplicitGlass", (170, 205, 225, 90), opacity: 0.5);
+              b.AddFace(new (double, double, double)[] { (0, 0, 0), (50, 0, 0), (50, 50, 0), (0, 50, 0) }, material: glass);
+              b.AddFace(new (double, double, double)[] { (60, 0, 0), (110, 0, 0), (110, 50, 0), (60, 50, 0) }, material: explicitGlass);
+              b.Save("dotnet_rgba_opacity.skp");
+          }
           """, encoding="utf-8")
               subprocess.check_call(["dotnet", "run", "-c", "Release", "--project", str(net_dir / "Driver.csproj")], cwd=str(work))
 
@@ -506,6 +529,14 @@ jobs:
               b.addSectionPlane((0.0, 0.0, 40.0), (0.0, 0.0, 1.0), layer: cuts, hidden: true, locked: true);
               b.addSectionPlane((0.0, 40.0, 0.0), (0.0, 1.0, 0.0));
               b.save('dart_options_and_dims.skp');
+            }
+            {
+              final b = create();
+              final glass = b.addMaterial('Glass', [170, 205, 225, 90]);
+              final explicitGlass = b.addMaterial('ExplicitGlass', [170, 205, 225, 90], opacity: 0.5);
+              b.addFace([(0.0, 0.0, 0.0), (50.0, 0.0, 0.0), (50.0, 50.0, 0.0), (0.0, 50.0, 0.0)], material: glass);
+              b.addFace([(60.0, 0.0, 0.0), (110.0, 0.0, 0.0), (110.0, 50.0, 0.0), (60.0, 50.0, 0.0)], material: explicitGlass);
+              b.save('dart_rgba_opacity.skp');
             }
           }
           """, encoding="utf-8")
@@ -674,6 +705,18 @@ jobs:
               b->add_section_plane({0, 0, 40}, {0, 0, 1}, cut_sp);
               b->add_section_plane({0, 40, 0}, {0, 1, 0});
               b->save("cpp_options_and_dims.skp");
+            }
+            {
+              auto b = openskp::create();
+              int glass = b->add_material("Glass", openskp::Color4{170, 205, 225, 90});
+              int explicit_glass = b->add_material("ExplicitGlass", openskp::Color4{170, 205, 225, 90}, 0.5);
+              openskp::FaceOptions f1;
+              f1.material = glass;
+              b->add_face({{0, 0, 0}, {50, 0, 0}, {50, 50, 0}, {0, 50, 0}}, f1);
+              openskp::FaceOptions f2;
+              f2.material = explicit_glass;
+              b->add_face({{60, 0, 0}, {110, 0, 0}, {110, 50, 0}, {60, 50, 0}}, f2);
+              b->save("cpp_rgba_opacity.skp");
             }
             return 0;
           }
@@ -971,6 +1014,20 @@ jobs:
                   b.add_section_plane([0.0, 40.0, 0.0], [0.0, 1.0, 0.0])?;
                   b.save("rust_options_and_dims.skp")?;
               }
+              {
+                  let mut b = create();
+                  let glass = b.add_material("Glass", [170, 205, 225, 90], None)?;
+                  let explicit_glass = b.add_material("ExplicitGlass", [170, 205, 225, 90], Some(0.5))?;
+                  b.add_face(
+                      &[[0.0, 0.0, 0.0], [50.0, 0.0, 0.0], [50.0, 50.0, 0.0], [0.0, 50.0, 0.0]],
+                      &FaceOptions { material: Some(glass), ..Default::default() },
+                  )?;
+                  b.add_face(
+                      &[[60.0, 0.0, 0.0], [110.0, 0.0, 0.0], [110.0, 50.0, 0.0], [60.0, 50.0, 0.0]],
+                      &FaceOptions { material: Some(explicit_glass), ..Default::default() },
+                  )?;
+                  b.save("rust_rgba_opacity.skp")?;
+              }
               Ok(())
           }
           """, encoding="utf-8")
@@ -1015,6 +1072,15 @@ jobs:
                       [("Room", 1, False)],
                       1,
                       [("Room", {})],
+                  ),
+                  (
+                      "rgba_opacity",
+                      [],
+                      ["Glass", "ExplicitGlass"],
+                      ["Layer0"],
+                      [],
+                      2,
+                      [],
                   ),
               ]
 
@@ -1078,6 +1144,14 @@ jobs:
                                   f"room_dims={room_dims}, root_dims={root_dims}, "
                                   f"room_sps={room_sps}, root_sps={root_sps}, verdana_count={verdana_count}"
                               )
+                      if scenario == "rgba_opacity":
+                          mat_info = [(x.name, x.color, round(x.transparency, 9)) for x in m.materials]
+                          expected_mat_info = [
+                              ("Glass", (170, 205, 225, 255), round(90 / 255, 9)),
+                              ("ExplicitGlass", (170, 205, 225, 255), 0.5),
+                          ]
+                          if mat_info != expected_mat_info:
+                              failures.append(f"[{scenario}] {w} RGBA opacity mismatch: {mat_info} != {expected_mat_info}")
 
                   # Unified 6-way baseline check: every writer must match C++ byte-for-byte
                   # outside the masked random UUIDs (0x34..0x43, definition/instance GUIDs)
@@ -1099,7 +1173,7 @@ jobs:
               print("\nAll 6 writers passed cross-writer parity checks.")
           PY
 
-      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript)
+      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript vs .NET)
         env:
           REPO_ROOT: ${{ github.workspace }}
         run: |
@@ -1173,13 +1247,20 @@ jobs:
               b = create_vff(options=options)
               brick = b.add_material("BrickRed", (210, 45, 35))
               glass = b.add_material("ClearBlue", (90, 160, 230), opacity=0.55)
+              rgba_glass = b.add_material("RgbaGlass", (170, 205, 225, 90))
+              explicit_glass = b.add_material("ExplicitGlass", (170, 205, 225, 90), opacity=0.5)
               back_paint = b.add_material("WarmBack", (240, 210, 170))
               walls = b.add_layer("Walls", (180, 60, 40))
               hidden_tag = b.add_layer("HiddenHelpers", (90, 90, 120), hidden=True)
               for idx, quad in enumerate(BOX_FACES):
                   b.add_face(
                       [BOX_POINTS[i] for i in quad],
-                      material=glass if idx == 1 else brick,
+                      material=(
+                          glass if idx == 1 else
+                          rgba_glass if idx == 2 else
+                          explicit_glass if idx == 3 else
+                          brick
+                      ),
                       back_material=back_paint if idx == 0 else None,
                       layer=walls,
                       soft_edges=(idx == 4),
@@ -1376,7 +1457,7 @@ jobs:
               ext_tag = b.add_layer("ExtensionLayer", (20, 155, 145))
               b.add_face(
                   [(60, 0, 0), (90, 0, 0), (90, 30, 0), (60, 30, 0)],
-                  material=accent, layer=ext_tag, attributes={"addedBy": "TypeScript"},
+                  material=accent, layer=ext_tag, attributes={"addedBy": "OpenSKP"},
               )
               with b.add_component_definition("ExtensionPost") as post:
                   post.add_face([(0, 0, 0), (6, 0, 0), (6, 6, 0), (0, 6, 0)], material=accent)
@@ -1472,7 +1553,9 @@ jobs:
               py_seeded = work / "py_seeded"
               ts_unseeded = work / "ts_unseeded"
               ts_seeded = work / "ts_seeded"
-              for d in (py_unseeded, py_seeded, ts_unseeded, ts_seeded):
+              net_unseeded = work / "net_unseeded"
+              net_seeded = work / "net_seeded"
+              for d in (py_unseeded, py_seeded, ts_unseeded, ts_seeded, net_unseeded, net_seeded):
                   d.mkdir()
 
               seed_opts = {
@@ -1507,12 +1590,14 @@ jobs:
             const b = createVff(opts);
             const brick = b.addMaterial('BrickRed', [210, 45, 35]);
             const glass = b.addMaterial('ClearBlue', [90, 160, 230], 0.55);
+            const rgbaGlass = b.addMaterial('RgbaGlass', [170, 205, 225, 90]);
+            const explicitGlass = b.addMaterial('ExplicitGlass', [170, 205, 225, 90], 0.5);
             const backPaint = b.addMaterial('WarmBack', [240, 210, 170]);
             const walls = b.addLayer('Walls', {{ color: [180, 60, 40] }});
             const hiddenTag = b.addLayer('HiddenHelpers', {{ color: [90, 90, 120], hidden: true }});
             BOX_FACES.forEach((quad, idx) => {{
               b.addFace(quad.map((i) => BOX_POINTS[i]), {{
-                material: idx === 1 ? glass : brick,
+                material: idx === 1 ? glass : idx === 2 ? rgbaGlass : idx === 3 ? explicitGlass : brick,
                 backMaterial: idx === 0 ? backPaint : undefined,
                 layer: walls,
                 softEdges: idx === 4,
@@ -1705,7 +1790,7 @@ jobs:
             const accent = b.addMaterial('ExtensionTeal', [20, 155, 145]);
             const extTag = b.addLayer('ExtensionLayer', {{ color: [20, 155, 145] }});
             b.addFace([[60,0,0],[90,0,0],[90,30,0],[60,30,0]], {{
-              material: accent, layer: extTag, attributes: {{ addedBy: 'TypeScript' }},
+              material: accent, layer: extTag, attributes: {{ addedBy: 'OpenSKP' }},
             }});
             const post = b.addComponentDefinition('ExtensionPost', (def) => {{
               def.addFace([[0,0,0],[6,0,0],[6,6,0],[0,6,0]], {{ material: accent }});
@@ -1756,11 +1841,368 @@ jobs:
           """, encoding="utf-8")
               subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
 
+              # .NET 2021+ VFF parity driver
+              net_vff_dir = work / "net_vff_driver"
+              net_vff_dir.mkdir(parents=True)
+              (net_vff_dir / "VffDriver.csproj").write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net9.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="{repo / 'packages/dotnet/OpenSkp/OpenSkp.csproj'}" />
+            </ItemGroup>
+          </Project>
+          """, encoding="utf-8")
+              net_program = r"""using System;
+          using System.Collections.Generic;
+          using System.Globalization;
+          using System.IO;
+          using System.Linq;
+          using OpenSkp;
+
+          string pyFixtures = "__PY_FIXTURES__";
+          string writerFixtures = "__WRITER_FIXTURES__";
+          string work = "__WORK__";
+
+          var BOX_POINTS = new (double X, double Y, double Z)[]
+          {
+              (0, 0, 0), (24, 0, 0), (24, 18, 0), (0, 18, 0),
+              (0, 0, 12), (24, 0, 12), (24, 18, 12), (0, 18, 12),
+          };
+          var BOX_FACES = new int[][]
+          {
+              new[] { 0, 3, 2, 1 },
+              new[] { 4, 5, 6, 7 },
+              new[] { 0, 1, 5, 4 },
+              new[] { 1, 2, 6, 5 },
+              new[] { 2, 3, 7, 6 },
+              new[] { 3, 0, 4, 7 },
+          };
+          const string COMP_GUID_2 = "22222222-3333-4444-8555-666666666666";
+
+          byte[] Build1(VffCreateOptions? opts)
+          {
+              var b = SkpCreate.NewVffFile(opts);
+              int brick = b.AddMaterial("BrickRed", (210, 45, 35));
+              int glass = b.AddMaterial("ClearBlue", (90, 160, 230), opacity: 0.55);
+              int rgbaGlass = b.AddMaterial("RgbaGlass", (170, 205, 225, 90));
+              int explicitGlass = b.AddMaterial("ExplicitGlass", (170, 205, 225, 90), opacity: 0.5);
+              int backPaint = b.AddMaterial("WarmBack", (240, 210, 170));
+              int walls = b.AddLayer("Walls", (180, 60, 40));
+              int hiddenTag = b.AddLayer("HiddenHelpers", (90, 90, 120), hidden: true);
+              for (int idx = 0; idx < BOX_FACES.Length; idx++)
+              {
+                  var quad = BOX_FACES[idx];
+                  b.AddFace(
+                      quad.Select(i => BOX_POINTS[i]).ToArray(),
+                      material: idx == 1 ? glass : idx == 2 ? rgbaGlass : idx == 3 ? explicitGlass : brick,
+                      backMaterial: idx == 0 ? backPaint : (int?)null,
+                      layer: walls,
+                      softEdges: idx == 4,
+                      smoothEdges: idx == 4,
+                      hiddenEdges: idx == 5);
+              }
+              b.AddFace(new (double, double, double)[] { (40, 0, 0), (50, 0, 0), (50, 10, 0), (40, 10, 0) }, layer: hiddenTag, hidden: true);
+              VffComponentDefinitionBuilder crate;
+              using (crate = b.AddComponentDefinition("Crate"))
+              {
+                  for (int idx = 0; idx < BOX_FACES.Length; idx++)
+                  {
+                      var quad = BOX_FACES[idx];
+                      crate.AddFace(
+                          quad.Select(i => (BOX_POINTS[i].X * 0.5, BOX_POINTS[i].Y * 0.5, BOX_POINTS[i].Z * 0.5)).ToArray(),
+                          material: idx < 2 ? glass : brick,
+                          layer: walls);
+                  }
+              }
+              b.AddInstance(crate, name: "Crate_A", translation: (40, 0, 0), layer: walls);
+              b.AddInstance(
+                  crate, name: "Crate_B", translation: (40, 28, 0),
+                  rotation: ((0, 0, 1), Math.PI / 3.0), material: glass, layer: walls);
+              b.AddInstance(crate, name: "Crate_Hidden", translation: (70, 0, 0), layer: hiddenTag, hidden: true);
+              return b.ToBytes();
+          }
+
+          byte[] Build2(VffCreateOptions? opts)
+          {
+              string pngPath = Path.Combine(writerFixtures, "tex.png");
+              byte[] jpgBytes = File.ReadAllBytes(Path.Combine(writerFixtures, "tex.jpg"));
+              var b = SkpCreate.NewVffFile(opts);
+              int pngMat = b.AddTextureMaterial(
+                  "PanelPNG", pngPath, appliedWidth: 12.0, appliedHeight: 8.0, opacity: 0.9, filename: "textures/panel.png",
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("tex_meta", new Dictionary<string, object> { ["grade"] = "A", ["tile_in"] = new AttrLength(12.0) }),
+                      new AttributeDict("empty_meta", new Dictionary<string, object>()),
+                  });
+              int jpgMat = b.AddTextureMaterialBytes(
+                  "StoneJPG", jpgBytes, new VffTextureMaterialOptions
+                  {
+                      AppliedWidth = 16.0, AppliedHeight = 10.0, Filename = "textures/stone.jpg", ImageName = "stone_tile.jpg",
+                  });
+              int tag = b.AddLayer("Cladding", (40, 140, 110));
+              b.AddFace(
+                  new (double, double, double)[] { (0, 0, 0), (48, 0, 0), (48, 0, 36), (0, 0, 36) },
+                  material: pngMat, backMaterial: jpgMat, layer: tag,
+                  holes: new[] { new (double, double, double)[] { (14, 0, 10), (34, 0, 10), (34, 0, 26), (14, 0, 26) } },
+                  frontUv: new[] { new UvCorrespondence((0, 0, 0), (0, 0)), new UvCorrespondence((24, 0, 0), (2, 0)), new UvCorrespondence((0, 0, 16), (0, 2)) },
+                  backUv: new[] { new UvCorrespondence((0, 0, 0), (0, 0)), new UvCorrespondence((16, 0, 0), (1, 0)), new UvCorrespondence((0, 0, 10), (0, 1)) });
+              b.AddFace(
+                  new (double, double, double)[] { (0, 20, 0), (30, 20, 0), (30, 50, 6), (0, 50, 0) },
+                  material: jpgMat, layer: tag, autoTriangulate: true, softEdges: true, smoothEdges: true);
+              VffComponentDefinitionBuilder cutout;
+              using (cutout = b.AddComponentDefinition("BillboardTree", alwaysFacesCamera: true, shadowsFaceSun: true, guid: COMP_GUID_2))
+              {
+                  cutout.AddFace(
+                      new (double, double, double)[] { (-6, 0, 0), (6, 0, 0), (6, 0, 24), (-6, 0, 24) },
+                      material: pngMat,
+                      frontUv: new[] { new UvCorrespondence((-6, 0, 0), (0, 0)), new UvCorrespondence((6, 0, 0), (1, 0)), new UvCorrespondence((-6, 0, 24), (0, 1)) });
+              }
+              VffComponentDefinitionBuilder subPart;
+              using (subPart = b.AddComponentDefinition("SubShelf"))
+              {
+                  subPart.AddFace(new (double, double, double)[] { (0, 0, 0), (20, 0, 0), (20, 10, 0), (0, 10, 0) }, material: jpgMat);
+              }
+              VffComponentDefinitionBuilder bay;
+              using (bay = b.AddComponentDefinition("BayAssembly"))
+              {
+                  bay.AddInstance(subPart, name: "LowerShelf", translation: (0, 0, 4));
+                  bay.AddGroupInstance(subPart, name: "UpperShelfGroup", translation: (0, 0, 16));
+                  using (var grp = bay.AddGroup("SidePanelGroup", translation: (20, 0, 0), layer: tag))
+                  {
+                      grp.AddFace(new (double, double, double)[] { (0, 0, 0), (0, 10, 0), (0, 10, 20), (0, 0, 20) }, material: pngMat);
+                  }
+              }
+              b.AddInstance(cutout, translation: (65, 15, 0), layer: tag);
+              b.AddInstance(bay, translation: (65, 35, 0), layer: tag);
+              using (var grp = b.AddGroup("RootPlinth", translation: (0, 65, 0), layer: tag))
+              {
+                  grp.AddFace(new (double, double, double)[] { (0, 0, 0), (30, 0, 0), (30, 20, 0), (0, 20, 0) }, material: jpgMat);
+              }
+              return b.ToBytes();
+          }
+
+          byte[] Build3(VffCreateOptions? opts)
+          {
+              var o = new VffCreateOptions
+              {
+                  GuidSeed = opts?.GuidSeed,
+                  SaveTime = opts?.SaveTime,
+                  DefinitionTime = opts?.DefinitionTime,
+                  AttributeDicts = new[]
+                  {
+                      new AttributeDict("openskp_project", new Dictionary<string, object>
+                      {
+                          ["title"] = new AttrString("VFF Parity Suite"),
+                          ["revision"] = new AttrInt32(7),
+                          ["scale"] = new AttrDouble(1.25),
+                          ["metric"] = new AttrBool(false),
+                          ["notes"] = AttrNull.Instance,
+                          ["moduleLen"] = new AttrLength(48.0),
+                          ["origin"] = new AttrPoint3d(10.0, 20.0, 30.0),
+                          ["upAxis"] = new AttrVector3d(0.0, 0.0, 1.0),
+                          ["exportedAt"] = new AttrTimestamp(1700000500),
+                          ["tags"] = new object?[] { "structural", 2, new object?[] { true, null } },
+                      }),
+                  },
+              };
+              var b = SkpCreate.NewVffFile(o);
+              b.SetModelAttributes(new Dictionary<string, object> { ["author"] = "OpenSKP", ["verified"] = true }, "openskp_audit");
+              int mat = b.AddMaterial(
+                  "CurveGold", (230, 185, 45),
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("attributes", new Dictionary<string, object>
+                      {
+                          ["finish"] = "satin ]]> <bright>",
+                          ["reflectance"] = 0.75,
+                          ["coatCount"] = 2,
+                          ["metallic"] = true,
+                          ["notes"] = AttrNull.Instance,
+                          ["thickness"] = new AttrLength(0.125),
+                          ["anchor"] = new AttrPoint3d(1.0, 2.0, 3.0),
+                          ["grain"] = new AttrVector3d(0.0, 1.0, 0.0),
+                          ["ratedAt"] = new AttrTimestamp(1700000500),
+                          ["layers"] = new object?[] { "primer", 1, new object?[] { false, null } },
+                          ["emptyList"] = Array.Empty<object>(),
+                      }),
+                      new AttributeDict("extra_mat", new Dictionary<string, object> { ["sku"] = "AU-230" }),
+                  });
+              int curveTag = b.AddLayer("CurvesTag", (25, 120, 200), attributes: new Dictionary<string, object> { ["discipline"] = "A-DETL" });
+              b.AddCircle(
+                  (20, 20, 0), (0, 0, 1), 14.0, numSegments: 7, material: mat, layer: curveTag,
+                  holes: new[] { new (double, double, double)[] { (16, 16, 0), (24, 16, 0), (24, 24, 0), (16, 24, 0) } },
+                  attributes: new Dictionary<string, object> { ["radiusIn"] = new AttrLength(14.0) });
+              var holeCurve = b.AddCircleCurve((60, 20, 0), (0, 0, 1), 5.0, 7);
+              b.AddFace(
+                  new (double, double, double)[] { (48, 8, 0), (72, 8, 0), (72, 32, 0), (48, 32, 0) },
+                  material: mat, layer: curveTag, holes: new[] { holeCurve },
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("face_meta", new Dictionary<string, object> { ["cutout"] = true, ["count"] = 1 }),
+                      new AttributeDict("face_extra", new Dictionary<string, object> { ["code"] = "F-02" }),
+                  });
+              b.AddArc((20, 55, 0), (0, 0, 1), 10.0, 0.0, Math.PI / 2.0, numSegments: 5, smoothEdges: true);
+              b.AddPolyline(new (double, double, double)[] { (45, 50, 0), (55, 60, 4), (68, 52, 8), (78, 62, 12) }, layer: curveTag);
+              b.AddPolyline(new (double, double, double)[] { (90, 45, 0), (104, 45, 0), (104, 59, 0), (90, 59, 0) }, closed: true, layer: curveTag);
+              b.AddPolyline(new (double, double, double)[] { (48, 8, 0), (72, 8, 0), (84, 8, 0), (84, 20, 0) }, layer: curveTag);
+              VffComponentDefinitionBuilder comp;
+              using (comp = b.AddComponentDefinition(
+                  "ProfileUnit",
+                  attributeDicts: new[] { new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(12.0), ["material_code"] = "AU-1" }) }))
+              {
+                  comp.AddCircle((0, 0, 0), (1, 0, 0), 6.0, numSegments: 7, material: mat);
+                  comp.AddArc((0, 18, 0), (1, 0, 0), 6.0, 0.0, Math.PI / 3.0, numSegments: 6);
+                  comp.AddPolyline(new (double, double, double)[] { (0, 30, 0), (0, 38, 6), (0, 46, 0) }, layer: curveTag);
+              }
+              b.AddInstance(
+                  comp, name: "Profile_1", translation: (120, 10, 0), layer: curveTag,
+                  attributeDicts: new[] { new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(18.0), ["copies"] = 3 }) });
+              using (var grp = b.AddGroup(
+                  "AttributedGroup", translation: (120, 45, 0),
+                  attributes: new Dictionary<string, object> { ["bay"] = 2, ["locked_spec"] = false, ["vec"] = new AttrVector3d(1, 0, 0) }))
+              {
+                  grp.AddFace(new (double, double, double)[] { (0, 0, 0), (12, 0, 0), (12, 12, 0), (0, 12, 0) }, material: mat);
+              }
+              return b.ToBytes();
+          }
+
+          byte[] Build4(VffCreateOptions? opts)
+          {
+              var b = SkpCreate.NewVffFile(opts);
+              b.SetGuid("ABCDEF01-2345-4678-9ABC-DEF012345678");
+              b.SetDocumentOptions(new DocumentOptions { LengthUnit = 0, LengthPrecision = 3 });
+              int mat = b.AddMaterial("SlabGrey", (185, 190, 198));
+              int dimTag = b.AddLayer("Dimensions", (200, 40, 40));
+              int secTag = b.AddLayer("Sections", (40, 90, 200));
+              int hideInPlan = b.AddLayer("Furniture", (120, 170, 60));
+              b.AddFace(new (double, double, double)[] { (0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0) }, material: mat);
+              b.AddText("North Corner", (0, 40, 0), (8, 10, 12), layer: dimTag);
+              b.AddText("HUD Note", (0, 0, 0), (0, 0, 0), screenPosition: (0.15, 0.85), displayLeader: false, layer: dimTag);
+              b.AddDimension((0, 0, 0), (60, 0, 0), (0, -10, 0), layer: dimTag, text: "Wall A (60\")");
+              b.AddDimension((60, 0, 0), (60, 40, 0), 8.0, layer: dimTag);
+              b.AddConstructionLine((0, 20, 0), point2: (60, 20, 0), layer: dimTag);
+              b.AddConstructionLine((30, 0, 0), direction: (0, 1, 0), layer: dimTag, hidden: true);
+              b.AddConstructionPoint((30, 20, 6), layer: dimTag);
+              b.AddSectionPlane((0, 0, 12), (0, 0, -1), name: "Plan Cut", symbol: "P1", layer: secTag);
+              b.AddSectionPlane((30, 0, 0), (-1, 0, 0), name: "Active Cross", symbol: "S1", layer: secTag, active: true, locked: true);
+              VffComponentDefinitionBuilder room;
+              using (room = b.AddComponentDefinition("RoomModule"))
+              {
+                  room.AddFace(new (double, double, double)[] { (0, 0, 0), (24, 0, 0), (24, 24, 0), (0, 24, 0) }, material: mat);
+                  room.AddText("Room Origin", (0, 0, 0), (4, 4, 8), layer: dimTag);
+                  room.AddDimension((0, 0, 0), (24, 0, 0), (0, -6, 0), layer: dimTag, text: "Stud A");
+                  room.AddConstructionLine((0, 12, 0), point2: (24, 12, 0), layer: dimTag);
+                  room.AddConstructionPoint((12, 12, 4), layer: dimTag);
+                  room.AddSectionPlane((0, 12, 0), (0, 1, 0), name: "Room Sec", symbol: "R1", layer: secTag, hidden: true);
+              }
+              b.AddInstance(room, translation: (80, 0, 0), layer: hideInPlan);
+              using (var grp = b.AddGroup("ServiceCore", translation: (80, 32, 0)))
+              {
+                  grp.AddFace(new (double, double, double)[] { (0, 0, 0), (16, 0, 0), (16, 16, 0), (0, 16, 0) }, material: mat);
+                  grp.AddText("Core Tag", (8, 8, 0), (4, 4, 6));
+                  grp.AddDimension((0, 0, 0), (16, 0, 0), 5.0);
+                  grp.AddConstructionLine((0, 0, 0), point2: (16, 16, 0));
+                  grp.AddConstructionPoint((8, 8, 8));
+                  grp.AddSectionPlane((0, 0, 6), (0, 0, 1), name: "Core Cut", symbol: "C1");
+              }
+              b.SetCamera((130, -100, 90), (40, 20, 10), perspective: true, fov: 38.0);
+              b.AddScene("Iso Overview", (130, -150, 100), (40, 20, 10), perspective: true, fov: 40.0);
+              b.AddScene(
+                  "Top Plan", (40, 20, 200), (40, 20, 0),
+                  up: (0, 1, 0), perspective: false, orthoHeight: 140.0, hiddenLayers: new[] { hideInPlan });
+              return b.ToBytes();
+          }
+
+          byte[] Build5(VffCreateOptions? opts)
+          {
+              string tmplPath = Path.Combine(pyFixtures, "definition_attribute_dictionaries_2026.skp");
+              var b = SkpCreate.NewVffFile(tmplPath, opts);
+              int accent = b.AddMaterial("ExtensionTeal", (20, 155, 145));
+              int extTag = b.AddLayer("ExtensionLayer", (20, 155, 145));
+              b.AddFace(
+                  new (double, double, double)[] { (60, 0, 0), (90, 0, 0), (90, 30, 0), (60, 30, 0) },
+                  material: accent, layer: extTag, attributes: new Dictionary<string, object> { ["addedBy"] = "OpenSKP" });
+              VffComponentDefinitionBuilder post;
+              using (post = b.AddComponentDefinition("ExtensionPost"))
+              {
+                  post.AddFace(new (double, double, double)[] { (0, 0, 0), (6, 0, 0), (6, 6, 0), (0, 6, 0) }, material: accent);
+              }
+              b.AddInstance(post, translation: (95, 0, 0), layer: extTag);
+              b.AddScene("Extended View", (135, -105, 90), (45, 15, 10), perspective: true, fov: 35.0);
+              return b.ToBytes();
+          }
+
+          var seedOpts = new VffCreateOptions { GuidSeed = 0x12345678, SaveTime = 1700000123L, DefinitionTime = 1700000456L };
+          var scenarios = new (string Name, Func<VffCreateOptions?, byte[]> Fn)[]
+          {
+              ("01_basic_box_and_components.skp", Build1),
+              ("02_textures_uvs_holes_and_nesting.skp", Build2),
+              ("03_curves_and_attributes.skp", Build3),
+              ("04_annotations_scenes_and_camera.skp", Build4),
+              ("05_template_extension.skp", Build5),
+          };
+          foreach (var (name, fn) in scenarios)
+          {
+              byte[] unseeded = fn(null);
+              byte[] seeded = fn(seedOpts);
+              byte[] seededAgain = fn(seedOpts);
+              if (!seeded.SequenceEqual(seededAgain))
+                  throw new Exception($".NET seeded NewVffFile not deterministic on {name}");
+              byte[] pyU = File.ReadAllBytes(Path.Combine(work, "py_unseeded", name));
+              byte[] pyS = File.ReadAllBytes(Path.Combine(work, "py_seeded", name));
+              foreach (var (label, buf) in new[] { ("net_unseeded", unseeded), ("net_seeded", seeded), ("py_unseeded", pyU), ("py_seeded", pyS) })
+              {
+                  if (!SkpCreate.CheckVffIntegrity(buf))
+                      throw new Exception($".NET CheckVffIntegrity failed on {label}/{name}");
+                  SkpModel parsed = SkpFile.Parse(buf);
+                  if (name == "02_textures_uvs_holes_and_nesting.skp")
+                  {
+                      var pm = parsed.Materials.FirstOrDefault(m => m.Name == "PanelPNG") ?? throw new Exception("Missing PanelPNG");
+                      if (!pm.AttributeDictionaries.TryGetValue("tex_meta", out var tm) ||
+                          !Equals(tm["grade"], "A") ||
+                          Math.Abs(Convert.ToDouble(tm["tile_in"], CultureInfo.InvariantCulture) - 12.0) > 1e-9)
+                          throw new Exception($".NET reader missed PanelPNG material attributes on {label}");
+                  }
+                  if (name == "03_curves_and_attributes.skp")
+                  {
+                      var gm = parsed.Materials.FirstOrDefault(m => m.Name == "CurveGold") ?? throw new Exception("Missing CurveGold");
+                      if (!gm.AttributeDictionaries.TryGetValue("attributes", out var ga) ||
+                          !Equals(ga["finish"], "satin ]]> <bright>") ||
+                          !gm.AttributeDictionaries.TryGetValue("extra_mat", out var ge) ||
+                          !Equals(ge["sku"], "AU-230"))
+                          throw new Exception($".NET reader missed CurveGold material attributes on {label}");
+                  }
+                  if (name == "04_annotations_scenes_and_camera.skp")
+                  {
+                      if (parsed.Root.SectionPlanes.Count != 2 || parsed.Root.Dimensions[0].Text != "Wall A (60\")")
+                          throw new Exception($".NET reader missed VFF section planes or dimension text on {label}");
+                  }
+              }
+              File.WriteAllBytes(Path.Combine(work, "net_unseeded", name), unseeded);
+              File.WriteAllBytes(Path.Combine(work, "net_seeded", name), seeded);
+          }
+          """
+              (net_vff_dir / "Program.cs").write_text(
+                  net_program
+                  .replace("__PY_FIXTURES__", str(py_fixtures).replace("\\", "\\\\"))
+                  .replace("__WRITER_FIXTURES__", str(writer_fixtures).replace("\\", "\\\\"))
+                  .replace("__WORK__", str(work).replace("\\", "\\\\")),
+                  encoding="utf-8",
+              )
+              subprocess.check_call(
+                  ["dotnet", "run", "--configuration", "Release", "--project", str(net_vff_dir / "VffDriver.csproj")],
+                  cwd=str(work),
+              )
+
               failures = []
 
               # Verify unseeded builders without set_guid write fresh random UUIDv4 model GUIDs.
               blank_vff_guid = extract_meta_guid(build_blank_vff().data)
-              for prefix in ("py", "ts"):
+              for prefix in ("py", "ts", "net"):
                   seen_guids = []
                   for name, _fn, mask_guid, *_ in SCENARIOS:
                       if not mask_guid:
@@ -1776,52 +2218,13 @@ jobs:
                       failures.append(f"{prefix} reused VFF model GUID across independent create_vff() calls")
 
               for name, _fn, mask_guid, explicit_defs, preserved_defs in SCENARIOS:
-                  # 1. Seeded comparison: 0 masked bytes (69-byte header + all uncompressed ZIP entries)
                   py_s = (py_seeded / name).read_bytes()
-                  ts_s = (ts_seeded / name).read_bytes()
-                  if not check_integrity(py_s) or not check_integrity(ts_s):
-                      failures.append(f"[{name}] Python check_integrity failed on seeded output")
-                  if py_s[:69] != ts_s[:69]:
-                      failures.append(f"[{name}] seeded 69-byte VFF header mismatch")
-                  py_s_entries = read_zip(py_s, 69)
-                  ts_s_entries = read_zip(ts_s, 69)
-                  if [(e.name, e.flag) for e in py_s_entries] != [(e.name, e.flag) for e in ts_s_entries]:
-                      failures.append(f"[{name}] seeded ZIP entry list/flags mismatch")
-                  else:
-                      for pe, te in zip(py_s_entries, ts_s_entries):
-                          if pe.data != te.data:
-                              failures.append(
-                                  f"[{name}] seeded entry {pe.name!r} differs ({len(pe.data)} vs {len(te.data)} B)"
-                              )
-
-                  # 2. Unseeded comparison: mask only random UUIDs and u32 Unix timestamps
                   py_u = (py_unseeded / name).read_bytes()
-                  ts_u = (ts_unseeded / name).read_bytes()
-                  if not check_integrity(py_u) or not check_integrity(ts_u):
-                      failures.append(f"[{name}] Python check_integrity failed on unseeded output")
-                  if py_u[:65] != ts_u[:65]:
-                      failures.append(f"[{name}] unseeded 65-byte VFF header prefix mismatch")
+                  if not check_integrity(py_s) or not check_integrity(py_u):
+                      failures.append(f"[{name}] Python check_integrity failed on Python output")
+                  py_s_entries = read_zip(py_s, 69)
                   py_u_entries = read_zip(py_u, 69)
-                  ts_u_entries = read_zip(ts_u, 69)
-                  if [(e.name, e.flag) for e in py_u_entries] != [(e.name, e.flag) for e in ts_u_entries]:
-                      failures.append(f"[{name}] unseeded ZIP entry list/flags mismatch")
-                  else:
-                      for pe, te in zip(py_u_entries, ts_u_entries):
-                          pd, td = pe.data, te.data
-                          if pe.name == "meta/meta.dat":
-                              pd = mask_meta_dat(pd, mask_guid)
-                              td = mask_meta_dat(td, mask_guid)
-                          elif pe.name == "model.dat":
-                              pd = mask_model_dat(pd, explicit_defs, preserved_defs)
-                              td = mask_model_dat(td, explicit_defs, preserved_defs)
-                          if pd != td:
-                              failures.append(
-                                  f"[{name}] unseeded entry {pe.name!r} differs after masking ({len(pd)} vs {len(td)} B)"
-                              )
-
-                  # 3. Parsed structure parity check (including material attribute dictionaries)
                   mp = SkpFile.open(py_unseeded / name).parse()
-                  mt = SkpFile.open(ts_unseeded / name).parse()
                   summary_py = (
                       [(m.name, m.color, m.attribute_dictionaries) for m in mp.materials],
                       [(l.name, l.hidden) for l in mp.layers],
@@ -1832,16 +2235,6 @@ jobs:
                       len(mp.root.dimensions),
                       len(mp.root.texts),
                   )
-                  summary_ts = (
-                      [(m.name, m.color, m.attribute_dictionaries) for m in mt.materials],
-                      [(l.name, l.hidden) for l in mt.layers],
-                      [(d.name, len(d.faces), d.is_group) for d in mt.definitions.values()],
-                      len(mt.root.faces),
-                      [(p.name, p.selected) for p in mt.pages],
-                      len(mt.root.section_planes),
-                      len(mt.root.dimensions),
-                      len(mt.root.texts),
-                  )
                   if name == "02_textures_uvs_holes_and_nesting.skp":
                       pm = next(m for m in mp.materials if m.name == "PanelPNG")
                       if pm.attribute_dictionaries != {"tex_meta": {"grade": "A", "tile_in": 12.0}, "empty_meta": {}}:
@@ -1850,10 +2243,73 @@ jobs:
                       gm = next(m for m in mp.materials if m.name == "CurveGold")
                       if gm.attribute_dictionaries.get("attributes", {}).get("finish") != "satin ]]> <bright>" or gm.attribute_dictionaries.get("extra_mat") != {"sku": "AU-230"}:
                           failures.append(f"[{name}] CurveGold material attrs mismatch: {gm.attribute_dictionaries}")
-                  if summary_py != summary_ts:
-                      failures.append(f"[{name}] parsed model summary mismatch: {summary_py} vs {summary_ts}")
-                  else:
-                      print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
+
+                  scenario_ok = True
+                  for lang, lang_s_dir, lang_u_dir in (("ts", ts_seeded, ts_unseeded), ("net", net_seeded, net_unseeded)):
+                      # 1. Seeded comparison: 0 masked bytes (69-byte header + all uncompressed ZIP entries)
+                      other_s = (lang_s_dir / name).read_bytes()
+                      if not check_integrity(other_s):
+                          failures.append(f"[{name}] {lang} check_integrity failed on seeded output")
+                          scenario_ok = False
+                      if py_s[:69] != other_s[:69]:
+                          failures.append(f"[{name}] {lang} seeded 69-byte VFF header mismatch")
+                          scenario_ok = False
+                      other_s_entries = read_zip(other_s, 69)
+                      if [(e.name, e.flag) for e in py_s_entries] != [(e.name, e.flag) for e in other_s_entries]:
+                          failures.append(f"[{name}] {lang} seeded ZIP entry list/flags mismatch")
+                          scenario_ok = False
+                      else:
+                          for pe, oe in zip(py_s_entries, other_s_entries):
+                              if pe.data != oe.data:
+                                  failures.append(
+                                      f"[{name}] {lang} seeded entry {pe.name!r} differs ({len(pe.data)} vs {len(oe.data)} B)"
+                                  )
+                                  scenario_ok = False
+
+                      # 2. Unseeded comparison: mask only random UUIDs and u32 Unix timestamps
+                      other_u = (lang_u_dir / name).read_bytes()
+                      if not check_integrity(other_u):
+                          failures.append(f"[{name}] {lang} check_integrity failed on unseeded output")
+                          scenario_ok = False
+                      if py_u[:65] != other_u[:65]:
+                          failures.append(f"[{name}] {lang} unseeded 65-byte VFF header prefix mismatch")
+                          scenario_ok = False
+                      other_u_entries = read_zip(other_u, 69)
+                      if [(e.name, e.flag) for e in py_u_entries] != [(e.name, e.flag) for e in other_u_entries]:
+                          failures.append(f"[{name}] {lang} unseeded ZIP entry list/flags mismatch")
+                          scenario_ok = False
+                      else:
+                          for pe, oe in zip(py_u_entries, other_u_entries):
+                              pd, od = pe.data, oe.data
+                              if pe.name == "meta/meta.dat":
+                                  pd = mask_meta_dat(pd, mask_guid)
+                                  od = mask_meta_dat(od, mask_guid)
+                              elif pe.name == "model.dat":
+                                  pd = mask_model_dat(pd, explicit_defs, preserved_defs)
+                                  od = mask_model_dat(od, explicit_defs, preserved_defs)
+                              if pd != od:
+                                  failures.append(
+                                      f"[{name}] {lang} unseeded entry {pe.name!r} differs after masking ({len(pd)} vs {len(od)} B)"
+                                  )
+                                  scenario_ok = False
+
+                      # 3. Parsed structure parity check (including material attribute dictionaries)
+                      mo = SkpFile.open(lang_u_dir / name).parse()
+                      summary_other = (
+                          [(m.name, m.color, m.attribute_dictionaries) for m in mo.materials],
+                          [(l.name, l.hidden) for l in mo.layers],
+                          [(d.name, len(d.faces), d.is_group) for d in mo.definitions.values()],
+                          len(mo.root.faces),
+                          [(p.name, p.selected) for p in mo.pages],
+                          len(mo.root.section_planes),
+                          len(mo.root.dimensions),
+                          len(mo.root.texts),
+                      )
+                      if summary_py != summary_other:
+                          failures.append(f"[{name}] {lang} parsed model summary mismatch: {summary_py} vs {summary_other}")
+                          scenario_ok = False
+                  if scenario_ok:
+                      print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, py == ts == net, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
 
               if failures:
                   print("\nVFF WRITER PARITY CHECK FAILED:", file=sys.stderr)
@@ -1861,7 +2317,757 @@ jobs:
                       print(f"  - {f}", file=sys.stderr)
                   sys.exit(1)
 
-              print("\nPython and TypeScript 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
+              print("\nPython, TypeScript, and .NET 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
+          PY
+
+      - name: Run cross-language scene parity check (instanced + baked, all 6 ports)
+        env:
+          REPO_ROOT: ${{ github.workspace }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import tempfile
+
+          from openskp import SkpFile, create, create_vff
+
+          repo = pathlib.Path(os.environ["REPO_ROOT"]).resolve()
+
+          def build_synthetic_model(builder, out_path: pathlib.Path) -> None:
+              # Non-RGB-sorted materials, a nested Parent -> Child hierarchy
+              # (where Parent has both its own faces and a child instance), and
+              # a two-sided front/back face, exercising face-encounter grouping
+              # order, front-before-back registration, and post-order instanced
+              # mesh/material registration.
+              white = builder.add_material("White", (240, 235, 230))
+              dark = builder.add_material("Dark", (30, 35, 40))
+              warm = builder.add_material("Warm", (190, 110, 60))
+              mid = builder.add_material("Mid", (90, 140, 70))
+              front_mat = builder.add_material("FrontMat", (210, 80, 70))
+              back_mat = builder.add_material("BackMat", (50, 90, 190))
+              child_mat = builder.add_material("ChildMat", (200, 180, 160))
+              parent_mat = builder.add_material("ParentMat", (40, 60, 80))
+              root_mat = builder.add_material("RootMat", (120, 130, 140))
+
+              def quad_at(x: float):
+                  return [(x, 0, 0), (x + 10, 0, 0), (x + 10, 10, 0), (x, 10, 0)]
+
+              with builder.add_component_definition("Child") as child:
+                  child.add_face(quad_at(0), material=child_mat, back_material=child_mat)
+
+              with builder.add_component_definition("Parent") as parent:
+                  parent.add_face(quad_at(0), material=parent_mat, back_material=parent_mat)
+                  parent.add_instance(child, name="ChildInst", translation=(20, 0, 0))
+
+              with builder.add_component_definition("Palette") as palette:
+                  palette.add_face(quad_at(0), material=white, back_material=white)
+                  palette.add_face(quad_at(20), material=dark, back_material=dark)
+                  palette.add_face(quad_at(40), material=warm, back_material=warm)
+                  palette.add_face(quad_at(60), material=mid, back_material=mid)
+                  palette.add_face(quad_at(80), material=front_mat, back_material=back_mat)
+
+              builder.add_instance(parent, name="ParentInst")
+              builder.add_instance(palette, name="PaletteInst", translation=(0, 40, 0))
+              builder.add_face(quad_at(0), material=root_mat, back_material=root_mat)
+              builder.save(str(out_path))
+
+          def dump_py_nodes(node, out):
+              out.append([
+                  node.name,
+                  node.definition_name,
+                  node.mesh_resource_id or "",
+                  node.curve_resource_id or "",
+              ])
+              for child in node.children:
+                  dump_py_nodes(child, out)
+
+          def extract_py_mats(raw_mats):
+              mats = []
+              for m in raw_mats:
+                  pbr = m.get("pbrMetallicRoughness") or {}
+                  bcf = pbr.get("baseColorFactor") or [1.0, 1.0, 1.0, 1.0]
+                  tex_obj = pbr.get("baseColorTexture")
+                  has_tex = isinstance(tex_obj, dict) and tex_obj.get("index") is not None
+                  mats.append({
+                      "name": m.get("name") or "",
+                      "rgb": [round(float(x) * 255) for x in bcf[:3]],
+                      "alpha": float(bcf[3]),
+                      "double_sided": bool(m.get("doubleSided", False)),
+                      "has_tex": has_tex,
+                  })
+              return mats
+
+          def run_python(paths):
+              records = []
+              for idx, p in enumerate(paths):
+                  skp = SkpFile.open(p)
+                  scene = skp.build_instanced_scene()
+                  meshes = [
+                      {
+                          "id": mr.id,
+                          "def_name": mr.definition_name,
+                          "prims": [
+                              {
+                                  "mat": pr.material_index,
+                                  "unpainted_back": bool(pr.unpainted_back),
+                                  "tris": len(pr.indices) // 3,
+                              }
+                              for pr in mr.primitives
+                          ],
+                      }
+                      for mr in scene.mesh_resources
+                  ]
+                  nodes = []
+                  dump_py_nodes(scene.scene_hierarchy, nodes)
+                  curves = [
+                      {"id": cr.id, "def_name": cr.definition_name, "count": len(cr.curves)}
+                      for cr in scene.curve_resources
+                  ]
+                  baked = skp.build_scene()
+                  baked_prims = [
+                      {
+                          "mat": int(pr.material_index),
+                          "unpainted_back": bool(pr.unpainted_back),
+                          "tris": len(pr.indices) // 3,
+                      }
+                      for pr in baked.glb_primitives
+                  ]
+                  records.append({
+                      "idx": idx,
+                      "meshes": meshes,
+                      "materials": extract_py_mats(scene.gltf_materials),
+                      "nodes": nodes,
+                      "curves": curves,
+                      "baked_prims": baked_prims,
+                      "baked_materials": extract_py_mats(baked.gltf_materials),
+                  })
+              return records
+
+          def mat_equal(a, b):
+              if a["name"] != b["name"] or a["double_sided"] != b["double_sided"] or a["has_tex"] != b["has_tex"]:
+                  return False
+              if abs(float(a["alpha"]) - float(b["alpha"])) > 1e-6:
+                  return False
+              if not a["has_tex"]:
+                  for x, y in zip(a["rgb"], b["rgb"]):
+                      if abs(x - y) > 1:
+                          return False
+              return True
+
+          def check_order_parity(label: str, port: str, py_rec: dict, ot_rec: dict):
+              errs = []
+              py_meshes = [(m["id"], m["def_name"]) for m in py_rec["meshes"]]
+              ot_meshes = [(m["id"], m["def_name"]) for m in ot_rec["meshes"]]
+              if py_meshes != ot_meshes:
+                  errs.append(f"[{label}] {port} instanced mesh order mismatch: py={py_meshes} vs {port}={ot_meshes}")
+
+              py_prims = [[(p["mat"], p["unpainted_back"], p["tris"]) for p in m["prims"]] for m in py_rec["meshes"]]
+              ot_prims = [[(p["mat"], p["unpainted_back"], p["tris"]) for p in m["prims"]] for m in ot_rec["meshes"]]
+              if py_prims != ot_prims:
+                  errs.append(f"[{label}] {port} instanced primitive mismatch: py={py_prims} vs {port}={ot_prims}")
+
+              py_mat_names = [m["name"] for m in py_rec["materials"]]
+              ot_mat_names = [m["name"] for m in ot_rec["materials"]]
+              if py_mat_names != ot_mat_names:
+                  errs.append(f"[{label}] {port} instanced material name order mismatch: py={py_mat_names} vs {port}={ot_mat_names}")
+              elif len(py_rec["materials"]) != len(ot_rec["materials"]) or any(
+                  not mat_equal(a, b) for a, b in zip(py_rec["materials"], ot_rec["materials"])
+              ):
+                  errs.append(f"[{label}] {port} instanced material mismatch (rgb/alpha/double_sided/texture)")
+
+              if py_rec["nodes"] != ot_rec["nodes"]:
+                  errs.append(f"[{label}] {port} instanced node order mismatch: py_len={len(py_rec['nodes'])} vs {port}_len={len(ot_rec['nodes'])}")
+
+              if py_rec["curves"] != ot_rec["curves"]:
+                  errs.append(f"[{label}] {port} curve resource order mismatch: py={py_rec['curves']} vs {port}={ot_rec['curves']}")
+
+              py_bprims = [(p["mat"], p["unpainted_back"], p["tris"]) for p in py_rec["baked_prims"]]
+              ot_bprims = [(p["mat"], p["unpainted_back"], p["tris"]) for p in ot_rec["baked_prims"]]
+              if py_bprims != ot_bprims:
+                  errs.append(f"[{label}] {port} baked primitive mismatch: py_len={len(py_bprims)} vs {port}_len={len(ot_bprims)}")
+
+              py_bmats = [m["name"] for m in py_rec["baked_materials"]]
+              ot_bmats = [m["name"] for m in ot_rec["baked_materials"]]
+              if py_bmats != ot_bmats:
+                  errs.append(f"[{label}] {port} baked material name order mismatch: py={py_bmats} vs {port}={ot_bmats}")
+              elif len(py_rec["baked_materials"]) != len(ot_rec["baked_materials"]) or any(
+                  not mat_equal(a, b) for a, b in zip(py_rec["baked_materials"], ot_rec["baked_materials"])
+              ):
+                  errs.append(f"[{label}] {port} baked material mismatch (rgb/alpha/double_sided/texture)")
+              return errs
+
+          with tempfile.TemporaryDirectory() as tmp:
+              work = pathlib.Path(tmp)
+              syn_classic = work / "synthetic_order_classic.skp"
+              syn_vff = work / "synthetic_order_vff.skp"
+              build_synthetic_model(create(), syn_classic)
+              build_synthetic_model(create_vff(), syn_vff)
+
+              fixtures = [
+                  ("synthetic_order_classic.skp", syn_classic),
+                  ("synthetic_order_vff.skp", syn_vff),
+                  ("SU_File.skp", repo / "packages/cpp/tests/fixtures/SU_File.skp"),
+                  ("style_transparency_on_2020.skp", repo / "packages/cpp/tests/fixtures/style_transparency_on_2020.skp"),
+                  ("style_transparency_on_2021.skp", repo / "packages/cpp/tests/fixtures/style_transparency_on_2021.skp"),
+                  ("capilla_quiroz_v17.skp", repo / "packages/cpp/tests/fixtures/capilla_quiroz_v17.skp"),
+                  ("gondola_v20.skp", repo / "packages/python/tests/fixtures/gondola_v20.skp"),
+                  ("legacy_v2019_synthetic.skp", repo / "packages/python/tests/fixtures/legacy_v2019_synthetic.skp"),
+                  ("nesting_2021.skp", repo / "packages/python/tests/fixtures/nesting_2021.skp"),
+                  ("instance_textured_paint_2021.skp", repo / "packages/python/tests/fixtures/instance_textured_paint_2021.skp"),
+                  ("garden_studio_su2017.skp", repo / "packages/cpp/tests/fixtures/garden_studio_su2017.skp"),
+                  ("chair_and_table.skp", repo / "examples/web-viewer/samples/chair_and_table.skp"),
+              ]
+              for label, path in fixtures:
+                  if not path.is_file():
+                      raise FileNotFoundError(f"Missing scene parity fixture: {path}")
+
+              manifest = work / "manifest.txt"
+              manifest.write_text("\n".join(str(p) for _, p in fixtures) + "\n", encoding="utf-8")
+
+              # 1. Python (reference)
+              py_records = run_python([p for _, p in fixtures])
+
+              # 2. TypeScript
+              ts_script = work / "instanced_ts.cjs"
+              ts_script.write_text(
+                  """const fs = require('fs');
+          const { buildInstancedScene, buildScene } = require(__TS_PKG__);
+          function dumpNodes(node, out) {
+            out.push([node.name || '', node.definitionName || '', node.meshResourceId || '', node.curveResourceId || '']);
+            for (const c of node.children || []) dumpNodes(c, out);
+          }
+          function mapMats(list) {
+            return list.map(m => {
+              const pbr = (m && m.pbrMetallicRoughness) || {};
+              const bcf = pbr.baseColorFactor || [1, 1, 1, 1];
+              const hasTex = Boolean(pbr.baseColorTexture && typeof pbr.baseColorTexture.index === 'number');
+              return {
+                name: (m && m.name) || '',
+                rgb: bcf.slice(0, 3).map(x => Math.round(Number(x) * 255)),
+                alpha: Number(bcf[3]),
+                double_sided: Boolean(m && m.doubleSided),
+                has_tex: hasTex,
+              };
+            });
+          }
+          const paths = fs.readFileSync(process.argv[2], 'utf-8').split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+          const out = paths.map((p, idx) => {
+            const buf = fs.readFileSync(p);
+            const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+            const s = buildInstancedScene(ab);
+            const b = buildScene(ab);
+            const nodes = [];
+            dumpNodes(s.sceneHierarchy, nodes);
+            return JSON.stringify({
+              idx,
+              meshes: s.meshResources.map(mr => ({
+                id: mr.id,
+                def_name: mr.definitionName || '',
+                prims: mr.primitives.map(pr => ({
+                  mat: pr.materialIndex,
+                  unpainted_back: Boolean(pr.unpaintedBack),
+                  tris: Math.floor(pr.indices.length / 3),
+                })),
+              })),
+              materials: mapMats(s.gltfMaterials),
+              nodes,
+              curves: (s.curveResources || []).map(cr => ({ id: cr.id, def_name: cr.definitionName || '', count: cr.curves.length })),
+              baked_prims: b.glbPrimitives.map(pr => ({
+                mat: pr.materialIndex,
+                unpainted_back: Boolean(pr.unpaintedBack),
+                tris: Math.floor(pr.indices.length / 3),
+              })),
+              baked_materials: mapMats(b.gltfMaterials),
+            });
+          });
+          fs.writeFileSync(process.argv[3], out.join('\\n') + '\\n', 'utf-8');
+          """.replace("__TS_PKG__", json.dumps(str(repo / "packages/typescript/dist/index.js"))),
+                  encoding="utf-8",
+              )
+              ts_out = work / "ts.jsonl"
+              subprocess.check_call(["node", str(ts_script), str(manifest), str(ts_out)])
+
+              # 3. .NET
+              net_dir = work / "net_instanced"
+              net_dir.mkdir()
+              (net_dir / "Driver.csproj").write_text(
+                  """<Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net9.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="__CSPROJ__" />
+            </ItemGroup>
+          </Project>
+          """.replace("__CSPROJ__", str(repo / "packages/dotnet/OpenSkp/OpenSkp.csproj")),
+                  encoding="utf-8",
+              )
+              (net_dir / "Program.cs").write_text(
+                  """using System;
+          using System.Collections.Generic;
+          using System.IO;
+          using System.Linq;
+          using System.Text.Json;
+          using OpenSkp;
+
+          static void DumpNodes(InstancedNode n, List<string[]> outList)
+          {
+              outList.Add(new[] { n.Name ?? "", n.DefinitionName ?? "", n.MeshResourceId ?? "", n.CurveResourceId ?? "" });
+              foreach (var c in n.Children) DumpNodes(c, outList);
+          }
+
+          static List<object> MapMats(IEnumerable<object> rawMats)
+          {
+              var materials = new List<object>();
+              foreach (var rawM in rawMats)
+              {
+                  var m = rawM as IDictionary<string, object>;
+                  string name = m != null && m.TryGetValue("name", out var nv) && nv is string ns ? ns : "";
+                  bool ds = m != null && m.TryGetValue("doubleSided", out var dsv) && dsv is bool dsb && dsb;
+                  var pbr = m != null && m.TryGetValue("pbrMetallicRoughness", out var pv) ? pv as IDictionary<string, object> : null;
+                  int[] rgb = new[] { 255, 255, 255 };
+                  double alpha = 1.0;
+                  if (pbr != null && pbr.TryGetValue("baseColorFactor", out var bcfObj) && bcfObj is double[] bcf && bcf.Length >= 4)
+                  {
+                      rgb = new[] {
+                          (int)Math.Round(bcf[0] * 255.0),
+                          (int)Math.Round(bcf[1] * 255.0),
+                          (int)Math.Round(bcf[2] * 255.0),
+                      };
+                      alpha = bcf[3];
+                  }
+                  bool hasTex = pbr != null && pbr.TryGetValue("baseColorTexture", out var tv) && tv is IDictionary<string, object> td && td.ContainsKey("index");
+                  materials.Add(new { name, rgb, alpha, double_sided = ds, has_tex = hasTex });
+              }
+              return materials;
+          }
+
+          var paths = File.ReadAllLines(args[0]).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+          using var w = new StreamWriter(args[1], false, new System.Text.UTF8Encoding(false));
+          for (int idx = 0; idx < paths.Count; idx++)
+          {
+              var s = SkpFile.BuildInstancedScene(paths[idx]);
+              var b = SkpFile.BuildScene(paths[idx]);
+              var nodes = new List<string[]>();
+              DumpNodes(s.SceneHierarchy, nodes);
+              w.WriteLine(JsonSerializer.Serialize(new
+              {
+                  idx,
+                  meshes = s.MeshResources.Select(mr => new {
+                      id = mr.Id,
+                      def_name = mr.DefinitionName ?? "",
+                      prims = mr.Primitives.Select(pr => new {
+                          mat = pr.MaterialIndex,
+                          unpainted_back = pr.UnpaintedBack,
+                          tris = pr.Indices.Length / 3,
+                      }).ToList(),
+                  }).ToList(),
+                  materials = MapMats(s.GltfMaterials),
+                  nodes,
+                  curves = s.CurveResources.Select(cr => new { id = cr.Id, def_name = cr.DefinitionName ?? "", count = cr.Curves.Count }).ToList(),
+                  baked_prims = b.GlbPrimitives.Select(pr => new {
+                      mat = pr.MaterialIndex,
+                      unpainted_back = pr.UnpaintedBack,
+                      tris = pr.Indices.Length / 3,
+                  }).ToList(),
+                  baked_materials = MapMats(b.GltfMaterials),
+              }));
+          }
+          """,
+                  encoding="utf-8",
+              )
+              net_out = work / "dotnet.jsonl"
+              subprocess.check_call([
+                  "dotnet", "run", "-c", "Release", "--project", str(net_dir / "Driver.csproj"),
+                  "--", str(manifest), str(net_out),
+              ])
+
+              # 4. Dart
+              dart_script = work / "instanced_dart.dart"
+              dart_script.write_text(
+                  """import 'dart:convert';
+          import 'dart:io';
+          import 'package:openskp/openskp.dart';
+
+          void dumpNodes(InstancedNode n, List<List<String>> out) {
+            out.add([n.name, n.definitionName, n.meshResourceId ?? '', n.curveResourceId ?? '']);
+            for (final c in n.children) dumpNodes(c, out);
+          }
+
+          List<Map<String, dynamic>> mapMats(List<Map<String, dynamic>> rawMats) {
+            final materials = <Map<String, dynamic>>[];
+            for (final m in rawMats) {
+              final pbr = (m['pbrMetallicRoughness'] as Map<String, dynamic>?) ?? const {};
+              final bcf = (pbr['baseColorFactor'] as List?) ?? const [1.0, 1.0, 1.0, 1.0];
+              final texObj = pbr['baseColorTexture'] as Map<String, dynamic>?;
+              materials.add({
+                'name': (m['name'] as String?) ?? '',
+                'rgb': [for (var k = 0; k < 3; k++) ((bcf[k] as num).toDouble() * 255.0).round()],
+                'alpha': (bcf[3] as num).toDouble(),
+                'double_sided': m['doubleSided'] == true,
+                'has_tex': texObj != null && texObj['index'] != null,
+              });
+            }
+            return materials;
+          }
+
+          void main(List<String> args) {
+            final paths = File(args[0]).readAsLinesSync().map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+            final lines = <String>[];
+            for (var idx = 0; idx < paths.length; idx++) {
+              final skp = SkpFile.open(paths[idx]);
+              final s = skp.buildInstancedScene();
+              final b = skp.buildScene();
+              final nodes = <List<String>>[];
+              dumpNodes(s.sceneHierarchy, nodes);
+              lines.add(jsonEncode({
+                'idx': idx,
+                'meshes': [
+                  for (final mr in s.meshResources) {
+                    'id': mr.id,
+                    'def_name': mr.definitionName,
+                    'prims': [
+                      for (final pr in mr.primitives) {
+                        'mat': pr.materialIndex,
+                        'unpainted_back': pr.unpaintedBack,
+                        'tris': pr.indices.length ~/ 3,
+                      }
+                    ],
+                  }
+                ],
+                'materials': mapMats(s.gltfMaterials),
+                'nodes': nodes,
+                'curves': [for (final cr in s.curveResources) {'id': cr.id, 'def_name': cr.definitionName, 'count': cr.curves.length}],
+                'baked_prims': [
+                  for (final pr in b.glbPrimitives) {
+                    'mat': pr.materialIndex,
+                    'unpainted_back': pr.unpaintedBack,
+                    'tris': pr.indices.length ~/ 3,
+                  }
+                ],
+                'baked_materials': mapMats(b.gltfMaterials),
+              }));
+            }
+            File(args[1]).writeAsStringSync(lines.join('\\n') + '\\n');
+          }
+          """,
+                  encoding="utf-8",
+              )
+              dart_out = work / "dart.jsonl"
+              subprocess.check_call([
+                  "dart", f"--packages={repo / 'packages/dart/.dart_tool/package_config.json'}",
+                  str(dart_script), str(manifest), str(dart_out),
+              ])
+
+              # 5. C++
+              cpp_dir = work / "cpp_instanced"
+              cpp_dir.mkdir()
+              (cpp_dir / "main.cpp").write_text(
+                  """#include <cmath>
+          #include <cstdio>
+          #include <fstream>
+          #include <iomanip>
+          #include <sstream>
+          #include <string>
+          #include <vector>
+          #include <openskp/openskp.hpp>
+
+          static std::string jstr(const std::string& s) {
+            std::string out = "\\"";
+            for (unsigned char c : s) {
+              if (c == '"') out += "\\\\\\"";
+              else if (c == '\\\\') out += "\\\\\\\\";
+              else if (c == '\\n') out += "\\\\n";
+              else if (c == '\\r') out += "\\\\r";
+              else if (c == '\\t') out += "\\\\t";
+              else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof(b), "\\\\u%04x", c); out += b; }
+              else out.push_back(static_cast<char>(c));
+            }
+            out.push_back('"');
+            return out;
+          }
+
+          static void dump_nodes(const openskp::InstancedNode& n, std::ostringstream& os, bool& first) {
+            if (!first) os << ',';
+            first = false;
+            os << '[' << jstr(n.name) << ',' << jstr(n.definition_name) << ','
+               << jstr(n.mesh_resource_id.value_or("")) << ','
+               << jstr(n.curve_resource_id.value_or("")) << ']';
+            for (const auto& c : n.children) dump_nodes(c, os, first);
+          }
+
+          static void dump_mats(const std::vector<openskp::GltfMaterial>& mats, std::ostringstream& os) {
+            os << '[';
+            for (std::size_t gi = 0; gi < mats.size(); ++gi) {
+              if (gi) os << ',';
+              const auto& m = mats[gi];
+              const auto& bcf = m.pbr_metallic_roughness.base_color_factor;
+              os << "{\\"name\\":" << jstr(m.name) << ",\\"rgb\\":["
+                 << static_cast<int>(std::llround(bcf[0] * 255.0)) << ','
+                 << static_cast<int>(std::llround(bcf[1] * 255.0)) << ','
+                 << static_cast<int>(std::llround(bcf[2] * 255.0)) << "]"
+                 << ",\\"alpha\\":" << std::setprecision(17) << bcf[3]
+                 << ",\\"double_sided\\":" << (m.double_sided ? "true" : "false")
+                 << ",\\"has_tex\\":" << (m.pbr_metallic_roughness.base_color_texture.has_value() ? "true" : "false") << '}';
+            }
+            os << ']';
+          }
+
+          int main(int argc, char** argv) {
+            if (argc < 3) return 2;
+            std::ifstream in(argv[1]);
+            std::ofstream out(argv[2], std::ios::binary);
+            std::string line;
+            std::size_t idx = 0;
+            while (std::getline(in, line)) {
+              while (!line.empty() && (line.back() == '\\r' || line.back() == '\\n')) line.pop_back();
+              if (line.empty()) continue;
+              auto skp = openskp::SkpFile::open(line);
+              auto s = skp.build_instanced_scene();
+              auto b = skp.build_scene();
+              std::ostringstream os;
+              os << "{\\"idx\\":" << idx++ << ",\\"meshes\\":[";
+              for (std::size_t mi = 0; mi < s.mesh_resources.size(); ++mi) {
+                if (mi) os << ',';
+                const auto& mr = s.mesh_resources[mi];
+                os << "{\\"id\\":" << jstr(mr.id) << ",\\"def_name\\":" << jstr(mr.definition_name) << ",\\"prims\\":[";
+                for (std::size_t pi = 0; pi < mr.primitives.size(); ++pi) {
+                  if (pi) os << ',';
+                  const auto& pr = mr.primitives[pi];
+                  os << "{\\"mat\\":" << pr.material_index
+                     << ",\\"unpainted_back\\":" << (pr.unpainted_back ? "true" : "false")
+                     << ",\\"tris\\":" << (pr.indices.size() / 3) << '}';
+                }
+                os << "]}";
+              }
+              os << "],\\"materials\\":";
+              dump_mats(s.gltf_materials, os);
+              os << ",\\"nodes\\":[";
+              bool first = true;
+              dump_nodes(s.scene_hierarchy, os, first);
+              os << "],\\"curves\\":[";
+              for (std::size_t ci = 0; ci < s.curve_resources.size(); ++ci) {
+                if (ci) os << ',';
+                const auto& cr = s.curve_resources[ci];
+                os << "{\\"id\\":" << jstr(cr.id) << ",\\"def_name\\":" << jstr(cr.definition_name)
+                   << ",\\"count\\":" << cr.curves.size() << '}';
+              }
+              os << "],\\"baked_prims\\":[";
+              for (std::size_t pi = 0; pi < b.glb_primitives.size(); ++pi) {
+                if (pi) os << ',';
+                const auto& pr = b.glb_primitives[pi];
+                os << "{\\"mat\\":" << pr.material_index
+                   << ",\\"unpainted_back\\":" << (pr.unpainted_back ? "true" : "false")
+                   << ",\\"tris\\":" << (pr.indices.size() / 3) << '}';
+              }
+              os << "],\\"baked_materials\\":";
+              dump_mats(b.gltf_materials, os);
+              os << "}";
+              out << os.str() << '\\n';
+            }
+            return 0;
+          }
+          """,
+                  encoding="utf-8",
+              )
+              (cpp_dir / "CMakeLists.txt").write_text(
+                  """cmake_minimum_required(VERSION 3.21)
+          project(instanced_parity_driver LANGUAGES C CXX)
+          add_subdirectory("__CPP_REPO__" openskp_build)
+          add_executable(driver main.cpp)
+          target_link_libraries(driver PRIVATE OpenSkp::OpenSkp)
+          """.replace("__CPP_REPO__", (repo / "packages/cpp").as_posix()),
+                  encoding="utf-8",
+              )
+              cpp_build = cpp_dir / "build"
+              subprocess.check_call([
+                  "cmake", "-S", str(cpp_dir), "-B", str(cpp_build),
+                  "-DOPENSKP_BUILD_TESTS=OFF", "-DCMAKE_BUILD_TYPE=Release",
+              ])
+              subprocess.check_call([
+                  "cmake", "--build", str(cpp_build), "--config", "Release", "--target", "driver", "--parallel", "2",
+              ])
+              cpp_bin = cpp_build / "driver"
+              if not cpp_bin.exists():
+                  cpp_bin = cpp_build / "Release" / "driver.exe"
+              cpp_out = work / "cpp.jsonl"
+              subprocess.check_call([str(cpp_bin), str(manifest), str(cpp_out)])
+
+              # 6. Rust
+              rust_dir = work / "rust_instanced"
+              (rust_dir / "src").mkdir(parents=True)
+              (rust_dir / "Cargo.toml").write_text(
+                  """[package]
+          name = "instanced_parity_driver"
+          version = "0.1.0"
+          edition = "2021"
+
+          [dependencies]
+          openskp = { path = __RUST_REPO__ }
+          """.replace("__RUST_REPO__", json.dumps(str(repo / "packages/rust"))),
+                  encoding="utf-8",
+              )
+              (rust_dir / "src/main.rs").write_text(
+                  """use std::env;
+          use std::fmt::Write as _;
+          use std::fs::{self, File};
+          use std::io::{BufWriter, Write};
+          use openskp::{GltfMaterial, InstancedNode, ParseOptions, SkpFile};
+
+          fn jstr(s: &str) -> String {
+              let mut out = String::with_capacity(s.len() + 2);
+              out.push('"');
+              for ch in s.chars() {
+                  match ch {
+                      '"' => out.push_str("\\\\\\""),
+                      '\\\\' => out.push_str("\\\\\\\\"),
+                      '\\n' => out.push_str("\\\\n"),
+                      '\\r' => out.push_str("\\\\r"),
+                      '\\t' => out.push_str("\\\\t"),
+                      c if (c as u32) < 0x20 => { let _ = write!(out, "\\\\u{:04x}", c as u32); }
+                      c => out.push(c),
+                  }
+              }
+              out.push('"');
+              out
+          }
+
+          fn dump_nodes(n: &InstancedNode, out: &mut String, first: &mut bool) {
+              if !*first { out.push(','); }
+              *first = false;
+              let _ = write!(
+                  out, "[{},{},{},{}]",
+                  jstr(&n.name), jstr(&n.definition_name),
+                  jstr(n.mesh_resource_id.as_deref().unwrap_or("")),
+                  jstr(n.curve_resource_id.as_deref().unwrap_or("")),
+              );
+              for c in &n.children { dump_nodes(c, out, first); }
+          }
+
+          fn dump_mats(mats: &[GltfMaterial], out: &mut String) {
+              out.push('[');
+              for (gi, m) in mats.iter().enumerate() {
+                  if gi > 0 { out.push(','); }
+                  let bcf = m.pbr_metallic_roughness.base_color_factor;
+                  let has_tex = m.pbr_metallic_roughness.base_color_texture.is_some();
+                  let _ = write!(
+                      out, "{{\\"name\\":{},\\"rgb\\":[{},{},{}],\\"alpha\\":{:.17},\\"double_sided\\":{},\\"has_tex\\":{}}}",
+                      jstr(&m.name),
+                      (bcf[0] * 255.0).round() as i32, (bcf[1] * 255.0).round() as i32,
+                      (bcf[2] * 255.0).round() as i32, bcf[3],
+                      if m.double_sided { "true" } else { "false" },
+                      if has_tex { "true" } else { "false" },
+                  );
+              }
+              out.push(']');
+          }
+
+          fn main() -> Result<(), Box<dyn std::error::Error>> {
+              let args: Vec<String> = env::args().collect();
+              let manifest = fs::read_to_string(&args[1])?;
+              let mut w = BufWriter::new(File::create(&args[2])?);
+              let opts = ParseOptions::default();
+              for (idx, line) in manifest.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
+                  let skp = SkpFile::open(line)?;
+                  let scene = skp.build_instanced_scene(&opts)?;
+                  let baked = skp.build_scene(&opts)?;
+                  let mut s = String::new();
+                  let _ = write!(s, "{{\\"idx\\":{idx},\\"meshes\\":[");
+                  for (mi, mr) in scene.mesh_resources.iter().enumerate() {
+                      if mi > 0 { s.push(','); }
+                      let _ = write!(s, "{{\\"id\\":{},\\"def_name\\":{},\\"prims\\":[", jstr(&mr.id), jstr(&mr.definition_name));
+                      for (pi, pr) in mr.primitives.iter().enumerate() {
+                          if pi > 0 { s.push(','); }
+                          let _ = write!(
+                              s, "{{\\"mat\\":{},\\"unpainted_back\\":{},\\"tris\\":{}}}",
+                              pr.material_index, if pr.unpainted_back { "true" } else { "false" },
+                              pr.indices.len() / 3
+                          );
+                      }
+                      s.push_str("]}");
+                  }
+                  s.push_str("],\\"materials\\":");
+                  dump_mats(&scene.gltf_materials, &mut s);
+                  s.push_str(",\\"nodes\\":[");
+                  let mut first = true;
+                  dump_nodes(&scene.scene_hierarchy, &mut s, &mut first);
+                  s.push_str("],\\"curves\\":[");
+                  for (ci, cr) in scene.curve_resources.iter().enumerate() {
+                      if ci > 0 { s.push(','); }
+                      let _ = write!(s, "{{\\"id\\":{},\\"def_name\\":{},\\"count\\":{}}}", jstr(&cr.id), jstr(&cr.definition_name), cr.curves.len());
+                  }
+                  s.push_str("],\\"baked_prims\\":[");
+                  for (pi, pr) in baked.glb_primitives.iter().enumerate() {
+                      if pi > 0 { s.push(','); }
+                      let _ = write!(
+                          s, "{{\\"mat\\":{},\\"unpainted_back\\":{},\\"tris\\":{}}}",
+                          pr.material_index, if pr.unpainted_back { "true" } else { "false" },
+                          pr.indices.len() / 3
+                      );
+                  }
+                  s.push_str("],\\"baked_materials\\":");
+                  dump_mats(&baked.gltf_materials, &mut s);
+                  s.push('}');
+                  writeln!(w, "{s}")?;
+              }
+              Ok(())
+          }
+          """,
+                  encoding="utf-8",
+              )
+              subprocess.check_call([
+                  "cargo", "build", "--release", "-j", "2",
+                  "--manifest-path", str(rust_dir / "Cargo.toml"),
+                  "--target-dir", str(rust_dir / "target"),
+              ])
+              rust_bin = rust_dir / "target/release/instanced_parity_driver"
+              if not rust_bin.exists():
+                  rust_bin = rust_dir / "target/release/instanced_parity_driver.exe"
+              rust_out = work / "rust.jsonl"
+              subprocess.check_call([str(rust_bin), str(manifest), str(rust_out)])
+
+              def load_records(path: pathlib.Path):
+                  return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+              port_outputs = {
+                  "ts": load_records(ts_out),
+                  "dotnet": load_records(net_out),
+                  "dart": load_records(dart_out),
+                  "cpp": load_records(cpp_out),
+                  "rust": load_records(rust_out),
+              }
+
+              failures = []
+              for idx, (label, _) in enumerate(fixtures):
+                  py_rec = py_records[idx]
+                  file_ok = True
+                  for port, recs in port_outputs.items():
+                      errs = check_order_parity(label, port, py_rec, recs[idx])
+                      if errs:
+                          failures.extend(errs)
+                          file_ok = False
+                  if file_ok:
+                      print(
+                          f"  PASS [scene-parity]: {label} "
+                          f"(inst_meshes={len(py_rec['meshes'])}, "
+                          f"baked_prims={len(py_rec['baked_prims'])}, "
+                          f"baked_mats={len(py_rec['baked_materials'])}, "
+                          f"tris={sum(p['tris'] for p in py_rec['baked_prims'])}; all 6 ports match by position)"
+                      )
+
+              if failures:
+                  print("\nSCENE PARITY CHECK FAILED:", file=sys.stderr)
+                  for f in failures:
+                      print(f"  - {f}", file=sys.stderr)
+                  sys.exit(1)
+
+              print(f"\nAll 6 ports passed instanced + baked scene parity checks across all {len(fixtures)} models.")
           PY
 
   required:

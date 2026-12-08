@@ -146,7 +146,7 @@ namespace OpenSkp
     /// <summary>3D point convenience alias - a plain (X, Y, Z) tuple in
     /// inches, matching the rest of this codebase's own tuple convention
     /// (see Scene.cs).</summary>
-    public static class SkpCreate
+    public static partial class SkpCreate
     {
         /// <summary>Start building a new legacy-format (v17) .skp file from
         /// scratch.
@@ -598,6 +598,15 @@ namespace OpenSkp
                 if (Math.Abs(nx * p.X + ny * p.Y + nz * p.Z - d) > tol) return false;
             }
             return true;
+        }
+
+        internal static double PositiveRadius(double radius)
+        {
+            if (radius <= 0.0)
+            {
+                throw new SkpWriteException($"a curve radius must be positive, got {radius}");
+            }
+            return radius;
         }
 
         internal static int DetectImageSubtype(byte[] imageBytes)
@@ -2855,6 +2864,7 @@ namespace OpenSkp
                 throw new SkpWriteException($"num_segments must be between 3 and 255, got {numSegments}");
             }
             normal = CreateMath.Normalize3(normal);
+            radius = CreateMath.PositiveRadius(radius);
             var writer = Skp.DefinitionWriter!;
             var (u, w) = CreateMath.CircleBasis(normal);
             var xAxis = (radius * u.X, radius * u.Y, radius * u.Z);
@@ -2890,6 +2900,7 @@ namespace OpenSkp
                 throw new SkpWriteException("start_angle and end_angle must differ - use AddCircle for a full circle");
             }
             normal = CreateMath.Normalize3(normal);
+            radius = CreateMath.PositiveRadius(radius);
             var writer = Skp.DefinitionWriter!;
             var (u, w) = CreateMath.CircleBasis(normal);
             var xAxis = (radius * u.X, radius * u.Y, radius * u.Z);
@@ -3454,6 +3465,11 @@ namespace OpenSkp
             ValidateByteRange(rgba.G, nameof(rgba.G));
             ValidateByteRange(rgba.B, nameof(rgba.B));
             ValidateByteRange(rgba.A, nameof(rgba.A));
+            if (rgba.A < 255)
+            {
+                if (!opacity.HasValue) opacity = rgba.A / 255.0;
+                rgba = (rgba.R, rgba.G, rgba.B, 255);
+            }
             var resolvedDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             int slot = _materialWriter.WriteMaterial(name, ((byte)rgba.R, (byte)rgba.G, (byte)rgba.B, (byte)rgba.A), opacity, resolvedDicts);
             MaterialsByName[name] = slot;
@@ -4145,6 +4161,7 @@ namespace OpenSkp
                 throw new SkpWriteException($"num_segments must be between 3 and 255, got {numSegments}");
             }
             normal = CreateMath.Normalize3(normal);
+            radius = CreateMath.PositiveRadius(radius);
             var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             var scaledFront = CreateMath.ScalePins(frontUv, AppliedSizes, material);
             var scaledBack = CreateMath.ScalePins(backUv, AppliedSizes, backMaterial);
@@ -4187,6 +4204,7 @@ namespace OpenSkp
                 throw new SkpWriteException("start_angle and end_angle must differ - use AddCircle for a full circle");
             }
             normal = CreateMath.Normalize3(normal);
+            radius = CreateMath.PositiveRadius(radius);
             EnsureGeometryWriter();
             var (u, w) = CreateMath.CircleBasis(normal);
             var xAxis = (radius * u.X, radius * u.Y, radius * u.Z);

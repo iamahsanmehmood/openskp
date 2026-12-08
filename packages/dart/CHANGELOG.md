@@ -5,6 +5,43 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Writer RGBA alpha as opacity and positive curve radius check:** `addMaterial`
+  now writes an RGBA colour with alpha below 255 and no `opacity` as the
+  material's opacity (`a / 255`, `use_opacity` on) and stores colour alpha `255`
+  (an explicit `opacity` wins while still storing colour alpha `255`), matching
+  Python (#841, #837) and verified with SketchUp 2025's C API; `addCircle` and
+  `addArc` (at root and on component definitions) now throw `SkpWriteError` for
+  a zero or negative radius (`<= 0`) while leaving the builder usable (#856,
+  #845) (**Changed results:** RGBA materials with `a < 255` now round-trip with
+  `color.a == 255` and `transparency == a / 255`, and non-positive circle/arc
+  radii are rejected) (#285).
+
+- **COLLADA 1.4.1 (`.dae`) and Google Earth KMZ export:** added `toDae`,
+  `exportDae`, `DaeDocument`, `GeoLocation`, `locationFromAttributes`,
+  `locationFromModel`, `defaultKmzInclude`, `toKml`, `toKmzBytes`, and
+  `exportKmz` matching Python's COLLADA 1.4.1 (Z-up metres, normals, UVs,
+  textures, `GOOGLEEARTH/double_sided`) and geo-located KMZ output (#285).
+
+- **Pre-2014 classic `CImage` records and overstated definition counts:**
+  `LegacyReaders.readImage` now gates the 16-byte GUID on `ar.ver >= 14`
+  (SketchUp 2014+, matching `CComponentInstance` and `CGroup`) and the
+  source-path string on `ar.ver >= 5` (or an inline string marker), and the
+  classic definition loop stops when `definitionStartsAt` is false so files
+  whose declared definition count exceeds the following definitions do not
+  misread the root entity count (**Changed results:** previously refused or
+  truncated SketchUp 4/7/8 files with images or overstated definition counts
+  now parse cleanly; existing files are unchanged) (#853).
+
+- **Hard-edge vertex normals:** `buildLocalFaceGroups` now includes the
+  face side's normal (quantized to 6 decimal places, ties-to-even) in the
+  vertex deduplication key, so faces meeting at a hard edge whose UVs
+  coincide (such as corners at the origin) split into separate output
+  vertices carrying each face's own normal instead of averaging across
+  the crease (**Changed results:** scene and export vertex counts increase
+  at previously merged hard-edge corners, e.g. a plain box at the origin
+  now emits 24 vertices instead of 19; triangle counts are unchanged)
+  (#850).
+
 - **Classic linear dimensions attached inside components/groups and on edges,
   faces, and guides:** `Dimension.a` and `Dimension.b` in classic (SketchUp 3 to
   2020) files now follow instance paths (`CComponentInstance` / `CGroup`,
@@ -15,6 +52,13 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   `null` endpoints on classic component-attached or edge/face/guide dimensions
   now populate, e.g. `capilla_quiroz_v17.skp` goes from 2/28 unresolved to 0/28;
   2021+ VFF files are unchanged) (#840).
+
+- **Classic scenes saved by SketchUp 2025:** `legacy_pages.dart` now accepts
+  capture-flag bit `0x200` (`SUSceneSetUseEnvironment`, mask `0x3FF`), so
+  classic `.skp` files saved down from SketchUp 2025 return all saved scenes,
+  cameras, hidden layers, and hidden entities instead of `0` scenes
+  (**Changed results** for SketchUp 2025 saves in classic format) (#836).
+
 - **2021+ VFF texture image lookup order and PBR map exclusion:**
   `Geometry._extractTexture` now checks `textureFilename` first, then
   `<mat:images><mat:image path>` (with or without leading `./`, in the same
@@ -23,6 +67,8 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   `<mat:pbrMR>` (`normal_texture`, `roughness_texture`, `metallic_texture`,
   `occlusion_texture`), matching `SUTextureGetImageRep` (**Changed results**
   for 2025 PBR materials sharing colour textures across folders) (#285).
+- Added `Edge.castsShadows` (default `true`) for both 2021+ VFF (`D307` bit `0x02`, `true` when absent) and classic MFC (`CDrawBase` byte 3; SketchUp 3 files read `true`) files (#835).
+- Classes that **implement** `Edge` need the new `castsShadows` getter.
 
 ## 1.8.0
 

@@ -1,6 +1,6 @@
 <div align="center">
 
-**English** · [Português (Brasil)](README.pt-BR.md)
+**English** · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md)
 
 <img src="assets/logo.png" width="150" alt="OpenSKP logo"/>
 
@@ -281,7 +281,7 @@ version.
 | Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
-| Dataset builder, provenance report and `openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Dataset builder, provenance report, `openskp scrub`, `openskp info --health`, and `openskp purge` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### Real SketchUp file version support
@@ -811,6 +811,53 @@ OpenSKP ships tools, not collected models: whether a set of `.skp` models may
 be used for training depends on where they came from and on their terms. See
 **[docs/DATASET.md](docs/DATASET.md)** for the full record and `.npz` schema.
 
+### Model Health Report (Python)
+
+Python includes `openskp.health_report(path_or_model)` and
+`openskp info --health [--json] file.skp` to inspect per-definition and
+whole-model geometry, definition, material, tag, size, container-damage, and
+reference facts — solids (every edge used by two faces, plus manifold status
+with no nested placements), open/stray/non-manifold/zero-length edges,
+unused/unreachable/empty definitions, duplicate/unused/missing-texture
+materials, unused tags, where the file size goes (heaviest and unused
+definitions, textures, attribute dictionaries, and estimated purge savings),
+damage checks (`model.dat` over 4 GiB, wrong TLV/ZIP size words, VFF integrity
+word, bad ZIP CRCs, classic truncation and partial reads), broken definition,
+material, and style references, and a plain verdict (`fine` / `purge would
+save ...` / `needs repair`) — each paired with the exact binary record, TLV
+tag path, or ZIP entry where it was found:
+
+```bash
+openskp info --health my_model.skp
+openskp info --health --json my_model.skp
+```
+
+See **[docs/HEALTH.md](docs/HEALTH.md)** for every reported field, source, and
+SketchUp C SDK counterpart.
+
+### Purge Unused Data (Python)
+
+Python includes `openskp.purge(src, dst=None, *, dry_run=False)` and
+`openskp purge` to write a smaller copy of a SketchUp 2021+ (VFF) `.skp` file
+without unused component/group definitions (including nested definitions placed
+only inside other unused definitions), unused paint materials and their embedded
+image files, unused tags (layers), empty tag folders, unused styles and their
+archive folders, or thumbnails referenced only by removed definitions — streaming
+`model.dat` one definition at a time so files over 4 GiB can be purged in
+bounded memory while copying every kept record verbatim and never modifying the
+input file:
+
+```bash
+openskp purge my_model.skp --dry-run
+openskp purge my_model.skp my_model_purged.skp
+openskp purge my_model.skp my_model_purged.skp --json
+```
+
+See **[docs/PURGE.md](docs/PURGE.md)** for what is removed and kept (including
+selected-material `30D6` handling, active-tag reset, scene tag/folder/style
+preservation, and shared asset protection), Python API fields, and current
+limitations.
+
 ---
 
 ## 📖 Documentation
@@ -830,6 +877,8 @@ The full source for each topic also lives here as plain Markdown:
 | [Observability Guide](docs/OBSERVABILITY.md) | Progress reporting + structured errors, in depth |
 | [File Provenance](docs/PROVENANCE.md) | Inspect `.skp` provenance traces and write a copy without them (`provenance_report`, `scrub`, `openskp info --provenance`, `openskp scrub`) |
 | [Dataset Builder](docs/DATASET.md) | Turn folders of `.skp` files into deterministic JSONL, NumPy `.npz` arrays, and optional Parquet for ML pipelines (`openskp.dataset.build`, `openskp dataset build`) |
+| [Model Health](docs/HEALTH.md) | Per-definition and model-wide solids, open/stray/non-manifold edges, unused definitions, duplicate/unused materials, unused tags, size breakdown and purge estimate, container/TLV damage checks, broken references, and verdict (`health_report`, `openskp info --health`) |
+| [Purge Unused Data](docs/PURGE.md) | Streaming removal of unused definitions, materials, tags, empty tag folders, styles, and thumbnails from 2021+ `.skp` files without rebuilding the model (`purge`, `PurgeResult`, `openskp purge`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

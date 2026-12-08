@@ -53,7 +53,7 @@ namespace OpenSkp
             public List<double[]> NormalsAccum = new List<double[]>();
             public List<long[]> LocalFaces = new List<long[]>();
             public List<uint> BackTriangles = new List<uint>();
-            public Dictionary<(long VId, double U, double V), int> LocalVMap = new Dictionary<(long, double, double), int>();
+            public Dictionary<(long VId, double U, double V, long Nx, long Ny, long Nz), int> LocalVMap = new Dictionary<(long, double, double, long, long, long), int>();
         }
 
         /// <summary>Everything BuildLocalFaceGroups needs from its caller
@@ -87,6 +87,11 @@ namespace OpenSkp
             /// emitted (off by default).</summary>
             public bool IncludeHidden;
         }
+
+        private static long QuantizeNormal(double c) =>
+            (!double.IsNaN(c) && !double.IsInfinity(c) && Math.Abs(c) <= 1e12)
+                ? (long)Math.Round(c * 1e6, MidpointRounding.ToEven)
+                : 0L;
 
         private static readonly double[] IdentityUvTransform = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 
@@ -455,12 +460,16 @@ namespace OpenSkp
                 double tileW = (texW.HasValue && texW.Value > 1e-9) ? texW.Value : 1.0;
                 double tileH = (texH.HasValue && texH.Value > 1e-9) ? texH.Value : 1.0;
                 (double X, double Y, double Z) sideNormal = reverse ? (-fn.X, -fn.Y, -fn.Z) : fn;
+                long nx = QuantizeNormal(sideNormal.X);
+                long ny = QuantizeNormal(sideNormal.Y);
+                long nz = QuantizeNormal(sideNormal.Z);
 
-                // Vertices are deduped per (vId, uv) rather than just vId:
-                // UVs are inherently per-face, so a vertex position shared
-                // by two faces that disagree on texture mapping must
-                // become two distinct output vertices (glTF requires
-                // position/normal/uv aligned per index).
+                // Vertices are deduped per (vId, uv, quantized normal): UVs
+                // and hard-edge normals are per-face, so a vertex position
+                // shared by two faces that disagree on texture mapping or
+                // face normal becomes two distinct output vertices instead
+                // of averaging normals across a hard edge (#850; glTF
+                // requires position/normal/uv aligned per index).
                 var faceLocalMap = new Dictionary<long, int>();
                 foreach (var tri in triangles)
                 {
@@ -473,7 +482,7 @@ namespace OpenSkp
                         {
                             var p = builder.Vertices[vId];
                             var (u, v) = ComputeFaceUv(p, xr, yr, uvTransform, tileW, tileH);
-                            var vkey = (vId, u, v);
+                            var vkey = (vId, u, v, nx, ny, nz);
                             if (!group.LocalVMap.TryGetValue(vkey, out idx))
                             {
                                 group.LocalVerts.Add(p);

@@ -1,7 +1,7 @@
 //! Public entry points (`parser.hpp` / `parser.cpp`).
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::errors::SkpParseError;
 use crate::instanced_scene::InstancedScene;
@@ -36,10 +36,19 @@ pub fn build_instanced_scene(
 
 /// In-memory handle for repeatedly parsing or baking one SKP source. Each call
 /// starts from the original bytes and performs an independent parse.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SkpFile {
     data: ByteBuffer,
+    path: Option<PathBuf>,
 }
+
+impl PartialEq for SkpFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.data == other.data
+    }
+}
+
+impl Eq for SkpFile {}
 
 impl SkpFile {
     /// Reads an SKP file into memory, checking the (case-insensitive) `.skp`
@@ -48,7 +57,8 @@ impl SkpFile {
     /// Errors: `NotFound` when the path does not exist, `InvalidInput` for
     /// another extension, and the underlying error when reading fails.
     pub fn open(path: impl AsRef<Path>) -> io::Result<SkpFile> {
-        let full = std::path::absolute(path.as_ref())?;
+        let orig = path.as_ref().to_path_buf();
+        let full = std::path::absolute(&orig)?;
         if !full.exists() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -68,12 +78,23 @@ impl SkpFile {
         let data = std::fs::read(&full).map_err(|e| {
             io::Error::new(e.kind(), format!("Cannot open: {}: {e}", full.display()))
         })?;
-        Ok(SkpFile { data })
+        Ok(SkpFile {
+            data,
+            path: Some(orig),
+        })
     }
 
     /// A handle owning bytes already in memory.
     pub fn from_buffer(buffer: ByteBuffer) -> SkpFile {
-        SkpFile { data: buffer }
+        SkpFile {
+            data: buffer,
+            path: None,
+        }
+    }
+
+    /// Source file path when opened via [`SkpFile::open`], or `None` for [`SkpFile::from_buffer`].
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     /// The source bytes.

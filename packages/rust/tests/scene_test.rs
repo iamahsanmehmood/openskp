@@ -119,7 +119,7 @@ fn uses_one_double_sided_primitive_when_face_materials_match() {
         scene.gltf_materials[0]
             .pbr_metallic_roughness
             .base_color_factor[3],
-        128.0 / 255.0
+        0.5
     );
 }
 
@@ -138,11 +138,11 @@ fn preserves_distinct_front_and_back_face_materials() {
         if factor[0] == 10.0 / 255.0 {
             found_front = true;
             assert!(primitive.normals[1] > 0.0);
-            assert_eq!(factor[3], 128.0 / 255.0);
+            assert_eq!(factor[3], 0.5);
         } else if factor[0] == 40.0 / 255.0 {
             found_back = true;
             assert!(primitive.normals[1] < 0.0);
-            assert_eq!(factor[3], 64.0 / 255.0);
+            assert_eq!(factor[3], 0.25);
         }
     }
     assert!(found_front);
@@ -176,7 +176,7 @@ fn propagates_raw_color_alpha_byte_into_base_color_factor() {
     let alpha = scene.gltf_materials[0]
         .pbr_metallic_roughness
         .base_color_factor[3];
-    assert!((alpha - 128.0 / 255.0).abs() <= 1.0 / 255.0);
+    assert_eq!(alpha, 128.0 / 255.0);
 }
 
 #[test]
@@ -481,8 +481,8 @@ fn an_instanced_definition_is_shared_per_paint_color() {
         .map(|n| n.mesh_resource_id.clone().unwrap())
         .collect();
     assert_eq!(ids, ["mesh_0", "mesh_0", "mesh_1"]);
-    assert_eq!(scene.mesh_resources[0].variant_key, "1|136,136,136,255");
-    assert_eq!(scene.mesh_resources[1].variant_key, "1|40,50,60,64|back");
+    assert_eq!(scene.mesh_resources[0].variant_key, "1|136,136,136");
+    assert_eq!(scene.mesh_resources[1].variant_key, "1|40,50,60|back|0.25");
     assert_eq!(scene.scene_hierarchy.mesh_resource_id, None);
     let bounds = scene.bounds.unwrap();
     assert_eq!(bounds.min, [0.0, 0.0, f64::from(-0.0254f32)]);
@@ -607,4 +607,157 @@ fn face_bounded_edges_are_not_curve_sets() {
     assert!(scene.curve_sets.is_empty());
     let instanced = build_instanced_scene_raw(triangle_with_materials(false), &opts()).unwrap();
     assert!(instanced.curve_resources.is_empty());
+}
+
+#[test]
+fn registers_unpainted_front_material_before_back_material_in_baked_scene() {
+    let mut parsed = RawParsed {
+        face_colors: Some(([255, 255, 255], [164, 178, 187])),
+        ..Default::default()
+    };
+    let b = &mut parsed.root.builder;
+    b.vertices = [
+        (1, [0.0, 0.0, 0.0]),
+        (2, [1.0, 0.0, 0.0]),
+        (3, [0.0, 1.0, 0.0]),
+    ]
+    .into();
+    b.edges = [
+        (10, (Some(1), Some(2))),
+        (11, (Some(2), Some(3))),
+        (12, (Some(3), Some(1))),
+    ]
+    .into();
+    b.add_face(
+        20,
+        RawFace {
+            loops: vec![vec![co(10), co(11), co(12)]],
+            normal: [0.0, 0.0, 1.0],
+            ..Default::default()
+        },
+    );
+
+    let scene = build_scene_raw(parsed, &opts()).unwrap();
+    assert_eq!(scene.glb_primitives.len(), 2);
+    assert_eq!(scene.gltf_materials.len(), 2);
+    assert!(!scene.glb_primitives[0].unpainted_back);
+    assert_eq!(scene.glb_primitives[0].material_index, 0);
+    assert!(scene.glb_primitives[1].unpainted_back);
+    assert_eq!(scene.glb_primitives[1].material_index, 1);
+    assert_eq!(
+        scene.gltf_materials[0]
+            .pbr_metallic_roughness
+            .base_color_factor[0],
+        1.0
+    );
+    assert_eq!(
+        scene.gltf_materials[1]
+            .pbr_metallic_roughness
+            .base_color_factor[0],
+        164.0 / 255.0
+    );
+}
+
+#[test]
+fn preserves_full_precision_material_opacity_without_byte_quantization() {
+    let make_parsed = || {
+        let mut parsed = RawParsed::default();
+        let b = &mut parsed.root.builder;
+        b.vertices = [
+            (1, [0.0, 0.0, 0.0]),
+            (2, [1.0, 0.0, 0.0]),
+            (3, [0.0, 1.0, 0.0]),
+            (4, [2.0, 0.0, 0.0]),
+            (5, [3.0, 0.0, 0.0]),
+            (6, [2.0, 1.0, 0.0]),
+        ]
+        .into();
+        b.edges = [
+            (10, (Some(1), Some(2))),
+            (11, (Some(2), Some(3))),
+            (12, (Some(3), Some(1))),
+            (13, (Some(4), Some(5))),
+            (14, (Some(5), Some(6))),
+            (15, (Some(6), Some(4))),
+        ]
+        .into();
+        b.add_face(
+            20,
+            RawFace {
+                loops: vec![vec![co(10), co(11), co(12)]],
+                normal: [0.0, 0.0, 1.0],
+                material_id: Some(100),
+                back_material_id: Some(100),
+                ..Default::default()
+            },
+        );
+        b.add_face(
+            21,
+            RawFace {
+                loops: vec![vec![co(13), co(14), co(15)]],
+                normal: [0.0, 0.0, 1.0],
+                material_id: Some(200),
+                back_material_id: Some(200),
+                ..Default::default()
+            },
+        );
+        // Both 0.300 and 0.301 round to byte 77 (77/255 = 0.30196078...) under
+        // 8-bit quantization; both must preserve exact f64 opacity and remain
+        // distinct materials.
+        parsed.material_id_to_name.insert(100, "GlassA".into());
+        parsed.materials.insert(
+            "GlassA".into(),
+            Arc::new(RawMaterial {
+                name: "Glass".into(),
+                r: 40,
+                g: 120,
+                b: 200,
+                transparency: 0.3,
+                ..Default::default()
+            }),
+        );
+        parsed.material_id_to_name.insert(200, "GlassB".into());
+        parsed.materials.insert(
+            "GlassB".into(),
+            Arc::new(RawMaterial {
+                name: "Glass".into(),
+                r: 40,
+                g: 120,
+                b: 200,
+                transparency: 0.301,
+                ..Default::default()
+            }),
+        );
+        parsed
+    };
+
+    let baked = build_scene_raw(make_parsed(), &opts()).unwrap();
+    assert_eq!(baked.gltf_materials.len(), 2);
+    assert_eq!(
+        baked.gltf_materials[0]
+            .pbr_metallic_roughness
+            .base_color_factor[3],
+        0.3
+    );
+    assert_eq!(
+        baked.gltf_materials[1]
+            .pbr_metallic_roughness
+            .base_color_factor[3],
+        0.301
+    );
+
+    let inst = build_instanced_scene_raw(make_parsed(), &opts()).unwrap();
+    assert_eq!(inst.gltf_materials.len(), 2);
+    assert_eq!(
+        inst.gltf_materials[0]
+            .pbr_metallic_roughness
+            .base_color_factor[3],
+        0.3
+    );
+    assert_eq!(
+        inst.gltf_materials[1]
+            .pbr_metallic_roughness
+            .base_color_factor[3],
+        0.301
+    );
 }
