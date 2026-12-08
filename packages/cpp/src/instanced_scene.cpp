@@ -483,13 +483,16 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
         if (d != p.definitions.end()) {
           active.insert(*i.ref_idx);
           node.definition_name = d->second.name;
-          node.mesh_resource_id = mesh_resource_for_builder(d->second.builder, d->second.name,
-                                                            *i.ref_idx, inst_material, l_name);
           node.children = walk(d->second.builder, *i.ref_idx, new_matrix, l_name, inst_material);
           if (l_name == "Layer0" && node.children.empty()) {
             const auto& child_summary = get_face_layer_summary(*i.ref_idx, d->second.builder);
             if (child_summary.uniform_layer) node.layer = *child_summary.uniform_layer;
           }
+          // After the children (post-order), matching Python's
+          // instanced_scene.py so mesh_resources, gltf_materials and
+          // curve_resources register in identical order across ports.
+          node.mesh_resource_id = mesh_resource_for_builder(d->second.builder, d->second.name,
+                                                            *i.ref_idx, inst_material, l_name);
           node.curve_resource_id =
               curve_resource_for_builder(d->second.builder, d->second.name, *i.ref_idx, l_name);
           active.erase(*i.ref_idx);

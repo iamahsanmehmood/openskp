@@ -339,5 +339,176 @@ TEST(InstancedNodeHidden, WriterAndFragmentsRoundTrip) {
   check_unset(rebuilt.scene_hierarchy);
 }
 
+TEST(InstancedSceneOrder, PreservesFaceEncounterOrderAndPostOrderTraversal) {
+  auto builder = create();
+  // Colors chosen in non-RGB-sorted order so std::map<GroupKey, Group> would
+  // reorder them into [Dark, Mid, Warm, White] instead of face-encounter order.
+  const int white = builder->add_material("White", Color3{240, 235, 230});
+  const int dark = builder->add_material("Dark", Color3{30, 35, 40});
+  const int warm = builder->add_material("Warm", Color3{190, 110, 60});
+  const int mid = builder->add_material("Mid", Color3{90, 140, 70});
+  const int child_mat = builder->add_material("ChildMat", Color3{200, 180, 160});
+  const int parent_mat = builder->add_material("ParentMat", Color3{40, 60, 80});
+  const int root_mat = builder->add_material("RootMat", Color3{120, 130, 140});
+
+  const auto quad_at = [](double x) -> std::vector<Point3> {
+    return {{x, 0, 0}, {x + 10, 0, 0}, {x + 10, 10, 0}, {x, 10, 0}};
+  };
+  const auto face_with = [](int mat) {
+    FaceOptions opts;
+    opts.material = mat;
+    opts.back_material = mat;
+    return opts;
+  };
+
+  auto& child = builder->add_component_definition("Child");
+  child.add_face(quad_at(0), face_with(child_mat));
+  child.close();
+
+  auto& parent = builder->add_component_definition("Parent");
+  parent.add_face(quad_at(0), face_with(parent_mat));
+  InstanceOptions child_inst;
+  child_inst.name = "ChildInst";
+  child_inst.translation = {20, 0, 0};
+  parent.add_instance(child, child_inst);
+  parent.close();
+
+  auto& palette = builder->add_component_definition("Palette");
+  palette.add_face(quad_at(0), face_with(white));
+  palette.add_face(quad_at(20), face_with(dark));
+  palette.add_face(quad_at(40), face_with(warm));
+  palette.add_face(quad_at(60), face_with(mid));
+  palette.close();
+
+  InstanceOptions parent_inst;
+  parent_inst.name = "ParentInst";
+  builder->add_instance(parent, parent_inst);
+  InstanceOptions palette_inst;
+  palette_inst.name = "PaletteInst";
+  palette_inst.translation = {0, 40, 0};
+  builder->add_instance(palette, palette_inst);
+  builder->add_face(quad_at(0), face_with(root_mat));
+
+  const auto scene = SkpFile::from_buffer(builder->to_bytes()).build_instanced_scene();
+
+  // Post-order mesh registration (Child before Parent, then Palette, then ROOT_MODEL)
+  // matches Python's build_instanced_scene().
+  std::vector<std::string> mesh_names;
+  for (const auto& m : scene.mesh_resources) mesh_names.push_back(m.definition_name);
+  EXPECT_EQ(mesh_names, (std::vector<std::string>{"Child", "Parent", "Palette", "ROOT_MODEL"}));
+
+  // Palette's primitives and global gltf_materials follow face-encounter order,
+  // not RGB-sorted order.
+  std::vector<std::string> mat_names;
+  for (const auto& m : scene.gltf_materials) mat_names.push_back(m.name);
+  EXPECT_EQ(mat_names, (std::vector<std::string>{"ChildMat", "ParentMat", "White", "Dark", "Warm",
+                                                 "Mid", "RootMat"}));
+
+  ASSERT_EQ(scene.mesh_resources[2].primitives.size(), 4u);
+  std::vector<std::size_t> palette_mats;
+  for (const auto& p : scene.mesh_resources[2].primitives) palette_mats.push_back(p.material_index);
+  EXPECT_EQ(palette_mats, (std::vector<std::size_t>{2, 3, 4, 5}));
+
+  EXPECT_EQ(scene.scene_hierarchy.mesh_resource_id, std::optional<std::string>("mesh_3"));
+  ASSERT_EQ(scene.scene_hierarchy.children.size(), 2u);
+  EXPECT_EQ(scene.scene_hierarchy.children[0].name, "ParentInst");
+  EXPECT_EQ(scene.scene_hierarchy.children[0].mesh_resource_id,
+            std::optional<std::string>("mesh_1"));
+  ASSERT_EQ(scene.scene_hierarchy.children[0].children.size(), 1u);
+  EXPECT_EQ(scene.scene_hierarchy.children[0].children[0].name, "ChildInst");
+  EXPECT_EQ(scene.scene_hierarchy.children[0].children[0].mesh_resource_id,
+            std::optional<std::string>("mesh_0"));
+  EXPECT_EQ(scene.scene_hierarchy.children[1].name, "PaletteInst");
+  EXPECT_EQ(scene.scene_hierarchy.children[1].mesh_resource_id,
+            std::optional<std::string>("mesh_2"));
+}
+
+TEST(InstancedSceneOrder, MatchesPythonOrderOnClassicAndVffFixtures) {
+  auto collect_order = [](const char* fixture_name) {
+    const auto scene = SkpFile::open(test::fixture(fixture_name)).build_instanced_scene();
+    std::vector<std::string> mesh_names;
+    std::vector<std::vector<std::size_t>> prim_mats;
+    for (const auto& mr : scene.mesh_resources) {
+      mesh_names.push_back(mr.definition_name);
+      std::vector<std::size_t> mats;
+      for (const auto& pr : mr.primitives) mats.push_back(pr.material_index);
+      prim_mats.push_back(std::move(mats));
+    }
+    std::vector<std::string> mat_names;
+    for (const auto& m : scene.gltf_materials) mat_names.push_back(m.name);
+    std::vector<std::pair<std::string, std::string>> nodes;
+    std::function<void(const InstancedNode&)> walk = [&](const InstancedNode& n) {
+      nodes.emplace_back(n.name, n.mesh_resource_id.value_or(""));
+      for (const auto& c : n.children) walk(c);
+    };
+    walk(scene.scene_hierarchy);
+    return std::make_tuple(std::move(mesh_names), std::move(prim_mats), std::move(mat_names),
+                           std::move(nodes));
+  };
+
+  {
+    const auto [meshes, prims, mats, nodes] = collect_order("nesting_2021.skp");
+    EXPECT_EQ(meshes, (std::vector<std::string>{"Group", "Shelf", "Group2"}));
+    EXPECT_EQ(prims, (std::vector<std::vector<std::size_t>>{{0, 1}, {0, 1}, {0, 1}}));
+    EXPECT_EQ(mats, (std::vector<std::string>{"", ""}));
+    EXPECT_EQ(nodes,
+              (std::vector<std::pair<std::string, std::string>>{
+                  {"ROOT", ""}, {"Outer", "mesh_2"}, {"Shelf", "mesh_1"}, {"Inner", "mesh_0"}}));
+  }
+  {
+    const auto [meshes, prims, mats, nodes] = collect_order("instance_textured_paint_2021.skp");
+    EXPECT_EQ(meshes, (std::vector<std::string>{"PanelDef", "PanelDef", "PanelDef", "LeafDef",
+                                                "LeafDef", "Group"}));
+    EXPECT_EQ(prims,
+              (std::vector<std::vector<std::size_t>>{{0, 1}, {2, 1}, {3, 4, 1}, {0}, {2}, {0}}));
+    EXPECT_EQ(mats, (std::vector<std::string>{"BrickTex", "GlassSolid", "WoodTex", "", ""}));
+    EXPECT_EQ(nodes, (std::vector<std::pair<std::string, std::string>>{{"ROOT", ""},
+                                                                       {"BrickPanel", "mesh_0"},
+                                                                       {"WoodPanel", "mesh_1"},
+                                                                       {"PlainPanel", "mesh_2"},
+                                                                       {"OuterInst", ""},
+                                                                       {"ChildInherits", "mesh_3"},
+                                                                       {"ChildOverrides", "mesh_4"},
+                                                                       {"BrickGroup", "mesh_5"}}));
+  }
+  {
+    const auto [meshes, prims, mats, nodes] = collect_order("legacy_v2019_synthetic.skp");
+    EXPECT_EQ(meshes, (std::vector<std::string>{"Frame", "InnerFrame", "Panel", "Post"}));
+    EXPECT_EQ(prims, (std::vector<std::vector<std::size_t>>{{0, 1}, {2, 1}, {2, 1}, {2, 1}}));
+    EXPECT_EQ(mats, (std::vector<std::string>{"Red", "", ""}));
+    ASSERT_GE(nodes.size(), 5u);
+    EXPECT_EQ(nodes[1], (std::pair<std::string, std::string>{"Frame", "mesh_0"}));
+    EXPECT_EQ(nodes[2], (std::pair<std::string, std::string>{"P-1", "mesh_2"}));
+    EXPECT_EQ(nodes[3], (std::pair<std::string, std::string>{"InnerFrame", "mesh_1"}));
+  }
+  {
+    const auto [meshes, prims, mats, nodes] = collect_order("gondola_v20.skp");
+    EXPECT_EQ(meshes,
+              (std::vector<std::string>{"(3D)shelf2B", "Agrupar#2", "Agrupar#15", "Componente#1",
+                                        "Agrupar#1", "Agrupar#5", "Agrupar#4", "Agrupar#12",
+                                        "Agrupar#9", "1#2", "Agrupar#3", "Agrupar#8"}));
+    EXPECT_EQ(prims, (std::vector<std::vector<std::size_t>>{{0, 1, 2, 3},
+                                                            {4},
+                                                            {4},
+                                                            {5, 6},
+                                                            {7, 6, 8, 9, 10},
+                                                            {11},
+                                                            {12, 6, 13},
+                                                            {11},
+                                                            {11},
+                                                            {14, 6, 15},
+                                                            {11},
+                                                            {16, 8, 12}}));
+    EXPECT_EQ(mats,
+              (std::vector<std::string>{"*4", "*5", "Translucent_Glass_Blue", "*6", "[Color M04]1",
+                                        "[Color M04]1", "", "[Color B07]", "[Color E01]",
+                                        "[Color B07]", "[Color C01]", "[Color M04]", "[Color M04]",
+                                        "[Color H02]", "mat1", "[Color_C13]", "[Color E01]"}));
+    ASSERT_EQ(nodes.size(), 99u);
+    EXPECT_EQ(nodes[3], (std::pair<std::string, std::string>{"Componente#1", "mesh_3"}));
+    EXPECT_EQ(nodes[4], (std::pair<std::string, std::string>{"Agrupar#2", "mesh_1"}));
+  }
+}
+
 }  // namespace
 }  // namespace openskp

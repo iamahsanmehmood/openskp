@@ -455,7 +455,9 @@ fn loop_vertices(lp: &[CoEdge], b: &GeometryBuilder) -> Vec<EntityId> {
     v
 }
 
-/// Groups a definition's faces by resolved material identity, in local space.
+/// Groups a definition's faces by resolved material identity, in local space,
+/// preserving first-encounter (face-order) group ordering to match Python's
+/// insertion-ordered dict.
 ///
 /// A face whose front and back resolve to the same material, or are both
 /// unpainted with the same color, is emitted once with `double_sided` set;
@@ -469,11 +471,23 @@ pub fn build_local_face_groups(
     parsed: &RawParsed,
     b: &GeometryBuilder,
     ctx: &mut FaceGroupContext<'_>,
-) -> Result<BTreeMap<GroupKey, Group>, Error> {
-    let mut groups: BTreeMap<GroupKey, Group> = BTreeMap::new();
+) -> Result<Vec<(GroupKey, Group)>, Error> {
+    let mut groups: Vec<(GroupKey, Group)> = Vec::new();
+    let mut group_index: BTreeMap<GroupKey, usize> = BTreeMap::new();
     let fallback_back = ctx.fallback_back_color.unwrap_or(ctx.fallback_color);
 
-    for f in b.faces.values() {
+    let fallback_ids: Vec<EntityId>;
+    let face_ids: &[EntityId] = if !b.face_order.is_empty() {
+        &b.face_order
+    } else {
+        fallback_ids = b.faces.keys().copied().collect();
+        &fallback_ids
+    };
+
+    for fid in face_ids {
+        let Some(f) = b.faces.get(fid) else {
+            continue;
+        };
         if !ctx.include_hidden && f.hidden {
             continue;
         }
@@ -516,7 +530,16 @@ pub fn build_local_face_groups(
                             tile_h: f64|
          -> Result<(), Error> {
             let inv = uv_transform.as_ref().map(invert_3x3);
-            let group = groups.entry(key).or_default();
+            let group_idx = match group_index.get(&key) {
+                Some(&idx) => idx,
+                None => {
+                    let idx = groups.len();
+                    groups.push((key.clone(), Group::default()));
+                    group_index.insert(key, idx);
+                    idx
+                }
+            };
+            let group = &mut groups[group_idx].1;
             let side_normal = if reverse {
                 [-f.normal[0], -f.normal[1], -f.normal[2]]
             } else {
