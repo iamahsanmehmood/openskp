@@ -1122,48 +1122,102 @@ class Geometry {
     Uint8List? data;
     final entryNames = zip.files.map((f) => f.name).toSet();
 
-    final candidate = filename.isNotEmpty ? '$folder/$filename' : null;
-    if (candidate != null && entryNames.contains(candidate)) {
-      final candEntry = zip.findFile(candidate);
-      if (candEntry != null) {
-        Vff.validateEntrySize(candEntry);
-        data = candEntry.content;
-      }
-    } else {
-      for (final entry in zip.files) {
-        if (entry.name.startsWith('$folder/') &&
-            entry.name != xmlName &&
-            !entry.name.toLowerCase().endsWith('.xml')) {
-          Vff.validateEntrySize(entry);
-          data = entry.content;
-          if (filename.isEmpty) {
-            final s = entry.name.lastIndexOf('/');
-            filename = s >= 0 ? entry.name.substring(s + 1) : entry.name;
-          }
-          break;
-        }
-      }
-    }
-
-    if (data == null) {
-      final imgElem = texElem
-          .getElement('images', namespaceUri: _matNs)
-          ?.getElement('image', namespaceUri: _matNs);
-      var imgPath = imgElem?.getAttribute('path') ?? '';
-      imgPath = _lstripChars(imgPath, './');
-      for (final cand in [imgPath, '$folder/$imgPath']) {
+    // 1. Image named by textureFilename.
+    if (filename.isNotEmpty) {
+      final fnClean = _stripLeadingRelPrefix(filename);
+      final fnCandidates = <String>[
+        folder.isNotEmpty ? '$folder/$filename' : filename,
+        folder.isNotEmpty && fnClean.isNotEmpty ? '$folder/$fnClean' : fnClean,
+        fnClean,
+      ];
+      for (final cand in fnCandidates) {
         if (cand.isNotEmpty && entryNames.contains(cand)) {
           final candEntry = zip.findFile(cand);
           if (candEntry != null) {
             Vff.validateEntrySize(candEntry);
             data = candEntry.content;
           }
-          if (filename.isEmpty) {
-            final s = cand.lastIndexOf('/');
-            filename = s >= 0 ? cand.substring(s + 1) : cand;
-          }
-          break;
+          if (data != null) break;
         }
+      }
+    }
+
+    // 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
+    if (data == null) {
+      final imagesElem = texElem.getElement('images', namespaceUri: _matNs);
+      if (imagesElem != null) {
+        for (final imgElem
+            in imagesElem.findElements('image', namespaceUri: _matNs)) {
+          final imgPath =
+              _stripLeadingRelPrefix(imgElem.getAttribute('path') ?? '');
+          if (imgPath.isEmpty) continue;
+          final candidates = <String>[
+            folder.isNotEmpty ? '$folder/$imgPath' : imgPath,
+            imgPath,
+          ];
+          for (final cand in candidates) {
+            if (cand.isNotEmpty && entryNames.contains(cand)) {
+              final candEntry = zip.findFile(cand);
+              if (candEntry != null) {
+                Vff.validateEntrySize(candEntry);
+                data = candEntry.content;
+              }
+              if (data != null) {
+                if (filename.isEmpty) {
+                  final s = cand.lastIndexOf('/');
+                  filename = s >= 0 ? cand.substring(s + 1) : cand;
+                }
+                break;
+              }
+            }
+          }
+          if (data != null) break;
+        }
+      }
+    }
+
+    // 3. Folder fallback — never pick a file listed by <mat:pbrMR> or thumbnail.*.
+    if (data == null) {
+      final excluded = <String>{};
+      final pbrElem = matElem.getElement('pbrMR', namespaceUri: _matNs);
+      if (pbrElem != null) {
+        for (final sub in pbrElem.descendantElements) {
+          for (final attrName in const <String>['path', 'file_name']) {
+            final rel =
+                _stripLeadingRelPrefix(sub.getAttribute(attrName) ?? '');
+            if (rel.isNotEmpty) {
+              excluded.add(rel);
+              if (folder.isNotEmpty) excluded.add('$folder/$rel');
+            }
+          }
+        }
+      }
+
+      final prefix = folder.isNotEmpty ? '$folder/' : '';
+      for (final entry in zip.files) {
+        if (!entry.isFile ||
+            !entry.name.startsWith(prefix) ||
+            entry.name == xmlName ||
+            entry.name.endsWith('/')) {
+          continue;
+        }
+        final s = entry.name.lastIndexOf('/');
+        final base = s >= 0 ? entry.name.substring(s + 1) : entry.name;
+        final baseLow = base.toLowerCase();
+        if (baseLow.endsWith('.xml') ||
+            baseLow == 'thumbnail' ||
+            baseLow.startsWith('thumbnail.')) {
+          continue;
+        }
+        if (excluded.contains(entry.name) || excluded.contains(base)) {
+          continue;
+        }
+        Vff.validateEntrySize(entry);
+        data = entry.content;
+        if (filename.isEmpty) {
+          filename = base;
+        }
+        break;
       }
     }
 
@@ -1175,12 +1229,20 @@ class Geometry {
         avgColor: avgColor);
   }
 
-  /// Matches Python's str.lstrip(chars): repeatedly strips any leading
-  /// character found in [chars], NOT the literal prefix "./".
-  static String _lstripChars(String s, String chars) {
-    int i = 0;
-    while (i < s.length && chars.contains(s[i])) i++;
-    return s.substring(i);
+  /// Normalises backslashes and strips leading `./` or `/` prefixes without
+  /// consuming a dot-prefixed basename such as `.png`.
+  static String _stripLeadingRelPrefix(String raw) {
+    var s = raw.replaceAll('\\', '/').trim();
+    while (true) {
+      if (s.startsWith('./')) {
+        s = s.substring(2);
+      } else if (s.startsWith('/')) {
+        s = s.substring(1);
+      } else {
+        break;
+      }
+    }
+    return s;
   }
 
   static String _decodeXmlEntitiesRaw(String raw) {

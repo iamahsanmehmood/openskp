@@ -9,6 +9,7 @@ add_executable(
   codegen_test.cpp
   colorized_textures_glb_test.cpp
   create_test.cpp
+  dae_kmz_export_test.cpp
   io_fidelity_test.cpp
   native_compatibility_test.cpp
   damaged_file_errors_test.cpp
@@ -20,6 +21,7 @@ add_executable(
   geometry_test.cpp
   glb_test.cpp
   glb_textures_test.cpp
+  hard_edge_normals_test.cpp
   ifc_conformance_and_curves_test.cpp
   ifc_export_test.cpp
   inherited_texture_test.cpp
@@ -34,6 +36,7 @@ add_executable(
   legacy_text_arrows_test.cpp
   legacy_textured_colorize_test.cpp
   legacy_empty_model_test.cpp
+  legacy_image_guid_and_def_count_test.cpp
   scene_without_camera_test.cpp
   scene_capture_flags_test.cpp
   scene_hidden_entities_test.cpp
@@ -41,6 +44,7 @@ add_executable(
   scene_hidden_and_back_uv_test.cpp
   instanced_scene_test.cpp
   json_export_test.cpp
+  edge_casts_shadows_test.cpp
   edge_layer_test.cpp
   layer_hidden_test.cpp
   legacy_anchored_texts_test.cpp

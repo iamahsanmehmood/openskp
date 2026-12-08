@@ -138,5 +138,36 @@ TEST(LegacyStyles, LeavesStylesEmptyWithoutAny) {
   EXPECT_TRUE(model.styles.empty());
 }
 
+TEST(LegacyStyles, ScenePreservesExactMaterialOpacityOnTransparencyFixtures) {
+  for (const char* year : {"2017", "2020", "2021"}) {
+    for (bool on : {false, true}) {
+      const std::string name =
+          std::string("style_transparency_") + (on ? "on_" : "off_") + year + ".skp";
+      SCOPED_TRACE(name);
+      const auto file = SkpFile::open(fixture(name.c_str()));
+      const auto baked = file.build_scene();
+      ASSERT_EQ(baked.gltf_materials.size(), 1U);
+      EXPECT_NEAR(baked.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3], 0.3, 1e-12);
+      const auto inst = file.build_instanced_scene();
+      ASSERT_EQ(inst.gltf_materials.size(), 1U);
+      EXPECT_NEAR(inst.gltf_materials[0].pbr_metallic_roughness.base_color_factor[3], 0.3, 1e-12);
+    }
+  }
+}
+
+TEST(LegacyStyles, BakedSceneRegistersFrontBeforeBackOnUnpaintedFixture) {
+  const auto baked = SkpFile::open(fixture("SU_File.skp")).build_scene();
+  ASSERT_EQ(baked.gltf_materials.size(), 2U);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[0].pbr_metallic_roughness.base_color_factor[0], 1.0);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[0].pbr_metallic_roughness.base_color_factor[1], 1.0);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[0].pbr_metallic_roughness.base_color_factor[2], 1.0);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[1].pbr_metallic_roughness.base_color_factor[0],
+                   164.0 / 255.0);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[1].pbr_metallic_roughness.base_color_factor[1],
+                   178.0 / 255.0);
+  EXPECT_DOUBLE_EQ(baked.gltf_materials[1].pbr_metallic_roughness.base_color_factor[2],
+                   187.0 / 255.0);
+}
+
 }  // namespace
 }  // namespace openskp::test

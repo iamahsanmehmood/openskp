@@ -40,11 +40,12 @@ import 'pages_dimensions.dart';
 // two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes
 // with no PNG after it.
 //
-// A record this reader can't fully read, or flags outside 0x1FF, make
-// readPageList give up (it returns null). parseLegacy then falls back to
-// scanPages, which finds scene names and hidden layers only - the same order as
-// Python.
-const int _knownFlags = 0x1FF;
+// Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section
+// in classic CViewPage records (#836). A record this reader can't fully read,
+// or flags outside 0x3FF, make readPageList give up (it returns null).
+// parseLegacy then falls back to scanPages, which finds scene names and hidden
+// layers only - the same order as Python.
+const int _knownFlags = 0x3FF;
 const int _hiddenLayersBit = 0x20;
 const List<int> _scanStrMarker = [0xFF, 0xFE, 0xFF];
 const int _axesLen = 108;

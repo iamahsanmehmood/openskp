@@ -488,6 +488,16 @@ def _circle_basis(
     return u, w
 
 
+def _positive_radius(radius: float) -> float:
+    """``radius`` as a float, refusing zero and negative values: a negative
+    radius would be stored as given and flip the curve half a turn about
+    its normal."""
+    radius = float(radius)
+    if radius <= 0:
+        raise SkpWriteError(f"a curve radius must be positive, got {radius}")
+    return radius
+
+
 def _circle_points(
     center: Point3,
     normal: Tuple[float, float, float],
@@ -1784,9 +1794,9 @@ class _ArchiveWriter:
         with a previous face is left alone either way.
 
         ``holes``, if given, is a sequence of point lists - each an
-        independent closed polygon (own winding direction doesn't
-        matter, confirmed via the SDK's own geometry-input API accepting
-        either), cut out of the face. Ground truth (an SDK-authored
+        independent closed polygon, cut out of the face. Pass a hole
+        wound either way: it is saved wound opposite to the outer
+        boundary, as SketchUp itself saves it. Ground truth (an SDK-authored
         window-in-a-wall face) shows a hole is just another ``CLoop`` in
         the face's own ``nloops`` list, with its own independent edges -
         the ONLY difference from the outer boundary loop is its first
@@ -1824,6 +1834,7 @@ class _ArchiveWriter:
                         f"hole point {p} is {abs(dist):.6g} units off the face's own "
                         "plane - a hole must lie on the same plane as the outer boundary"
                     )
+        holes = [_wound_opposite(hole, (nx, ny, nz)) for hole in holes]
 
         edge_slots, edge_senses, new_entities = self._write_edge_chain(
             points, vertex_slots, edge_registry, True,
@@ -1919,6 +1930,22 @@ def _plane_from_polygon(points: Sequence[Point3]) -> Tuple[float, float, float, 
                 "off the fitted plane) - openskp.create only supports planar faces"
             )
     return nx, ny, nz, d
+
+
+def _wound_opposite(hole: Sequence[Point3], normal: Tuple[float, float, float]) -> List[Point3]:
+    """``hole`` in the order SketchUp saves it: reversed when its Newell
+    normal points the same way as ``normal``, the outer boundary's."""
+    n = len(hole)
+    hx = hy = hz = 0.0
+    for i in range(n):
+        x0, y0, z0 = hole[i]
+        x1, y1, z1 = hole[(i + 1) % n]
+        hx += (y0 - y1) * (z0 + z1)
+        hy += (z0 - z1) * (x0 + x1)
+        hz += (x0 - x1) * (y0 + y1)
+    if hx * normal[0] + hy * normal[1] + hz * normal[2] > 0:
+        return list(reversed(hole))
+    return list(hole)
 
 
 def _is_coplanar(points: Sequence[Point3]) -> bool:
@@ -2262,7 +2289,7 @@ class ComponentDefinitionBuilder:
             raise SkpWriteError(f"num_segments must be between 3 and 255, got {num_segments}")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         writer = self._skp._definition_writer
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])
@@ -2301,7 +2328,7 @@ class ComponentDefinitionBuilder:
             raise SkpWriteError("start_angle and end_angle must differ - use add_circle for a full circle")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         writer = self._skp._definition_writer
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])
@@ -3499,8 +3526,9 @@ class SkpBuilder:
         changes behavior for input that would otherwise be rejected.
 
         ``holes``, if given, is a sequence of point lists - each an
-        independent closed polygon (winding direction doesn't matter)
-        cut out of the face, e.g. a window opening in a wall:
+        independent closed polygon cut out of the face (pass it wound
+        either way: it is saved wound opposite to the outer boundary, as
+        SketchUp saves it), e.g. a window opening in a wall:
 
         >>> wall = [(0, 0, 0), (200, 0, 0), (200, 100, 0), (0, 100, 0)]
         >>> window = [(80, 30, 0), (120, 30, 0), (120, 70, 0), (80, 70, 0)]
@@ -3570,7 +3598,7 @@ class SkpBuilder:
             raise SkpWriteError(f"num_segments must be between 3 and 255, got {num_segments}")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         self._ensure_geometry_writer()
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])
@@ -3629,7 +3657,7 @@ class SkpBuilder:
             raise SkpWriteError("start_angle and end_angle must differ - use add_circle for a full circle")
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
-        radius = float(radius)
+        radius = _positive_radius(radius)
         self._ensure_geometry_writer()
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])

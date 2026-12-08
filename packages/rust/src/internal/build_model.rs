@@ -87,7 +87,8 @@ fn definition(
     }
     let edge_pids = b.edge_pids.as_ref();
     for (&eid, &(v1, v2)) in &b.edges {
-        let flags = b.edge_flags.get(&eid).copied().unwrap_or(0);
+        let raw_flags = b.edge_flags.get(&eid).copied();
+        let flags = raw_flags.unwrap_or(0);
         let layer_id = b.edge_layers.get(&eid).copied();
         let layer = match layer_id {
             Some(l) => layer_names
@@ -109,6 +110,7 @@ fn definition(
                 soft: flags & 8 != 0,
                 smooth: flags & 16 != 0,
                 hidden: flags & 1 != 0,
+                casts_shadows: raw_flags.unwrap_or(2) & 2 != 0,
                 curve_id: b.edge_curves.get(&eid).copied(),
                 layer,
                 layer_id,

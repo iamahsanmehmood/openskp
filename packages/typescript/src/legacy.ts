@@ -746,7 +746,10 @@ function earlyPreamble(ar: Archive, r: R): { attrs: any; pid: number; attrsSlot:
   return preamble(ar, r);
 }
 
-function drawbase(ar: Archive, r: R): { mat: number; hidden: number; soft: number; smooth: number; layer: number } {
+function drawbase(
+  ar: Archive,
+  r: R,
+): { mat: number; hidden: number; castsShadows: number; receivesShadows: number; soft: number; smooth: number; layer: number } {
   // SketchUp 3's draw block is 5 bytes, and they were identical for every
   // entity in the calibration file - painted and unpainted faces, edges,
   // groups - so nothing in them is decodable from what we have. Material
@@ -778,11 +781,13 @@ function drawbase(ar: Archive, r: R): { mat: number; hidden: number; soft: numbe
     layer = r.u16();
   }
   if (ar.ver < FIRST_V4) {
-    return { mat: 0, hidden: 0, soft: 0, smooth: 0, layer };
+    return { mat: 0, hidden: 0, castsShadows: 1, receivesShadows: 1, soft: 0, smooth: 0, layer };
   }
   return {
     mat: view.getUint16(0, true),
     hidden: b[2],
+    castsShadows: b[3],
+    receivesShadows: b[4],
     soft: b[5],
     smooth: b[6],
     layer,
@@ -1370,20 +1375,26 @@ function readThumbnail(ar: Archive, r: R): any {
 
 /** CImage: an Image entity - instance-shaped: a back-ref to the (already
  * walked) CComponentDefinition holding the image's face and texture, a 3x4
- * placement, a constant 1.0, the source path string (empty in every
- * sample), and a 16-byte GUID. It appears as a normal entity-list item
- * inside the definition that owns the image (typically a face-me/photo
- * definition), whose own tail the ordinary definition reader then
- * consumes. */
+ * placement, a constant 1.0, an optional source path string (SketchUp 5+),
+ * and a 16-byte GUID (SketchUp 2014+ / ver >= 14, matching
+ * CComponentInstance and CGroup; #853). */
 function readImage(ar: Archive, r: R): any {
   preamble(ar, r);
   const db = drawbase(ar, r);
   const [ds] = ar.readObject(r); // the image's definition
   const xform = r.f64s(12);
   r.f64(); // constant 1.0
-  r.utf16(); // source path
-  const guid = r.raw(16);
-  return { k: 'image', db, def: ds, xform, guid: guidFromWindowsBytes(guid) };
+  if (ar.ver >= FIRST_NAMED_INSTANCE || bytesEqual(r.peek(3), STR_MARKER)) {
+    r.utf16(); // source path (SketchUp 5+)
+  }
+  const guid = ar.ver >= 14 ? r.raw(16) : new Uint8Array(0);
+  return {
+    k: 'image',
+    db,
+    def: ds,
+    xform,
+    guid: guid.length === 16 ? guidFromWindowsBytes(guid) : '',
+  };
 }
 
 /** A reference-to-entity tag: dimension connection points and text leader
@@ -1649,25 +1660,49 @@ export function readDimLinear(ar: Archive, r: R): any {
   // SketchUp 4 and 5 write neither the font object above nor the 5 bytes in
   // front of the first connection block, nor the trailing u32 of the last one.
   if (ar.ver >= 6) r.raw(5);
-  function readConnection(): [[number, number, number] | null, number | null, [number | null, number[], number[]]] {
+  interface DimConnection {
+    kind: number;
+    target: { slot: number; walker: boolean };
+    path: { slot: number; walker: boolean }[];
+    params: [number, number, number];
+  }
+  function readConnection(): [
+    [number, number, number] | null,
+    number | null,
+    DimConnection | null,
+    [number | null, number[], number[]]
+  ] {
     const block = r.raw(32);
     const dv = new DataView(block.buffer, block.byteOffset, block.byteLength);
-    let pt: [number, number, number] | null =
-      dv.getUint32(0, true) === 1
-        ? [dv.getFloat64(8, true), dv.getFloat64(16, true), dv.getFloat64(24, true)]
-        : null;
-    let ref: number | null = pathRef(ar, r);
-    const path = connectionPaths(ar, r);
-    if (path[0] !== null || path[1].length > 0 || path[2].length > 0) {
-      // Do not expose definition-local vertex coordinates as owner/world
-      // points until the nested instance path can also be resolved.
-      pt = null;
-      ref = null;
+    const connKind = dv.getUint32(0, true);
+    const params: [number, number, number] = [
+      dv.getFloat64(8, true),
+      dv.getFloat64(16, true),
+      dv.getFloat64(24, true),
+    ];
+    const [refSlot, refNew] = pathRefFull(ar, r);
+    const [extra, first, second, firstNew] = connectionPathsFull(ar, r);
+    const path: [number | null, number[], number[]] = [extra, first as number[], second as number[]];
+    if (extra !== null || second.length > 0) {
+      return [null, null, null, path];
     }
-    return [pt, ref, path];
+    if (connKind === 1) {
+      if (first.length > 0) return [null, null, null, path];
+      return [params, null, null, path];
+    }
+    if (refSlot === null || first.some((p) => p === null)) {
+      return [null, null, null, path];
+    }
+    const conn: DimConnection = {
+      kind: connKind,
+      target: { slot: refSlot, walker: refNew },
+      path: first.map((s, i) => ({ slot: s as number, walker: firstNew[i] })),
+      params,
+    };
+    return [null, first.length === 0 ? refSlot : null, conn, path];
   }
-  const [a, c1, path1] = readConnection();
-  const [b, c2, path2] = readConnection();
+  const [a, c1, conn1, path1] = readConnection();
+  const [b, c2, conn2, path2] = readConnection();
   const placement = r.raw(ar.ver >= 6 ? 72 : 68);
   const pdv = new DataView(placement.buffer, placement.byteOffset, placement.byteLength);
   const normal: [number, number, number] = [
@@ -1707,6 +1742,7 @@ export function readDimLinear(ar: Archive, r: R): any {
     normal,
     offsetVector,
     connect: [c1, c2],
+    connections: [conn1, conn2],
     paths: [path1, path2],
   };
 }
@@ -2487,7 +2523,14 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
   if (defCount > 1_000_000) {
     throw new LegacyParseError('implausible definition count');
   }
+  // Older SketchUp files (e.g. v7) can write a definition count that is
+  // higher than the definitions that actually follow, jumping straight to
+  // the root entity count (#853). Stop once the cursor no longer points at
+  // a CComponentDefinition record so the root count is not misread.
   for (let i = 0; i < defCount; i++) {
+    if (!definitionStartsAt(ar, r.data, r.pos)) {
+      break;
+    }
     ar.readObject(r, 'CComponentDefinition');
   }
 
@@ -2553,11 +2596,12 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
 // options have two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes with no
 // PNG after it.
 //
-// A record this reader can't fully read, or flags outside 0x1FF, make readPageList give up (it
-// returns null). parseLegacy then falls back to scanPages, which finds scene names and hidden
-// layers only - the same order as Python.
+// Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section in classic
+// CViewPage records (#836). A record this reader can't fully read, or flags outside 0x3FF, make
+// readPageList give up (it returns null). parseLegacy then falls back to scanPages, which finds
+// scene names and hidden layers only - the same order as Python.
 const PAGE_DECL_RE = [0xff, 0xff, null, 0x00, 0x09, 0x00, 0x43, 0x56, 0x69, 0x65, 0x77, 0x50, 0x61, 0x67, 0x65];
-const PAGE_KNOWN_FLAGS = 0x1ff;
+const PAGE_KNOWN_FLAGS = 0x3ff;
 const PAGE_ALLOWED_FLAGS = [0xc00, 0xc20];
 const PAGE_HIDDEN_LAYERS_BIT = 0x20;
 // The rendering options' length by SketchUp major version, measured on the model-level copy of the
@@ -3163,6 +3207,7 @@ class LegacyBuilder {
   edgePids = new Map<number, number>();
   arcCurves = new Map<number, ArcFrame>();
   pendingTexts: { idx: number; v: any }[] = [];
+  pendingDimensions: { idx: number; v: any }[] = [];
 }
 
 function addEdge(
@@ -3197,10 +3242,13 @@ function addEdge(
     builder.edgePids.set(slot, pid);
   }
   const db = e.db || {};
-  const flags = (db.soft ? 0x08 : 0) | (db.smooth ? 0x10 : 0) | (db.hidden ? 0x01 : 0);
-  if (flags) {
-    builder.edgeFlags.set(slot, flags);
-  }
+  const flags =
+    (db.soft ? 0x08 : 0) |
+    (db.smooth ? 0x10 : 0) |
+    ((db.castsShadows ?? 1) ? 0x02 : 0) |
+    ((db.receivesShadows ?? 1) ? 0x04 : 0) |
+    (db.hidden ? 0x01 : 0);
+  builder.edgeFlags.set(slot, flags);
   if (db.layer) {
     builder.edgeLayers.set(slot, db.layer);
   }
@@ -3394,6 +3442,160 @@ function attachedTextPoint(
   return pt;
 }
 
+function resolveDimensionEndpoint(
+  conn:
+    | {
+        kind: number;
+        target: { slot: number; walker: boolean };
+        path: { slot: number; walker: boolean }[];
+        params: [number, number, number];
+      }
+    | null
+    | undefined,
+  slots: Map<number, SlotEntry>,
+  prebuilt?: Map<number, LegacyBuilder>,
+  ar?: Archive,
+  ownerBuilder?: LegacyBuilder
+): [number, number, number] | null {
+  if (!conn) return null;
+  const targetSlot = conn.target.walker || !ar ? conn.target.slot : ar.translateRef(conn.target.slot);
+  if (targetSlot === null) return null;
+
+  const xfs: number[][] = [];
+  let leafDefSlot: number | null = null;
+  for (const entry of conn.path) {
+    const instSlot = entry.walker || !ar ? entry.slot : ar.translateRef(entry.slot);
+    if (instSlot === null) return null;
+    const ient = slots.get(instSlot);
+    if (!ient || ient[0] !== 'obj' || !ient[2] || ient[2].k !== 'instance') return null;
+    const xf = ient[2].xf as number[] | undefined;
+    if (!xf || xf.length < 13) return null;
+    xfs.push(xf);
+    leafDefSlot = ient[2].def as number;
+  }
+  const leafBuilder = leafDefSlot !== null ? prebuilt?.get(leafDefSlot) : ownerBuilder;
+
+  const lookupVertex = (vslot: number): [number, number, number] | null => {
+    const vent = slots.get(vslot);
+    if (!vent || vent[0] !== 'obj' || vent[1] !== 'CVertex') return null;
+    if (vent[2] && Array.isArray(vent[2].xyz) && vent[2].xyz.length >= 3) {
+      return [vent[2].xyz[0], vent[2].xyz[1], vent[2].xyz[2]];
+    }
+    if (vent[2] === null && leafBuilder) {
+      const vpt = leafBuilder.vertices.get(vslot);
+      if (vpt) return [vpt[0], vpt[1], vpt[2]];
+    }
+    return null;
+  };
+
+  const ent = slots.get(targetSlot);
+  if (!ent || ent[0] !== 'obj') return null;
+
+  let pt: [number, number, number] | null = null;
+  const { kind, params } = conn;
+  if (kind === 2) {
+    pt = lookupVertex(targetSlot);
+  } else if (kind === 3) {
+    if (ent[2] && ent[2].k === 'cpoint' && Array.isArray(ent[2].pos) && ent[2].pos.length >= 3) {
+      pt = [ent[2].pos[0], ent[2].pos[1], ent[2].pos[2]];
+    }
+  } else if (kind === 4 || kind === 5) {
+    if (ent[1] === 'CEdge') {
+      const t = kind === 4 ? 0.5 : params[0];
+      if (Number.isFinite(t)) {
+        let v1: number | null | undefined;
+        let v2: number | null | undefined;
+        if (ent[2] && ent[2].k === 'edge') {
+          v1 = ent[2].v1;
+          v2 = ent[2].v2;
+        } else if (ent[2] === null && leafBuilder && leafBuilder.edges.has(targetSlot)) {
+          v1 = leafBuilder.edges.v1(targetSlot);
+          v2 = leafBuilder.edges.v2(targetSlot);
+        }
+        if (v1 != null && v2 != null) {
+          const p1 = lookupVertex(v1);
+          const p2 = lookupVertex(v2);
+          if (p1 && p2) {
+            pt = [p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1]), p1[2] + t * (p2[2] - p1[2])];
+          }
+        }
+      }
+    }
+  } else if (kind === 6) {
+    if (
+      ent[2] &&
+      ent[2].k === 'cline' &&
+      Array.isArray(ent[2].point) &&
+      ent[2].point.length >= 3 &&
+      Array.isArray(ent[2].direction) &&
+      ent[2].direction.length >= 3 &&
+      Number.isFinite(params[0])
+    ) {
+      const t = params[0];
+      const p0 = ent[2].point as number[];
+      const d = ent[2].direction as number[];
+      pt = [p0[0] + t * d[0], p0[1] + t * d[1], p0[2] + t * d[2]];
+    }
+  } else if (kind === 7) {
+    const [c0, c1, c2] = params;
+    if (Number.isFinite(c0) && Number.isFinite(c1) && Number.isFinite(c2) && ent[1] === 'CFace') {
+      if (ent[2] && ent[2].k === 'face') {
+        const fval = ent[2];
+        const plane = fval.plane as number[] | undefined;
+        const loops = fval.loops as { uses: { edge: number | null; sense: number }[] }[] | undefined;
+        if (plane && plane.length >= 3 && loops && loops.length > 0 && loops[0].uses && loops[0].uses.length >= 3) {
+          const pts: [number, number, number][] = [];
+          let ok = true;
+          for (const u of loops[0].uses) {
+            if (u.edge === null || u.edge === undefined) {
+              ok = false;
+              break;
+            }
+            const eent = slots.get(u.edge);
+            if (!eent || eent[0] !== 'obj' || !eent[2] || eent[2].k !== 'edge') {
+              ok = false;
+              break;
+            }
+            const vs = u.sense ? eent[2].v2 : eent[2].v1;
+            const vp = vs !== null && vs !== undefined ? lookupVertex(vs) : null;
+            if (!vp || !Number.isFinite(vp[0]) || !Number.isFinite(vp[1]) || !Number.isFinite(vp[2])) {
+              ok = false;
+              break;
+            }
+            pts.push(vp);
+          }
+          if (ok) pt = faceUvPointFromPts([plane[0], plane[1], plane[2]], pts, c0, c1, c2);
+        }
+      } else if (ent[2] === null && leafBuilder) {
+        const bface = leafBuilder.faces.get(targetSlot);
+        if (bface && bface.loops.length > 0 && bface.loops[0].length >= 3) {
+          const pts: [number, number, number][] = [];
+          let ok = true;
+          for (const co of bface.loops[0]) {
+            const vid = co.orientation >= 0 ? leafBuilder.edges.v1(co.edgeId) : leafBuilder.edges.v2(co.edgeId);
+            const vpt = vid !== null && vid !== undefined ? leafBuilder.vertices.get(vid) : undefined;
+            if (!vpt || !Number.isFinite(vpt[0]) || !Number.isFinite(vpt[1]) || !Number.isFinite(vpt[2])) {
+              ok = false;
+              break;
+            }
+            pts.push(vpt);
+          }
+          if (ok) pt = faceUvPointFromPts(bface.normal, pts, c0, c1, c2);
+        }
+      }
+    }
+  }
+
+  if (pt === null || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) || !Number.isFinite(pt[2])) {
+    return null;
+  }
+  for (let i = xfs.length - 1; i >= 0; i--) {
+    pt = transformPoint(xfs[i], pt);
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) || !Number.isFinite(pt[2])) return null;
+  }
+  return pt;
+}
+
 function fillBuilder(
   builder: LegacyBuilder,
   ents: [number, string | null, any][],
@@ -3526,7 +3728,7 @@ function fillBuilder(
         displayLeader: v.displayLeader ?? true,
       });
     } else if (k === 'dimension') {
-      const resolveEndpoint = (
+      const resolveLegacyFlat = (
         pt: [number, number, number] | null | undefined,
         cs: number | null | undefined
       ): [number, number, number] | null => {
@@ -3539,14 +3741,31 @@ function fillBuilder(
         }
         return null;
       };
+      const conns = v.connections;
       const connect: [number | null, number | null] = v.connect || [null, null];
+      const a =
+        v.a != null
+          ? v.a
+          : conns
+            ? resolveDimensionEndpoint(conns[0], slots, prebuilt, ar, builder)
+            : resolveLegacyFlat(v.a, connect[0]);
+      const b =
+        v.b != null
+          ? v.b
+          : conns
+            ? resolveDimensionEndpoint(conns[1], slots, prebuilt, ar, builder)
+            : resolveLegacyFlat(v.b, connect[1]);
+      const idx = builder.dimensions.length;
+      if (conns && ((a === null && conns[0] != null) || (b === null && conns[1] != null))) {
+        builder.pendingDimensions.push({ idx, v });
+      }
       builder.dimensions.push({
         text: v.text || '',
         hidden: Boolean(v.db && v.db.hidden),
         layerId: v.db && v.db.layer ? v.db.layer : null,
         materialId: v.db && v.db.mat ? v.db.mat : null,
-        a: resolveEndpoint(v.a, connect[0]),
-        b: resolveEndpoint(v.b, connect[1]),
+        a,
+        b,
         offset: typeof v.offset === 'number' ? v.offset : 0,
         planeX: v.planeX ?? null,
         normal: v.normal ?? null,
@@ -3878,15 +4097,30 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
         if (b === undefined) {
           b = new LegacyBuilder();
           fillBuilder(b, d.ents, slots, ar.pids, ar.prebuilt, ar);
-        } else if (b.pendingTexts.length > 0) {
-          for (const pending of b.pendingTexts) {
-            let pt = attachedTextPoint(pending.v, slots, ar.prebuilt, ar);
-            if (pt === null && pending.v.faceAnchor != null) {
-              pt = resolveLegacyFaceAnchor(pending.v.faceAnchor, slots, ar.prebuilt);
+        } else {
+          if (b.pendingTexts.length > 0) {
+            for (const pending of b.pendingTexts) {
+              let pt = attachedTextPoint(pending.v, slots, ar.prebuilt, ar);
+              if (pt === null && pending.v.faceAnchor != null) {
+                pt = resolveLegacyFaceAnchor(pending.v.faceAnchor, slots, ar.prebuilt);
+              }
+              if (pt !== null) b.texts[pending.idx].point = pt;
             }
-            if (pt !== null) b.texts[pending.idx].point = pt;
+            b.pendingTexts = [];
           }
-          b.pendingTexts = [];
+          if (b.pendingDimensions.length > 0) {
+            for (const pending of b.pendingDimensions) {
+              const dim = b.dimensions[pending.idx];
+              const conns = pending.v.connections;
+              if (dim.a === null && conns?.[0]) {
+                dim.a = resolveDimensionEndpoint(conns[0], slots, ar.prebuilt, ar, b);
+              }
+              if (dim.b === null && conns?.[1]) {
+                dim.b = resolveDimensionEndpoint(conns[1], slots, ar.prebuilt, ar, b);
+              }
+            }
+            b.pendingDimensions = [];
+          }
         }
         defsDict.set(s, {
           guid: d.guid,

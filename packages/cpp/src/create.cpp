@@ -17,6 +17,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <sstream>
 #include <utility>
 
 #include <openskp/create.hpp>
@@ -592,6 +593,22 @@ PlaneResult plane_from_polygon(const std::vector<Point3>& points) {
     }
   }
   return pr;
+}
+
+// `hole` in the order SketchUp saves it: reversed when its Newell normal points the same way as
+// `normal`, the outer boundary's.
+std::vector<Point3> wound_opposite(std::vector<Point3> hole, const Point3& normal) {
+  const std::size_t n = hole.size();
+  double hx = 0, hy = 0, hz = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const Point3& p0 = hole[i];
+    const Point3& p1 = hole[(i + 1) % n];
+    hx += (p0[1] - p1[1]) * (p0[2] + p1[2]);
+    hy += (p0[2] - p1[2]) * (p0[0] + p1[0]);
+    hz += (p0[0] - p1[0]) * (p0[1] + p1[1]);
+  }
+  if (hx * normal[0] + hy * normal[1] + hz * normal[2] > 0) std::reverse(hole.begin(), hole.end());
+  return hole;
 }
 
 // Same fit/tolerance as plane_from_polygon, but returns a bool for "not coplanar" instead of
@@ -1775,7 +1792,8 @@ class ArchiveWriter {
                                   casts_shadows, receives_shadows);
     int new_entities = chain.new_entities;
     std::vector<std::pair<std::vector<int>, std::vector<int>>> hole_loops;
-    for (const auto& hole : holes) {
+    for (const auto& passed : holes) {
+      const auto hole = wound_opposite(passed, {plane.nx, plane.ny, plane.nz});
       auto h_chain = write_edge_chain(hole, vertex_slots, edge_registry, true, hidden_edges,
                                       soft_edges, smooth_edges, std::nullopt, std::nullopt, locked,
                                       casts_shadows, receives_shadows);
@@ -1971,6 +1989,15 @@ std::optional<UvCorrespondence> scale_pins(const std::optional<UvCorrespondence>
                                            const std::map<int, std::pair<double, double>>& sizes,
                                            int slot);
 
+double positive_radius(double radius) {
+  if (radius <= 0.0) {
+    std::ostringstream msg;
+    msg << "a curve radius must be positive, got " << radius;
+    throw SkpWriteError(msg.str());
+  }
+  return radius;
+}
+
 int do_add_circle(ArchiveWriter& writer, std::map<Point3, int>& vertex_slots,
                   EdgeRegistry& edge_registry,
                   const std::map<int, std::pair<double, double>>& applied_sizes, Point3 center,
@@ -1980,6 +2007,7 @@ int do_add_circle(ArchiveWriter& writer, std::map<Point3, int>& vertex_slots,
                         std::to_string(options.num_segments));
   }
   Point3 n = normalize3(normal);
+  radius = positive_radius(radius);
   auto [u, w] = arc_frame(n, options.xaxis);
   w = arc_yaxis(n, u, w, options.yaxis);
   Point3 xaxis = {radius * u[0], radius * u[1], radius * u[2]};
@@ -2019,6 +2047,7 @@ int do_add_arc(ArchiveWriter& writer, std::map<Point3, int>& vertex_slots,
     throw SkpWriteError("start_angle and end_angle must differ - use add_circle for a full circle");
   }
   Point3 n = normalize3(normal);
+  radius = positive_radius(radius);
   auto [u, w] = arc_frame(n, options.xaxis);
   w = arc_yaxis(n, u, w, options.yaxis);
   Point3 xaxis = {radius * u[0], radius * u[1], radius * u[2]};
@@ -2921,7 +2950,12 @@ int SkpBuilder::add_material(const std::string& name, Color4 rgba, const Materia
   OrderedAttributeDictList dicts =
       detail::resolve_attribute_dicts(options.attributes, options.attribute_dict_name,
                                       options.attribute_dicts, options.ordered_attribute_dicts);
-  int slot = impl_->material_writer.write_material(name, rgba, options.opacity, dicts);
+  std::optional<double> opacity = options.opacity;
+  if (rgba[3] < 255) {
+    if (!opacity.has_value()) opacity = static_cast<double>(rgba[3]) / 255.0;
+    rgba[3] = 255;
+  }
+  int slot = impl_->material_writer.write_material(name, rgba, opacity, dicts);
   materials_by_name[name] = slot;
   impl_->material_count += 1;
   return slot;
@@ -3248,6 +3282,7 @@ void SkpBuilder::add_circle(Point3 center, Point3 normal, double radius,
   detail::check_layer_handle(*this, options.layer);
   detail::resolve_attribute_dicts(options.attributes, options.attribute_dict_name,
                                   options.attribute_dicts, options.ordered_attribute_dicts);
+  detail::positive_radius(radius);
   impl_->ensure_geometry_writer();
   impl_->new_entity_count +=
       detail::do_add_circle(*impl_->geometry_writer, impl_->vertex_slots, impl_->edge_registry,
@@ -3257,6 +3292,7 @@ void SkpBuilder::add_circle(Point3 center, Point3 normal, double radius,
 
 void SkpBuilder::add_arc(Point3 center, Point3 normal, double radius, double start_angle,
                          double end_angle, const ArcOptions& options) {
+  detail::positive_radius(radius);
   impl_->ensure_geometry_writer();
   impl_->new_entity_count +=
       detail::do_add_arc(*impl_->geometry_writer, impl_->vertex_slots, impl_->edge_registry, center,

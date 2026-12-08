@@ -90,6 +90,16 @@ std::vector<std::array<EntityId, 3>> triangulate_face_3d(
     }
     projected.push_back(std::move(p));
   }
-  return earcut_2d(std::move(projected));
+  auto triangles = earcut_2d(std::move(projected));
+  if (!triangles.empty()) return triangles;
+  // Fan triangulation fallback for outer loop when earcut yields no triangles
+  // (e.g. degenerate or self-touching polygons), matching Python's _core.py.
+  const auto& outer = loops[0];
+  if (outer.size() < 3) return {};
+  triangles.reserve(outer.size() - 2);
+  for (std::size_t i = 1; i + 1 < outer.size(); ++i) {
+    triangles.push_back({outer[0], outer[i], outer[i + 1]});
+  }
+  return triangles;
 }
 }  // namespace openskp

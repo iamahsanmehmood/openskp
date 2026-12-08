@@ -1225,6 +1225,8 @@ class _GeometryBuilder:
         self.dimensions = []
         self.construction_lines = []
         self.construction_points = []
+        self.used_material_ids = set()
+        self.owner_layer_id = None
 
 
 def _find_tag(nodes, target):
@@ -2360,6 +2362,9 @@ def _parse_pages(node):
                         page['ortho_height'] = struct.unpack('<d', height)[0]
                 page['hidden_layer_ids'] = parse_id_runs(sub(items, 0x7150))
                 page['hidden_entity_ids'] = parse_id_runs(sub(items, 0x714B))
+                style_id_raw = sub(items, 0x714C)
+                if style_id_raw:
+                    page['style_id_bytes'] = style_id_raw
                 # A scene that doesn't save its camera ("Camera Location"
                 # unticked) is still a scene: it keeps its name and hidden
                 # layers, with eye/target/up left None.
@@ -2541,11 +2546,13 @@ def _extract_geometry_nodes(elements, builder):
                 v_id, position, _ = el.record
                 vertices[v_id] = position
             elif tag == 'B80B':
-                e_id, flags, v1, v2, curve_id = el.record
+                e_id, flags, v1, v2, curve_id, edge_mat_id = el.record
                 edges[e_id] = (v1, v2)
                 edge_flags[e_id] = flags
                 if curve_id is not None:
                     builder.edge_curves[e_id] = curve_id
+                if edge_mat_id is not None:
+                    builder.used_material_ids.add(edge_mat_id)
             else:
                 f_id, normal, loop, hidden, material_id, back_material_id = el.record
                 # A subtree can be extracted into more than one builder.
@@ -2580,6 +2587,10 @@ def _extract_geometry_nodes(elements, builder):
                 # 26k edges: 0x06 plain, 0x07 hidden, 0x1E soft+smooth)
                 d007 = _direct_child(el.children, 'D007')
                 if d007:
+                    d107 = _direct_child(d007.children, 'D107')
+                    if d107 and d107.payload:
+                        builder.used_material_ids.add(
+                            parse_var_int(d107.payload, 0, len(d107.payload)))
                     d307 = _direct_child(d007.children, 'D307')
                     if d307 is not None and d307.payload:
                         edge_flags[e_id] = d307.payload[0]
@@ -2816,6 +2827,10 @@ def _extract_geometry_nodes(elements, builder):
                     if layer_node and layer_node.payload
                     else None
                 )
+                mat_node = _find_tag(el.children, 'D107')
+                if mat_node and mat_node.payload:
+                    builder.used_material_ids.add(
+                        parse_var_int(mat_node.payload, 0, len(mat_node.payload)))
                 builder.construction_lines.append({
                     'point': point,
                     'direction': direction,
@@ -2839,6 +2854,10 @@ def _extract_geometry_nodes(elements, builder):
                     if layer_node and layer_node.payload
                     else None
                 )
+                mat_node = _find_tag(el.children, 'D107')
+                if mat_node and mat_node.payload:
+                    builder.used_material_ids.add(
+                        parse_var_int(mat_node.payload, 0, len(mat_node.payload)))
                 builder.construction_points.append({
                     'position': (read_f64(p, 0), read_f64(p, 8), read_f64(p, 16)),
                     'layer_id': cp_layer_id,
@@ -2855,6 +2874,10 @@ def _extract_geometry_nodes(elements, builder):
                 if layer_node and layer_node.payload
                 else None
             )
+            mat_node = _find_tag(el.children, 'D107')
+            if mat_node and mat_node.payload:
+                builder.used_material_ids.add(
+                    parse_var_int(mat_node.payload, 0, len(mat_node.payload)))
             plane = (
                 [0.0, 0.0, 1.0, 0.0]
                 if plane_node is None or len(plane_node.payload) != 32
@@ -3301,12 +3324,59 @@ def _parse_material_xml_attribute_dictionaries(mat_elem) -> Dict[str, Dict[str, 
     return out
 
 
+def _strip_leading_rel_prefix(path_str: str) -> str:
+    """Normalise backslashes and strip leading ``./`` or ``/`` prefixes without
+    consuming the leading dot of a dot-prefixed basename such as ``.png``."""
+    s = path_str.replace('\\', '/').strip()
+    while True:
+        if s.startswith('./'):
+            s = s[2:]
+        elif s.startswith('/'):
+            s = s[1:]
+        else:
+            break
+    return s
+
+
+def _zip_entry_utf8(zf, raw_name: str) -> str:
+    """Return the UTF-8 archive path for *raw_name*, recovering UTF-8 bytes
+    that ``zipfile.ZipFile`` decoded as CP437 when ZIP General Purpose Bit 11
+    (``0x800``) was left unset by the writer."""
+    try:
+        zi = zf.getinfo(raw_name)
+    except KeyError:
+        return raw_name
+    if zi.flag_bits & 0x800:
+        return raw_name
+    try:
+        return raw_name.encode('cp437').decode('utf-8')
+    except UnicodeError:
+        return raw_name
+
+
+def _container_own_layer_id(children):
+    """Return the container's own D007/D207 layer id on 7C15 or F601, if set."""
+    c8813 = _direct_child(children, '8813')
+    if c8813 is None:
+        return None
+    d007 = _direct_child(c8813.children, 'D007')
+    if d007 is None:
+        return None
+    d207 = _direct_child(d007.children, 'D207')
+    if d207 is not None and d207.payload:
+        return parse_var_int(d207.payload, 0, len(d207.payload))
+    return None
+
+
 def _extract_texture(zf, xml_name, mat_elem, ns):
     """Extract a material's texture from its ``<mat:texture>`` block.
 
-    SketchUp stores the texture image next to the ``material.xml`` inside the
-    ZIP (``materials/<folder>/<image>``), and the real-world tile size in the
-    ``xScale`` / ``yScale`` attributes (inches).
+    Lookup order:
+      1. The entry named by ``textureFilename`` inside the material's folder.
+      2. ``<mat:images><mat:image path="...">`` (with or without leading ``./``,
+         in the same folder or another material's folder).
+      3. Folder fallback: the first non-XML sibling in ``materials/<folder>/``,
+         excluding ``thumbnail.*`` and any map listed by ``<mat:pbrMR>``.
 
     Args:
         zf: The open ZIP file.
@@ -3345,40 +3415,110 @@ def _extract_texture(zf, xml_name, mat_elem, ns):
                 (packed_avg >> 24) & 0xFF,
             )
 
-    folder = xml_name.rsplit('/', 1)[0]
+    folder = xml_name.rsplit('/', 1)[0] if '/' in xml_name else ''
+    xml_name_utf8 = _zip_entry_utf8(zf, xml_name)
+    folder_utf8 = xml_name_utf8.rsplit('/', 1)[0] if '/' in xml_name_utf8 else ''
     data = None
-    candidate = folder + '/' + filename if filename else None
     names = zf.namelist()
-    if candidate and candidate in names:
-        _validate_zip_entry_size(zf, candidate)
-        data = zf.read(candidate)
-    else:
-        # Image name may differ from textureFilename (observed: e.g.
-        # "Saftey" vs "Safety") — take the folder's non-XML sibling.
-        for entry in names:
-            if (entry.startswith(folder + '/') and entry != xml_name
-                    and not entry.lower().endswith('.xml')):
-                _validate_zip_entry_size(zf, entry)
-                data = zf.read(entry)
-                if not filename:
-                    filename = entry.rsplit('/', 1)[-1]
+    names_set = set(names)
+    utf8_to_raw = None
+
+    def _find_entry(cand: str):
+        nonlocal utf8_to_raw
+        if not cand:
+            return None
+        if cand in names_set:
+            return cand
+        if utf8_to_raw is None:
+            utf8_to_raw = {}
+            for zi in zf.infolist():
+                if not (zi.flag_bits & 0x800):
+                    try:
+                        utf8_to_raw[zi.filename.encode('cp437').decode('utf-8')] = zi.filename
+                    except UnicodeError:
+                        pass
+        return utf8_to_raw.get(cand)
+
+    # 1. Image named by textureFilename.
+    matched_entry = None
+    if filename:
+        fn_clean = _strip_leading_rel_prefix(filename)
+        for cand in (
+            (folder + '/' + filename) if folder else filename,
+            (folder + '/' + fn_clean) if (folder and fn_clean) else fn_clean,
+            (folder_utf8 + '/' + fn_clean) if (folder_utf8 and folder_utf8 != folder and fn_clean) else '',
+            fn_clean,
+        ):
+            real_entry = _find_entry(cand)
+            if real_entry:
+                _validate_zip_entry_size(zf, real_entry)
+                data = zf.read(real_entry)
+                matched_entry = real_entry
                 break
+
+    # 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
     if data is None:
-        # Colourized copies ("[Name]1", type="2") keep no image of their
-        # own — their <mat:image path> points into the SOURCE material's
-        # folder ("materials/<other>/<image>"), sometimes prefixed "./".
-        img_elem = tex_elem.find('mat:images/mat:image', ns)
-        img_path = (img_elem.get('path', '') or '') if img_elem is not None else ''
-        img_path = img_path.lstrip('./')
-        for cand in (img_path, folder + '/' + img_path):
-            if cand and cand in names:
-                _validate_zip_entry_size(zf, cand)
-                data = zf.read(cand)
-                if not filename:
-                    filename = cand.rsplit('/', 1)[-1]
-                break
+        images_elem = tex_elem.find('mat:images', ns)
+        if images_elem is not None:
+            for img_elem in images_elem.findall('mat:image', ns):
+                img_path = _strip_leading_rel_prefix(img_elem.get('path', '') or '')
+                if not img_path:
+                    continue
+                for cand in (
+                    (folder + '/' + img_path) if folder else img_path,
+                    (folder_utf8 + '/' + img_path) if (folder_utf8 and folder_utf8 != folder) else '',
+                    img_path,
+                ):
+                    real_entry = _find_entry(cand)
+                    if real_entry:
+                        _validate_zip_entry_size(zf, real_entry)
+                        data = zf.read(real_entry)
+                        matched_entry = real_entry
+                        if not filename:
+                            filename = _zip_entry_utf8(zf, real_entry).rsplit('/', 1)[-1]
+                        break
+                if data is not None:
+                    break
+
+    # 3. Folder fallback — never pick a file listed by <mat:pbrMR> or thumbnail.*.
+    if data is None:
+        excluded = set()
+        pbr_elem = mat_elem.find('mat:pbrMR', ns)
+        if pbr_elem is not None:
+            for sub in pbr_elem.iter():
+                if sub is pbr_elem:
+                    continue
+                for attr_name in ('path', 'file_name'):
+                    rel = _strip_leading_rel_prefix(sub.get(attr_name, '') or '')
+                    if rel:
+                        excluded.add(rel)
+                        if folder:
+                            excluded.add(folder + '/' + rel)
+                        if folder_utf8 and folder_utf8 != folder:
+                            excluded.add(folder_utf8 + '/' + rel)
+
+        prefix = (folder + '/') if folder else ''
+        for entry in names:
+            if not entry.startswith(prefix) or entry == xml_name or entry.endswith('/'):
+                continue
+            entry_u8 = _zip_entry_utf8(zf, entry)
+            base = entry.rsplit('/', 1)[-1]
+            base_u8 = entry_u8.rsplit('/', 1)[-1]
+            base_low = base_u8.lower()
+            if base_low.endswith('.xml') or base_low == 'thumbnail' or base_low.startswith('thumbnail.'):
+                continue
+            if entry in excluded or base in excluded or entry_u8 in excluded or base_u8 in excluded:
+                continue
+            _validate_zip_entry_size(zf, entry)
+            data = zf.read(entry)
+            matched_entry = entry
+            if not filename:
+                filename = base_u8
+            break
     res = {'filename': filename, 'x_scale': x_scale, 'y_scale': y_scale,
            'data': data}
+    if matched_entry is not None:
+        res['zip_entry'] = matched_entry
     if avg_color is not None:
         res['avg_color'] = avg_color
     return res
@@ -3466,13 +3606,17 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
     line_styles = {}
     layer_folder_to_name = {}
     material_id_to_name = {}
+    image_material_folders = set()
     defs_dict = {}
     root_builder = _GeometryBuilder()
     model_attribute_dicts = {}
     vertex_positions = {}
     page_node = None
     camera = None
-    current_style = {'folder': '', 'working_copy': '', 'modified': False}
+    current_style = {'folder': '', 'working_copy': '', 'modified': False,
+                     'listed': [], 'current_id': None}
+    vff_def_sizes = {}
+    vff_root_bytes = 0
 
     def parse_current_style(catalog: bytes):
         def _field(entry: bytes, wanted: str):
@@ -3483,7 +3627,8 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
 
         listed = []
         current_id = None
-        out = {'folder': '', 'working_copy': '', 'modified': False}
+        out = {'folder': '', 'working_copy': '', 'modified': False,
+               'listed': [], 'current_id': None}
         for ctag, cval in _tlv_flat(catalog):
             if ctag == '7969':
                 for etag, entry in _tlv_flat(cval):
@@ -3504,6 +3649,8 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         nm = _field(entry, '6F6B')
                         if nm is not None:
                             out['working_copy'] = nm.decode('utf-8', errors='replace')
+        out['listed'] = listed
+        out['current_id'] = current_id
         if current_id is not None:
             for eid, folder_name in listed:
                 if eid == current_id:
@@ -3596,12 +3743,16 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                     collect_line_styles_buf(el.payload)
 
             elif tag == 'C832':
-                # Material ID -> name
+                # Material ID -> name, plus CA32 owner_type (0 MaterialManager, 1 Image)
                 dc05 = _find_tag(children, 'DC05')
                 name_node = _find_tag(children, 'CC32')
                 if dc05 and name_node:
                     m_id = entity_key(dc05.payload)
-                    material_id_to_name[m_id] = name_node.payload.decode('utf-8', errors='replace')
+                    m_folder = name_node.payload.decode('utf-8', errors='replace')
+                    material_id_to_name[m_id] = m_folder
+                    ca32 = _direct_child(children, 'CA32')
+                    if ca32 is not None and ca32.payload and ca32.payload[0] == 1:
+                        image_material_folders.add(m_folder)
 
             elif tag == '7C15':
                 # Component definitions
@@ -3612,6 +3763,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 shadows_face_sun = False
                 is_image = False
                 is_group = False
+                thumb_path: Optional[str] = None
                 for child in children:
                     ctag = child.tag
                     if ctag == '7D15' and len(child.payload) == 16:
@@ -3620,6 +3772,14 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         name = child.payload.decode('utf-8', errors='replace')
                     elif ctag == '7F15':
                         desc = child.payload.decode('utf-8', errors='replace')
+                    elif ctag == '8515' and child.payload:
+                        for t1, v1 in _tlv_flat(child.payload):
+                            if t1 == '1C25':
+                                for t2, v2 in _tlv_flat(v1):
+                                    if t2 == '1E25':
+                                        for t3, v3 in _tlv_flat(v2):
+                                            if t3 == '2A23' and v3:
+                                                thumb_path = v3.decode('utf-8', errors='replace')
                     elif ctag == '581B':
                         # Component behavior flags: sub-TLV 5D1B == 1 marks
                         # "always faces camera" (2D people/tree cut-outs);
@@ -3647,7 +3807,9 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                         is_image = kind == 2
                         is_group = kind == 1
                 ent_id = _entity_id(el)
+                vff_def_sizes[ent_id] = (6 + el.size, thumb_path)
                 builder = _GeometryBuilder()
+                builder.owner_layer_id = _container_own_layer_id(children)
                 _extract_geometry_nodes(children, builder)
                 if compact_geometry:
                     builder._compact_geometry()
@@ -3716,6 +3878,8 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
                 except Exception:
                     pass
             elif el.tag == 'F601':
+                vff_root_bytes = 6 + el.size
+                root_builder.owner_layer_id = _container_own_layer_id(el.children)
                 _extract_geometry_nodes(el.children, root_builder)
                 model_attribute_dicts = entity_attribute_dictionaries(el.children)
         except (SkpParseError, RecursionError, MemoryError):
@@ -3757,6 +3921,7 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
             layer_colors[tag_name] = rgb
             layer_hidden.setdefault(tag_name, False)
         else:
+            mat_obj['owner_type'] = 1 if folder_name in image_material_folders else 0
             materials[mat_name] = mat_obj
             if folder_name:
                 materials_by_folder[folder_name] = mat_obj
@@ -3813,6 +3978,12 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
         else (model_props_0902.get('Description') if isinstance(model_props_0902.get('Description'), str) else '')
     )
 
+    current_style['page_style_ids'] = [
+        (p.get('name', ''), p['style_id_bytes'])
+        for p in pages
+        if p.get('style_id_bytes')
+    ]
+
     return {
         'model_name': resolved_model_name,
         'model_description': resolved_model_desc,
@@ -3835,6 +4006,9 @@ def full_parse(skp_path: str) -> Dict[str, Any]:
         'color_by_tag': color_by_tag,
         'unread_root_entities': 0,
         'units': units,
+        'style_catalog': current_style,
+        'vff_def_sizes': vff_def_sizes,
+        'vff_root_bytes': vff_root_bytes,
     }
 
 
@@ -3953,7 +4127,9 @@ def _read_vff_zip(skp_path: str):
     # Reading the file directly avoids retaining a second, file-sized ZIP
     # buffer throughout parsing. Close it on malformed members as well.
     with zipfile.ZipFile(skp_path, 'r') as zf:
-        logger.debug("Opened ZIP container: %d entries", len(zf.namelist()))
+        zip_names = zf.namelist()
+        zip_names_set = set(zip_names)
+        logger.debug("Opened ZIP container: %d entries", len(zip_names))
 
         # Materials & layer colors
         layer_colors = {}
@@ -3968,7 +4144,7 @@ def _read_vff_zip(skp_path: str):
         materials_by_folder = {}
         raw_material_entries = []
         MAT_NS = {'mat': 'http://sketchup.google.com/schemas/sketchup/1.0/material'}
-        for name in zf.namelist():
+        for name in zip_names:
             if name.endswith('material.xml') and name.startswith('materials/'):
                 _validate_zip_entry_size(zf, name)
                 xml_data = zf.read(name)
@@ -4005,7 +4181,8 @@ def _read_vff_zip(skp_path: str):
                         except ValueError:
                             colorize_type = 0
                         mat_obj = {'name': mat_name, 'color': {'r': r, 'g': g, 'b': b}, 'transparency': trans,
-                                   'colorized': colorized, 'colorize_type': colorize_type}
+                                   'colorized': colorized, 'colorize_type': colorize_type,
+                                   'folder': folder_name}
                         tex = _extract_texture(zf, name, mat_elem, MAT_NS)
                         if tex is not None:
                             mat_obj['texture'] = tex
@@ -4018,7 +4195,7 @@ def _read_vff_zip(skp_path: str):
 
         # Thumbnail
         thumbnail_data = None
-        if 'meta/model_thumbnail.png' in zf.namelist():
+        if 'meta/model_thumbnail.png' in zip_names_set:
             _validate_zip_entry_size(zf, 'meta/model_thumbnail.png')
             thumbnail_data = zf.read('meta/model_thumbnail.png')
 
@@ -4027,7 +4204,7 @@ def _read_vff_zip(skp_path: str):
         units = None
         meta_name = None
         meta_desc = None
-        if 'meta/meta.dat' in zf.namelist():
+        if 'meta/meta.dat' in zip_names_set:
             try:
                 _validate_zip_entry_size(zf, 'meta/meta.dat')
                 meta_bytes = zf.read('meta/meta.dat')
@@ -4043,7 +4220,7 @@ def _read_vff_zip(skp_path: str):
         # Viewers need them to shade unpainted faces the way SketchUp does (an author may e.g. set a green back color so unpainted
         # garden faces read as grass).
         styles = []
-        for name in zf.namelist():
+        for name in zip_names:
             if not (name.startswith('styles/') and name.endswith('style.xml')):
                 continue
             try:

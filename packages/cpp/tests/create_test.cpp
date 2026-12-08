@@ -390,6 +390,40 @@ TEST(Create, OmittedOpacityStaysFullyOpaque) {
   EXPECT_DOUBLE_EQ(model.materials[0].transparency, 1.0);
 }
 
+TEST(Create, RgbaAlphaBelow255BecomesOpacityAndExplicitOpacityWins) {
+  auto builder = create();
+  int glass = builder->add_material("Glass", Color4{170, 205, 225, 90});
+  int explicit_mat = builder->add_material("Explicit", Color4{170, 205, 225, 90}, 0.5);
+  int solid = builder->add_material("Solid", Color3{10, 20, 30});
+  FaceOptions f1;
+  f1.material = glass;
+  builder->add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, f1);
+  FaceOptions f2;
+  f2.material = explicit_mat;
+  builder->add_face({{0, 0, 10}, {100, 0, 10}, {100, 100, 10}, {0, 100, 10}}, f2);
+  FaceOptions f3;
+  f3.material = solid;
+  builder->add_face({{0, 0, 20}, {100, 0, 20}, {100, 100, 20}, {0, 100, 20}}, f3);
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.materials.size(), 3u);
+  auto find_mat = [&](const std::string& name) -> const Material& {
+    for (const auto& m : model.materials) {
+      if (m.name == name) return m;
+    }
+    throw std::runtime_error("missing material: " + name);
+  };
+  const auto& mat_glass = find_mat("Glass");
+  EXPECT_EQ(mat_glass.color, (Color4{170, 205, 225, 255}));
+  EXPECT_NEAR(mat_glass.transparency, 90.0 / 255.0, 1e-9);
+  const auto& mat_explicit = find_mat("Explicit");
+  EXPECT_EQ(mat_explicit.color, (Color4{170, 205, 225, 255}));
+  EXPECT_NEAR(mat_explicit.transparency, 0.5, 1e-9);
+  const auto& mat_solid = find_mat("Solid");
+  EXPECT_EQ(mat_solid.color, (Color4{10, 20, 30, 255}));
+  EXPECT_DOUBLE_EQ(mat_solid.transparency, 1.0);
+}
+
 TEST(Create, AddImagePlacesARealImageEntityNotAPlainTexturedFace) {
   auto tmp_path = std::filesystem::temp_directory_path() / "openskp_create_test_image.png";
   {
@@ -778,6 +812,68 @@ TEST(Create, FaceWithHoleHasTwoLoops) {
   EXPECT_EQ(model.root().edges.size(), 8u);
 }
 
+namespace {
+
+std::vector<std::vector<Point3>> read_back_loops(const std::vector<Point3>& wall,
+                                                 const std::vector<Point3>& hole) {
+  auto builder = create();
+  FaceOptions opts;
+  opts.holes = {hole};
+  builder->add_face(wall, opts);
+  SkpModel model = round_trip(*builder);
+  const auto& root = model.root();
+  std::vector<std::vector<Point3>> loops;
+  for (const auto& loop : root.faces.begin()->second.loops) {
+    std::vector<Point3> ring;
+    for (const CoEdge& co_edge : loop) {
+      const Edge& edge = root.edges.at(co_edge.edge_id);
+      const Vertex& v = root.vertices.at(co_edge.orientation == 1 ? edge.v1_id : edge.v2_id);
+      ring.push_back({v.x, v.y, v.z});
+    }
+    loops.push_back(ring);
+  }
+  return loops;
+}
+
+double newell_z(const std::vector<Point3>& ring) {
+  double z = 0;
+  for (std::size_t i = 0; i < ring.size(); ++i) {
+    const Point3& p = ring[i];
+    const Point3& q = ring[(i + 1) % ring.size()];
+    z += (p[0] - q[0]) * (p[1] + q[1]);
+  }
+  return z;
+}
+
+}  // namespace
+
+// SketchUp always saves a hole wound opposite to its face's outer boundary and readers can depend
+// on it (#815), so the writer reverses a hole passed wound the same way as the boundary.
+TEST(Create, HoleIsSavedWoundOppositeToTheOuterBoundary) {
+  for (bool flip_wall : {false, true}) {
+    for (bool flip_hole : {false, true}) {
+      std::vector<Point3> wall = {{0, 0, 0}, {200, 0, 0}, {200, 100, 0}, {0, 100, 0}};
+      std::vector<Point3> window = {{80, 30, 0}, {120, 30, 0}, {120, 70, 0}, {80, 70, 0}};
+      if (flip_wall) std::reverse(wall.begin(), wall.end());
+      if (flip_hole) std::reverse(window.begin(), window.end());
+      auto loops = read_back_loops(wall, window);
+      ASSERT_EQ(loops.size(), 2u);
+      EXPECT_EQ(loops[0], wall);
+      EXPECT_EQ(loops[1].size(), 4u);
+      EXPECT_LT(newell_z(loops[0]) * newell_z(loops[1]), 0)
+          << "wall reversed: " << flip_wall << ", hole reversed: " << flip_hole;
+    }
+  }
+}
+
+TEST(Create, HoleAlreadyWoundOppositeIsWrittenUnchanged) {
+  std::vector<Point3> wall = {{0, 0, 0}, {200, 0, 0}, {200, 100, 0}, {0, 100, 0}};
+  std::vector<Point3> opposite = {{80, 70, 0}, {120, 70, 0}, {120, 30, 0}, {80, 30, 0}};
+  auto loops = read_back_loops(wall, opposite);
+  ASSERT_EQ(loops.size(), 2u);
+  EXPECT_EQ(loops[1], opposite);
+}
+
 TEST(Create, HoleNeedsAtLeast3Points) {
   auto builder = create();
   FaceOptions opts;
@@ -832,6 +928,27 @@ TEST(Create, ArcProducesEdgesButNoFace) {
   EXPECT_EQ(model.root().faces.size(), 0u);
   EXPECT_EQ(model.root().vertices.size(), 9u);  // num_segments + 1 endpoints
   EXPECT_EQ(model.root().edges.size(), 8u);
+}
+
+TEST(Create, CircleAndArcRejectNonPositiveRadiusAndLeaveBuilderUsable) {
+  for (double r : {-5.0, -0.001, 0.0, -0.0}) {
+    auto builder = create();
+    {
+      auto& wheel = builder->add_component_definition("Wheel");
+      EXPECT_THROW(wheel.add_circle({0, 0, 0}, {0, 0, 1}, r), SkpWriteError);
+      EXPECT_THROW(wheel.add_arc({0, 0, 0}, {0, 0, 1}, r, 0.0, 1.0), SkpWriteError);
+      wheel.add_face({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}});
+    }
+    EXPECT_THROW(builder->add_circle({0, 0, 0}, {0, 0, 1}, r), SkpWriteError);
+    EXPECT_THROW(builder->add_arc({0, 0, 0}, {0, 0, 1}, r, 0.0, 1.0), SkpWriteError);
+  }
+
+  auto usable = create();
+  EXPECT_THROW(usable->add_circle({0, 0, 0}, {0, 0, 1}, -5.0), SkpWriteError);
+  EXPECT_THROW(usable->add_arc({0, 0, 0}, {0, 0, 1}, -5.0, 0.0, 1.0), SkpWriteError);
+  usable->add_circle({0, 0, 0}, {0, 0, 1}, 5.0);
+  SkpModel model = round_trip(*usable);
+  EXPECT_EQ(model.root().faces.size(), 1u);
 }
 
 TEST(Create, PolylineProducesEdgesButNoFace) {

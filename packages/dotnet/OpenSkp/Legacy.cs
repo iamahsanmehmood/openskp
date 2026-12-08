@@ -747,6 +747,8 @@ namespace OpenSkp
     {
         public int Mat;
         public int Hidden;
+        public int CastsShadows = 1;
+        public int ReceivesShadows = 1;
         public int Soft;
         public int Smooth;
         public int Layer;
@@ -848,6 +850,14 @@ namespace OpenSkp
     internal sealed class SectionPlaneRec { public DrawBase Db = new DrawBase(); public double[] Plane = new double[4]; public string Name = ""; public string Label = ""; }
     internal sealed class FontRec { }
     internal sealed class LineStyleRec { public string Name = ""; public string Pattern = ""; public double[] Values = new double[3]; }
+    internal sealed class DimConnectionRec
+    {
+        public uint Kind;
+        public int TargetSlot;
+        public bool TargetWalker;
+        public List<(int Slot, bool Walker)> Path = new List<(int, bool)>();
+        public (double X, double Y, double Z) Params;
+    }
     internal sealed class DimLinearRec
     {
         public DrawBase Db = new DrawBase();
@@ -856,6 +866,8 @@ namespace OpenSkp
         public (double X, double Y, double Z)? B;
         public int? Connect1;
         public int? Connect2;
+        public DimConnectionRec? Connection1;
+        public DimConnectionRec? Connection2;
         public double Offset;
         public (double X, double Y, double Z)? PlaneX;
         public (double X, double Y, double Z)? Normal;
@@ -1001,12 +1013,14 @@ namespace OpenSkp
             }
             if (ar.Ver < FirstV4)
             {
-                return new DrawBase { Layer = layer };
+                return new DrawBase { Layer = layer, CastsShadows = 1, ReceivesShadows = 1 };
             }
             return new DrawBase
             {
                 Mat = Tlv.ReadU16(b, 0),
                 Hidden = b[2],
+                CastsShadows = b[3],
+                ReceivesShadows = b[4],
                 Soft = b[5],
                 Smooth = b[6],
                 Layer = layer,
@@ -1583,14 +1597,10 @@ namespace OpenSkp
 
         /// <summary>CImage: an Image entity - instance-shaped: a back-ref
         /// to the (already walked) CComponentDefinition holding the
-        /// image's face and texture, a 3x4 placement, a constant 1.0, the
-        /// source path string (empty in every sample), and a 16-byte GUID.
-        /// It appears as a normal entity-list item inside the definition
-        /// that owns the image (typically a face-me/photo definition),
-        /// whose own tail the ordinary definition reader then consumes.
-        /// Calibrated byte-exact on two real files - an 80 MB v18 and a
-        /// 661 MB v17 - both previously rejected outright with "no reader
-        /// for class CImage".</summary>
+        /// image's face and texture, a 3x4 placement, a constant 1.0, an
+        /// optional source path string (SketchUp 5+), and a 16-byte GUID
+        /// (SketchUp 2014+ / ver >= 14, matching CComponentInstance and
+        /// CGroup; #853).</summary>
         public static object ReadImage(Archive ar, LR r)
         {
             Preamble(ar, r);
@@ -1598,9 +1608,18 @@ namespace OpenSkp
             var (ds, _, _) = ar.ReadObject(r);          // the image's definition
             var xform = r.F64s(12);
             r.F64();                                     // constant 1.0
-            r.Utf16();                                    // source path
-            var guid = r.Raw(16);
-            return new ImageRec { Db = db, Def = ds, Xform = xform, Guid = Geometry.GuidFromWindowsBytes(guid) };
+            if (ar.Ver >= FirstNamedInstance || LegacyBytes.BytesEqual(r.Peek(3), 0, LegacyBytes.StrMarker))
+            {
+                r.Utf16();                               // source path (SketchUp 5+)
+            }
+            var guid = ar.Ver >= 14 ? r.Raw(16) : Array.Empty<byte>();
+            return new ImageRec
+            {
+                Db = db,
+                Def = ds,
+                Xform = xform,
+                Guid = guid.Length == 16 ? Geometry.GuidFromWindowsBytes(guid) : "",
+            };
         }
 
         /// <summary>A reference-to-entity tag: dimension connection points
@@ -1826,25 +1845,41 @@ namespace OpenSkp
             // bytes in front of the first connection block, nor the trailing
             // u32 of the last one.
             if (ar.Ver >= 6) r.Raw(5);
-            ((double X, double Y, double Z)? Pt, int? Ref) ReadConnection()
+            ((double X, double Y, double Z)? Pt, int? Ref, DimConnectionRec? Conn) ReadConnection()
             {
                 byte[] block = r.Raw(32);
-                (double X, double Y, double Z)? pt = Tlv.ReadU32(block, 0) == 1
-                    ? (Tlv.ReadF64(block, 8), Tlv.ReadF64(block, 16), Tlv.ReadF64(block, 24))
-                    : ((double X, double Y, double Z)?)null;
-                int? cref = PathRef(rr => ar.ReadObject(rr).Slot, r);
-                var paths = ConnectionPaths(rr => ar.ReadObject(rr).Slot, r, ar);
-                if (paths.Extra.HasValue || paths.First.Count > 0 || paths.Second.Count > 0)
+                uint connKind = Tlv.ReadU32(block, 0);
+                var parms = (Tlv.ReadF64(block, 8), Tlv.ReadF64(block, 16), Tlv.ReadF64(block, 24));
+                var (cref, crefNew) = PathRefFull(rr => ar.ReadObject(rr).Slot, r);
+                var paths = ConnectionPathsFull(rr => ar.ReadObject(rr).Slot, r, ar);
+                if (paths.Extra.HasValue || paths.Second.Count > 0)
                 {
-                    // Do not expose definition-local vertex coordinates as owner/world
-                    // points until the nested instance path can also be resolved.
-                    pt = null;
-                    cref = null;
+                    return (null, null, null);
                 }
-                return (pt, cref);
+                if (connKind == 1)
+                {
+                    if (paths.First.Count > 0) return (null, null, null);
+                    return (parms, null, null);
+                }
+                if (!cref.HasValue) return (null, null, null);
+                var path = new List<(int Slot, bool Walker)>(paths.First.Count);
+                for (int i = 0; i < paths.First.Count; i++)
+                {
+                    if (!paths.First[i].HasValue) return (null, null, null);
+                    path.Add((paths.First[i]!.Value, paths.FirstNew[i]));
+                }
+                var conn = new DimConnectionRec
+                {
+                    Kind = connKind,
+                    TargetSlot = cref.Value,
+                    TargetWalker = crefNew,
+                    Path = path,
+                    Params = parms,
+                };
+                return (null, path.Count == 0 ? cref : (int?)null, conn);
             }
-            var (a, c1) = ReadConnection();
-            var (b, c2) = ReadConnection();
+            var (a, c1, conn1) = ReadConnection();
+            var (b, c2, conn2) = ReadConnection();
             byte[] placement = r.Raw(ar.Ver >= 6 ? 72 : 68);
             var normal = (Tlv.ReadF64(placement, 0), Tlv.ReadF64(placement, 8), Tlv.ReadF64(placement, 16));
             var planeX = (Tlv.ReadF64(placement, 24), Tlv.ReadF64(placement, 32), Tlv.ReadF64(placement, 40));
@@ -1873,6 +1908,8 @@ namespace OpenSkp
                 B = b,
                 Connect1 = c1,
                 Connect2 = c2,
+                Connection1 = conn1,
+                Connection2 = conn2,
                 Offset = offset,
                 PlaneX = planeX,
                 Normal = normal,
@@ -2884,8 +2921,16 @@ namespace OpenSkp
             {
                 throw new LegacyParseError("implausible definition count");
             }
+            // Older SketchUp files (e.g. v7) can write a definition count that is
+            // higher than the definitions that actually follow, jumping straight
+            // to the root entity count (#853). Stop once the cursor no longer
+            // points at a CComponentDefinition record so the root count is not misread.
             for (int i = 0; i < defCount; i++)
             {
+                if (!DefinitionStartsAt(ar, r.Data, r.Pos))
+                {
+                    break;
+                }
                 ar.ReadObject(r, "CComponentDefinition");
             }
 
@@ -2964,11 +3009,12 @@ namespace OpenSkp
                 builder.EdgePids[slot] = pid;
             }
             var db = e.Db;
-            int flags = (db.Soft != 0 ? 0x08 : 0) | (db.Smooth != 0 ? 0x10 : 0) | (db.Hidden != 0 ? 0x01 : 0);
-            if (flags != 0)
-            {
-                builder.EdgeFlags[slot] = flags;
-            }
+            int flags = (db.Soft != 0 ? 0x08 : 0)
+                | (db.Smooth != 0 ? 0x10 : 0)
+                | (db.CastsShadows != 0 ? 0x02 : 0)
+                | (db.ReceivesShadows != 0 ? 0x04 : 0)
+                | (db.Hidden != 0 ? 0x01 : 0);
+            builder.EdgeFlags[slot] = flags;
             if (db.Layer != 0)
             {
                 builder.EdgeLayers[slot] = db.Layer;
@@ -2988,16 +3034,13 @@ namespace OpenSkp
 
         private static bool IsFiniteDouble(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
-        private static (double X, double Y, double Z)? ResolveLegacyFaceAnchor(
-            (int Face, List<int> Path, (double C0, double C1, double C2) Params) anchor,
+        private static (double X, double Y, double Z)? FaceAnchorLocalPoint(
+            FaceRec fval,
+            (double C0, double C1, double C2) parms,
             Dictionary<int, SlotEntry> slots)
         {
-            var (c0, c1, c2) = anchor.Params;
+            var (c0, c1, c2) = parms;
             if (!IsFiniteDouble(c0) || !IsFiniteDouble(c1) || !IsFiniteDouble(c2)) return null;
-            if (!slots.TryGetValue(anchor.Face, out var fent) || fent.Kind != "obj" || !(fent.Value is FaceRec fval))
-            {
-                return null;
-            }
             if (fval.Plane == null || fval.Plane.Length < 3 || fval.Loops == null || fval.Loops.Count == 0 || fval.Loops[0].Uses.Count < 3)
             {
                 return null;
@@ -3063,6 +3106,20 @@ namespace OpenSkp
                 p0y + su * uhy + sv * vhy + c2 * nhy,
                 p0z + su * uhz + sv * vhz + c2 * nhz);
             if (!IsFiniteDouble(pt.X) || !IsFiniteDouble(pt.Y) || !IsFiniteDouble(pt.Z)) return null;
+            return pt;
+        }
+
+        private static (double X, double Y, double Z)? ResolveLegacyFaceAnchor(
+            (int Face, List<int> Path, (double C0, double C1, double C2) Params) anchor,
+            Dictionary<int, SlotEntry> slots)
+        {
+            if (!slots.TryGetValue(anchor.Face, out var fent) || fent.Kind != "obj" || !(fent.Value is FaceRec fval))
+            {
+                return null;
+            }
+            var maybePt = FaceAnchorLocalPoint(fval, anchor.Params, slots);
+            if (!maybePt.HasValue) return null;
+            var pt = maybePt.Value;
             for (int i = anchor.Path.Count - 1; i >= 0; i--)
             {
                 if (!slots.TryGetValue(anchor.Path[i], out var ient) || ient.Kind != "obj" || !(ient.Value is InstanceRec irec))
@@ -3070,6 +3127,89 @@ namespace OpenSkp
                     return null;
                 }
                 if (irec.Xf == null || irec.Xf.Length < 13) return null;
+                pt = Transforms.TransformPoint(irec.Xf, pt);
+                if (!IsFiniteDouble(pt.X) || !IsFiniteDouble(pt.Y) || !IsFiniteDouble(pt.Z)) return null;
+            }
+            return pt;
+        }
+
+        private static (double X, double Y, double Z)? ResolveDimensionEndpoint(
+            DimConnectionRec? conn,
+            Dictionary<int, SlotEntry> slots,
+            Archive? ar)
+        {
+            if (conn == null) return null;
+            int? targetSlot = conn.TargetWalker || ar == null ? conn.TargetSlot : ar.TranslateRef(conn.TargetSlot);
+            if (!targetSlot.HasValue || !slots.TryGetValue(targetSlot.Value, out var ent) || ent.Kind != "obj")
+            {
+                return null;
+            }
+            (double X, double Y, double Z)? local = null;
+            if (conn.Kind == 2)
+            {
+                if (ent.Value is VertexRec vr && vr.Xyz.Length >= 3)
+                {
+                    local = (vr.Xyz[0], vr.Xyz[1], vr.Xyz[2]);
+                }
+            }
+            else if (conn.Kind == 3)
+            {
+                if (ent.Value is ConstructionPointRec cpr && cpr.Pos.Length >= 3)
+                {
+                    local = (cpr.Pos[0], cpr.Pos[1], cpr.Pos[2]);
+                }
+            }
+            else if (conn.Kind == 4 || conn.Kind == 5)
+            {
+                if (ent.Value is EdgeRec er
+                    && er.V1.HasValue && er.V2.HasValue
+                    && slots.TryGetValue(er.V1.Value, out var v1e) && v1e.Kind == "obj" && v1e.Value is VertexRec v1 && v1.Xyz.Length >= 3
+                    && slots.TryGetValue(er.V2.Value, out var v2e) && v2e.Kind == "obj" && v2e.Value is VertexRec v2 && v2.Xyz.Length >= 3)
+                {
+                    double t = conn.Kind == 4 ? 0.5 : conn.Params.X;
+                    if (IsFiniteDouble(t))
+                    {
+                        local = (
+                            v1.Xyz[0] + t * (v2.Xyz[0] - v1.Xyz[0]),
+                            v1.Xyz[1] + t * (v2.Xyz[1] - v1.Xyz[1]),
+                            v1.Xyz[2] + t * (v2.Xyz[2] - v1.Xyz[2]));
+                    }
+                }
+            }
+            else if (conn.Kind == 6)
+            {
+                if (ent.Value is ConstructionLineRec clr && IsFiniteDouble(conn.Params.X))
+                {
+                    double t = conn.Params.X;
+                    local = (
+                        clr.Point.X + t * clr.Direction.X,
+                        clr.Point.Y + t * clr.Direction.Y,
+                        clr.Point.Z + t * clr.Direction.Z);
+                }
+            }
+            else if (conn.Kind == 7)
+            {
+                if (ent.Value is FaceRec fval)
+                {
+                    local = FaceAnchorLocalPoint(fval, conn.Params, slots);
+                }
+            }
+            if (!local.HasValue) return null;
+            var pt = local.Value;
+            if (!IsFiniteDouble(pt.X) || !IsFiniteDouble(pt.Y) || !IsFiniteDouble(pt.Z)) return null;
+            for (int i = conn.Path.Count - 1; i >= 0; i--)
+            {
+                var entry = conn.Path[i];
+                int? instSlot = entry.Walker || ar == null ? entry.Slot : ar.TranslateRef(entry.Slot);
+                if (!instSlot.HasValue
+                    || !slots.TryGetValue(instSlot.Value, out var ient)
+                    || ient.Kind != "obj"
+                    || !(ient.Value is InstanceRec irec)
+                    || irec.Xf == null
+                    || irec.Xf.Length < 13)
+                {
+                    return null;
+                }
                 pt = Transforms.TransformPoint(irec.Xf, pt);
                 if (!IsFiniteDouble(pt.X) || !IsFiniteDouble(pt.Y) || !IsFiniteDouble(pt.Z)) return null;
             }
@@ -3256,9 +3396,11 @@ namespace OpenSkp
                 }
                 else if (v is DimLinearRec dlRec)
                 {
-                    (double X, double Y, double Z)? ResolveEndpoint((double X, double Y, double Z)? pt, int? cref)
+                    (double X, double Y, double Z)? ResolveEndpoint((double X, double Y, double Z)? pt, DimConnectionRec? conn, int? cref)
                     {
-                        if (pt.HasValue || !cref.HasValue) return pt;
+                        if (pt.HasValue) return pt;
+                        if (conn != null) return ResolveDimensionEndpoint(conn, slots, ar);
+                        if (!cref.HasValue) return null;
                         if (slots.TryGetValue(cref.Value, out var ent) && ent.Kind == "obj" && ent.Value is VertexRec vr && vr.Xyz.Length >= 3)
                         {
                             return (vr.Xyz[0], vr.Xyz[1], vr.Xyz[2]);
@@ -3271,8 +3413,8 @@ namespace OpenSkp
                         Hidden = dlRec.Db.Hidden != 0,
                         Layer = dlRec.Db.Layer != 0 ? dlRec.Db.Layer.ToString() : "",
                         MaterialId = dlRec.Db.Mat != 0 ? dlRec.Db.Mat : (long?)null,
-                        A = ResolveEndpoint(dlRec.A, dlRec.Connect1),
-                        B = ResolveEndpoint(dlRec.B, dlRec.Connect2),
+                        A = ResolveEndpoint(dlRec.A, dlRec.Connection1, dlRec.Connect1),
+                        B = ResolveEndpoint(dlRec.B, dlRec.Connection2, dlRec.Connect2),
                         Offset = dlRec.Offset,
                         PlaneX = dlRec.PlaneX,
                         Normal = dlRec.Normal,

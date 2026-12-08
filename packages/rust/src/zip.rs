@@ -654,3 +654,84 @@ fn locate_eocd(data: &[u8]) -> Option<usize> {
         cur = cur.saturating_sub(BUF - 3);
     }
 }
+
+// ── writer ──────────────────────────────────────────────────────────────
+
+/// Builds a standard ZIP 2.0 archive (DEFLATE level 6, UTF-8 entry names) in
+/// the exact slice order supplied.
+pub fn write_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    struct CdRecord<'a> {
+        name: &'a [u8],
+        crc: u32,
+        comp_len: u32,
+        uncomp_len: u32,
+        local_header_ofs: u32,
+    }
+
+    let mut out = Vec::new();
+    let mut cd_records = Vec::with_capacity(entries.len());
+
+    for &(name, data) in entries {
+        let name_bytes = name.as_bytes();
+        let local_header_ofs = out.len() as u32;
+        let crc = crc32(data);
+        let compressed = crate::deflate::deflate_raw(data, 6);
+        let comp_len = compressed.len() as u32;
+        let uncomp_len = data.len() as u32;
+
+        out.extend_from_slice(&LDH_SIG.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed (2.0)
+        out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 filename flag
+        out.extend_from_slice(&8u16.to_le_bytes()); // DEFLATE
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time 00:00:00
+        out.extend_from_slice(&0x0021u16.to_le_bytes()); // mod date 1980-01-01
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&uncomp_len.to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(&compressed);
+
+        cd_records.push(CdRecord {
+            name: name_bytes,
+            crc,
+            comp_len,
+            uncomp_len,
+            local_header_ofs,
+        });
+    }
+
+    let cd_offset = out.len() as u32;
+    for rec in &cd_records {
+        out.extend_from_slice(&CDH_SIG.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 filename flag
+        out.extend_from_slice(&8u16.to_le_bytes()); // DEFLATE
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0x0021u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&rec.crc.to_le_bytes());
+        out.extend_from_slice(&rec.comp_len.to_le_bytes());
+        out.extend_from_slice(&rec.uncomp_len.to_le_bytes());
+        out.extend_from_slice(&(rec.name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk number start
+        out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        out.extend_from_slice(&rec.local_header_ofs.to_le_bytes());
+        out.extend_from_slice(rec.name);
+    }
+    let cd_size = (out.len() as u32).saturating_sub(cd_offset);
+
+    out.extend_from_slice(&EOCD_SIG.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // disk num
+    out.extend_from_slice(&0u16.to_le_bytes()); // cd start disk
+    out.extend_from_slice(&(cd_records.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(cd_records.len() as u16).to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    out
+}

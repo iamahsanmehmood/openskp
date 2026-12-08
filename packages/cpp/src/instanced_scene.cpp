@@ -138,15 +138,16 @@ std::string resource_key(std::optional<EntityId> defid, const FaceColorKey& colo
                          ByteContentKeyer& byte_keyer) {
   std::string key = defid ? std::to_string(*defid) : "ROOT";
   key += '|';
-  key += std::to_string(color[0]) + ',' + std::to_string(color[1]) + ',' +
-         std::to_string(color[2]) + ',' + std::to_string(color[3]);
+  key += std::to_string(color[0]) + ',' + std::to_string(color[1]) + ',' + std::to_string(color[2]);
   if (back_color != color) {
     key += '/' + std::to_string(back_color[0]) + ',' + std::to_string(back_color[1]) + ',' +
-           std::to_string(back_color[2]) + ',' + std::to_string(back_color[3]);
+           std::to_string(back_color[2]);
   }
   if (inherited_material) {
     key += '|';
     key += inherited_material->name;
+    key += '|';
+    key += std::to_string(double_bits(material_transparency(inherited_material)));
     key += inherited_material->colorized ? ":1:" : ":0:";
     key += std::to_string(inherited_material->colorize_type);
     key += ':';
@@ -201,7 +202,7 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
     GltfMaterial gm;
     gm.name = key.material_name;
     gm.pbr_metallic_roughness.base_color_factor = {key.color[0] / 255., key.color[1] / 255.,
-                                                   key.color[2] / 255., key.color[3] / 255.};
+                                                   key.color[2] / 255., key.transparency};
     gm.pbr_metallic_roughness.base_color_texture = key.texture_index;
     gm.double_sided = key.double_sided;
     gm.colorized = key.colorized && key.texture_index.has_value();
@@ -483,13 +484,16 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
         if (d != p.definitions.end()) {
           active.insert(*i.ref_idx);
           node.definition_name = d->second.name;
-          node.mesh_resource_id = mesh_resource_for_builder(d->second.builder, d->second.name,
-                                                            *i.ref_idx, inst_material, l_name);
           node.children = walk(d->second.builder, *i.ref_idx, new_matrix, l_name, inst_material);
           if (l_name == "Layer0" && node.children.empty()) {
             const auto& child_summary = get_face_layer_summary(*i.ref_idx, d->second.builder);
             if (child_summary.uniform_layer) node.layer = *child_summary.uniform_layer;
           }
+          // After the children (post-order), matching Python's
+          // instanced_scene.py so mesh_resources, gltf_materials and
+          // curve_resources register in identical order across ports.
+          node.mesh_resource_id = mesh_resource_for_builder(d->second.builder, d->second.name,
+                                                            *i.ref_idx, inst_material, l_name);
           node.curve_resource_id =
               curve_resource_for_builder(d->second.builder, d->second.name, *i.ref_idx, l_name);
           active.erase(*i.ref_idx);

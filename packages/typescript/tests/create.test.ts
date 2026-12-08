@@ -257,6 +257,45 @@ describe('Face holes', () => {
     const model = parseSkp(toBuffer(builder.toBytes()));
     expect(model.root.faces[0].loops.length).toBe(3);
   });
+
+  const readBackLoops = (wall: Point3[], holes: Point3[][]): Point3[][] => {
+    const builder = create();
+    builder.addFace(wall, { holes });
+    const root = parseSkp(toBuffer(builder.toBytes())).root;
+    const edges = new Map(root.edges.map((e) => [e.id, e]));
+    const vertices = new Map(root.vertices.map((v) => [v.id, v]));
+    return root.faces[0].loops.map((loop) =>
+      loop.map(({ edgeId, orientation }) => {
+        const edge = edges.get(edgeId)!;
+        const v = vertices.get(orientation === 1 ? edge.v1Id : edge.v2Id)!;
+        return [v.x, v.y, v.z] as Point3;
+      })
+    );
+  };
+  const newellZ = (ring: Point3[]): number =>
+    ring.reduce((sum, p, i) => {
+      const q = ring[(i + 1) % ring.length];
+      return sum + (p[0] - q[0]) * (p[1] + q[1]);
+    }, 0);
+
+  // SketchUp always saves a hole wound opposite to its face's outer
+  // boundary and readers can depend on it (#815), so the writer reverses
+  // a hole passed wound the same way as the boundary.
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ])('a hole is saved wound opposite to the outer boundary (wall reversed: %s, hole reversed: %s)', (flipWall, flipHole) => {
+    const wall = flipWall ? [...WALL].reverse() : WALL;
+    const window = flipHole ? [...WINDOW].reverse() : WINDOW;
+    const [outer, hole] = readBackLoops(wall, [window]);
+    expect(outer).toEqual(wall);
+    expect(hole).toHaveLength(4);
+    expect(newellZ(outer) * newellZ(hole)).toBeLessThan(0);
+  });
+
+  it('a hole already wound opposite is written unchanged', () => {
+    const opposite = [...WINDOW].reverse();
+    expect(readBackLoops(WALL, [opposite])[1]).toEqual(opposite);
+  });
 });
 
 describe('Materials', () => {
@@ -297,20 +336,30 @@ describe('Materials', () => {
     expect(() => builder.addMaterial('TooLate', [0, 0, 0])).toThrow(/before any addFace/);
   });
 
-  it('rgba with alpha round-trips, 3-channel defaults to opaque', () => {
+  it('rgba alpha below 255 becomes opacity and stores colour alpha 255; explicit opacity wins (#841)', () => {
     const builder = create();
-    const translucent = builder.addMaterial('Glass', [0, 128, 255, 128]);
+    const glass = builder.addMaterial('Glass', [170, 205, 225, 90]);
+    const explicit = builder.addMaterial('Explicit', [170, 205, 225, 90], 0.5);
     const opaque = builder.addMaterial('Solid', [10, 20, 30]);
-    builder.addFace(SQUARE, { material: translucent });
+    builder.addFace(SQUARE, { material: glass });
     builder.addFace(
       [[0, 0, 10], [100, 0, 10], [100, 100, 10], [0, 100, 10]],
+      { material: explicit }
+    );
+    builder.addFace(
+      [[0, 0, 20], [100, 0, 20], [100, 100, 20], [0, 100, 20]],
       { material: opaque }
     );
     const model = parseSkp(toBuffer(builder.toBytes()));
-    const glass = model.materials.find((m) => m.name === 'Glass')!;
-    const solid = model.materials.find((m) => m.name === 'Solid')!;
-    expect(glass.color.a).toBe(128);
-    expect(solid.color).toEqual({ r: 10, g: 20, b: 30, a: 255 });
+    const matGlass = model.materials.find((m) => m.name === 'Glass')!;
+    const matExplicit = model.materials.find((m) => m.name === 'Explicit')!;
+    const matSolid = model.materials.find((m) => m.name === 'Solid')!;
+    expect(matGlass.color).toEqual({ r: 170, g: 205, b: 225, a: 255 });
+    expect(matGlass.transparency).toBeCloseTo(90 / 255, 9);
+    expect(matExplicit.color).toEqual({ r: 170, g: 205, b: 225, a: 255 });
+    expect(matExplicit.transparency).toBeCloseTo(0.5, 9);
+    expect(matSolid.color).toEqual({ r: 10, g: 20, b: 30, a: 255 });
+    expect(matSolid.transparency).toBe(1.0);
   });
 
   it('carries opacity on a solid material (openskp#252)', () => {

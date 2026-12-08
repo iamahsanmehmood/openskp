@@ -328,7 +328,8 @@ pub struct FaceOptions {
     /// failing. Already-planar input is still written as one face. Not compatible with
     /// `front_uv`/`back_uv`; ignored when `holes` is non-empty.
     pub auto_triangulate: bool,
-    /// Closed polygons cut out of the face, on the outer boundary's plane. Winding is irrelevant.
+    /// Closed polygons cut out of the face, on the outer boundary's plane. Pass a hole wound
+    /// either way: it is saved wound opposite to the outer boundary, as SketchUp saves it.
     pub holes: Vec<Vec<Point3>>,
 }
 
@@ -970,6 +971,15 @@ fn add_face_to(
     write_face_or_triangulate(writer, points, topo, &spec, options.auto_triangulate)
 }
 
+fn check_positive_radius(radius: f64) -> Result<f64, SkpWriteError> {
+    if radius <= 0.0 {
+        return Err(SkpWriteError::new(format!(
+            "a curve radius must be positive, got {radius}"
+        )));
+    }
+    Ok(radius)
+}
+
 fn add_circle_to(
     writer: &mut ArchiveWriter,
     topo: &mut Topology,
@@ -985,6 +995,7 @@ fn add_circle_to(
         return Err(SkpWriteError::new("circle radius must be finite"));
     }
     check_segments(options.num_segments)?;
+    let radius = check_positive_radius(radius)?;
     let n = normalize3(normal)?;
     let (u, w) = circle_basis(n)?;
     let params = ArcCurveParams {
@@ -1053,6 +1064,7 @@ fn add_arc_to(
             "start_angle and end_angle must differ - use add_circle for a full circle",
         ));
     }
+    let radius = check_positive_radius(radius)?;
     let n = normalize3(normal)?;
     let basis = circle_basis(n)?;
     let (u, w) = basis;
@@ -1408,9 +1420,17 @@ impl SkpBuilder {
         if let Some(&slot) = self.materials_by_name.get(name) {
             return Ok(slot);
         }
-        let slot =
-            self.material_writer
-                .write_material(name, color.to_rgba(), options.opacity, &dicts)?;
+        let mut rgba = color.to_rgba();
+        let mut opacity = options.opacity;
+        if rgba[3] < 255 {
+            if opacity.is_none() {
+                opacity = Some(f64::from(rgba[3]) / 255.0);
+            }
+            rgba[3] = 255;
+        }
+        let slot = self
+            .material_writer
+            .write_material(name, rgba, opacity, &dicts)?;
         self.materials_by_name.insert(name.to_owned(), slot);
         self.material_count += 1;
         Ok(slot)
@@ -2021,6 +2041,7 @@ impl SkpBuilder {
             &options.attribute_dicts,
             &options.ordered_attribute_dicts,
         )?;
+        check_positive_radius(radius)?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         self.new_entity_count += add_circle_to(
@@ -2048,6 +2069,7 @@ impl SkpBuilder {
         end_angle: f64,
         options: &ArcOptions,
     ) -> Result<(), SkpWriteError> {
+        check_positive_radius(radius)?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         self.new_entity_count += add_arc_to(

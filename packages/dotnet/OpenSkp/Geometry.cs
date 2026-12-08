@@ -812,6 +812,36 @@ namespace OpenSkp
                         });
                     }
                 }
+                else if (tag == "5C44")
+                {
+                    // VFF section plane (9313 -> 5C44 -> 5D44 plane, 5E44 name, 5F44 symbol, D007 drawbase).
+                    var planeNode = FindChildTag(el.Children, "5D44");
+                    var nameNode = FindChildTag(el.Children, "5E44");
+                    var symbolNode = FindChildTag(el.Children, "5F44");
+                    var flagsNode = FindChildTag(el.Children, "D307");
+                    bool spHidden = flagsNode != null && flagsNode.Payload.Length > 0 && (flagsNode.Payload[0] & 0x01) != 0;
+                    var layerNode = FindChildTag(el.Children, "D207");
+                    long? spLayerId = layerNode != null && layerNode.Payload.Length > 0
+                        ? Tlv.ParseVarInt(layerNode.Payload, 0, layerNode.Payload.Length)
+                        : (long?)null;
+                    double[] plane = (planeNode != null && planeNode.Payload.Length == 32)
+                        ? new double[]
+                        {
+                            Tlv.ReadF64(planeNode.Payload, 0),
+                            Tlv.ReadF64(planeNode.Payload, 8),
+                            Tlv.ReadF64(planeNode.Payload, 16),
+                            Tlv.ReadF64(planeNode.Payload, 24),
+                        }
+                        : new double[] { 0.0, 0.0, 1.0, 0.0 };
+                    builder.SectionPlanes.Add(new SectionPlane
+                    {
+                        Plane = plane,
+                        Name = nameNode != null ? Encoding.UTF8.GetString(nameNode.Payload) : "",
+                        Label = symbolNode != null ? Encoding.UTF8.GetString(symbolNode.Payload) : "",
+                        Hidden = spHidden,
+                        Layer = spLayerId?.ToString() ?? "",
+                    });
+                }
                 else if (el.Children.Count > 0)
                 {
                     ExtractGeometryFromNodes(el.Children, builder);
@@ -1124,7 +1154,7 @@ namespace OpenSkp
         private static readonly Regex XmlEntityRegex =
             new Regex(@"&(lt|gt|amp|apos|quot|#\d+|#x[0-9a-fA-F]+);", RegexOptions.Compiled);
 
-        private static string? ExtractRawMaterialXmlName(string xmlText)
+        internal static string? ExtractRawMaterialXmlName(string xmlText)
         {
             var tm = MaterialOpenTagRegex.Match(xmlText);
             if (!tm.Success) return null;
@@ -1209,7 +1239,106 @@ namespace OpenSkp
             };
 
             mat.Texture = ExtractTexture(zip, xmlName, matElem);
+            mat.AttributeDictionaries = ParseMaterialXmlAttributeDictionaries(matElem);
             return mat;
+        }
+
+        private static object? DecodeMaterialXmlAttrValue(XElement el, int depth = 0)
+        {
+            if (depth > 64) return null;
+            string vtype = ((string?)el.Attribute("type") ?? "").Trim();
+            if (vtype == "0") return null;
+            if (vtype == "11")
+            {
+                var list = new List<object?>();
+                foreach (var ch in el.Elements())
+                {
+                    list.Add(DecodeMaterialXmlAttrValue(ch, depth + 1));
+                }
+                return list;
+            }
+            if (vtype == "17" || vtype == "18")
+            {
+                foreach (var ch in el.Elements())
+                {
+                    string local = ch.Name.LocalName;
+                    if (local == "point" || local == "vector")
+                    {
+                        if (double.TryParse((string?)ch.Attribute("x") ?? "0", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double x)
+                            && double.TryParse((string?)ch.Attribute("y") ?? "0", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double y)
+                            && double.TryParse((string?)ch.Attribute("z") ?? "0", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double z))
+                        {
+                            return new double[] { x, y, z };
+                        }
+                        return null;
+                    }
+                }
+                return null;
+            }
+            string txt = el.Value;
+            if (vtype == "10" || vtype.Length == 0) return txt;
+            if (vtype == "7")
+            {
+                string s = txt.Trim().ToLowerInvariant();
+                return s != "0" && s != "false" && s.Length > 0;
+            }
+            if (vtype == "2" || vtype == "3" || vtype == "4")
+            {
+                return int.TryParse(txt.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int iv)
+                    ? (object)iv
+                    : null;
+            }
+            if (vtype == "9")
+            {
+                return uint.TryParse(txt.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out uint uv)
+                    ? (object)uv
+                    : null;
+            }
+            if (vtype == "5" || vtype == "6" || vtype == "12")
+            {
+                return double.TryParse(txt.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dv)
+                    ? (object)dv
+                    : null;
+            }
+            if (vtype == "8")
+            {
+                if (long.TryParse(txt.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long rawColor))
+                {
+                    uint packed = unchecked((uint)rawColor);
+                    return new byte[]
+                    {
+                        (byte)(packed & 0xFFu),
+                        (byte)((packed >> 8) & 0xFFu),
+                        (byte)((packed >> 16) & 0xFFu),
+                        (byte)((packed >> 24) & 0xFFu),
+                    };
+                }
+                return null;
+            }
+            return txt;
+        }
+
+        private static Dictionary<string, Dictionary<string, object?>> ParseMaterialXmlAttributeDictionaries(XElement matElem)
+        {
+            var result = new Dictionary<string, Dictionary<string, object?>>();
+            var dictsElem = matElem.Elements().FirstOrDefault(e => e.Name.LocalName == "AttributeDictionaries");
+            if (dictsElem == null) return result;
+            foreach (var ad in dictsElem.Elements())
+            {
+                if (ad.Name.LocalName != "AttributeDictionary") continue;
+                string? dictName = (string?)ad.Attribute("name");
+                if (dictName == null) continue;
+                var entries = new Dictionary<string, object?>();
+                foreach (var attr in ad.Elements())
+                {
+                    if (attr.Name.LocalName != "Attribute") continue;
+                    string? key = (string?)attr.Attribute("key");
+                    if (key == null) continue;
+                    entries[key] = DecodeMaterialXmlAttrValue(attr, 0);
+                }
+                result[dictName] = entries;
+            }
+            return result;
         }
 
         private static double ParseDoubleOr(string? s, double fallback)
@@ -1241,62 +1370,130 @@ namespace OpenSkp
             string folder = lastSlash >= 0 ? xmlName.Substring(0, lastSlash) : "";
 
             byte[]? data = null;
-            var entryNames = zip.Entries.Select(e => e.FullName).ToList();
-
-            string? candidate = filename.Length > 0 ? folder + "/" + filename : null;
-            if (candidate != null && entryNames.Contains(candidate))
+            var entryNames = new List<string>(zip.Entries.Count);
+            var entrySet = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var e in zip.Entries)
             {
-                data = ReadEntry(zip, candidate);
+                entryNames.Add(e.FullName);
+                entrySet.Add(e.FullName);
             }
-            else
+
+            // 1. Image named by textureFilename.
+            if (filename.Length > 0)
             {
-                foreach (var entry in entryNames)
+                string fnClean = StripLeadingRelPrefix(filename);
+                string[] fnCandidates =
                 {
-                    if (entry.StartsWith(folder + "/", StringComparison.Ordinal)
-                        && entry != xmlName
-                        && !entry.ToLowerInvariant().EndsWith(".xml"))
+                    folder.Length > 0 ? folder + "/" + filename : filename,
+                    folder.Length > 0 && fnClean.Length > 0 ? folder + "/" + fnClean : fnClean,
+                    fnClean,
+                };
+                foreach (var cand in fnCandidates)
+                {
+                    if (cand.Length > 0 && entrySet.Contains(cand))
                     {
-                        data = ReadEntry(zip, entry);
-                        if (filename.Length == 0)
-                        {
-                            int s = entry.LastIndexOf('/');
-                            filename = s >= 0 ? entry.Substring(s + 1) : entry;
-                        }
+                        data = ReadEntry(zip, cand);
                         break;
                     }
                 }
             }
 
+            // 2. <mat:images><mat:image path="..."> (same folder or another material's folder).
             if (data == null)
             {
-                var imgElem = texElem.Element(MatNs + "images")?.Element(MatNs + "image");
-                string imgPath = (string?)imgElem?.Attribute("path") ?? "";
-                imgPath = LStripChars(imgPath, "./");
-                foreach (var cand in new[] { imgPath, folder + "/" + imgPath })
+                var imagesElem = texElem.Element(MatNs + "images");
+                if (imagesElem != null)
                 {
-                    if (cand.Length > 0 && entryNames.Contains(cand))
+                    foreach (var imgElem in imagesElem.Elements(MatNs + "image"))
                     {
-                        data = ReadEntry(zip, cand);
-                        if (filename.Length == 0)
+                        string imgPath = StripLeadingRelPrefix((string?)imgElem.Attribute("path") ?? "");
+                        if (imgPath.Length == 0) continue;
+                        string[] candidates =
                         {
-                            int s = cand.LastIndexOf('/');
-                            filename = s >= 0 ? cand.Substring(s + 1) : cand;
+                            folder.Length > 0 ? folder + "/" + imgPath : imgPath,
+                            imgPath,
+                        };
+                        foreach (var cand in candidates)
+                        {
+                            if (cand.Length > 0 && entrySet.Contains(cand))
+                            {
+                                data = ReadEntry(zip, cand);
+                                if (filename.Length == 0)
+                                {
+                                    int s = cand.LastIndexOf('/');
+                                    filename = s >= 0 ? cand.Substring(s + 1) : cand;
+                                }
+                                break;
+                            }
                         }
-                        break;
+                        if (data != null) break;
                     }
+                }
+            }
+
+            // 3. Folder fallback — never pick a file listed by <mat:pbrMR> or thumbnail.*.
+            if (data == null)
+            {
+                var excluded = new HashSet<string>(StringComparer.Ordinal);
+                var pbrElem = matElem.Element(MatNs + "pbrMR");
+                if (pbrElem != null)
+                {
+                    foreach (var sub in pbrElem.Descendants())
+                    {
+                        foreach (string attrName in new[] { "path", "file_name" })
+                        {
+                            string rel = StripLeadingRelPrefix((string?)sub.Attribute(attrName) ?? "");
+                            if (rel.Length > 0)
+                            {
+                                excluded.Add(rel);
+                                if (folder.Length > 0) excluded.Add(folder + "/" + rel);
+                            }
+                        }
+                    }
+                }
+
+                string prefix = folder.Length > 0 ? folder + "/" : "";
+                foreach (var entry in entryNames)
+                {
+                    if (!entry.StartsWith(prefix, StringComparison.Ordinal) || entry == xmlName || entry.EndsWith("/", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    int s = entry.LastIndexOf('/');
+                    string baseName = s >= 0 ? entry.Substring(s + 1) : entry;
+                    string baseLow = baseName.ToLowerInvariant();
+                    if (baseLow.EndsWith(".xml", StringComparison.Ordinal) || baseLow == "thumbnail" || baseLow.StartsWith("thumbnail.", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (excluded.Contains(entry) || excluded.Contains(baseName))
+                    {
+                        continue;
+                    }
+                    data = ReadEntry(zip, entry);
+                    if (filename.Length == 0)
+                    {
+                        filename = baseName;
+                    }
+                    break;
                 }
             }
 
             return new RawTexture { Filename = filename, XScale = xScale, YScale = yScale, Data = data, AvgColor = avgColor };
         }
 
-        /// <summary>Matches Python's str.lstrip(chars): repeatedly strips any
-        /// leading character found in `chars`, NOT the literal prefix "./".</summary>
-        private static string LStripChars(string s, string chars)
+        /// <summary>Normalises backslashes and strips leading <c>./</c> or <c>/</c> prefixes
+        /// without consuming a dot-prefixed basename such as <c>.png</c>.</summary>
+        private static string StripLeadingRelPrefix(string raw)
         {
-            int i = 0;
-            while (i < s.Length && chars.IndexOf(s[i]) >= 0) i++;
-            return s.Substring(i);
+            string s = raw.Replace('\\', '/').Trim();
+            while (true)
+            {
+                if (s.StartsWith("./", StringComparison.Ordinal)) s = s.Substring(2);
+                else if (s.StartsWith("/", StringComparison.Ordinal)) s = s.Substring(1);
+                else break;
+            }
+            return s;
         }
 
         private static byte[] ReadEntry(ZipArchive zip, string name)

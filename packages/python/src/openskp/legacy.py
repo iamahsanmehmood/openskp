@@ -178,6 +178,12 @@ class _Archive:
         # _path_ref) that the list has not listed yet, slot -> None in order
         self.inline_stack: list = []
         self.depth: int = 0
+        # Lightweight byte-footprint counters for health_report() (#826)
+        self.attr_dict_stats = {}
+        self.dib_bytes: int = 0
+        self._total_def_bytes: int = 0
+        self._total_attr_bytes: int = 0
+        self.root_bytes: int = 0
 
     def alloc(self, entry) -> int:
         s = self.next_slot
@@ -834,6 +840,8 @@ def _read_attr_container(ar, r):
 
 
 def _read_attr_named(ar, r):
+    start_pos = r.pos
+    nested_before = ar._total_attr_bytes
     pre = _preamble(ar, r)
     r.raw(4)
     dictname = r.utf16()
@@ -898,6 +906,17 @@ def _read_attr_named(ar, r):
     # instance GUID gate below.
     if ar.ver >= 7:
         r.u32()
+    gross = r.pos - start_pos
+    nested = ar._total_attr_bytes - nested_before
+    exclusive = max(0, gross - nested)
+    ar._total_attr_bytes += exclusive
+    slot_stats = ar.attr_dict_stats.get(dictname)
+    if slot_stats is None:
+        ar.attr_dict_stats[dictname] = [1, len(entries), exclusive]
+    else:
+        slot_stats[0] += 1
+        slot_stats[1] += len(entries)
+        slot_stats[2] += exclusive
     res_d = {'k': 'dict', 'name': dictname, 'entries': entries}
     if pre.get('attrs') is not None:
         res_d['sub_attrs'] = pre['attrs']
@@ -995,7 +1014,7 @@ def _texture_block(ar, r):
     w = r.f64()
     h = r.f64()
     fname = r.utf16()
-    avg = r.raw(9)               # image average RGBA + 00 + the material's paint RGBA
+    avg = r.raw(9)               # image average RGBA + owner_type (0 MaterialManager, 1 Image) + paint RGBA
     r.utf16()
     blob = r.raw(8)              # u32 material type (1 textured, 2 colorized) + u32 colorize mode
     opacity = r.f64()
@@ -1009,13 +1028,15 @@ def _texture_block(ar, r):
     res_tb = {'rgba': (avg[5], avg[6], avg[7], 255), 'opacity': opacity, 'use_opacity': use_op,
               'tex_dib': s, 'tex_data': dib['data'] if s is None else None,
               'tex_w': w, 'tex_h': h, 'tex_file': fname,
-              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0}
+              'colorized': colorized, 'colorize_type': 1 if blob[4] == 1 else 0,
+              'owner_type': avg[4]}
     if tex_attrs is not None:
         res_tb['tex_attrs'] = tex_attrs
     return res_tb
 
 
 def _read_material(ar, r):
+    start_pos = r.pos
     pre = _early_preamble(ar, r)
     name = r.utf16()
     texflag = r.u16()
@@ -1029,6 +1050,7 @@ def _read_material(ar, r):
         out.update(rgba=tuple(rgba), opacity=opacity, use_opacity=use_op)
     else:
         out.update(_texture_block(ar, r))
+    out['byte_size'] = r.pos - start_pos
     return out
 
 
@@ -1038,6 +1060,7 @@ def _read_dib(ar, r):
     if length > len(r.data):
         raise LegacyParseError(f"implausible dib length {length} {r.ctx()}")
     data = r.raw(length)
+    ar.dib_bytes += length
     return {'k': 'dib', 'subtype': subtype, 'data': data}
 
 
@@ -1085,23 +1108,23 @@ def _read_thumbnail(ar, r):
 def _read_image(ar, r):
     """CImage: an Image entity — instance-shaped: a back-ref to the
     (already walked) CComponentDefinition holding the image's face and
-    texture, a 3x4 placement, a constant 1.0, the source path string
-    (empty in every sample), and a 16-byte GUID. It appears as a normal
-    entity-list item inside the definition that owns the image (typically
-    a face-me/photo definition), whose own tail the ordinary definition
-    reader then consumes. Calibrated byte-exact on two real files — an
-    80 MB v18 and a 661 MB v17 — both previously rejected outright with
-    "no reader for class CImage"."""
+    texture, a 3x4 placement, a constant 1.0, an optional source path
+    string (from SketchUp 5 onward), and a 16-byte GUID (from SketchUp
+    2014 / ver >= 14 onward, matching CComponentInstance and CGroup;
+    #853). It appears as a normal entity-list item inside the definition
+    that owns the image (typically a face-me/photo definition) or at the
+    model root, whose own tail the ordinary definition reader then
+    consumes."""
     _preamble(ar, r)
     db = _drawbase(ar, r)
     ds, dn, _ = ar.read_object(r)             # the image's definition
     xform = r.f64s(12)
     r.f64()                                    # constant 1.0
-    src_path = r.utf16()                       # source path
-    guid = r.raw(16)
+    src_path = r.utf16() if (ar.ver >= _FIRST_NAMED_INSTANCE or r.peek(3) == _STR_MARKER) else ''
+    guid = r.raw(16) if ar.ver >= 14 else b''
     return {'k': 'image', 'db': db, 'def': ds, 'xform': xform,
             'path': src_path,
-            'guid': _guid_from_windows_bytes(guid)}
+            'guid': _guid_from_windows_bytes(guid) if len(guid) == 16 else ''}
 
 
 def _read_relationship(ar, r):
@@ -1399,10 +1422,14 @@ def _scan_pages(data: bytes, ar) -> list:
 # it is set, with no CDib tag, no byte after it and no thumbnail; the
 # rendering options are 2 bytes longer (3 in 2017+); the style options have
 # two more value types (3: 2 bytes, 5: 4 bytes); and the trailer is 21 bytes
-# with no PNG after it. A record it can't fully read, or flags outside 0x1FF,
-# make _read_page_list give up, and the narrow _scan_pages above takes over.
+# with no PNG after it. SketchUp 2025 saving down to a classic version (e.g.
+# VERSION_2017) also sets bit 0x200 (SUSceneSetUseEnvironment, added in 2025)
+# with no extra section in classic CViewPage records, and writes schema 15 in
+# the full (non-compact) layout with thumbnails (#836). A record it can't
+# fully read, or flags outside 0x3FF, make _read_page_list give up, and the
+# narrow _scan_pages above takes over.
 _PAGE_DECL_RE = re.compile(rb'\xff\xff(\x0c|\x0d|\x0f)\x00\x09\x00CViewPage')
-_PAGE_KNOWN_FLAGS = 0x1FF
+_PAGE_KNOWN_FLAGS = 0x3FF
 # The rendering options' length by SketchUp major version, measured on the
 # model-level copy of the same block in every fixture from 2014 to 2020
 # (and in the 2020 scene); other versions aren't known, so give up there.
@@ -1708,18 +1735,28 @@ def _read_dimlinear(ar, r):
 
     def _connection():
         block = r.raw(32)
-        pt = (struct.unpack_from('<3d', block, 8)
-              if struct.unpack_from('<I', block, 0)[0] == 1 else None)
-        ref = _path_ref(ar, r)
-        path = _connection_paths(ar, r)
-        if path[0] is not None or path[1] or path[2]:
-            # Do not expose definition-local vertex coordinates as owner/world
-            # points until the nested instance path can also be resolved.
-            return None, None, path
-        return pt, ref, path
+        conn_kind = struct.unpack_from('<I', block, 0)[0]
+        params = struct.unpack_from('<3d', block, 8)
+        ref, ref_new = _path_ref_full(ar, r)
+        extra, first, second, first_new = _connection_paths_full(ar, r)
+        path = (extra, first, second)
+        if extra is not None or second:
+            # Multi-entity intersection paths are not resolved yet; consume
+            # them cleanly without leaking local coordinates.
+            return None, None, None, path
+        if conn_kind == 1:
+            if first:
+                return None, None, None, path
+            return params, None, None, path
+        if ref is None or any(p is None for p in first):
+            return None, None, None, path
+        conn = (conn_kind, (ref, ref_new), list(zip(first, first_new)), params)
+        # Preserve legacy 'connect' slot only for unnested attachments.
+        flat_ref = ref if not first else None
+        return None, flat_ref, conn, path
 
-    a, c1, path1 = _connection()
-    b, c2, path2 = _connection()
+    a, c1, conn1, path1 = _connection()
+    b, c2, conn2, path2 = _connection()
     b72 = r.raw(72 if ar.ver >= 6 else 68)   # SketchUp 4 and 5: no trailing u32
     normal = struct.unpack_from('<3d', b72, 0)
     plane_x = struct.unpack_from('<3d', b72, 24)
@@ -1739,7 +1776,8 @@ def _read_dimlinear(ar, r):
             -plane_x[2] * offset + 0.0,
         )
     out = {'k': 'dimension', 'db': db, 'text': text,
-           'connect': (c1, c2), 'paths': (path1, path2),
+           'connect': (c1, c2), 'connections': (conn1, conn2),
+           'paths': (path1, path2),
            'offset': offset, 'plane_x': plane_x, 'normal': normal,
            'offset_vector': offset_vector}
     if a is not None:
@@ -2058,6 +2096,8 @@ def _reanchor_on_string_marker(data: bytes, pos: int) -> int:
 
 
 def _read_definition(ar, r):
+    start_pos = r.pos
+    nested_defs_before = ar._total_def_bytes
     # The preamble's attribute container is the DEFINITION's own attribute
     # dictionaries (where SketchUp keeps a dynamic component's formulas and
     # options); kept for full_parse_legacy.
@@ -2147,12 +2187,16 @@ def _read_definition(ar, r):
     # puts one over a component definition, which SketchUp calls a component.
     is_group = len(gap) >= 4 and int.from_bytes(gap[-4:], 'little') == 1
     ar.read_object(r, expect='CThumbnail')
+    gross = r.pos - start_pos
+    nested = ar._total_def_bytes - nested_defs_before
+    exclusive = max(0, gross - nested)
+    ar._total_def_bytes += exclusive
     return {'k': 'definition', 'name': name, 'description': desc,
             'path': src_path, 'load_time': load_time,
             'guid': _guid_from_windows_bytes(guid),
             'ents': ents, 'faces_camera': bool(behavior & 1),
             'shadows_face_sun': bool(behavior & 2), 'is_group': is_group,
-            'attrs': pre['attrs']}
+            'attrs': pre['attrs'], 'byte_size': exclusive}
 
 
 def _read_instance(ar, r):
@@ -2443,7 +2487,13 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
                 r.pos = root_count_at
     if def_count > 1_000_000:
         raise LegacyParseError("implausible definition count")
+    # Older SketchUp files (e.g. v7) can write a definition count that is
+    # higher than the definitions that actually follow, jumping straight to
+    # the root entity count (#853). Stop once the cursor no longer points at
+    # a CComponentDefinition record so the root count is not misread.
     for _ in range(def_count):
+        if not _definition_starts_at(ar, r.pos):
+            break
         ar.read_object(r, expect='CComponentDefinition')
 
     # trailing definitions, back-to-back
@@ -2466,7 +2516,10 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
             root_count = retry
     if root_count > 5_000_000:
         raise LegacyParseError("implausible root entity count")
+    root_start = r.pos
+    root_defs_before = ar._total_def_bytes
     root = _read_entity_list(ar, r, root_count, 'root')
+    ar.root_bytes = max(0, (r.pos - root_start) - (ar._total_def_bytes - root_defs_before))
 
     return ar, root, layers, materials
 
@@ -2564,6 +2617,7 @@ class _Builder:
         self.dimensions = []
         self.construction_lines = []
         self.construction_points = []
+        self.used_material_ids = set()
 
 
 def _face_uv_point(normal, pts, c0, c1, c2):
@@ -2623,15 +2677,12 @@ def _face_uv_point(normal, pts, c0, c1, c2):
     return (rx, ry, rz)
 
 
-def _resolve_legacy_face_anchor(face_anchor, slots):
-    face_slot, path_slots, (c0, c1, c2) = face_anchor
-    fent = slots.get(face_slot)
-    if not (fent and fent[0] == 'obj' and isinstance(fent[2], dict) and fent[2].get('k') == 'face'):
-        return None
-    fval = fent[2]
+def _face_anchor_local_point(fval, slots, params):
     plane = fval.get('plane')
     loops = fval.get('loops')
-    if not (plane and len(plane) >= 3 and loops and loops[0].get('uses')):
+    c0, c1, c2 = params
+    if not (plane and len(plane) >= 3 and loops and loops[0].get('uses')
+            and math.isfinite(c0) and math.isfinite(c1) and math.isfinite(c2)):
         return None
     pts = []
     for u in loops[0]['uses']:
@@ -2649,12 +2700,95 @@ def _resolve_legacy_face_anchor(face_anchor, slots):
         if len(xyz) < 3:
             return None
         pts.append((xyz[0], xyz[1], xyz[2]))
-    pt = _face_uv_point((plane[0], plane[1], plane[2]), pts, c0, c1, c2)
+    return _face_uv_point((plane[0], plane[1], plane[2]), pts, c0, c1, c2)
+
+
+def _resolve_legacy_face_anchor(face_anchor, slots):
+    face_slot, path_slots, params = face_anchor
+    fent = slots.get(face_slot)
+    if not (fent and fent[0] == 'obj' and isinstance(fent[2], dict) and fent[2].get('k') == 'face'):
+        return None
+    pt = _face_anchor_local_point(fent[2], slots, params)
     if pt is None:
         return None
     for inst_slot in reversed(path_slots):
         ient = slots.get(inst_slot)
         if not (ient and ient[0] == 'obj' and isinstance(ient[2], dict) and ient[2].get('k') == 'instance'):
+            return None
+        xf = ient[2].get('xf')
+        if not xf or len(xf) < 13:
+            return None
+        pt = _transform_point(pt, xf)
+        if not (math.isfinite(pt[0]) and math.isfinite(pt[1]) and math.isfinite(pt[2])):
+            return None
+    return pt
+
+
+def _resolve_dimension_endpoint(conn, slots, ar=None):
+    """Resolve an attached classic CDimensionLinear connection into the
+    dimension's owner coordinates by evaluating the target entity's local point
+    and composing the instance transforms along its path (innermost first)."""
+    if conn is None:
+        return None
+    kind, (ref_slot, ref_walker), path, params = conn
+    target_slot = (
+        ref_slot if ref_walker or ar is None
+        else ar._translate_ref(ref_slot)
+    )
+    if target_slot is None:
+        return None
+    ent = slots.get(target_slot)
+    if not (ent and ent[0] == 'obj' and isinstance(ent[2], dict)):
+        return None
+    val = ent[2]
+    pt = None
+    if kind == 2:
+        if ent[1] == 'CVertex' and 'xyz' in val and len(val['xyz']) >= 3:
+            xyz = val['xyz']
+            pt = (xyz[0], xyz[1], xyz[2])
+    elif kind == 3:
+        if val.get('k') == 'cpoint' and 'pos' in val and len(val['pos']) >= 3:
+            pos = val['pos']
+            pt = (pos[0], pos[1], pos[2])
+    elif kind in (4, 5):
+        if val.get('k') == 'edge':
+            v1_ent = slots.get(val.get('v1'))
+            v2_ent = slots.get(val.get('v2'))
+            if (v1_ent and v1_ent[0] == 'obj' and v1_ent[1] == 'CVertex'
+                    and isinstance(v1_ent[2], dict) and 'xyz' in v1_ent[2]
+                    and v2_ent and v2_ent[0] == 'obj' and v2_ent[1] == 'CVertex'
+                    and isinstance(v2_ent[2], dict) and 'xyz' in v2_ent[2]):
+                p1 = v1_ent[2]['xyz']
+                p2 = v2_ent[2]['xyz']
+                t = 0.5 if kind == 4 else params[0]
+                if len(p1) >= 3 and len(p2) >= 3 and math.isfinite(t):
+                    pt = (
+                        p1[0] + t * (p2[0] - p1[0]),
+                        p1[1] + t * (p2[1] - p1[1]),
+                        p1[2] + t * (p2[2] - p1[2]),
+                    )
+    elif kind == 6:
+        if val.get('k') == 'cline' and 'point' in val and 'direction' in val:
+            t = params[0]
+            p0 = val['point']
+            d = val['direction']
+            if math.isfinite(t) and len(p0) >= 3 and len(d) >= 3:
+                pt = (p0[0] + t * d[0], p0[1] + t * d[1], p0[2] + t * d[2])
+    elif kind == 7:
+        if val.get('k') == 'face':
+            pt = _face_anchor_local_point(val, slots, params)
+    if pt is None or not (math.isfinite(pt[0]) and math.isfinite(pt[1]) and math.isfinite(pt[2])):
+        return None
+    for inst_slot, is_walker in reversed(path):
+        resolved = (
+            inst_slot if is_walker or ar is None
+            else ar._translate_ref(inst_slot)
+        )
+        if resolved is None:
+            return None
+        ient = slots.get(resolved)
+        if not (ient and ient[0] == 'obj' and isinstance(ient[2], dict)
+                and ient[2].get('k') == 'instance'):
             return None
         xf = ient[2].get('xf')
         if not xf or len(xf) < 13:
@@ -2782,6 +2916,9 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'is_group': n == 'CGroup',
                 'children': [], 'properties': {}})
         elif k == 'sectionplane':
+            sp_mat = v.get('db', {}).get('mat')
+            if sp_mat:
+                builder.used_material_ids.add(sp_mat)
             builder.section_planes.append({
                 'plane': v.get('plane', [0.0, 0.0, 1.0, 0.0]),
                 'name': v.get('name', ''),
@@ -2809,15 +2946,23 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             })
         elif k == 'dimension':
             # endpoints: FREE connections carry them inline; anchored ones
-            # resolve to their vertices (inches)
+            # resolve their target entity and compose any nested instance path
+            # into the dimension's owner coordinates (inches).
             pts = [v.get('a'), v.get('b')]
-            for i, cs in enumerate(v.get('connect', ())[:2]):
-                if pts[i] is not None:
-                    continue
-                ent = slots.get(cs) if cs is not None else None
-                val = ent[2] if ent and ent[0] == 'obj' else None
-                if isinstance(val, dict) and 'xyz' in val:
-                    pts[i] = tuple(val['xyz'])
+            conns = v.get('connections')
+            if conns:
+                for i, conn in enumerate(conns[:2]):
+                    if pts[i] is not None:
+                        continue
+                    pts[i] = _resolve_dimension_endpoint(conn, slots, ar)
+            else:
+                for i, cs in enumerate(v.get('connect', ())[:2]):
+                    if pts[i] is not None:
+                        continue
+                    ent = slots.get(cs) if cs is not None else None
+                    val = ent[2] if ent and ent[0] == 'obj' else None
+                    if isinstance(val, dict) and 'xyz' in val:
+                        pts[i] = tuple(val['xyz'])
             dim = {
                 'text': v.get('text', ''),
                 'hidden': bool(v.get('db', {}).get('hidden', False)),
@@ -2833,6 +2978,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             builder.dimensions.append(dim)
         elif k == 'cline':
             db = v.get('db') or {}
+            if db.get('mat'):
+                builder.used_material_ids.add(db['mat'])
             builder.construction_lines.append({
                 'point': v.get('point', (0.0, 0.0, 0.0)),
                 'direction': v.get('direction', (1.0, 0.0, 0.0)),
@@ -2843,6 +2990,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
             })
         elif k == 'cpoint':
             db = v.get('db') or {}
+            if db.get('mat'):
+                builder.used_material_ids.add(db['mat'])
             builder.construction_points.append({
                 'position': v.get('pos', (0.0, 0.0, 0.0)),
                 'layer_id': db.get('layer') or None,
@@ -2866,6 +3015,8 @@ def _add_edge(builder, slot, e, slots, pids=None):
     if pids and slot in pids:
         builder.edge_pids[slot] = pids[slot]
     db = e.get('db') or {}
+    if db.get('mat'):
+        builder.used_material_ids.add(db['mat'])
     flags = ((0x08 if db.get('soft') else 0)
              | (0x10 if db.get('smooth') else 0)
              | (0x02 if db.get('casts_shadows', 1) else 0)
@@ -3198,6 +3349,8 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
             'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': rgba[3]},
             'transparency': trans,
             'colorized': colorized, 'colorize_type': v.get('colorize_type', 0),
+            'owner_type': v.get('owner_type', 0),
+            'slot': s,
             'attribute_dictionaries': _extract_legacy_attribute_dictionaries(v.get('attrs')),
         }
         if 'tex_dib' in v:
@@ -3318,6 +3471,24 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         pages = []
     styles = _read_model_styles(data, tail)
 
+    classic_def_byte_sizes: Dict[int, int] = {}
+    for s, ent in slots.items():
+        if ent[0] == 'obj' and ent[1] == 'CComponentDefinition' and isinstance(ent[2], dict):
+            classic_def_byte_sizes[s] = int(ent[2].get('byte_size', 0))
+    classic_mat_byte_sizes: Dict[int, int] = {
+        s: int(v.get('byte_size', 0)) for s, v in materials
+    }
+    classic_styles_bytes = sum(int(st.get('byte_size', 0)) for st in styles)
+    classic_size_stats = {
+        'file_bytes': len(data),
+        'root_bytes': ar.root_bytes,
+        'def_byte_sizes': classic_def_byte_sizes,
+        'mat_byte_sizes': classic_mat_byte_sizes,
+        'attr_dict_stats': {k: tuple(v) for k, v in ar.attr_dict_stats.items()},
+        'styles_bytes': classic_styles_bytes,
+        'total_dib_bytes': ar.dib_bytes,
+    }
+
     logger.info(
         "Parse complete: %s (%d defs, %.2fs)",
         skp_path, len(defs_dict), time.monotonic() - t0,
@@ -3351,6 +3522,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         # that's a VFF/ZIP-only construct - so there is no known source
         # for the model's unit-system string here.
         'units': None,
+        'classic_size_stats': classic_size_stats,
     }
 
 
@@ -3528,6 +3700,7 @@ def _read_model_style(data: bytes, at: int):
                 'active': False,
                 'working_copy': False,
                 'modified': False,
+                'byte_size': r.pos - (at - 16),
             },
             r.pos,
         )

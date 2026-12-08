@@ -365,7 +365,7 @@ void collect_geometry(const std::vector<TlvNode>& es, GeometryBuilder& b) {
         for (auto& x : e.children)
           if (x.tag == "AF0D" && !x.payload.empty())
             f.back_material_id = parse_varint(x.payload, 0, x.payload.size());
-        b.faces[*id] = std::move(f);
+        b.add_face(*id, std::move(f));
       }
     } else if (e.tag == "6419") {
       RawInstance i;

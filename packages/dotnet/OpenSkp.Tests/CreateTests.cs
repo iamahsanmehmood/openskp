@@ -205,6 +205,60 @@ namespace OpenSkp.Tests
             Assert.Equal(3, face.Loops.Count);
         }
 
+        private static List<List<(double X, double Y, double Z)>> ReadBackLoops(
+            (double, double, double)[] wall, (double, double, double)[] hole)
+        {
+            var builder = SkpCreate.NewFile();
+            builder.AddFace(wall, holes: new[] { hole });
+            var root = SkpFile.Parse(builder.ToBytes()).Root;
+            return root.Faces.Values.Single().Loops.Select(loop => loop.Select(coEdge =>
+            {
+                var edge = root.Edges[coEdge.EdgeId];
+                var v = root.Vertices[coEdge.Orientation == 1 ? edge.V1Id : edge.V2Id];
+                return (v.X, v.Y, v.Z);
+            }).ToList()).ToList();
+        }
+
+        private static double NewellZ(IReadOnlyList<(double X, double Y, double Z)> ring)
+        {
+            double z = 0;
+            for (int i = 0; i < ring.Count; i++)
+            {
+                var p = ring[i];
+                var q = ring[(i + 1) % ring.Count];
+                z += (p.X - q.X) * (p.Y + q.Y);
+            }
+            return z;
+        }
+
+        // SketchUp always saves a hole wound opposite to its face's outer
+        // boundary and readers can depend on it (#815), so the writer
+        // reverses a hole passed wound the same way as the boundary.
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void HoleIsSavedWoundOppositeToTheOuterBoundary(bool flipWall, bool flipHole)
+        {
+            var wall = new (double, double, double)[] { (0, 0, 0), (200, 0, 0), (200, 100, 0), (0, 100, 0) };
+            var window = new (double, double, double)[] { (80, 30, 0), (120, 30, 0), (120, 70, 0), (80, 70, 0) };
+            if (flipWall) Array.Reverse(wall);
+            if (flipHole) Array.Reverse(window);
+            var loops = ReadBackLoops(wall, window);
+            Assert.Equal(wall, loops[0]);
+            Assert.Equal(4, loops[1].Count);
+            Assert.True(NewellZ(loops[0]) * NewellZ(loops[1]) < 0);
+        }
+
+        [Fact]
+        public void HoleAlreadyWoundOppositeIsWrittenUnchanged()
+        {
+            var wall = new (double, double, double)[] { (0, 0, 0), (200, 0, 0), (200, 100, 0), (0, 100, 0) };
+            var opposite = new (double, double, double)[] { (80, 70, 0), (120, 70, 0), (120, 30, 0), (80, 30, 0) };
+            Assert.Equal(opposite, ReadBackLoops(wall, opposite)[1]);
+        }
+
         [Fact]
         public void HoleOffPlaneThrows()
         {
@@ -959,6 +1013,31 @@ namespace OpenSkp.Tests
             Assert.Null(grpRec.Attrs);
             Assert.NotNull(instRec.Attrs);
             Assert.Empty(instRec.Attrs!.Children);
+        }
+
+        [Fact]
+        public void RgbaAlphaBelow255BecomesOpacityAndExplicitOpacityWins()
+        {
+            var builder = SkpCreate.NewFile();
+            int glass = builder.AddMaterial("Glass", (170, 205, 225, 90));
+            int explicitMat = builder.AddMaterial("Explicit", (170, 205, 225, 90), opacity: 0.5);
+            int solid = builder.AddMaterial("Solid", (10, 20, 30));
+            builder.AddFace(Square(), material: glass);
+            builder.AddFace(
+                new (double, double, double)[] { (0, 0, 10), (100, 0, 10), (100, 100, 10), (0, 100, 10) },
+                material: explicitMat);
+            builder.AddFace(
+                new (double, double, double)[] { (0, 0, 20), (100, 0, 20), (100, 100, 20), (0, 100, 20) },
+                material: solid);
+
+            var model = SkpFile.Parse(builder.ToBytes());
+            var byName = model.Materials.ToDictionary(m => m.Name);
+            Assert.Equal((170, 205, 225, 255), byName["Glass"].Color);
+            Assert.InRange(byName["Glass"].Transparency, 90.0 / 255.0 - 1e-9, 90.0 / 255.0 + 1e-9);
+            Assert.Equal((170, 205, 225, 255), byName["Explicit"].Color);
+            Assert.InRange(byName["Explicit"].Transparency, 0.5 - 1e-9, 0.5 + 1e-9);
+            Assert.Equal((10, 20, 30, 255), byName["Solid"].Color);
+            Assert.Equal(1.0, byName["Solid"].Transparency);
         }
 
         [Fact]

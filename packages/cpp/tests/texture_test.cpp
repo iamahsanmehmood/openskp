@@ -138,5 +138,99 @@ TEST(Material, AppliesTransparencyOnlyWhenEnabled) {
   EXPECT_DOUBLE_EQ(material(model, "Disabled").transparency, 1.0);
 }
 
+TEST(Texture, WriterPbrSharedImageFixtureResolvesColourTextureInsteadOfPbrMaps) {
+  const ByteBuffer expected_albedo{
+      137, 80, 78,  71,  13,  10,  26,  10,  0,   0,   0,   13,  73,  72,  68,  82,  0,
+      0,   0,  4,   0,   0,   0,   2,   8,   6,   0,   0,   0,   127, 168, 125, 99,  0,
+      0,   0,  43,  73,  68,  65,  84,  120, 156, 99,  188, 20,  239, 248, 255, 227, 183,
+      223, 12, 31,  127, 254, 102, 208, 144, 22,  100, 96,  186, 251, 242, 51,  3,   23,
+      59,  11, 131, 178, 24,  47,  195, 131, 151, 159, 24,  0,   29,  184, 14,  95,  70,
+      184, 40, 1,   0,   0,   0,   0,   73,  69,  78,  68,  174, 66,  96,  130,
+  };
+
+  const auto skp = SkpFile::open(test::fixture("writer_pbr_shared_image_2025.skp"));
+  const SkpModel model = skp.parse();
+  ASSERT_TRUE(material(model, "StoneBase").texture.has_value());
+  ASSERT_TRUE(material(model, "StonePolishedPbr").texture.has_value());
+  EXPECT_EQ(material(model, "StoneBase").texture->data, expected_albedo);
+  EXPECT_EQ(material(model, "StonePolishedPbr").texture->data, expected_albedo);
+
+  const Scene scene = skp.build_scene();
+  std::map<std::string, ByteBuffer> scene_tex;
+  for (const auto& gmat : scene.gltf_materials) {
+    if (gmat.pbr_metallic_roughness.base_color_texture.has_value()) {
+      scene_tex[gmat.name] =
+          scene.textures.at(*gmat.pbr_metallic_roughness.base_color_texture).data;
+    }
+  }
+  EXPECT_EQ(scene_tex.at("StoneBase"), expected_albedo);
+  EXPECT_EQ(scene_tex.at("StonePolishedPbr"), expected_albedo);
+}
+
+TEST(Texture, MatImagePathBeatsSiblingAndFallbackExcludesPbrMapsAndThumbnails) {
+  const ByteBuffer same_color = test::bytes("same_folder_color");
+  const ByteBuffer shared_color = test::bytes("other_folder_color");
+  const ByteBuffer typo_color = test::bytes("typo_sibling_color");
+  const ByteBuffer wrong_bytes = test::bytes("wrong_pbr_or_thumb");
+
+  const auto same_xml = test::bytes(
+      "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">"
+      "<mat:material name=\"SameDotSlash\" type=\"1\" hasTexture=\"1\">"
+      "<mat:texture textureFilename=\"orig.png\" xScale=\"10\" yScale=\"10\">"
+      "<mat:images><mat:image id=\"1\" path=\"./actual.png\" "
+      "file_name=\"actual.png\"/></mat:images>"
+      "</mat:texture></mat:material></materialDocument>");
+  const auto other_xml = test::bytes(
+      "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">"
+      "<mat:material name=\"OtherShared\" type=\"1\" hasTexture=\"1\">"
+      "<mat:texture textureFilename=\"shared.png\" xScale=\"12\" yScale=\"12\">"
+      "<mat:images><mat:image id=\"1\" path=\"materials/SourceMat/SourceMat.png\" "
+      "file_name=\"SourceMat.png\"/></mat:images>"
+      "</mat:texture></mat:material></materialDocument>");
+  const auto fallback_xml = test::bytes(
+      "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">"
+      "<mat:material name=\"FallbackSkipsPbr\" type=\"1\" hasTexture=\"1\">"
+      "<mat:texture textureFilename=\"brick_safety.jpg\" xScale=\"20\" yScale=\"10\"/>"
+      "<mat:pbrMR xScale=\"20\" yScale=\"10\">"
+      "<mat:metallic_texture id=\"2\" path=\"./01_metallic.png\" file_name=\"01_metallic.png\"/>"
+      "<mat:roughness_texture id=\"3\" path=\"./02_roughness.png\" "
+      "file_name=\"02_roughness.png\"/>"
+      "<mat:normal_texture id=\"4\" path=\"./.png\" file_name=\".png\"/>"
+      "<mat:occlusion_texture id=\"5\" path=\"./04_occlusion.png\" "
+      "file_name=\"04_occlusion.png\"/>"
+      "</mat:pbrMR></mat:material></materialDocument>");
+  const auto only_pbr_xml = test::bytes(
+      "<materialDocument xmlns:mat=\"http://sketchup.google.com/schemas/sketchup/1.0/material\">"
+      "<mat:material name=\"OnlyPbrAndThumb\" type=\"1\" hasTexture=\"1\">"
+      "<mat:texture textureFilename=\"missing.png\" xScale=\"8\" yScale=\"8\"/>"
+      "<mat:pbrMR xScale=\"8\" yScale=\"8\">"
+      "<mat:normal_texture id=\"2\" path=\"./normal.png\" file_name=\"normal.png\"/>"
+      "</mat:pbrMR></mat:material></materialDocument>");
+
+  const SkpModel model = parse_skp(synthetic_skp({
+      {"materials/SameDotSlash/00_wrong.png", wrong_bytes},
+      {"materials/SameDotSlash/actual.png", same_color},
+      {"materials/SameDotSlash/material.xml", same_xml},
+      {"materials/SourceMat/SourceMat.png", shared_color},
+      {"materials/OtherShared/00_wrong.png", wrong_bytes},
+      {"materials/OtherShared/material.xml", other_xml},
+      {"materials/FallbackSkipsPbr/Thumbnail.JPG", wrong_bytes},
+      {"materials/FallbackSkipsPbr/01_metallic.png", wrong_bytes},
+      {"materials/FallbackSkipsPbr/02_roughness.png", wrong_bytes},
+      {"materials/FallbackSkipsPbr/.png", wrong_bytes},
+      {"materials/FallbackSkipsPbr/04_occlusion.png", wrong_bytes},
+      {"materials/FallbackSkipsPbr/zz_brick_saftey.jpg", typo_color},
+      {"materials/FallbackSkipsPbr/material.xml", fallback_xml},
+      {"materials/OnlyPbrAndThumb/thumbnail.png", wrong_bytes},
+      {"materials/OnlyPbrAndThumb/normal.png", wrong_bytes},
+      {"materials/OnlyPbrAndThumb/material.xml", only_pbr_xml},
+  }));
+
+  EXPECT_EQ(material(model, "SameDotSlash").texture->data, same_color);
+  EXPECT_EQ(material(model, "OtherShared").texture->data, shared_color);
+  EXPECT_EQ(material(model, "FallbackSkipsPbr").texture->data, typo_color);
+  EXPECT_FALSE(material(model, "OnlyPbrAndThumb").texture->data.has_value());
+}
+
 }  // namespace
 }  // namespace openskp

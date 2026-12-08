@@ -803,3 +803,302 @@ fn tagged_placement_and_tagged_parent_keep_their_tag_over_uniform_face_tag() {
     assert!(hidden_lines[0].contains(",.F.,"));
     assert!(!layer_lines.iter().any(|l| l.contains("'Wood'")));
 }
+
+#[test]
+fn preserves_face_encounter_order_and_post_order_traversal() {
+    use openskp::create::{create, DefinitionOptions, FaceOptions, InstanceOptions};
+
+    let mut b = create();
+    // Colors chosen in non-RGB-sorted order so BTreeMap<GroupKey, Group> would
+    // reorder them into [Dark, Mid, Warm, White] instead of face-encounter order.
+    let white = b.add_material("White", [240, 235, 230], None).unwrap();
+    let dark = b.add_material("Dark", [30, 35, 40], None).unwrap();
+    let warm = b.add_material("Warm", [190, 110, 60], None).unwrap();
+    let mid = b.add_material("Mid", [90, 140, 70], None).unwrap();
+    let child_mat = b.add_material("ChildMat", [200, 180, 160], None).unwrap();
+    let parent_mat = b.add_material("ParentMat", [40, 60, 80], None).unwrap();
+    let root_mat = b.add_material("RootMat", [120, 130, 140], None).unwrap();
+
+    let quad_at = |x: f64| {
+        [
+            [x, 0.0, 0.0],
+            [x + 10.0, 0.0, 0.0],
+            [x + 10.0, 10.0, 0.0],
+            [x, 10.0, 0.0],
+        ]
+    };
+    let face_with = |mat| FaceOptions {
+        material: Some(mat),
+        back_material: Some(mat),
+        ..Default::default()
+    };
+
+    let child = {
+        let mut d = b
+            .add_component_definition("Child", &DefinitionOptions::default())
+            .unwrap();
+        d.add_face(&quad_at(0.0), &face_with(child_mat)).unwrap();
+        d.close().unwrap()
+    };
+    let parent = {
+        let mut d = b
+            .add_component_definition("Parent", &DefinitionOptions::default())
+            .unwrap();
+        d.add_face(&quad_at(0.0), &face_with(parent_mat)).unwrap();
+        d.add_instance(
+            child,
+            &InstanceOptions {
+                name: Some("ChildInst".to_owned()),
+                translation: [20.0, 0.0, 0.0],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        d.close().unwrap()
+    };
+    let palette = {
+        let mut d = b
+            .add_component_definition("Palette", &DefinitionOptions::default())
+            .unwrap();
+        d.add_face(&quad_at(0.0), &face_with(white)).unwrap();
+        d.add_face(&quad_at(20.0), &face_with(dark)).unwrap();
+        d.add_face(&quad_at(40.0), &face_with(warm)).unwrap();
+        d.add_face(&quad_at(60.0), &face_with(mid)).unwrap();
+        d.close().unwrap()
+    };
+
+    b.add_instance(
+        parent,
+        &InstanceOptions {
+            name: Some("ParentInst".to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_instance(
+        palette,
+        &InstanceOptions {
+            name: Some("PaletteInst".to_owned()),
+            translation: [0.0, 40.0, 0.0],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_face(&quad_at(0.0), &face_with(root_mat)).unwrap();
+
+    let scene = SkpFile::from_buffer(b.to_bytes().unwrap())
+        .build_instanced_scene(&ParseOptions::default())
+        .expect("instanced scene");
+
+    let mesh_names: Vec<&str> = scene
+        .mesh_resources
+        .iter()
+        .map(|m| m.definition_name.as_str())
+        .collect();
+    assert_eq!(mesh_names, vec!["Child", "Parent", "Palette", "ROOT_MODEL"]);
+
+    let mat_names: Vec<&str> = scene
+        .gltf_materials
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(
+        mat_names,
+        vec![
+            "ChildMat",
+            "ParentMat",
+            "White",
+            "Dark",
+            "Warm",
+            "Mid",
+            "RootMat"
+        ]
+    );
+
+    let palette_mats: Vec<usize> = scene.mesh_resources[2]
+        .primitives
+        .iter()
+        .map(|p| p.material_index)
+        .collect();
+    assert_eq!(palette_mats, vec![2, 3, 4, 5]);
+
+    assert_eq!(
+        scene.scene_hierarchy.mesh_resource_id.as_deref(),
+        Some("mesh_3")
+    );
+    assert_eq!(scene.scene_hierarchy.children[0].name, "ParentInst");
+    assert_eq!(
+        scene.scene_hierarchy.children[0]
+            .mesh_resource_id
+            .as_deref(),
+        Some("mesh_1")
+    );
+    assert_eq!(
+        scene.scene_hierarchy.children[0].children[0].name,
+        "ChildInst"
+    );
+    assert_eq!(
+        scene.scene_hierarchy.children[0].children[0]
+            .mesh_resource_id
+            .as_deref(),
+        Some("mesh_0")
+    );
+    assert_eq!(scene.scene_hierarchy.children[1].name, "PaletteInst");
+    assert_eq!(
+        scene.scene_hierarchy.children[1]
+            .mesh_resource_id
+            .as_deref(),
+        Some("mesh_2")
+    );
+}
+
+#[test]
+fn matches_python_order_on_classic_and_vff_fixtures() {
+    fn collect_nodes(node: &openskp::InstancedNode, out: &mut Vec<(String, String)>) {
+        out.push((
+            node.name.clone(),
+            node.mesh_resource_id.clone().unwrap_or_default(),
+        ));
+        for child in &node.children {
+            collect_nodes(child, out);
+        }
+    }
+    let collect_order = |name: &str| {
+        let scene = SkpFile::open(common::fixture(name))
+            .expect("open")
+            .build_instanced_scene(&ParseOptions::default())
+            .expect("instanced");
+        let meshes: Vec<String> = scene
+            .mesh_resources
+            .iter()
+            .map(|m| m.definition_name.clone())
+            .collect();
+        let prims: Vec<Vec<usize>> = scene
+            .mesh_resources
+            .iter()
+            .map(|m| m.primitives.iter().map(|p| p.material_index).collect())
+            .collect();
+        let mats: Vec<String> = scene
+            .gltf_materials
+            .iter()
+            .map(|m| m.name.clone())
+            .collect();
+        let mut nodes = Vec::new();
+        collect_nodes(&scene.scene_hierarchy, &mut nodes);
+        (meshes, prims, mats, nodes)
+    };
+
+    let (meshes, prims, mats, nodes) = collect_order("nesting_2021.skp");
+    assert_eq!(meshes, vec!["Group", "Shelf", "Group2"]);
+    assert_eq!(prims, vec![vec![0, 1], vec![0, 1], vec![0, 1]]);
+    assert_eq!(mats, vec!["", ""]);
+    assert_eq!(
+        nodes,
+        vec![
+            ("ROOT".into(), "".into()),
+            ("Outer".into(), "mesh_2".into()),
+            ("Shelf".into(), "mesh_1".into()),
+            ("Inner".into(), "mesh_0".into()),
+        ]
+    );
+
+    let (meshes, prims, mats, nodes) = collect_order("instance_textured_paint_2021.skp");
+    assert_eq!(
+        meshes,
+        vec!["PanelDef", "PanelDef", "PanelDef", "LeafDef", "LeafDef", "Group"]
+    );
+    assert_eq!(
+        prims,
+        vec![
+            vec![0, 1],
+            vec![2, 1],
+            vec![3, 4, 1],
+            vec![0],
+            vec![2],
+            vec![0]
+        ]
+    );
+    assert_eq!(mats, vec!["BrickTex", "GlassSolid", "WoodTex", "", ""]);
+    assert_eq!(
+        nodes,
+        vec![
+            ("ROOT".into(), "".into()),
+            ("BrickPanel".into(), "mesh_0".into()),
+            ("WoodPanel".into(), "mesh_1".into()),
+            ("PlainPanel".into(), "mesh_2".into()),
+            ("OuterInst".into(), "".into()),
+            ("ChildInherits".into(), "mesh_3".into()),
+            ("ChildOverrides".into(), "mesh_4".into()),
+            ("BrickGroup".into(), "mesh_5".into()),
+        ]
+    );
+
+    let (meshes, prims, mats, nodes) = collect_order("legacy_v2019_synthetic.skp");
+    assert_eq!(meshes, vec!["Frame", "InnerFrame", "Panel", "Post"]);
+    assert_eq!(prims, vec![vec![0, 1], vec![2, 1], vec![2, 1], vec![2, 1]]);
+    assert_eq!(mats, vec!["Red", "", ""]);
+    assert_eq!(nodes[1], ("Frame".into(), "mesh_0".into()));
+    assert_eq!(nodes[2], ("P-1".into(), "mesh_2".into()));
+    assert_eq!(nodes[3], ("InnerFrame".into(), "mesh_1".into()));
+
+    let (meshes, prims, mats, nodes) = collect_order("gondola_v20.skp");
+    assert_eq!(
+        meshes,
+        vec![
+            "(3D)shelf2B",
+            "Agrupar#2",
+            "Agrupar#15",
+            "Componente#1",
+            "Agrupar#1",
+            "Agrupar#5",
+            "Agrupar#4",
+            "Agrupar#12",
+            "Agrupar#9",
+            "1#2",
+            "Agrupar#3",
+            "Agrupar#8",
+        ]
+    );
+    assert_eq!(
+        prims,
+        vec![
+            vec![0, 1, 2, 3],
+            vec![4],
+            vec![4],
+            vec![5, 6],
+            vec![7, 6, 8, 9, 10],
+            vec![11],
+            vec![12, 6, 13],
+            vec![11],
+            vec![11],
+            vec![14, 6, 15],
+            vec![11],
+            vec![16, 8, 12],
+        ]
+    );
+    assert_eq!(
+        mats,
+        vec![
+            "*4",
+            "*5",
+            "Translucent_Glass_Blue",
+            "*6",
+            "[Color M04]1",
+            "[Color M04]1",
+            "",
+            "[Color B07]",
+            "[Color E01]",
+            "[Color B07]",
+            "[Color C01]",
+            "[Color M04]",
+            "[Color M04]",
+            "[Color H02]",
+            "mat1",
+            "[Color_C13]",
+            "[Color E01]",
+        ]
+    );
+    assert_eq!(nodes.len(), 99);
+    assert_eq!(nodes[3], ("Componente#1".into(), "mesh_3".into()));
+    assert_eq!(nodes[4], ("Agrupar#2".into(), "mesh_1".into()));
+}

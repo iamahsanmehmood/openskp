@@ -187,8 +187,14 @@ gltf::Model make_model(const Scene& scene, const GlbOptions& options) {
     const std::optional<int> mapped_tex = resolved_mat.gltf_texture_index;
     if (mapped_tex) {
       if (source.colorized && !resolved_mat.colorize_baked) {
-        material.pbrMetallicRoughness.baseColorFactor.assign(source_pbr.base_color_factor.begin(),
-                                                             source_pbr.base_color_factor.end());
+        // The unbaked image is multiplied by the material colour, and glTF's
+        // baseColorFactor is linear.
+        material.pbrMetallicRoughness.baseColorFactor = {
+            srgb_to_linear(source_pbr.base_color_factor[0]),
+            srgb_to_linear(source_pbr.base_color_factor[1]),
+            srgb_to_linear(source_pbr.base_color_factor[2]),
+            source_pbr.base_color_factor[3],
+        };
       } else {
         material.pbrMetallicRoughness.baseColorFactor = {1.0, 1.0, 1.0,
                                                          source_pbr.base_color_factor[3]};
