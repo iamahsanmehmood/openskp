@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: streaming purge of unused definitions, materials, and thumbnails (`openskp.purge` and `openskp purge`) (#825, #731)
+
+- Added `openskp.purge(src, dst=None, *, dry_run=False)` (`PurgeResult`) and the `openskp purge INPUT [OUTPUT] [--dry-run] [--json]` CLI subcommand for SketchUp 2021+ (VFF) `.skp` files, documented in `docs/PURGE.md`:
+  - Streams `model.dat` sequentially one definition at a time and reads 64-bit container sizes via the `0063` upper-32-bit size word (`F401`, `F901`, `7017`, `7117`), allowing files whose `model.dat` exceeds 4 GiB to be purged in bounded memory while writing updated container size words (`0063 = 0` once under 4 GiB) and copying every kept record byte for byte without rebuilding the model.
+  - Removes component and group definitions unreachable from `ROOT` (including definitions placed only inside other unused definitions, sharing `_reachable_definition_ids` with `openskp.health_report`), unused paint materials (`CA32 == 0`) and their embedded archive files, and definition thumbnails referenced only by removed definitions.
+  - Preserves the selected material referenced by tag `30D6` (and omits `30D6` whenever its material ID is not among kept materials so SketchUp's C API never rejects the output), protects non-paint/layer materials outside `F701` and shared texture folders referenced by any kept `material.xml` (colourized and PBR materials), preserves raw UTF-8 ZIP filenames without CP437 mojibake, and recomputes the universal SketchUp 2021–2026 VFF header integrity word via `health._vff_integrity_word_from_crcs`.
+  - Never modifies the input file (refusing same-file overwrites and writing atomically via a sibling `.purge-tmp` file), refuses classic pre-2021 files (`ValueError`) and damaged archives (`SkpParseError`), and supports `--dry-run` / `dst=None` reporting without writing.
+
 ### Fixed — all six languages: pre-2014 classic `CImage` records without a GUID and overstated classic definition counts (#853)
 
 - All six classic (MFC) readers (`packages/python/src/openskp/legacy.py`, `packages/typescript/src/legacy.ts`, `packages/dotnet/OpenSkp/Legacy.cs`, `packages/dart/lib/src/legacy.dart`, `packages/cpp/src/legacy.cpp`, and `packages/rust/src/legacy/archive.rs`) now gate `CImage`'s trailing 16-byte GUID on archive version `>= 14` (SketchUp 2014+, matching `CComponentInstance` and `CGroup`, verified across SketchUp 3–2020 with SketchUp's C library) and gate its source-path string on `ver >= 5` (or an inline string marker), so pre-2014 classic files containing images (such as SketchUp 8 or SketchUp 4 files) no longer over-read into the following record or fail with `definition list misaligned`.

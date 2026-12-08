@@ -62,6 +62,7 @@ from .provenance import (
     ProvenanceSource,
     provenance_report,
 )
+from .purge import PurgeResult, purge
 from .scene import Scene, InstanceNode, MeshMetadata, GlbPrimitive, SceneTexture
 from .scrub import (
     ALL_SCRUB_CATEGORIES,
@@ -116,6 +117,8 @@ __all__: list[str] = [
     "ProvenanceItem",
     "ProvenanceSource",
     "DerivedPathSummary",
+    "purge",
+    "PurgeResult",
     "scrub",
     "ScrubResult",
     "ScrubActionItem",

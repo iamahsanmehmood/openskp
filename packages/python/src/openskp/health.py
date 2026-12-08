@@ -37,7 +37,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from . import _core
 from ._vff_writer import archive as _vff_archive
@@ -89,6 +89,30 @@ _XML_NAME_ATTR_RE = re.compile(
     rb'(?:^|\s)name\s*=\s*(?:"([^"]*)"|\'([^\']*)\')',
     re.IGNORECASE,
 )
+
+
+def _reachable_definition_ids(
+    root_ids: Iterable[int],
+    children_by_id: Mapping[int, Iterable[int]],
+) -> Set[int]:
+    """Return every definition ID reachable from *root_ids* in ``O(|D| + |I|)``.
+
+    Cycle-safe BFS shared by :func:`health_report` and :func:`openskp.purge`.
+    Only IDs present in *children_by_id* are visited and returned.
+    """
+    reachable: Set[int] = set()
+    queue: collections.deque[int] = collections.deque()
+    for rid in root_ids:
+        if rid in children_by_id and rid not in reachable:
+            reachable.add(rid)
+            queue.append(rid)
+    while queue:
+        cur_id = queue.popleft()
+        for child_id in children_by_id.get(cur_id, ()):
+            if child_id in children_by_id and child_id not in reachable:
+                reachable.add(child_id)
+                queue.append(child_id)
+    return reachable
 
 
 def _format_bytes(n: int) -> str:
@@ -2516,23 +2540,13 @@ def health_report(
                 else:
                     broken_def_counts[bkey] = (prev[0], prev[1] + 1)
 
-    reachable_ids: set[int] = set()
-    queue: collections.deque[int] = collections.deque()
-    for inst in model.root.instances:
-        rid = inst.ref_idx
-        if rid is not None and rid in model.definitions and rid not in reachable_ids:
-            reachable_ids.add(rid)
-            queue.append(rid)
-    while queue:
-        cur_id = queue.popleft()
-        cur_def = model.definitions.get(cur_id)
-        if cur_def is None:
-            continue
-        for inst in cur_def.instances:
-            rid = inst.ref_idx
-            if rid is not None and rid in model.definitions and rid not in reachable_ids:
-                reachable_ids.add(rid)
-                queue.append(rid)
+    reachable_ids = _reachable_definition_ids(
+        (inst.ref_idx for inst in model.root.instances if inst.ref_idx is not None),
+        {
+            did: [inst.ref_idx for inst in defn.instances if inst.ref_idx is not None]
+            for did, defn in model.definitions.items()
+        },
+    )
 
     # 2. Per-definition and root health.
     root_health = _analyze_definition(

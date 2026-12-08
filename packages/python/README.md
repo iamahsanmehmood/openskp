@@ -185,6 +185,11 @@ openskp info --health --json model.skp
 openskp scrub model.skp model_clean.skp
 openskp scrub model.skp model_clean.skp --remove location history guids plugin-dictionaries warehouse
 
+# Write a copy of a 2021+ .skp file without unused definitions, materials, or thumbnails
+openskp purge model.skp --dry-run
+openskp purge model.skp model_purged.skp
+openskp purge model.skp model_purged.skp --json
+
 # Build deterministic JSONL + per-model .npz arrays (+ models.parquet if openskp[parquet] is installed)
 openskp dataset build ./skp_models ./out_dataset
 openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
@@ -203,6 +208,8 @@ Programmatically, `openskp.provenance_report("model.skp")` returns a `Provenance
 For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_dataset")` extracts deterministic `models.jsonl`, per-model `arrays/<model_id>.npz` (world-space triangle mesh, per-face `tag`/`material`/`definition`/`instance_path` integer labels, and 4x4 local/world transforms), optional `models.parquet` (`pip install "openskp[parquet]"`), and `summary.json` (reporting `unread_root_entities`, warnings, failures, and timeouts, running one isolated process per file) — see [docs/DATASET.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DATASET.md). OpenSKP ships tools, not collected models: whether a set of models may be used for training depends on where they came from and on their terms.
 
 `openskp.health_report("model.skp")` (or `openskp.health_report(model)`) returns a `ModelHealthReport` with per-definition and whole-model solids (every edge used by two faces, plus `is_manifold` with no nested placements), open/stray/non-manifold/zero-length edges, unused/unreachable/empty definitions, duplicate materials (same colour, texture bytes, and opacity under different names), unused or missing-texture materials, unused tags, size breakdown and estimated purge savings (heaviest/unused definitions, textures, and attribute dictionaries), file and container damage checks (`model.dat` over 4 GiB, wrong TLV/ZIP size words, VFF integrity word, bad ZIP CRCs, classic truncation and partial reads), broken definition/material/style references, and a plain verdict (`fine` / `purge would save ...` / `needs repair`), each paired with its binary `HealthSource` — see [docs/HEALTH.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/HEALTH.md).
+
+`openskp.purge("model.skp", "model_purged.skp", dry_run=False)` returns a `PurgeResult` and writes a copy of a SketchUp 2021+ (VFF) `.skp` file without unreachable component/group definitions (including nested definitions placed only inside unused definitions), unused paint materials and their embedded image files (keeping the selected `30D6` material, omitting dangling `30D6` tags, and preserving layer/image materials and shared texture folders), or thumbnails referenced only by removed definitions. `model.dat` is streamed one definition at a time (reading 64-bit `0063` container sizes so files over 4 GiB can be purged in bounded memory), every kept record and archive entry is copied verbatim, and the input file is never modified — see [docs/PURGE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PURGE.md).
 
 ## Writing
 
