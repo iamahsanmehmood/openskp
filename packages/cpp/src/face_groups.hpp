@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -64,11 +65,12 @@ struct GroupKey {
   }
 };
 
-// A vertex is keyed by (source vertex id, u, v): UVs are inherently
-// per-face, so a vertex position shared by two faces that disagree on
-// texture mapping must become two distinct output vertices (glTF requires
-// position/normal/uv aligned per index).
-using FaceVKey = std::tuple<EntityId, double, double>;
+// A vertex is keyed by (source vertex id, u, v, quantized normal): UVs
+// and hard-edge normals are per-face, so a vertex position shared by two
+// faces that disagree on texture mapping or face normal becomes two
+// distinct output vertices instead of averaging normals across a hard
+// edge (#850; glTF requires position/normal/uv aligned per index).
+using FaceVKey = std::tuple<EntityId, double, double, std::int64_t, std::int64_t, std::int64_t>;
 
 struct Group {
   std::vector<Vec3> verts;

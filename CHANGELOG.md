@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — C++, .NET, Dart, Rust and TypeScript: hard-edge vertex normals are no longer averaged across faces (#850)
+
+- The local face-group vertex deduplication key in C++ (`packages/cpp/src/face_groups.hpp`, `packages/cpp/src/face_groups.cpp`), .NET (`packages/dotnet/OpenSkp/FaceGroups.cs`), Dart (`packages/dart/lib/src/face_groups.dart`), Rust (`packages/rust/src/face_groups.rs`), and TypeScript (`packages/typescript/src/face-groups.ts`) now includes the face side's normal quantized to 6 decimal places (ties-to-even integer millionths, folding `-0.0` to `0`), matching Python PR #859.
+- Previously, two faces meeting at a hard edge whose default UV projection landed on the same `(u, v)` coordinate (for example, any corner at the origin `(0, 0, 0)`, which projects to `(0, 0)` on every axis-aligned face) shared one output vertex and summed their face normals, shading flat corners diagonally. Coplanar faces with the same normal still share vertices.
+- In TypeScript, corners joined by a smooth edge (`SMOOTH_EDGE = 0x10`, #456) continue to share their smoothed surface normal via `smooth.root`; only hard-edge corners carry the quantized side normal in their key.
+- **Changed results:** baked and instanced scenes (`build_scene` / `build_instanced_scene` and downstream GLB/OBJ/PLY/Fragments exports) emit distinct vertices with single-face normals at hard-edge corners where UVs coincide (for example, a plain box at the origin emits 24 vertices instead of 19, and two 90° triangles at the origin emit 6 vertices instead of 4). Triangle counts are unchanged.
+
 ### Added — Python: model health report (`openskp.health_report` and `openskp info --health`) (#731, #826)
 
 - Added `openskp.health_report(source)` (`ModelHealthReport`, `DefinitionHealth`, `DuplicateMaterialGroup`, `MaterialHealthItem`, `TagHealthItem`, `HealthSource`) and the `openskp info --health [--json] file.skp` CLI option across 2021+ VFF and classic SketchUp 3–2020 MFC `.skp` files (as well as parsed `SkpModel` objects), reporting plain structural facts paired with the exact binary record, TLV tag path, or ZIP entry where each item was found (`docs/HEALTH.md`):

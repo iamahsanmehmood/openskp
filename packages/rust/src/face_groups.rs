@@ -46,15 +46,32 @@ pub struct GroupKey {
     pub avg_rgb: Option<[u8; 3]>,
 }
 
-/// A vertex is keyed by (source vertex id, u, v): UVs are per-face, so a
-/// position shared by two faces that disagree on texture mapping becomes two
-/// output vertices. The doubles are stored as bits with `-0.0` folded into
-/// `0.0`, matching the C++ `std::map`'s `<` equivalence.
-pub type FaceVKey = (EntityId, u64, u64);
+/// A vertex is keyed by (source vertex id, u, v, quantized normal): UVs and
+/// hard-edge normals are per-face, so a position shared by two faces that
+/// disagree on texture mapping or face normal becomes two output vertices
+/// instead of averaging normals across a hard edge (#850). The UV doubles are
+/// stored as bits with `-0.0` folded into `0.0`, matching the C++ `std::map`'s
+/// `<` equivalence.
+pub type FaceVKey = (EntityId, u64, u64, i64, i64, i64);
 
-fn vkey(id: EntityId, u: f64, v: f64) -> FaceVKey {
+fn quantize_normal(c: f64) -> i64 {
+    if c.is_finite() && c.abs() <= 1e12 {
+        (c * 1_000_000.0).round_ties_even() as i64
+    } else {
+        0
+    }
+}
+
+fn vkey(id: EntityId, u: f64, v: f64, normal_key: (i64, i64, i64)) -> FaceVKey {
     let bits = |x: f64| if x == 0.0 { 0u64 } else { x.to_bits() };
-    (id, bits(u), bits(v))
+    (
+        id,
+        bits(u),
+        bits(v),
+        normal_key.0,
+        normal_key.1,
+        normal_key.2,
+    )
 }
 
 /// One group's local-space mesh. `verts`, `uvs` and `normals` (accumulated,
@@ -500,6 +517,16 @@ pub fn build_local_face_groups(
          -> Result<(), Error> {
             let inv = uv_transform.as_ref().map(invert_3x3);
             let group = groups.entry(key).or_default();
+            let side_normal = if reverse {
+                [-f.normal[0], -f.normal[1], -f.normal[2]]
+            } else {
+                f.normal
+            };
+            let normal_key = (
+                quantize_normal(side_normal[0]),
+                quantize_normal(side_normal[1]),
+                quantize_normal(side_normal[2]),
+            );
             for &triangle in &triangles {
                 let mut triangle = triangle;
                 if reverse {
@@ -511,15 +538,18 @@ pub fn build_local_face_groups(
                         Error::out_of_range(format!("map::at: vertex {id} not found"))
                     })?;
                     let (u, v) = compute_face_uv(&pos, &xr, &yr, inv.as_ref(), tile_w, tile_h);
-                    let index = *group.map.entry(vkey(id, u, v)).or_insert_with(|| {
-                        group.verts.push(pos);
-                        group.uvs.push([u as f32, v as f32]);
-                        group.normals.push([0.0; 3]);
-                        group.verts.len() - 1
-                    });
+                    let index = *group
+                        .map
+                        .entry(vkey(id, u, v, normal_key))
+                        .or_insert_with(|| {
+                            group.verts.push(pos);
+                            group.uvs.push([u as f32, v as f32]);
+                            group.normals.push([0.0; 3]);
+                            group.verts.len() - 1
+                        });
                     *slot = index;
-                    for (sum, &axis) in group.normals[index].iter_mut().zip(&f.normal) {
-                        *sum += if reverse { -axis } else { axis };
+                    for (sum, &axis) in group.normals[index].iter_mut().zip(&side_normal) {
+                        *sum += axis;
                     }
                 }
                 if reverse {
