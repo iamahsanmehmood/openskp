@@ -1597,14 +1597,10 @@ namespace OpenSkp
 
         /// <summary>CImage: an Image entity - instance-shaped: a back-ref
         /// to the (already walked) CComponentDefinition holding the
-        /// image's face and texture, a 3x4 placement, a constant 1.0, the
-        /// source path string (empty in every sample), and a 16-byte GUID.
-        /// It appears as a normal entity-list item inside the definition
-        /// that owns the image (typically a face-me/photo definition),
-        /// whose own tail the ordinary definition reader then consumes.
-        /// Calibrated byte-exact on two real files - an 80 MB v18 and a
-        /// 661 MB v17 - both previously rejected outright with "no reader
-        /// for class CImage".</summary>
+        /// image's face and texture, a 3x4 placement, a constant 1.0, an
+        /// optional source path string (SketchUp 5+), and a 16-byte GUID
+        /// (SketchUp 2014+ / ver >= 14, matching CComponentInstance and
+        /// CGroup; #853).</summary>
         public static object ReadImage(Archive ar, LR r)
         {
             Preamble(ar, r);
@@ -1612,9 +1608,18 @@ namespace OpenSkp
             var (ds, _, _) = ar.ReadObject(r);          // the image's definition
             var xform = r.F64s(12);
             r.F64();                                     // constant 1.0
-            r.Utf16();                                    // source path
-            var guid = r.Raw(16);
-            return new ImageRec { Db = db, Def = ds, Xform = xform, Guid = Geometry.GuidFromWindowsBytes(guid) };
+            if (ar.Ver >= FirstNamedInstance || LegacyBytes.BytesEqual(r.Peek(3), 0, LegacyBytes.StrMarker))
+            {
+                r.Utf16();                               // source path (SketchUp 5+)
+            }
+            var guid = ar.Ver >= 14 ? r.Raw(16) : Array.Empty<byte>();
+            return new ImageRec
+            {
+                Db = db,
+                Def = ds,
+                Xform = xform,
+                Guid = guid.Length == 16 ? Geometry.GuidFromWindowsBytes(guid) : "",
+            };
         }
 
         /// <summary>A reference-to-entity tag: dimension connection points
@@ -2916,8 +2921,16 @@ namespace OpenSkp
             {
                 throw new LegacyParseError("implausible definition count");
             }
+            // Older SketchUp files (e.g. v7) can write a definition count that is
+            // higher than the definitions that actually follow, jumping straight
+            // to the root entity count (#853). Stop once the cursor no longer
+            // points at a CComponentDefinition record so the root count is not misread.
             for (int i = 0; i < defCount; i++)
             {
+                if (!DefinitionStartsAt(ar, r.Data, r.Pos))
+                {
+                    break;
+                }
                 ar.ReadObject(r, "CComponentDefinition");
             }
 

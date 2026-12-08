@@ -35,6 +35,7 @@ add_executable(
   legacy_text_arrows_test.cpp
   legacy_textured_colorize_test.cpp
   legacy_empty_model_test.cpp
+  legacy_image_guid_and_def_count_test.cpp
   scene_without_camera_test.cpp
   scene_capture_flags_test.cpp
   scene_hidden_entities_test.cpp

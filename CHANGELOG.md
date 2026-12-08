@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — all six languages: pre-2014 classic `CImage` records without a GUID and overstated classic definition counts (#853)
+
+- All six classic (MFC) readers (`packages/python/src/openskp/legacy.py`, `packages/typescript/src/legacy.ts`, `packages/dotnet/OpenSkp/Legacy.cs`, `packages/dart/lib/src/legacy.dart`, `packages/cpp/src/legacy.cpp`, and `packages/rust/src/legacy/archive.rs`) now gate `CImage`'s trailing 16-byte GUID on archive version `>= 14` (SketchUp 2014+, matching `CComponentInstance` and `CGroup`, verified across SketchUp 3–2020 with SketchUp's C library) and gate its source-path string on `ver >= 5` (or an inline string marker), so pre-2014 classic files containing images (such as SketchUp 8 or SketchUp 4 files) no longer over-read into the following record or fail with `definition list misaligned`.
+- The classic top-level definition loop now stops when the cursor no longer points at a `CComponentDefinition` record (`_definition_starts_at` / `definitionStartsAt` / `DefinitionStartsAt` / `definition_starts_at`), so older files whose declared definition count exceeds the definitions that follow (such as SketchUp 7 files declaring 4 definitions followed by 3 definitions and then the root entity count) no longer misread the root entity count as an object back-reference or fail with `implausible root entity count`.
+- **Changed results:** previously rejected or truncated pre-2014 classic `.skp` files containing `CImage` entities or an overstated definition count now parse cleanly across all six languages; all previously parsing classic and 2021+ files produce identical counts.
+
 ### Added — Python: health report size breakdown, damage checks, broken references, and verdict (#826, #731)
 
 - Extended `openskp.health_report(source)` and `openskp info --health [--json]` with four new areas across 2021+ VFF and classic SketchUp 3–2020 MFC `.skp` files (as well as in-memory `SkpModel` objects), all documented in `docs/HEALTH.md`:
