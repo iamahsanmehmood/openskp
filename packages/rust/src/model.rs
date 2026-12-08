@@ -368,7 +368,7 @@ pub struct Vertex {
 }
 
 /// Straight line segment connecting two vertices.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Edge {
     pub id: EntityId,
     pub v1_id: EntityId,
@@ -379,6 +379,10 @@ pub struct Edge {
     pub smooth: bool,
     /// Hidden edge flag (explicit "Hide" bit on this edge).
     pub hidden: bool,
+    /// Whether the edge casts shadows (`D307` bit `0x02` in 2021+ files,
+    /// `CDrawBase` byte 3 in SketchUp 4–2020 classic files; `true` when absent
+    /// or in files older than SketchUp 4).
+    pub casts_shadows: bool,
     /// SketchUp's own `Edge#curve` grouping: the id of the Curve this edge
     /// belongs to, or `None`. Edges sharing a curve_id were drawn as one
     /// continuous multi-segment line or arc; if the curve is an arc,
@@ -395,6 +399,24 @@ pub struct Edge {
     /// SketchUp's persistent entity id (`0` when the file predates SketchUp
     /// 2017 persistent ids). Matches entries in [`Page::hidden_entity_ids`].
     pub persistent_id: u64,
+}
+
+impl Default for Edge {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            v1_id: 0,
+            v2_id: 0,
+            soft: false,
+            smooth: false,
+            hidden: false,
+            casts_shadows: true,
+            curve_id: None,
+            layer: String::new(),
+            layer_id: None,
+            persistent_id: 0,
+        }
+    }
 }
 
 /// The analytic arc behind a curve: SketchUp's own ArcCurve.

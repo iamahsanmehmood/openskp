@@ -688,7 +688,13 @@ class Archive {
 // ── shared record blocks ───────────────────────────────────────────────────
 
 class DrawBase {
-  int mat = 0, hidden = 0, soft = 0, smooth = 0, layer = 0;
+  int mat = 0,
+      hidden = 0,
+      castsShadows = 1,
+      receivesShadows = 1,
+      soft = 0,
+      smooth = 0,
+      layer = 0;
 }
 
 class PreambleResult {
@@ -1071,6 +1077,8 @@ class LegacyReaders {
     return DrawBase()
       ..mat = Tlv.readU16(b, 0)
       ..hidden = b[2]
+      ..castsShadows = b[3]
+      ..receivesShadows = b[4]
       ..soft = b[5]
       ..smooth = b[6]
       ..layer = layer;
@@ -2811,10 +2819,10 @@ class Legacy {
     final db = e.db;
     final flags = (db.soft != 0 ? 0x08 : 0) |
         (db.smooth != 0 ? 0x10 : 0) |
+        (db.castsShadows != 0 ? 0x02 : 0) |
+        (db.receivesShadows != 0 ? 0x04 : 0) |
         (db.hidden != 0 ? 0x01 : 0);
-    if (flags != 0) {
-      builder.edgeFlags[slot] = flags;
-    }
+    builder.edgeFlags[slot] = flags;
     if (db.layer != 0) {
       builder.edgeLayers[slot] = db.layer;
     }

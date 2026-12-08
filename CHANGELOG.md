@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — TypeScript, .NET, Dart, C++ and Rust: `Edge.casts_shadows` (#835)
+
+- Ported `Edge.casts_shadows` (#814) to the remaining five languages: `Edge.castsShadows` in TypeScript (`packages/typescript/src/model.ts`) and Dart (`packages/dart/lib/src/model.dart`), `Edge.CastsShadows` in .NET (`packages/dotnet/OpenSkp/Model.cs`), `Edge::casts_shadows` in C++ (already populated in `packages/cpp`, now covered by the shared fixture tests and cross-language verification), and `Edge::casts_shadows` in Rust (`packages/rust/src/model.rs`).
+- 2021+ VFF files decode bit `0x02` of the edge's `D307` draw-flags record (defaulting to `true` when absent); classic MFC files decode `CDrawBase` byte 3 (`casts_shadows`, bit `0x02`, alongside byte 4 `receives_shadows`, bit `0x04`), returning `true` for SketchUp 3 (`< V4`) and as the default when no flag record is present.
+
 ### Fixed — Python: `add_circle` and `add_arc` accept a zero or negative radius (#845)
 
 - `add_circle` and `add_arc` in `create()` and `create_vff()`, on the builder and on a component definition or group, and `create_vff()`'s `add_circle_curve`, now raise `SkpWriteError` (`a curve radius must be positive`) for a radius of zero or below. A negative radius used to be written into the arc record as given, and the curve came out as the circle of radius `abs(radius)` turned half a turn about its normal. A zero radius was already refused for a circle and for `create_vff()`'s arc, by later checks with less direct messages (`face points are collinear or degenerate`, `a curve has a repeated adjacent point`); `create()`'s `add_arc` accepted it and wrote an arc with every point on the centre.
