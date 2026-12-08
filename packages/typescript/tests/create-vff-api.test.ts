@@ -311,4 +311,57 @@ describe('VFF and classic writer API parity', () => {
       expect(() => bad(createVff())).toThrow(SkpWriteError);
     }
   });
+
+  it('writes RGBA alpha below 255 as opacity in both create() and createVff() (#841)', () => {
+    for (const factory of [create, createVff]) {
+      const builder = factory();
+      const glass = builder.addMaterial('Glass', [170, 205, 225, 90]);
+      const explicit = builder.addMaterial('Explicit', [170, 205, 225, 90], 0.5);
+      const solid = builder.addMaterial('Solid', [10, 20, 30]);
+      const mats = [glass, explicit, solid];
+      for (let i = 0; i < mats.length; i++) {
+        const x = i * 20;
+        builder.addFace(
+          [[x, 0, 0], [x + 10, 0, 0], [x + 10, 10, 0], [x, 10, 0]],
+          { material: mats[i] }
+        );
+      }
+      const model = parseSkp(builder.toBytes());
+      const byName = new Map(model.materials.map((m) => [m.name, m]));
+      expect(byName.get('Glass')!.color).toEqual({ r: 170, g: 205, b: 225, a: 255 });
+      expect(byName.get('Glass')!.transparency).toBeCloseTo(90 / 255, 5);
+      expect(byName.get('Explicit')!.color).toEqual({ r: 170, g: 205, b: 225, a: 255 });
+      expect(byName.get('Explicit')!.transparency).toBeCloseTo(0.5, 5);
+      expect(byName.get('Solid')!.color).toEqual({ r: 10, g: 20, b: 30, a: 255 });
+      expect(byName.get('Solid')!.transparency).toBe(1.0);
+    }
+  });
+
+  it('rejects a non-positive radius in addCircle, addArc, and addCircleCurve (#856)', () => {
+    for (const factory of [create, createVff]) {
+      for (const radius of [-5, -0.001, 0, -0.0]) {
+        const builder = factory();
+        builder.addComponentDefinition('Wheel', (def) => {
+          expect(() => def.addCircle([0, 0, 0], [0, 0, 1], radius)).toThrow(/a curve radius must be positive/);
+          expect(() => def.addArc([0, 0, 0], [0, 0, 1], radius, 0.0, 1.0)).toThrow(/a curve radius must be positive/);
+          def.addFace([[0, 0, 0], [1, 0, 0], [1, 1, 0]]);
+        });
+        expect(() => builder.addCircle([0, 0, 0], [0, 0, 1], radius)).toThrow(/a curve radius must be positive/);
+        expect(() => builder.addArc([0, 0, 0], [0, 0, 1], radius, 0.0, 1.0)).toThrow(/a curve radius must be positive/);
+      }
+
+      // Rejected calls leave the builder usable.
+      const usable = factory();
+      expect(() => usable.addCircle([0, 0, 0], [0, 0, 1], -5)).toThrow(SkpWriteError);
+      expect(() => usable.addArc([0, 0, 0], [0, 0, 1], -5, 0.0, 1.0)).toThrow(SkpWriteError);
+      usable.addCircle([0, 0, 0], [0, 0, 1], 5);
+      const model = parseSkp(usable.toBytes());
+      expect(model.root.faces.length).toBe(1);
+    }
+
+    for (const radius of [-5, -0.001, 0, -0.0]) {
+      const vff = createVff();
+      expect(() => vff.addCircleCurve([0, 0, 0], [0, 0, 1], radius)).toThrow(/a curve radius must be positive/);
+    }
+  });
 });

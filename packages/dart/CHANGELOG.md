@@ -5,6 +5,17 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Writer RGBA alpha as opacity and positive curve radius check:** `addMaterial`
+  now writes an RGBA colour with alpha below 255 and no `opacity` as the
+  material's opacity (`a / 255`, `use_opacity` on) and stores colour alpha `255`
+  (an explicit `opacity` wins while still storing colour alpha `255`), matching
+  Python (#841, #837) and verified with SketchUp 2025's C API; `addCircle` and
+  `addArc` (at root and on component definitions) now throw `SkpWriteError` for
+  a zero or negative radius (`<= 0`) while leaving the builder usable (#856,
+  #845) (**Changed results:** RGBA materials with `a < 255` now round-trip with
+  `color.a == 255` and `transparency == a / 255`, and non-positive circle/arc
+  radii are rejected) (#285).
+
 - **COLLADA 1.4.1 (`.dae`) and Google Earth KMZ export:** added `toDae`,
   `exportDae`, `DaeDocument`, `GeoLocation`, `locationFromAttributes`,
   `locationFromModel`, `defaultKmzInclude`, `toKml`, `toKmzBytes`, and

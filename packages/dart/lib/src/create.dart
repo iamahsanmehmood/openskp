@@ -501,6 +501,13 @@ List<double> _uvMatrixForFace(
   return _solveUvMatrix(pairs, faceUvBasis(normal));
 }
 
+double _positiveRadius(double radius) {
+  if (radius <= 0) {
+    throw SkpWriteError('a curve radius must be positive, got $radius');
+  }
+  return radius;
+}
+
 double _spanOf(List<Point3> points) {
   var maxSpan = 0.0;
   for (var axis = 0; axis < 3; axis++) {
@@ -2631,6 +2638,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
       throw SkpWriteError('numSegments must be between 3 and 255, got $numSegments');
     }
     final n = _normalize3(normal);
+    radius = _positiveRadius(radius);
     final writer = _skp._definitionWriter!;
     final (u, w) = _circleBasis(n);
     final xaxis = (radius * u.$1, radius * u.$2, radius * u.$3);
@@ -2681,6 +2689,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
       throw SkpWriteError('startAngle and endAngle must differ - use addCircle for a full circle');
     }
     final n = _normalize3(normal);
+    radius = _positiveRadius(radius);
     final writer = _skp._definitionWriter!;
     final (u, w) = _circleBasis(n);
     final xaxis = (radius * u.$1, radius * u.$2, radius * u.$3);
@@ -3152,6 +3161,11 @@ class SkpBuilder implements GeometryHost {
     if (r.length != 4 || r.any((c) => c < 0 || c > 255)) {
       throw SkpWriteError('rgba must be 3 or 4 integers in 0-255');
     }
+    var resolvedOpacity = opacity;
+    if (r[3] < 255) {
+      resolvedOpacity ??= r[3] / 255.0;
+      r = [r[0], r[1], r[2], 255];
+    }
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -3161,7 +3175,7 @@ class SkpBuilder implements GeometryHost {
     final slot = _materialWriter.writeMaterial(
       name,
       (r[0], r[1], r[2], r[3]),
-      opacity: opacity,
+      opacity: resolvedOpacity,
       attributeDicts: resolvedAttributeDicts,
     );
     materialsByName[name] = slot;
@@ -3913,6 +3927,7 @@ class SkpBuilder implements GeometryHost {
       throw SkpWriteError('numSegments must be between 3 and 255, got $numSegments');
     }
     final n = _normalize3(normal);
+    radius = _positiveRadius(radius);
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -3969,6 +3984,7 @@ class SkpBuilder implements GeometryHost {
       throw SkpWriteError('startAngle and endAngle must differ - use addCircle for a full circle');
     }
     final n = _normalize3(normal);
+    radius = _positiveRadius(radius);
     _ensureGeometryWriter();
     final (u, w) = _circleBasis(n);
     final xaxis = (radius * u.$1, radius * u.$2, radius * u.$3);

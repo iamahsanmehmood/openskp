@@ -215,6 +215,13 @@ jobs:
                   b.add_section_plane((0, 0, 40), (0, 0, 1), layer=cuts, hidden=True, locked=True)
                   b.add_section_plane((0, 40, 0), (0, 1, 0))
                   b.save("py_options_and_dims.skp")
+
+                  b = create()
+                  glass = b.add_material("Glass", (170, 205, 225, 90))
+                  explicit_glass = b.add_material("ExplicitGlass", (170, 205, 225, 90), opacity=0.5)
+                  b.add_face([(0, 0, 0), (50, 0, 0), (50, 50, 0), (0, 50, 0)], material=glass)
+                  b.add_face([(60, 0, 0), (110, 0, 0), (110, 50, 0), (60, 50, 0)], material=explicit_glass)
+                  b.save("py_rgba_opacity.skp")
               finally:
                   os.chdir(prev_cwd)
 
@@ -301,6 +308,14 @@ jobs:
             b.addSectionPlane([0, 0, 40], [0, 0, 1], {{ layer: cuts, hidden: true, locked: true }});
             b.addSectionPlane([0, 40, 0], [0, 1, 0]);
             b.save('ts_options_and_dims.skp');
+          }}
+          {{
+            const b = create();
+            const glass = b.addMaterial('Glass', [170, 205, 225, 90]);
+            const explicitGlass = b.addMaterial('ExplicitGlass', [170, 205, 225, 90], 0.5);
+            b.addFace([[0, 0, 0], [50, 0, 0], [50, 50, 0], [0, 50, 0]], {{ material: glass }});
+            b.addFace([[60, 0, 0], [110, 0, 0], [110, 50, 0], [60, 50, 0]], {{ material: explicitGlass }});
+            b.save('ts_rgba_opacity.skp');
           }}
           """, encoding="utf-8")
               subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
@@ -420,6 +435,14 @@ jobs:
               b.AddSectionPlane((0, 40, 0), (0, 1, 0));
               b.Save("dotnet_options_and_dims.skp");
           }
+          {
+              var b = SkpCreate.NewFile();
+              int glass = b.AddMaterial("Glass", (170, 205, 225, 90));
+              int explicitGlass = b.AddMaterial("ExplicitGlass", (170, 205, 225, 90), opacity: 0.5);
+              b.AddFace(new (double, double, double)[] { (0, 0, 0), (50, 0, 0), (50, 50, 0), (0, 50, 0) }, material: glass);
+              b.AddFace(new (double, double, double)[] { (60, 0, 0), (110, 0, 0), (110, 50, 0), (60, 50, 0) }, material: explicitGlass);
+              b.Save("dotnet_rgba_opacity.skp");
+          }
           """, encoding="utf-8")
               subprocess.check_call(["dotnet", "run", "-c", "Release", "--project", str(net_dir / "Driver.csproj")], cwd=str(work))
 
@@ -506,6 +529,14 @@ jobs:
               b.addSectionPlane((0.0, 0.0, 40.0), (0.0, 0.0, 1.0), layer: cuts, hidden: true, locked: true);
               b.addSectionPlane((0.0, 40.0, 0.0), (0.0, 1.0, 0.0));
               b.save('dart_options_and_dims.skp');
+            }
+            {
+              final b = create();
+              final glass = b.addMaterial('Glass', [170, 205, 225, 90]);
+              final explicitGlass = b.addMaterial('ExplicitGlass', [170, 205, 225, 90], opacity: 0.5);
+              b.addFace([(0.0, 0.0, 0.0), (50.0, 0.0, 0.0), (50.0, 50.0, 0.0), (0.0, 50.0, 0.0)], material: glass);
+              b.addFace([(60.0, 0.0, 0.0), (110.0, 0.0, 0.0), (110.0, 50.0, 0.0), (60.0, 50.0, 0.0)], material: explicitGlass);
+              b.save('dart_rgba_opacity.skp');
             }
           }
           """, encoding="utf-8")
@@ -674,6 +705,18 @@ jobs:
               b->add_section_plane({0, 0, 40}, {0, 0, 1}, cut_sp);
               b->add_section_plane({0, 40, 0}, {0, 1, 0});
               b->save("cpp_options_and_dims.skp");
+            }
+            {
+              auto b = openskp::create();
+              int glass = b->add_material("Glass", openskp::Color4{170, 205, 225, 90});
+              int explicit_glass = b->add_material("ExplicitGlass", openskp::Color4{170, 205, 225, 90}, 0.5);
+              openskp::FaceOptions f1;
+              f1.material = glass;
+              b->add_face({{0, 0, 0}, {50, 0, 0}, {50, 50, 0}, {0, 50, 0}}, f1);
+              openskp::FaceOptions f2;
+              f2.material = explicit_glass;
+              b->add_face({{60, 0, 0}, {110, 0, 0}, {110, 50, 0}, {60, 50, 0}}, f2);
+              b->save("cpp_rgba_opacity.skp");
             }
             return 0;
           }
@@ -971,6 +1014,20 @@ jobs:
                   b.add_section_plane([0.0, 40.0, 0.0], [0.0, 1.0, 0.0])?;
                   b.save("rust_options_and_dims.skp")?;
               }
+              {
+                  let mut b = create();
+                  let glass = b.add_material("Glass", [170, 205, 225, 90], None)?;
+                  let explicit_glass = b.add_material("ExplicitGlass", [170, 205, 225, 90], Some(0.5))?;
+                  b.add_face(
+                      &[[0.0, 0.0, 0.0], [50.0, 0.0, 0.0], [50.0, 50.0, 0.0], [0.0, 50.0, 0.0]],
+                      &FaceOptions { material: Some(glass), ..Default::default() },
+                  )?;
+                  b.add_face(
+                      &[[60.0, 0.0, 0.0], [110.0, 0.0, 0.0], [110.0, 50.0, 0.0], [60.0, 50.0, 0.0]],
+                      &FaceOptions { material: Some(explicit_glass), ..Default::default() },
+                  )?;
+                  b.save("rust_rgba_opacity.skp")?;
+              }
               Ok(())
           }
           """, encoding="utf-8")
@@ -1015,6 +1072,15 @@ jobs:
                       [("Room", 1, False)],
                       1,
                       [("Room", {})],
+                  ),
+                  (
+                      "rgba_opacity",
+                      [],
+                      ["Glass", "ExplicitGlass"],
+                      ["Layer0"],
+                      [],
+                      2,
+                      [],
                   ),
               ]
 
@@ -1078,6 +1144,14 @@ jobs:
                                   f"room_dims={room_dims}, root_dims={root_dims}, "
                                   f"room_sps={room_sps}, root_sps={root_sps}, verdana_count={verdana_count}"
                               )
+                      if scenario == "rgba_opacity":
+                          mat_info = [(x.name, x.color, round(x.transparency, 9)) for x in m.materials]
+                          expected_mat_info = [
+                              ("Glass", (170, 205, 225, 255), round(90 / 255, 9)),
+                              ("ExplicitGlass", (170, 205, 225, 255), 0.5),
+                          ]
+                          if mat_info != expected_mat_info:
+                              failures.append(f"[{scenario}] {w} RGBA opacity mismatch: {mat_info} != {expected_mat_info}")
 
                   # Unified 6-way baseline check: every writer must match C++ byte-for-byte
                   # outside the masked random UUIDs (0x34..0x43, definition/instance GUIDs)
@@ -1173,13 +1247,20 @@ jobs:
               b = create_vff(options=options)
               brick = b.add_material("BrickRed", (210, 45, 35))
               glass = b.add_material("ClearBlue", (90, 160, 230), opacity=0.55)
+              rgba_glass = b.add_material("RgbaGlass", (170, 205, 225, 90))
+              explicit_glass = b.add_material("ExplicitGlass", (170, 205, 225, 90), opacity=0.5)
               back_paint = b.add_material("WarmBack", (240, 210, 170))
               walls = b.add_layer("Walls", (180, 60, 40))
               hidden_tag = b.add_layer("HiddenHelpers", (90, 90, 120), hidden=True)
               for idx, quad in enumerate(BOX_FACES):
                   b.add_face(
                       [BOX_POINTS[i] for i in quad],
-                      material=glass if idx == 1 else brick,
+                      material=(
+                          glass if idx == 1 else
+                          rgba_glass if idx == 2 else
+                          explicit_glass if idx == 3 else
+                          brick
+                      ),
                       back_material=back_paint if idx == 0 else None,
                       layer=walls,
                       soft_edges=(idx == 4),
@@ -1509,12 +1590,14 @@ jobs:
             const b = createVff(opts);
             const brick = b.addMaterial('BrickRed', [210, 45, 35]);
             const glass = b.addMaterial('ClearBlue', [90, 160, 230], 0.55);
+            const rgbaGlass = b.addMaterial('RgbaGlass', [170, 205, 225, 90]);
+            const explicitGlass = b.addMaterial('ExplicitGlass', [170, 205, 225, 90], 0.5);
             const backPaint = b.addMaterial('WarmBack', [240, 210, 170]);
             const walls = b.addLayer('Walls', {{ color: [180, 60, 40] }});
             const hiddenTag = b.addLayer('HiddenHelpers', {{ color: [90, 90, 120], hidden: true }});
             BOX_FACES.forEach((quad, idx) => {{
               b.addFace(quad.map((i) => BOX_POINTS[i]), {{
-                material: idx === 1 ? glass : brick,
+                material: idx === 1 ? glass : idx === 2 ? rgbaGlass : idx === 3 ? explicitGlass : brick,
                 backMaterial: idx === 0 ? backPaint : undefined,
                 layer: walls,
                 softEdges: idx === 4,
@@ -1805,6 +1888,8 @@ jobs:
               var b = SkpCreate.NewVffFile(opts);
               int brick = b.AddMaterial("BrickRed", (210, 45, 35));
               int glass = b.AddMaterial("ClearBlue", (90, 160, 230), opacity: 0.55);
+              int rgbaGlass = b.AddMaterial("RgbaGlass", (170, 205, 225, 90));
+              int explicitGlass = b.AddMaterial("ExplicitGlass", (170, 205, 225, 90), opacity: 0.5);
               int backPaint = b.AddMaterial("WarmBack", (240, 210, 170));
               int walls = b.AddLayer("Walls", (180, 60, 40));
               int hiddenTag = b.AddLayer("HiddenHelpers", (90, 90, 120), hidden: true);
@@ -1813,7 +1898,7 @@ jobs:
                   var quad = BOX_FACES[idx];
                   b.AddFace(
                       quad.Select(i => BOX_POINTS[i]).ToArray(),
-                      material: idx == 1 ? glass : brick,
+                      material: idx == 1 ? glass : idx == 2 ? rgbaGlass : idx == 3 ? explicitGlass : brick,
                       backMaterial: idx == 0 ? backPaint : (int?)null,
                       layer: walls,
                       softEdges: idx == 4,

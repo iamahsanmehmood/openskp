@@ -84,19 +84,102 @@ fn add_circle_rejects_non_finite_center_and_normal() {
 }
 
 #[test]
-fn add_circle_allows_negative_radius_for_cpp_parity() {
-    let mut builder = create();
-    // Negative radius is allowed in C++ implementation, must not be rejected here
-    let result = builder.add_circle(
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        -10.0,
-        &CircleOptions::default(),
-    );
-    assert!(
-        result.is_ok(),
-        "add_circle must allow negative radius to maintain parity with C++ writer"
-    );
+fn add_circle_and_arc_reject_non_positive_radius() {
+    for radius in [-10.0, -0.001, 0.0, -0.0] {
+        let mut builder = create();
+        {
+            let mut wheel = builder
+                .add_component_definition("Wheel", &openskp::DefinitionOptions::default())
+                .unwrap();
+            let c_err = wheel
+                .add_circle(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    radius,
+                    &CircleOptions::default(),
+                )
+                .unwrap_err();
+            assert!(c_err
+                .to_string()
+                .contains("a curve radius must be positive"));
+            let a_err = wheel
+                .add_arc(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    radius,
+                    0.0,
+                    1.0,
+                    &ArcOptions::default(),
+                )
+                .unwrap_err();
+            assert!(a_err
+                .to_string()
+                .contains("a curve radius must be positive"));
+            wheel
+                .add_face(
+                    &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+                    &FaceOptions::default(),
+                )
+                .unwrap();
+        }
+        let c_err = builder
+            .add_circle(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                radius,
+                &CircleOptions::default(),
+            )
+            .unwrap_err();
+        assert!(c_err
+            .to_string()
+            .contains("a curve radius must be positive"));
+        let a_err = builder
+            .add_arc(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                radius,
+                0.0,
+                1.0,
+                &ArcOptions::default(),
+            )
+            .unwrap_err();
+        assert!(a_err
+            .to_string()
+            .contains("a curve radius must be positive"));
+    }
+
+    let mut usable = create();
+    assert!(usable
+        .add_circle(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            -5.0,
+            &CircleOptions::default()
+        )
+        .is_err());
+    assert!(usable
+        .add_arc(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            -5.0,
+            0.0,
+            1.0,
+            &ArcOptions::default()
+        )
+        .is_err());
+    usable
+        .add_circle(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            5.0,
+            &CircleOptions::default(),
+        )
+        .unwrap();
+    let bytes = usable.to_bytes().unwrap();
+    let model = openskp::SkpFile::from_buffer(bytes)
+        .parse(&openskp::ParseOptions::default())
+        .unwrap();
+    assert_eq!(model.root().faces.len(), 1);
 }
 
 #[test]

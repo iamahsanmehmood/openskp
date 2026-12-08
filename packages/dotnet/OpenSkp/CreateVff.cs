@@ -424,6 +424,10 @@ namespace OpenSkp
             {
                 throw new SkpWriteException("a curve radius must be finite");
             }
+            if (radius <= 0.0)
+            {
+                throw new SkpWriteException($"a curve radius must be positive, got {radius}");
+            }
             var unitNormal = NormalizedCurveVector(normal);
             var (u, w) = CircleBasis(unitNormal);
             List<(double X, double Y, double Z)> points;

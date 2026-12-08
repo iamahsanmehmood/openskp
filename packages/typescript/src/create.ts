@@ -335,6 +335,13 @@ function circleBasis(normal: Point3): [Point3, Point3] {
   return [u, w];
 }
 
+function positiveRadius(radius: number): number {
+  if (radius <= 0) {
+    throw new SkpWriteError(`a curve radius must be positive, got ${radius}`);
+  }
+  return radius;
+}
+
 function circlePoints(center: Point3, radius: number, numSegments: number, u: Point3, w: Point3): Point3[] {
   const pts: Point3[] = [];
   for (let i = 0; i < numSegments; i++) {
@@ -2508,6 +2515,7 @@ export class ComponentDefinitionBuilder {
     }
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
+    radius = positiveRadius(radius);
     const [u, w] = circleBasis(n);
     const xaxis: Point3 = [radius * u[0], radius * u[1], radius * u[2]];
     const curveParams: CurveParams = { center: c, normal: n, xaxis, startAngle: 0, endAngle: 2 * Math.PI, radius, numSegments };
@@ -2534,6 +2542,7 @@ export class ComponentDefinitionBuilder {
     }
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
+    radius = positiveRadius(radius);
     const [u, w] = circleBasis(n);
     const xaxis: Point3 = [radius * u[0], radius * u[1], radius * u[2]];
     const curveParams: CurveParams = { center: c, normal: n, xaxis, startAngle, endAngle, radius, numSegments };
@@ -2841,11 +2850,16 @@ export class SkpBuilder {
     }
     const opts: AddMaterialOptions =
       typeof opacityOrOptions === 'number' ? { opacity: opacityOrOptions } : (opacityOrOptions ?? {});
+    let opacity = opts.opacity;
+    if (full[3] < 255) {
+      if (opacity === undefined) opacity = full[3] / 255.0;
+      full = [full[0], full[1], full[2], 255];
+    }
     const attributeDicts = attributeDictsFrom(opts.attributes, opts.attributeDictName ?? 'attributes', opts.attributeDicts);
     const slot = this.materialWriter.writeMaterial(
       name,
       full as [number, number, number, number],
-      opts.opacity,
+      opacity,
       attributeDicts
     );
     this.materialsByName.set(name, slot);
@@ -3368,6 +3382,7 @@ export class SkpBuilder {
     }
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
+    radius = positiveRadius(radius);
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     const frontUv = scalePins(options.frontUv, options.material !== undefined ? this._appliedSizes.get(options.material) : undefined);
     const backUv = scalePins(options.backUv, options.backMaterial !== undefined ? this._appliedSizes.get(options.backMaterial) : undefined);
@@ -3398,6 +3413,7 @@ export class SkpBuilder {
     }
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
+    radius = positiveRadius(radius);
     this.ensureGeometryWriter();
     const [u, w] = circleBasis(n);
     const xaxis: Point3 = [radius * u[0], radius * u[1], radius * u[2]];

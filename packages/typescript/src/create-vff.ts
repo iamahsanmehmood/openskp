@@ -534,6 +534,9 @@ function computeCurvePoints(
   if (!Number.isFinite(r)) {
     throw new SkpWriteError('a curve radius must be finite');
   }
+  if (r <= 0) {
+    throw new SkpWriteError(`a curve radius must be positive, got ${r}`);
+  }
   const unitNormal = normalizedCurveVector(normal);
   const [u, w] = circleBasis(unitNormal);
   let points: Point3[];
@@ -1507,7 +1510,7 @@ export class VffBuilder {
   ): number {
     const existing = this.materialsByName.get(name);
     if (existing !== undefined) return existing;
-    const [red, green, blue] = validatedRgba(rgba, 'rgba');
+    const [red, green, blue, rgbaAlpha] = validatedRgba(rgba, 'rgba');
     const opts: VffAddMaterialOptions =
       typeof opacityOrOptions === 'number'
         ? { opacity: opacityOrOptions }
@@ -1517,7 +1520,12 @@ export class VffBuilder {
       opts.attributeDictName ?? 'attributes',
       opts.attributeDicts
     );
-    const alpha = opts.opacity === undefined ? 1.0 : Number(opts.opacity);
+    const alpha =
+      opts.opacity !== undefined
+        ? Number(opts.opacity)
+        : rgbaAlpha < 255
+          ? rgbaAlpha / 255.0
+          : 1.0;
     if (!Number.isFinite(alpha)) {
       throw new SkpWriteError('material opacity must be finite');
     }
