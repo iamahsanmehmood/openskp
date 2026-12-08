@@ -26,6 +26,19 @@ from .codegen import to_python_code
 from .create import ComponentDefinitionBuilder, DocumentOptions, SkpBuilder, SkpWriteError, create
 from .create_vff import VffBuilder, VffComponentDefinitionBuilder, create_vff
 from .dataset import DatasetBuildSummary, DatasetFailedFile, DatasetPartialFile
+from .diff import (
+    Bounds,
+    DefinitionChange,
+    DefinitionSummary,
+    DiffReport,
+    InstanceChange,
+    InstanceSummary,
+    MaterialChange,
+    MaterialSummary,
+    TagChange,
+    TagSummary,
+    diff,
+)
 from .edit import open_existing
 from .errors import SkpParseError
 from .health import (
@@ -133,6 +146,17 @@ __all__: list[str] = [
     "DatasetBuildSummary",
     "DatasetPartialFile",
     "DatasetFailedFile",
+    "diff",
+    "DiffReport",
+    "Bounds",
+    "DefinitionSummary",
+    "DefinitionChange",
+    "InstanceSummary",
+    "InstanceChange",
+    "MaterialSummary",
+    "MaterialChange",
+    "TagSummary",
+    "TagChange",
     "health_report",
     "ModelHealthReport",
     "DefinitionHealth",
