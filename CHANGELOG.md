@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `create()` saved a NaN or an infinite number passed in geometry or in a placement, and the file read back with it. These calls now raise `SkpWriteError` and write nothing, as `create_vff()` and the classic writer's own `add_construction_point`, `add_text` and `add_dimension` already did: an `add_face` point (also in `holes`), an `add_polyline` point, the `center`, `normal` and `radius` of `add_circle` and `add_arc`, the `add_arc` angles, and the `translation`, `matrix3x3` and `rotation` of `add_instance`, `add_group_instance`, `add_group` and `add_image`, at the root and inside a component definition.
 - `add_material(..., opacity=nan)` was accepted by `create()` and by `create_vff()`, and `add_texture_material` / `add_texture_material_bytes` by `create()`. All of them now raise `SkpWriteError`.
 - **Changed results:** none for finite input; the bytes written are the same.
+
 ### Added — Python example: a parametric staircase written with `create()` (#798)
 
 - `examples/python/staircase.py` writes a straight staircase from a total rise, a step count, a run per step and a width: one `Step` component definition placed once per step, two `Stringer` instances on a `Stringers` tag, and a wood material. `python examples/python/staircase.py --rise 108 --steps 15 --output stairs.skp` gives 15 steps with 7.2 in. risers. Example and test only; no library code changes.
