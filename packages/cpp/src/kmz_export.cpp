@@ -87,7 +87,8 @@ struct ZipHeapWriter {
   }
 
   void add(const std::string& name, const void* data, std::size_t size) {
-    if (!mz_zip_writer_add_mem(&zip, name.c_str(), data, size, MZ_DEFAULT_COMPRESSION)) {
+    if (!mz_zip_writer_add_mem(&zip, name.c_str(), data, size,
+                               static_cast<mz_uint>(MZ_DEFAULT_COMPRESSION))) {
       throw std::runtime_error("Failed to add entry to KMZ archive: " + name);
     }
   }

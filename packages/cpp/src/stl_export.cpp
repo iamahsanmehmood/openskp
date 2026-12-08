@@ -11,6 +11,7 @@
 namespace openskp {
 
 namespace {
+namespace stl_detail {
 
 struct Vector3 {
   float x, y, z;
@@ -57,6 +58,7 @@ void write_uint32_le(std::vector<std::uint8_t>& buf, std::uint32_t value) {
   buf.push_back(static_cast<std::uint8_t>((value >> 24) & 0xFF));
 }
 
+}  // namespace stl_detail
 }  // namespace
 
 std::string to_stl_ascii(const Scene& scene, float scale) {
@@ -75,17 +77,17 @@ std::string to_stl_ascii(const Scene& scene, float scale) {
       std::uint32_t i1 = prim.indices[i * 3 + 1];
       std::uint32_t i2 = prim.indices[i * 3 + 2];
 
-      Vector3 v0 = {static_cast<float>(prim.positions[i0 * 3]) * scale,
-                    static_cast<float>(prim.positions[i0 * 3 + 1]) * scale,
-                    static_cast<float>(prim.positions[i0 * 3 + 2]) * scale};
-      Vector3 v1 = {static_cast<float>(prim.positions[i1 * 3]) * scale,
-                    static_cast<float>(prim.positions[i1 * 3 + 1]) * scale,
-                    static_cast<float>(prim.positions[i1 * 3 + 2]) * scale};
-      Vector3 v2 = {static_cast<float>(prim.positions[i2 * 3]) * scale,
-                    static_cast<float>(prim.positions[i2 * 3 + 1]) * scale,
-                    static_cast<float>(prim.positions[i2 * 3 + 2]) * scale};
+      stl_detail::Vector3 v0 = {static_cast<float>(prim.positions[i0 * 3]) * scale,
+                                static_cast<float>(prim.positions[i0 * 3 + 1]) * scale,
+                                static_cast<float>(prim.positions[i0 * 3 + 2]) * scale};
+      stl_detail::Vector3 v1 = {static_cast<float>(prim.positions[i1 * 3]) * scale,
+                                static_cast<float>(prim.positions[i1 * 3 + 1]) * scale,
+                                static_cast<float>(prim.positions[i1 * 3 + 2]) * scale};
+      stl_detail::Vector3 v2 = {static_cast<float>(prim.positions[i2 * 3]) * scale,
+                                static_cast<float>(prim.positions[i2 * 3 + 1]) * scale,
+                                static_cast<float>(prim.positions[i2 * 3 + 2]) * scale};
 
-      Vector3 n = calculate_normal(v0, v1, v2);
+      stl_detail::Vector3 n = stl_detail::calculate_normal(v0, v1, v2);
 
       ss << "  facet normal " << std::fixed << std::setprecision(6) << n.x << " " << n.y << " "
          << n.z << "\n";
@@ -130,7 +132,7 @@ std::vector<std::uint8_t> to_stl_binary(const Scene& scene, float scale) {
   }
 
   // 4-byte triangle count
-  write_uint32_le(data, total_triangles);
+  stl_detail::write_uint32_le(data, total_triangles);
 
   for (std::size_t p_idx = 0; p_idx < scene.glb_primitives.size(); ++p_idx) {
     const auto& prim = scene.glb_primitives[p_idx];
@@ -143,38 +145,38 @@ std::vector<std::uint8_t> to_stl_binary(const Scene& scene, float scale) {
       std::uint32_t i1 = prim.indices[i * 3 + 1];
       std::uint32_t i2 = prim.indices[i * 3 + 2];
 
-      Vector3 v0 = {static_cast<float>(prim.positions[i0 * 3]) * scale,
-                    static_cast<float>(prim.positions[i0 * 3 + 1]) * scale,
-                    static_cast<float>(prim.positions[i0 * 3 + 2]) * scale};
-      Vector3 v1 = {static_cast<float>(prim.positions[i1 * 3]) * scale,
-                    static_cast<float>(prim.positions[i1 * 3 + 1]) * scale,
-                    static_cast<float>(prim.positions[i1 * 3 + 2]) * scale};
-      Vector3 v2 = {static_cast<float>(prim.positions[i2 * 3]) * scale,
-                    static_cast<float>(prim.positions[i2 * 3 + 1]) * scale,
-                    static_cast<float>(prim.positions[i2 * 3 + 2]) * scale};
+      stl_detail::Vector3 v0 = {static_cast<float>(prim.positions[i0 * 3]) * scale,
+                                static_cast<float>(prim.positions[i0 * 3 + 1]) * scale,
+                                static_cast<float>(prim.positions[i0 * 3 + 2]) * scale};
+      stl_detail::Vector3 v1 = {static_cast<float>(prim.positions[i1 * 3]) * scale,
+                                static_cast<float>(prim.positions[i1 * 3 + 1]) * scale,
+                                static_cast<float>(prim.positions[i1 * 3 + 2]) * scale};
+      stl_detail::Vector3 v2 = {static_cast<float>(prim.positions[i2 * 3]) * scale,
+                                static_cast<float>(prim.positions[i2 * 3 + 1]) * scale,
+                                static_cast<float>(prim.positions[i2 * 3 + 2]) * scale};
 
-      Vector3 n = calculate_normal(v0, v1, v2);
+      stl_detail::Vector3 n = stl_detail::calculate_normal(v0, v1, v2);
 
       // Normal (3x float)
-      write_float_le(data, n.x);
-      write_float_le(data, n.y);
-      write_float_le(data, n.z);
+      stl_detail::write_float_le(data, n.x);
+      stl_detail::write_float_le(data, n.y);
+      stl_detail::write_float_le(data, n.z);
 
       // Vertices (9x float)
-      write_float_le(data, v0.x);
-      write_float_le(data, v0.y);
-      write_float_le(data, v0.z);
+      stl_detail::write_float_le(data, v0.x);
+      stl_detail::write_float_le(data, v0.y);
+      stl_detail::write_float_le(data, v0.z);
 
-      write_float_le(data, v1.x);
-      write_float_le(data, v1.y);
-      write_float_le(data, v1.z);
+      stl_detail::write_float_le(data, v1.x);
+      stl_detail::write_float_le(data, v1.y);
+      stl_detail::write_float_le(data, v1.z);
 
-      write_float_le(data, v2.x);
-      write_float_le(data, v2.y);
-      write_float_le(data, v2.z);
+      stl_detail::write_float_le(data, v2.x);
+      stl_detail::write_float_le(data, v2.y);
+      stl_detail::write_float_le(data, v2.z);
 
       // Attribute byte count (uint16)
-      write_uint16_le(data, 0);
+      stl_detail::write_uint16_le(data, 0);
     }
   }
 

@@ -75,12 +75,15 @@ CMake fetches these pinned dependencies:
 | Dependency | Version | Used for | Required when |
 | --- | --- | --- | --- |
 | [miniz](https://github.com/richgel999/miniz) | 3.1.2 (`77d0dce8627735138c51770d1799a1ef48f2117d`) | Reading modern SKP ZIP containers | Always |
-| [TinyGLTF](https://github.com/syoyo/tinygltf) | 2.9.7 (`488a70a3df62a4df1a736e9e56fb8836580c4888`) | Writing binary glTF 2.0 assets | Always |
-| [FlatBuffers](https://github.com/google/flatbuffers) | 25.12.19 (headers only) | Reading and writing Fragments (`.frag`) | Always |
+| [TinyGLTF](https://github.com/syoyo/tinygltf) | 2.9.7 (`488a70a3df62a4df1a736e9e56fb8836580c4888`) | Writing binary glTF 2.0 assets | `OPENSKP_ENABLE_GLTF=ON` (default) |
+| [FlatBuffers](https://github.com/google/flatbuffers) | 25.12.19 (headers only) | Reading and writing Fragments (`.frag`) | `OPENSKP_ENABLE_FRAGMENTS=ON` (default) |
 | [GoogleTest](https://github.com/google/googletest) | 1.17.0 (`52eb8108c5bdec04579160ae17225d66034bd723`) | C++ test suite | `OPENSKP_BUILD_TESTS=ON` |
 
 miniz, TinyGLTF and FlatBuffers are compiled privately into OpenSKP, and GoogleTest is used
 only by the test executable. None is a transitive dependency for installed consumers.
+`stb_image.h` and `stb_image_write.h` are vendored under `third_party/stb/`, so passing
+`-DOPENSKP_ENABLE_GLTF=OFF -DOPENSKP_ENABLE_FRAGMENTS=OFF` builds the reader, writer,
+scene builders, and remaining exporters with only miniz.
 The triangulation implementation is included in this source tree and does not
 require a separate library.
 

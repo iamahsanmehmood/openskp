@@ -21,12 +21,13 @@ std::string safe(std::string s) {
   return s;
 }
 
+}  // namespace
+
 // Matches SketchUp's own auto-generated placeholder definition names
 // ("Group#1", "Component#12"), which carry no more meaning than the
 // internal index they'd otherwise fall back to - mirrors Python's
-// _is_generic_definition_name() exactly (same pattern, duplicated rather
-// than shared, exactly as openskp.scene.build_scene duplicates it from
-// openskp.instanced_scene - see instanced_scene.cpp's identical helper).
+// _is_generic_definition_name() exactly. Shared with instanced_scene.cpp
+// via internal.hpp so unity builds do not duplicate the symbol (#833).
 bool is_generic_definition_name(const std::string& name) {
   static const std::regex kPattern(R"(^(?:Group|Component)\d*#\d+$)");
   return std::regex_match(name, kPattern);
@@ -35,12 +36,11 @@ bool is_generic_definition_name(const std::string& name) {
 // Scene nodes omit SketchUp's own dictionaries. dynamic_attributes is
 // already on `properties`. SU_InstanceSet is the always-present
 // Owner/Status boilerplate. Model-level Instance::attribute_dictionaries
-// keeps both; this filter stays here, matching scene.py. Duplicated in
-// instanced_scene.cpp rather than shared, same as the helper above.
+// keeps both; this filter stays here, matching scene.py. Shared with
+// instanced_scene.cpp via internal.hpp (#833).
 bool omitted_from_scene(const std::string& dict_name) {
   return dict_name == "dynamic_attributes" || dict_name == "SU_InstanceSet";
 }
-}  // namespace
 
 Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
   const auto style_colors = unpainted_style_colors(p, o.unpainted_faces);

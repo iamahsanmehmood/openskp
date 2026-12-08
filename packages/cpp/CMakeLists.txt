@@ -29,6 +29,9 @@ endif()
 option(OPENSKP_BUILD_TESTS "Build OpenSkp tests" ${_openskp_tests_default})
 option(OPENSKP_BUILD_EXAMPLES "Build OpenSkp examples" OFF)
 option(OPENSKP_BUILD_WASM "Build OpenSkp WebAssembly / Emscripten module" OFF)
+option(OPENSKP_ENABLE_GLTF "Build glTF / GLB export support (requires tinygltf)" ON)
+option(OPENSKP_ENABLE_FRAGMENTS "Build ThatOpen Fragments (.frag) support (requires FlatBuffers)" ON)
+option(OPENSKP_WARNINGS_AS_ERRORS "Build OpenSkp C++ sources with strict warnings treated as errors" OFF)
 
 # Developer tooling
 
@@ -92,33 +95,37 @@ configure_file(
   COPYONLY
 )
 
-FetchContent_Declare(
-  tinygltf
-  GIT_REPOSITORY https://github.com/syoyo/tinygltf.git
-  GIT_TAG 488a70a3df62a4df1a736e9e56fb8836580c4888
-  GIT_SHALLOW FALSE
-)
-FetchContent_GetProperties(tinygltf)
+if(OPENSKP_ENABLE_GLTF)
+  FetchContent_Declare(
+    tinygltf
+    GIT_REPOSITORY https://github.com/syoyo/tinygltf.git
+    GIT_TAG 488a70a3df62a4df1a736e9e56fb8836580c4888
+    GIT_SHALLOW FALSE
+  )
+  FetchContent_GetProperties(tinygltf)
 
-if(NOT tinygltf_POPULATED)
-  FetchContent_Populate(tinygltf)
+  if(NOT tinygltf_POPULATED)
+    FetchContent_Populate(tinygltf)
+  endif()
 endif()
 
-# Header-only C++ runtime for reading/writing the vendored ThatOpen
-# Fragments (.frag) FlatBuffers schema (include/openskp/_fragments_fb/
-# index.fbs, generated via `flatc --cpp`) - same role Python's
-# `flatbuffers` pip package plays there. No sources to compile: this
-# pulls in only its `include/flatbuffers/*.h` headers.
-FetchContent_Declare(
-  flatbuffers
-  GIT_REPOSITORY https://github.com/google/flatbuffers.git
-  GIT_TAG v25.12.19
-  GIT_SHALLOW TRUE
-)
-FetchContent_GetProperties(flatbuffers)
+if(OPENSKP_ENABLE_FRAGMENTS)
+  # Header-only C++ runtime for reading/writing the vendored ThatOpen
+  # Fragments (.frag) FlatBuffers schema (include/openskp/_fragments_fb/
+  # index.fbs, generated via `flatc --cpp`) - same role Python's
+  # `flatbuffers` pip package plays there. No sources to compile: this
+  # pulls in only its `include/flatbuffers/*.h` headers.
+  FetchContent_Declare(
+    flatbuffers
+    GIT_REPOSITORY https://github.com/google/flatbuffers.git
+    GIT_TAG v25.12.19
+    GIT_SHALLOW TRUE
+  )
+  FetchContent_GetProperties(flatbuffers)
 
-if(NOT flatbuffers_POPULATED)
-  FetchContent_Populate(flatbuffers)
+  if(NOT flatbuffers_POPULATED)
+    FetchContent_Populate(flatbuffers)
+  endif()
 endif()
 
 # Library target
@@ -135,12 +142,9 @@ set(
   src/edit.cpp
   src/errors.cpp
   src/face_groups.cpp
-  src/fragments_export.cpp
   src/geometry.cpp
-  src/glb.cpp
   src/glb_textures.cpp
   src/ifc_export.cpp
-  src/instanced_glb.cpp
   src/instanced_scene.cpp
   src/json_export.cpp
   src/kmz_export.cpp
@@ -159,6 +163,14 @@ set(
   src/vff.cpp
 )
 
+if(OPENSKP_ENABLE_GLTF)
+  list(APPEND OPENSKP_SOURCES src/glb.cpp src/instanced_glb.cpp)
+endif()
+
+if(OPENSKP_ENABLE_FRAGMENTS)
+  list(APPEND OPENSKP_SOURCES src/fragments_export.cpp)
+endif()
+
 set(
   OPENSKP_MINIZ_SOURCES
   "${miniz_SOURCE_DIR}/miniz.c"
@@ -171,6 +183,12 @@ add_library(OpenSkp ${OPENSKP_SOURCES} ${OPENSKP_MINIZ_SOURCES})
 add_library(OpenSkp::OpenSkp ALIAS OpenSkp)
 
 target_compile_features(OpenSkp PUBLIC cxx_std_17)
+target_compile_definitions(
+  OpenSkp
+  PUBLIC
+    OPENSKP_ENABLE_GLTF=$<BOOL:${OPENSKP_ENABLE_GLTF}>
+    OPENSKP_ENABLE_FRAGMENTS=$<BOOL:${OPENSKP_ENABLE_FRAGMENTS}>
+)
 target_include_directories(
   OpenSkp
   PUBLIC
@@ -178,11 +196,42 @@ target_include_directories(
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
   PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+)
+target_include_directories(
+  OpenSkp
+  SYSTEM PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
     "${OPENSKP_MINIZ_INCLUDE_DIR}"
     "${miniz_SOURCE_DIR}"
-    "${tinygltf_SOURCE_DIR}"
-    "${flatbuffers_SOURCE_DIR}/include"
 )
+if(OPENSKP_ENABLE_GLTF)
+  target_include_directories(OpenSkp SYSTEM PRIVATE "${tinygltf_SOURCE_DIR}")
+endif()
+if(OPENSKP_ENABLE_FRAGMENTS)
+  target_include_directories(OpenSkp SYSTEM PRIVATE "${flatbuffers_SOURCE_DIR}/include")
+endif()
+
+if(OPENSKP_WARNINGS_AS_ERRORS)
+  if(MSVC)
+    target_compile_options(
+      OpenSkp
+      PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:/W4 /WX /external:W0>
+    )
+    set_source_files_properties(
+      ${OPENSKP_MINIZ_SOURCES}
+      PROPERTIES
+        COMPILE_OPTIONS "/W3;/WX-"
+        SKIP_UNITY_BUILD_INCLUSION ON
+    )
+  else()
+    target_compile_options(
+      OpenSkp
+      PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:-Wshadow -Wsign-compare -Wunused-function -Werror>
+    )
+  endif()
+endif()
 
 set_target_properties(
   OpenSkp
@@ -212,6 +261,9 @@ endif()
 
 if(MSVC)
   target_compile_definitions(OpenSkp PRIVATE _CRT_SECURE_NO_WARNINGS)
+  if(CMAKE_UNITY_BUILD)
+    target_compile_options(OpenSkp PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
+  endif()
 endif()
 
 if(OPENSKP_BUILD_WASM AND NOT EMSCRIPTEN)
@@ -219,6 +271,9 @@ if(OPENSKP_BUILD_WASM AND NOT EMSCRIPTEN)
 endif()
 
 if(EMSCRIPTEN OR OPENSKP_BUILD_WASM)
+  if(NOT OPENSKP_ENABLE_GLTF OR NOT OPENSKP_ENABLE_FRAGMENTS)
+    message(FATAL_ERROR "OPENSKP_BUILD_WASM requires OPENSKP_ENABLE_GLTF=ON and OPENSKP_ENABLE_FRAGMENTS=ON.")
+  endif()
   target_compile_options(OpenSkp PRIVATE -O3 -fexceptions)
   add_executable(openskp_wasm src/wasm_api.cpp)
   target_compile_options(openskp_wasm PRIVATE -O3 -fexceptions)
@@ -227,6 +282,7 @@ if(EMSCRIPTEN OR OPENSKP_BUILD_WASM)
     openskp_wasm
     PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/src"
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/stb"
       "${OPENSKP_MINIZ_INCLUDE_DIR}"
       "${miniz_SOURCE_DIR}"
       "${tinygltf_SOURCE_DIR}"
@@ -322,6 +378,8 @@ if(OPENSKP_BUILD_TESTS)
   set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
   set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 
+  set(_openskp_saved_unity_build "${CMAKE_UNITY_BUILD}")
+  set(CMAKE_UNITY_BUILD OFF)
   FetchContent_Declare(
     googletest
     GIT_REPOSITORY https://github.com/google/googletest.git
@@ -329,6 +387,7 @@ if(OPENSKP_BUILD_TESTS)
     GIT_SHALLOW FALSE
   )
   FetchContent_MakeAvailable(googletest)
+  set(CMAKE_UNITY_BUILD "${_openskp_saved_unity_build}")
 
   add_subdirectory(tests)
 endif()
@@ -337,8 +396,10 @@ if(OPENSKP_BUILD_EXAMPLES)
   add_executable(openskp_info examples/info.cpp)
   target_link_libraries(openskp_info PRIVATE OpenSkp::OpenSkp)
 
-  add_executable(openskp_export_glb examples/export_glb.cpp)
-  target_link_libraries(openskp_export_glb PRIVATE OpenSkp::OpenSkp)
+  if(OPENSKP_ENABLE_GLTF)
+    add_executable(openskp_export_glb examples/export_glb.cpp)
+    target_link_libraries(openskp_export_glb PRIVATE OpenSkp::OpenSkp)
+  endif()
 
   add_executable(openskp_bench examples/bench.cpp)
   target_link_libraries(openskp_bench PRIVATE OpenSkp::OpenSkp)
@@ -346,8 +407,10 @@ if(OPENSKP_BUILD_EXAMPLES)
   add_executable(openskp_nametest examples/nametest.cpp)
   target_link_libraries(openskp_nametest PRIVATE OpenSkp::OpenSkp)
 
-  add_executable(openskp_fragtest examples/fragtest.cpp)
-  target_link_libraries(openskp_fragtest PRIVATE OpenSkp::OpenSkp)
+  if(OPENSKP_ENABLE_FRAGMENTS)
+    add_executable(openskp_fragtest examples/fragtest.cpp)
+    target_link_libraries(openskp_fragtest PRIVATE OpenSkp::OpenSkp)
+  endif()
 
   add_executable(openskp_parsetest examples/parsetest.cpp)
   target_link_libraries(openskp_parsetest PRIVATE OpenSkp::OpenSkp)

@@ -9,8 +9,13 @@
 
 namespace openskp {
 
+struct IfcAttrCountEntry {
+  std::string_view first;
+  std::uint8_t second;
+};
+
 // clang-format off
-inline constexpr std::pair<std::string_view, std::uint8_t> kIfc2x3AttrCounts[] = {
+inline constexpr IfcAttrCountEntry kIfc2x3AttrCounts[] = {
     {"IFC2DCOMPOSITECURVE", 2}, {"IFCACTIONREQUEST", 6}, {"IFCACTOR", 6},
     {"IFCACTORROLE", 3}, {"IFCACTUATORTYPE", 10}, {"IFCADDRESS", 3},
     {"IFCAIRTERMINALBOXTYPE", 10}, {"IFCAIRTERMINALTYPE", 10}, {"IFCAIRTOAIRHEATRECOVERYTYPE", 10},
@@ -231,7 +236,7 @@ inline constexpr std::pair<std::string_view, std::uint8_t> kIfc2x3AttrCounts[] =
     {"IFCZONE", 5}, {"IFCZSHAPEPROFILEDEF", 9},
 };
 
-inline constexpr std::pair<std::string_view, std::uint8_t> kIfc4AttrCounts[] = {
+inline constexpr IfcAttrCountEntry kIfc4AttrCounts[] = {
     {"IFCACTIONREQUEST", 9}, {"IFCACTOR", 6}, {"IFCACTORROLE", 3},
     {"IFCACTUATOR", 9}, {"IFCACTUATORTYPE", 10}, {"IFCADDRESS", 3},
     {"IFCADVANCEDBREP", 1}, {"IFCADVANCEDBREPWITHVOIDS", 2}, {"IFCADVANCEDFACE", 3},

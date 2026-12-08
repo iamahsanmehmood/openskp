@@ -2674,13 +2674,13 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
           if (ex == defaults.model_attribute_dicts.end()) {
             defaults.model_attribute_dicts.push_back(d_item);
           } else {
-            for (const auto& [ek, ev] : d_item.entries) {
+            for (const auto& entry : d_item.entries) {
               auto eit = std::find_if(ex->entries.begin(), ex->entries.end(),
-                                      [&](const auto& p_kv) { return p_kv.first == ek; });
+                                      [&](const auto& p_kv) { return p_kv.first == entry.first; });
               if (eit != ex->entries.end())
-                eit->second = ev;
+                eit->second = entry.second;
               else
-                ex->entries.emplace_back(ek, ev);
+                ex->entries.emplace_back(entry.first, entry.second);
             }
           }
         }

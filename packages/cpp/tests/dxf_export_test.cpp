@@ -40,20 +40,36 @@ TEST(DxfExport, EveryExportTakesAFileNameWithoutAFolder) {
   std::filesystem::create_directories(folder);
   const auto previous = std::filesystem::current_path();
   std::filesystem::current_path(folder);
-  EXPECT_NO_THROW({
+  auto run_exports = [&]() {
     skp->save("bare.skp");
     const auto file = SkpFile::open("bare.skp");
     const auto scene = file.build_scene();
     export_dxf(scene, "bare.dxf");
+#if OPENSKP_ENABLE_FRAGMENTS
     export_fragments(file.build_instanced_scene(), "bare.frag");
+#endif
+#if OPENSKP_ENABLE_GLTF
     export_glb(scene, "bare.glb");
+#endif
     export_ifc(scene, "bare.ifc");
     export_obj(scene, "bare.obj");
     export_ply(scene, "bare.ply");
     export_stl(scene, "bare.stl");
-  });
-  for (const char* name :
-       {"bare.dxf", "bare.frag", "bare.glb", "bare.ifc", "bare.obj", "bare.ply", "bare.stl"}) {
+  };
+  EXPECT_NO_THROW(run_exports());
+  for (const char* name : {
+           "bare.dxf",
+#if OPENSKP_ENABLE_FRAGMENTS
+           "bare.frag",
+#endif
+#if OPENSKP_ENABLE_GLTF
+           "bare.glb",
+#endif
+           "bare.ifc",
+           "bare.obj",
+           "bare.ply",
+           "bare.stl",
+       }) {
     EXPECT_TRUE(std::filesystem::exists(name)) << name;
   }
   std::filesystem::current_path(previous);

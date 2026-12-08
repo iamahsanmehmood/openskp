@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — C++: host-build warnings (`/W4` / `-Wshadow`), unity-build clashes, and optional glTF/Fragments CMake options (#833)
+
+- Resolved all host-build issues from #833 so `packages/cpp` builds cleanly inside external build systems (such as Unreal Engine UBT) with strict warnings, single-translation-unit unity builds, and reader-only dependency footprints:
+  - Fixed MSVC `/W4` and GCC/Clang `-Wshadow`, `-Wsign-compare`, and `-Wunused-function` warnings across `legacy.cpp`, `geometry.cpp`, `create.cpp`, `ifc_attr_counts.hpp`, `ifc_export.cpp`, `instanced_scene.cpp`, `kmz_export.cpp`, and `obj_export.cpp`.
+  - Deduplicated `is_generic_definition_name` and `omitted_from_scene` into `internal.hpp`, shared a single `TINYGLTF_IMPLEMENTATION` between `glb.cpp` and `instanced_glb.cpp`, and isolated per-file anonymous helpers so all C++ library sources compile cleanly in a single unity translation unit (`CMAKE_UNITY_BUILD=ON`, `CMAKE_UNITY_BUILD_BATCH_SIZE=0`).
+  - Vendored `stb_image.h` and `stb_image_write.h` under `packages/cpp/third_party/stb/` and added `OPENSKP_ENABLE_GLTF` and `OPENSKP_ENABLE_FRAGMENTS` CMake options (both default `ON`) so disabling both builds the reader, writer, scene builders, and remaining exporters with only `miniz` (without fetching `tinygltf` or `flatbuffers`).
+  - Added `OPENSKP_WARNINGS_AS_ERRORS` CMake option plus `minimal` (both options `OFF`) and single-TU `unity` jobs in `.github/workflows/ci-cpp.yml`.
+- **Changed results:** none (no behaviour change; build-system, compiler-warning, and unity-build hygiene only).
+
 ### Added — Python: semantic diff between two `.skp` files (`openskp.diff` and `openskp diff`) (#731)
 
 - Added `openskp.diff(before, after, *, tolerance=1e-6)` (`DiffReport`, `Bounds`, `DefinitionSummary`, `DefinitionChange`, `InstanceSummary`, `InstanceChange`, `MaterialSummary`, `MaterialChange`, `TagSummary`, `TagChange`) and the `openskp diff a.skp b.skp [--json] [--tolerance T]` CLI command (documented in `docs/DIFF.md`):

@@ -55,7 +55,7 @@ jobs:
       - name: Select Clang
         if: matrix.compiler == 'clang'
         run: echo "CXX=clang++" >> "$GITHUB_ENV" && echo "CC=clang" >> "$GITHUB_ENV"
-      - run: cmake -S packages/cpp -B build -DOPENSKP_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/prefix
+      - run: cmake -S packages/cpp -B build -DOPENSKP_BUILD_TESTS=ON -DOPENSKP_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/prefix
       - run: cmake --build build --config Release --parallel 4
       - run: ctest --test-dir build -C Release --output-on-failure
       - run: cmake --install build --config Release
@@ -67,6 +67,41 @@ jobs:
           printf '%s\n' '#include <openskp/openskp.hpp>' 'int main(){ openskp::Scene s; auto b=openskp::to_glb(s); auto p=&openskp::export_glb; (void)b; (void)p; }' > consumer/main.cpp
           cmake -S consumer -B consumer-build -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/prefix"
           cmake --build consumer-build --config Release
+
+  minimal:
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S packages/cpp -B build -DOPENSKP_ENABLE_GLTF=OFF -DOPENSKP_ENABLE_FRAGMENTS=OFF -DOPENSKP_WARNINGS_AS_ERRORS=ON -DOPENSKP_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/prefix
+      - name: Verify optional dependencies were not fetched
+        run: |
+          if [ -d build/_deps/tinygltf-src ] || [ -d build/_deps/flatbuffers-src ]; then
+            echo "tinygltf or flatbuffers was fetched when disabled"
+            exit 1
+          fi
+      - run: cmake --build build --config Release --parallel 4
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: cmake --install build --config Release
+      - name: Configure minimal installed-package consumer
+        shell: bash
+        run: |
+          mkdir consumer
+          printf '%s\n' 'cmake_minimum_required(VERSION 3.21)' 'project(consumer LANGUAGES CXX)' 'find_package(OpenSkp CONFIG REQUIRED)' 'add_executable(consumer main.cpp)' 'target_link_libraries(consumer PRIVATE OpenSkp::OpenSkp)' > consumer/CMakeLists.txt
+          printf '%s\n' '#include <openskp/openskp.hpp>' '#if OPENSKP_ENABLE_GLTF || OPENSKP_ENABLE_FRAGMENTS' '#error "expected optional exporters disabled"' '#endif' 'int main(){ openskp::Scene s; openskp::InstancedScene is; (void)s; (void)is; }' > consumer/main.cpp
+          cmake -S consumer -B consumer-build -DCMAKE_PREFIX_PATH="$GITHUB_WORKSPACE/prefix"
+          cmake --build consumer-build --config Release
+
+  unity:
+    needs: changes
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S packages/cpp -B build -DCMAKE_UNITY_BUILD=ON -DCMAKE_UNITY_BUILD_BATCH_SIZE=0 -DOPENSKP_WARNINGS_AS_ERRORS=ON -DOPENSKP_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel 4
+      - run: ctest --test-dir build -C Release --output-on-failure
 
   sanitizers:
     needs: changes
@@ -83,7 +118,7 @@ jobs:
   # why this exists.
   required:
     name: C++ CI required
-    needs: [changes, format, build, sanitizers]
+    needs: [changes, format, build, minimal, unity, sanitizers]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -93,7 +128,7 @@ jobs:
             echo "packages/cpp/** unchanged - nothing to verify"
             exit 0
           fi
-          if [ "${{ needs.format.result }}" != "success" ] || [ "${{ needs.build.result }}" != "success" ] || [ "${{ needs.sanitizers.result }}" != "success" ]; then
+          if [ "${{ needs.format.result }}" != "success" ] || [ "${{ needs.build.result }}" != "success" ] || [ "${{ needs.minimal.result }}" != "success" ] || [ "${{ needs.unity.result }}" != "success" ] || [ "${{ needs.sanitizers.result }}" != "success" ]; then
             echo "C++ CI failed"
             exit 1
           fi

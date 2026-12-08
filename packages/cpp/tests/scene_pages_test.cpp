@@ -47,8 +47,10 @@ TEST(ScenePages, KeepsNativeInchesAndHiddenLayersAndClearsOnFragmentsRoundTrip) 
     EXPECT_EQ((*pages)[1].hidden_layers, (std::vector<std::string>{"Furniture"}));
   }
 
+#if OPENSKP_ENABLE_FRAGMENTS
   const auto reloaded = from_fragments(to_fragments(instanced));
   EXPECT_TRUE(reloaded.pages.empty());
+#endif
 }
 
 }  // namespace

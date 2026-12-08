@@ -15,9 +15,11 @@
 
 #include <openskp/openskp.hpp>
 
+#if OPENSKP_ENABLE_GLTF
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #include <tiny_gltf.h>
+#endif
 
 #include "test_helpers.hpp"
 
@@ -98,6 +100,7 @@ SkpFile build_box_skp() {
   return SkpFile::from_buffer(builder->to_bytes());
 }
 
+#if OPENSKP_ENABLE_GLTF
 double linear_to_srgb(double c) {
   if (c <= 0.0) return 0.0;
   if (c >= 1.0) return 1.0;
@@ -125,6 +128,7 @@ std::vector<std::pair<Color3, bool>> glb_materials(const ByteBuffer& glb_bytes) 
   std::sort(out.begin(), out.end());
   return out;
 }
+#endif
 
 TEST(UnpaintedFaceColors, EachSideShowsModelsFaceColourAcrossVersions) {
   const char* versions[] = {"v4", "v5", "v6", "2016", "2017", "2018", "2019", "2020", "2021"};
@@ -452,6 +456,7 @@ TEST(UnpaintedFaceColors, SingleColourExportsAndFragmentsKeepOneCopyOfEachFace) 
   EXPECT_EQ(count_occurrences(to_ifc(style), "IFCTRIANGULATEDFACESET"), 1u);
   EXPECT_EQ(count_occurrences(to_ifc(tag), "IFCTRIANGULATEDFACESET"), 1u);
 
+#if OPENSKP_ENABLE_FRAGMENTS
   auto frag_tris = [](const InstancedScene& inst) {
     const auto round_trip = from_fragments(to_fragments(inst));
     std::size_t total = 0;
@@ -462,8 +467,10 @@ TEST(UnpaintedFaceColors, SingleColourExportsAndFragmentsKeepOneCopyOfEachFace) 
   };
   EXPECT_EQ(frag_tris(skp.build_instanced_scene()), 12u);
   EXPECT_EQ(frag_tris(skp.build_instanced_scene(tag_opts)), 12u);
+#endif
 }
 
+#if OPENSKP_ENABLE_GLTF
 TEST(UnpaintedFaceColors, GlbExportsShowBothSides) {
   const auto skp = SkpFile::open(test::fixture("face_colors_2017.skp"));
   const auto layer_rgb = skp.parse().layers.at(0).color;
@@ -481,6 +488,7 @@ TEST(UnpaintedFaceColors, GlbExportsShowBothSides) {
   EXPECT_EQ(glb_materials(to_instanced_glb(skp.build_instanced_scene(tag_opts))),
             (std::vector<std::pair<Color3, bool>>{{layer_rgb, true}}));
 }
+#endif
 
 TEST(UnpaintedFaceColors, DifferentMaterialsWithSameColourStaySeparate) {
   static constexpr std::uint8_t kPng2x2[] = {
@@ -689,6 +697,7 @@ TEST(UnpaintedFaceColors, DifferentMaterialsWithSameColourStaySeparate) {
     std::memcpy(&stl_count, stl_bin.data() + 80, 4);
     EXPECT_EQ(stl_count, 12u);
 
+#if OPENSKP_ENABLE_GLTF
     GlbOptions glb_opts;
     glb_opts.textures = true;
     InstancedGlbOptions iglb_opts;
@@ -712,6 +721,7 @@ TEST(UnpaintedFaceColors, DifferentMaterialsWithSameColourStaySeparate) {
       EXPECT_GT(flags.count({true, true}), 0u);
       EXPECT_GT(flags.count({true, false}), 0u);
     }
+#endif
   }
 }
 

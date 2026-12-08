@@ -2,11 +2,13 @@
 #include <gtest/gtest.h>
 #include <map>
 #include <string>
+
+#include <openskp/openskp.hpp>
+#if OPENSKP_ENABLE_GLTF
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #include <tiny_gltf.h>
-
-#include <openskp/openskp.hpp>
+#endif
 
 namespace openskp {
 namespace {
@@ -15,6 +17,7 @@ std::filesystem::path python_fixture(const char* name) {
   return std::filesystem::path(OPENSKP_FIXTURES) / "../../../python/tests/fixtures" / name;
 }
 
+#if OPENSKP_ENABLE_GLTF
 tinygltf::Model load_glb(const ByteBuffer& bytes) {
   tinygltf::Model model;
   tinygltf::TinyGLTF loader;
@@ -25,6 +28,7 @@ tinygltf::Model load_glb(const ByteBuffer& bytes) {
   EXPECT_TRUE(error.empty()) << error;
   return model;
 }
+#endif
 
 TEST(MaterialColorAlpha, ParseIgnoresClassicColorAlphaByte) {
   const auto skp = SkpFile::open(python_fixture("material_color_alpha_without_opacity_flag.skp"));
@@ -75,6 +79,7 @@ TEST(MaterialColorAlpha, ScenesAndGlbMatchSketchUpOpacityAndAlphaMode) {
                 1e-9);
   }
 
+#if OPENSKP_ENABLE_GLTF
   const auto glb_model = load_glb(to_glb(baked));
   std::map<std::string, const tinygltf::Material*> glb_by_name;
   for (const auto& m : glb_model.materials) {
@@ -90,6 +95,7 @@ TEST(MaterialColorAlpha, ScenesAndGlbMatchSketchUpOpacityAndAlphaMode) {
   EXPECT_NEAR(glb_by_name["AlphaWithFlag"]->pbrMetallicRoughness.baseColorFactor[3], 0.5, 1e-9);
   EXPECT_EQ(glb_by_name["NormalTranslucent"]->alphaMode, "BLEND");
   EXPECT_NEAR(glb_by_name["NormalTranslucent"]->pbrMetallicRoughness.baseColorFactor[3], 0.4, 1e-9);
+#endif
 }
 
 }  // namespace

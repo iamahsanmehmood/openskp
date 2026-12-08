@@ -59,17 +59,6 @@ static std::string text(const ByteBuffer& p) {
   return {reinterpret_cast<const char*>(p.data()), p.size()};
 }
 
-static std::string hex(const ByteBuffer& p) {
-  static char h[] = "0123456789ABCDEF";
-  std::string s;
-  s.reserve(p.size() * 2);
-  for (auto b : p) {
-    s += h[b >> 4];
-    s += h[b & 15];
-  }
-  return s;
-}
-
 static const ByteBuffer* flat_find(const std::vector<std::pair<std::string, ByteBuffer>>& s,
                                    const std::string& t) {
   for (auto& v : s)
@@ -275,13 +264,16 @@ void collect_geometry(const std::vector<TlvNode>& es, GeometryBuilder& b) {
         if (auto* drawing = find_node(e.children, "D007"))
           if (auto* attrs = find_node(drawing->children, "DC05"))
             extract_attribute_dictionaries(attrs->payload, b.edge_dictionaries[*id]);
-        for (auto& z : e.children)
-          if (z.tag == "D007")
-            for (auto& w : z.children)
+        for (auto& z : e.children) {
+          if (z.tag == "D007") {
+            for (auto& w : z.children) {
               if (w.tag == "D307" && !w.payload.empty())
                 b.edge_flags[*id] = w.payload[0];
               else if (w.tag == "D207" && !w.payload.empty())
                 b.edge_layers[*id] = std::to_string(parse_varint(w.payload, 0, w.payload.size()));
+            }
+          }
+        }
         // BB0B = the parent Curve's entity id (Edge#curve).
         auto* bb = find_node(e.children, "BB0B");
         if (bb && !bb->payload.empty()) {

@@ -11,6 +11,7 @@
 
 namespace openskp {
 namespace {
+namespace face_groups_detail {
 
 std::pair<double, double> tile_size(const std::shared_ptr<RawMaterial>& material) {
   double w = 1.0, h = 1.0;
@@ -89,6 +90,7 @@ std::vector<EntityId> loop_vertices(const std::vector<CoEdge>& loop, const Geome
   return v;
 }
 
+}  // namespace face_groups_detail
 }  // namespace
 
 std::shared_ptr<RawMaterial> find_material(const RawParsed& parsed, std::optional<EntityId> id) {
@@ -414,7 +416,7 @@ std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed&
 
     std::vector<std::vector<EntityId>> loops;
     for (auto& l : f.loops) {
-      auto x = loop_vertices(l, b);
+      auto x = face_groups_detail::loop_vertices(l, b);
       if (!x.empty()) loops.push_back(std::move(x));
     }
     if (loops.empty()) continue;
@@ -423,7 +425,7 @@ std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed&
 
     // Not a structured binding: those can't be captured by the nested
     // add_side lambda below in C++17 (only from C++20 onward).
-    const auto uv_basis = face_uv_basis(f.normal);
+    const auto uv_basis = face_groups_detail::face_uv_basis(f.normal);
     const Vec3& xr = uv_basis.first;
     const Vec3& yr = uv_basis.second;
     const auto add_side = [&](const GroupKey& key, bool reverse,
@@ -436,16 +438,17 @@ std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed&
       }
       auto& group = groups[gi->second].second;
       const Vec3 side_normal = reverse ? Vec3{-f.normal[0], -f.normal[1], -f.normal[2]} : f.normal;
-      const std::int64_t nx = quantize_normal(side_normal[0]);
-      const std::int64_t ny = quantize_normal(side_normal[1]);
-      const std::int64_t nz = quantize_normal(side_normal[2]);
+      const std::int64_t nx = face_groups_detail::quantize_normal(side_normal[0]);
+      const std::int64_t ny = face_groups_detail::quantize_normal(side_normal[1]);
+      const std::int64_t nz = face_groups_detail::quantize_normal(side_normal[2]);
       for (auto triangle : triangles) {
         if (reverse) std::swap(triangle[1], triangle[2]);
         std::array<size_t, 3> indices{};
         for (int vertex = 0; vertex < 3; ++vertex) {
           auto id = triangle[vertex];
           const auto& pos = b.vertices.at(id);
-          const auto [u, v] = compute_face_uv(pos, xr, yr, uv_transform, tile_w, tile_h);
+          const auto [u, v] =
+              face_groups_detail::compute_face_uv(pos, xr, yr, uv_transform, tile_w, tile_h);
           const FaceVKey vkey{id, u, v, nx, ny, nz};
           auto it = group.map.find(vkey);
           if (it == group.map.end()) {
@@ -476,7 +479,7 @@ std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed&
       return Color3{ac[0], ac[1], ac[2]};
     };
     if (same_side) {
-      const auto [tw, th] = tile_size(front_mat);
+      const auto [tw, th] = face_groups_detail::tile_size(front_mat);
       const auto tex = ctx.texture_index_for(front_mat);
       const bool col = front_mat && tex.has_value() && front_mat->colorized;
       const int ctype = col ? front_mat->colorize_type : 0;
@@ -484,14 +487,14 @@ std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed&
                 front_mat ? front_mat->name : std::string{}, avg_rgb_for(front_mat, col)},
                false, front_uv, tw, th);
     } else {
-      const auto [ftw, fth] = tile_size(front_mat);
+      const auto [ftw, fth] = face_groups_detail::tile_size(front_mat);
       const auto ftex = ctx.texture_index_for(front_mat);
       const bool fcol = front_mat && ftex.has_value() && front_mat->colorized;
       const int fctype = fcol ? front_mat->colorize_type : 0;
       add_side({front, material_transparency(front_mat), false, ftex, false, fcol, fctype,
                 front_mat ? front_mat->name : std::string{}, avg_rgb_for(front_mat, fcol)},
                false, front_uv, ftw, fth);
-      const auto [btw, bth] = tile_size(back_mat);
+      const auto [btw, bth] = face_groups_detail::tile_size(back_mat);
       const auto btex = ctx.texture_index_for(back_mat);
       const bool bcol = back_mat && btex.has_value() && back_mat->colorized;
       const int bctype = bcol ? back_mat->colorize_type : 0;
