@@ -497,6 +497,8 @@ impl<'a> Archive<'a> {
         if !v3 {
             v.mat = i32::from(b[0]) | i32::from(b[1]) << 8;
             v.hidden = i32::from(b[2]);
+            v.casts_shadows = i32::from(b[3]);
+            v.receives_shadows = i32::from(b[4]);
             v.soft = i32::from(b[5]);
             v.smooth = i32::from(b[6]);
         }
