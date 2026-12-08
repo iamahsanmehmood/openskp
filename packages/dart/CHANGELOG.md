@@ -5,6 +5,19 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **SketchUp 3, 4, and 5 definition thumbnails and unreadable root error:**
+  fixed `LegacyReaders.readCamera` (`8`-byte tail instead of `10` for `ver < 6`),
+  `LegacyReaders.readThumbnail` (no entity preamble in SketchUp 3; always read
+  the trailing `CDib` pointer in SketchUp 3, 4, and 5), and bidirectional
+  definition GUID string-marker re-anchoring (`[-1, 1, -2, 2, -3, 3, -4, 4]`)
+  so SketchUp 3, 4, and 5 files with rendered definition thumbnails read all
+  trailing root geometry; also throws `SkpParseException` (`root entity list
+  unreadable`) when a classic file declares `root_count > 0` and zero root
+  entities can be read instead of silently returning an empty model (**Changed
+  results:** previously empty/failing SketchUp 3/4/5 models with rendered
+  definition thumbnails now read cleanly, and unreadable first root entities
+  raise instead of returning empty; existing valid files are unchanged) (#831).
+
 - **Writer RGBA alpha as opacity and positive curve radius check:** `addMaterial`
   now writes an RGBA colour with alpha below 255 and no `opacity` as the
   material's opacity (`a / 255`, `use_opacity` on) and stores colour alpha `255`

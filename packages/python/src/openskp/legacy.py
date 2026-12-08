@@ -589,7 +589,7 @@ _FIRST_NAMED_INSTANCE = 5
 def _early_preamble(ar, r):
     """``_preamble`` for the entity types that carry NO attribute-container
     pointer in a SketchUp 3 file: vertex, loop, edge-use, curve, arc-curve,
-    font, material, layer. (Edge, face, definition, instance and thumbnail
+    font, material, layer, thumbnail. (Edge, face, definition and instance
     still open with one.)"""
     if ar.ver < _FIRST_V4:
         return {'attrs': None, 'pid': 0}
@@ -1086,21 +1086,18 @@ def _read_camera(ar, r):
     r.raw(137)
     r.u16()
     r.utf16()
-    r.raw(33 if ar.ver >= 6 else 10)
+    r.raw(33 if ar.ver >= 6 else 8)
     return {'k': 'camera'}
 
 
 def _read_thumbnail(ar, r):
-    _preamble(ar, r)
     if ar.ver < _FIRST_V4:
-        # SketchUp 3: a fixed 129-byte camera block, no name, no image.
+        # SketchUp 3: no entity preamble; a fixed 129-byte inline camera
+        # block followed by the CDib thumbnail pointer (null or a CDib).
         r.raw(129)
-        return {'k': 'thumbnail', 'dib': None}
-    ar.read_object(r, expect='CCamera')
-    if ar.ver < 6:
-        # SketchUp 4 and 5 end the thumbnail with its camera: no trailing
-        # image pointer (not even a null one).
-        return {'k': 'thumbnail', 'dib': None}
+    else:
+        _preamble(ar, r)
+        ar.read_object(r, expect='CCamera')
     _, _, dib = ar.read_object(r, expect='CDib')
     return {'k': 'thumbnail', 'dib': dib}
 
@@ -2043,8 +2040,12 @@ def _read_entity_list_inner(ar, r, count, owner, ents):
         ar.in_entity_list = True
         try:
             s, n, v = ar.read_object(r)
-        except LegacyParseError:
+        except LegacyParseError as exc:
             if owner == 'root':
+                if not ents:
+                    raise LegacyParseError(
+                        f"root entity list unreadable (declared {count}, read 0): {exc}"
+                    ) from exc
                 # over-declared root counts run into the document tail — stop
                 r.pos = p
                 ar.root_stopped_early = True

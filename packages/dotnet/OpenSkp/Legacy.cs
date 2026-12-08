@@ -940,8 +940,8 @@ namespace OpenSkp
 
         /// <summary><see cref="Preamble"/> for the entity types that carry NO
         /// attribute-container pointer in a SketchUp 3 file: vertex, loop,
-        /// edge-use, curve, arc-curve, font, material, layer. (Edge, face,
-        /// definition, instance and thumbnail still open with one.)</summary>
+        /// edge-use, curve, arc-curve, font, material, layer, thumbnail.
+        /// (Edge, face, definition and instance still open with one.)</summary>
         public static PreambleResult EarlyPreamble(Archive ar, LR r)
         {
             if (ar.Ver < FirstV4) return new PreambleResult();
@@ -1571,25 +1571,22 @@ namespace OpenSkp
             r.Raw(137);
             r.U16();
             r.Utf16();
-            r.Raw(ar.Ver >= 6 ? 33 : 10);
+            r.Raw(ar.Ver >= 6 ? 33 : 8);
             return new CameraRec();
         }
 
         public static object ReadThumbnail(Archive ar, LR r)
         {
-            Preamble(ar, r);
             if (ar.Ver < FirstV4)
             {
-                // SketchUp 3: a fixed 129-byte camera block, no name, no image.
+                // SketchUp 3: no entity preamble; a fixed 129-byte inline
+                // camera block followed by the CDib thumbnail pointer.
                 r.Raw(129);
-                return new ThumbnailRec { Dib = null };
             }
-            ar.ReadObject(r, "CCamera");
-            if (ar.Ver < 6)
+            else
             {
-                // SketchUp 4 and 5 end the thumbnail with its camera: no
-                // trailing image pointer (not even a null one).
-                return new ThumbnailRec { Dib = null };
+                Preamble(ar, r);
+                ar.ReadObject(r, "CCamera");
             }
             var (dibSlot, _, _) = ar.ReadObject(r, "CDib");
             return new ThumbnailRec { Dib = dibSlot };
@@ -2231,8 +2228,13 @@ namespace OpenSkp
                 {
                     (s, n, v) = ar.ReadObject(r);
                 }
-                catch (LegacyParseError)
+                catch (LegacyParseError ex)
                 {
+                    if (owner == "root" && ents.Count == 0)
+                    {
+                        throw new LegacyParseError(
+                            $"root entity list unreadable (declared {count}, read 0): {ex.Message}");
+                    }
                     if (owner != "root" && !hasBurnCredit)
                     {
                         throw;
@@ -2348,17 +2350,18 @@ namespace OpenSkp
                 ar.ReadObject(r, "CRelationship");
             }
             r.U16();
-            // The GUID is followed immediately by the name string. Some
-            // files (SketchUp 2020) carry two extra bytes ahead of the GUID,
-            // which would shift this read and leave the cursor mid-record.
-            // Anchor on the string marker that must follow the 16 GUID
-            // bytes instead of trusting the fixed prefix width.
+            // The GUID is followed immediately by the name string. Some files
+            // skew the prefix by a few bytes in either direction; anchor on
+            // the string marker that must follow the 16 GUID bytes, searching
+            // nearest offsets in both directions like Python's
+            // _reanchor_on_string_marker.
             if (!LegacyBytes.BytesEqual(r.Data, r.Pos + 16, LegacyBytes.StrMarker))
             {
-                for (int skip = 1; skip <= 4; skip++)
+                int[] skips = { -1, 1, -2, 2, -3, 3, -4, 4 };
+                foreach (int skip in skips)
                 {
                     int at = r.Pos + skip;
-                    if (LegacyBytes.BytesEqual(r.Data, at + 16, LegacyBytes.StrMarker))
+                    if (at >= 0 && LegacyBytes.BytesEqual(r.Data, at + 16, LegacyBytes.StrMarker))
                     {
                         r.Pos = at;
                         break;
