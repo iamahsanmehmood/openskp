@@ -1,6 +1,6 @@
 <div align="center">
 
-**English** · [Português (Brasil)](README.pt-BR.md)
+**English** · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md)
 
 <img src="assets/logo.png" width="150" alt="OpenSKP logo"/>
 
