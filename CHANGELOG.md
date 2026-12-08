@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python example: a parametric staircase written with `create()` (#798)
+
+- `examples/python/staircase.py` writes a straight staircase from a total rise, a step count, a run per step and a width: one `Step` component definition placed once per step, two `Stringer` instances on a `Stringers` tag, and a wood material. `python examples/python/staircase.py --rise 108 --steps 15 --output stairs.skp` gives 15 steps with 7.2 in. risers. Example and test only; no library code changes.
+
 ### Fixed — TypeScript, .NET, Dart, C++, and Rust writers: RGBA alpha as opacity (#841, #837) and positive curve radius check (#856, #845) (#285)
 
 - Carried two writer fixes from Python to TypeScript, .NET, Dart, C++, and Rust (matching Python PRs #841 and #856 across both classic `create()` and 2021+ VFF `createVff()` / `NewVffFile()` writers):
