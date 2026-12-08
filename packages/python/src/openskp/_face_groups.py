@@ -297,10 +297,15 @@ def _add_face_side(
 
     side_normal = (-fn[0], -fn[1], -fn[2]) if reverse else fn
 
-    # Vertices are deduped per (vId, uv) rather than just vId: UVs are
-    # inherently per-face, so a vertex position shared by two faces that
-    # disagree on texture mapping must become two distinct output
-    # vertices (glTF requires position/normal/uv aligned per index).
+    # Vertices are deduped per (vId, uv, side normal) rather than just vId:
+    # UVs are inherently per-face, so a vertex position shared by two faces
+    # that disagree on texture mapping must become two distinct output
+    # vertices (glTF requires position/normal/uv aligned per index). The side
+    # normal is part of the key too: two faces that meet at a hard edge can
+    # project the same UV at a corner (e.g. the origin, where every face
+    # projects to (0, 0)), and summing their normals would shade diagonally
+    # across faces SketchUp draws flat (#850). Coplanar faces still share.
+    normal_key = tuple(round(c, 6) for c in side_normal)
     face_local_map: Dict[int, int] = {}
     for tri in triangles:
         tri_ids = list(tri)
@@ -314,7 +319,7 @@ def _add_face_side(
             if idx is None:
                 p = builder.vertices[v_id]
                 u, v = compute_face_uv(p, xr, yr, uv_transform, tile_w, tile_h)
-                vkey = (v_id, u, v)
+                vkey = (v_id, u, v, normal_key)
                 idx = group["local_v_map"].get(vkey)
                 if idx is None:
                     group["local_verts"].append(p)
