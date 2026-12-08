@@ -138,6 +138,11 @@ npx openskp convert model.skp output.glb
 npx openskp convert model.skp output.glb --textures --instanced  # embed textures, share component meshes
 npx openskp convert model.skp output.obj
 
+# Purge unused definitions, materials, tags, empty tag folders, styles, and thumbnails (2021+ .skp)
+npx openskp purge model.skp --dry-run
+npx openskp purge model.skp model_purged.skp
+npx openskp purge model.skp model_purged.skp --json
+
 npx openskp --version
 ```
 
@@ -513,6 +518,22 @@ source had is reachable on `builder.materialsByName`/`builder.layersByName`
 without a separate lookup, and `definitions` maps each replayed component
 definition's own name to its builder for placing more instances of
 something the source already defined.
+
+### Purging unused data (SketchUp 2021+)
+
+`purge(bytes, { dryRun })` removes unused component/group definitions (including nested unused definitions), unused paint materials and their archive files (preserving selected `30D6`, layer/image materials, and shared textures), unused tags (never removing `Layer0`, resetting an unused active tag to `Layer0`, and cleaning scene hidden-tag lists), empty tag folders, unused styles (preserving active, working-copy, and scene styles), and orphaned definition thumbnails from a SketchUp 2021+ (VFF) buffer — working in both browsers and Node.js without mutating the input buffer or rebuilding the model. Node.js callers can also use `purgeFile(srcPath, dstPath, { dryRun })` (which writes atomically and refuses to overwrite the input file) or `npx openskp purge`:
+
+```typescript
+import { purge } from 'openskp';
+
+const preview = purge(skpBytes, { dryRun: true });
+console.log(preview.definitionsRemoved, preview.materialsRemoved, preview.tagsRemoved);
+
+const { data } = purge(skpBytes);
+// `data` is the purged Uint8Array (valid VFF integrity word, ready to save or download)
+```
+
+For models whose uncompressed `model.dat` is 4 GiB or larger, use the streaming Python CLI (`openskp purge`). See [docs/PURGE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PURGE.md).
 
 ## Observability
 

@@ -281,7 +281,8 @@ version.
 | Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
-| Dataset builder, provenance report, `openskp scrub`, `openskp info --health`, `openskp purge`, and `openskp repair` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Dataset builder, provenance report, `openskp scrub`, `openskp info --health`, and `openskp repair` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge` / `openskp purge`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### Real SketchUp file version support
@@ -835,10 +836,11 @@ openskp info --health --json my_model.skp
 See **[docs/HEALTH.md](docs/HEALTH.md)** for every reported field, source, and
 SketchUp C SDK counterpart.
 
-### Purge Unused Data (Python)
+### Purge Unused Data (Python & TypeScript)
 
-Python includes `openskp.purge(src, dst=None, *, dry_run=False)` and
-`openskp purge` to write a smaller copy of a SketchUp 2021+ (VFF) `.skp` file
+Python (`openskp.purge`, `openskp purge`) and TypeScript (`purge`, `purgeFile`,
+`npx openskp purge` — browser and Node.js) write a smaller copy of a SketchUp
+2021+ (VFF) `.skp` file
 without unused component/group definitions (including nested definitions placed
 only inside other unused definitions), unused paint materials and their embedded
 image files, unused tags (layers), empty tag folders, unused styles and their
