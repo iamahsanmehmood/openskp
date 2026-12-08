@@ -9,6 +9,7 @@ add_executable(
   codegen_test.cpp
   colorized_textures_glb_test.cpp
   create_test.cpp
+  dae_kmz_export_test.cpp
   io_fidelity_test.cpp
   native_compatibility_test.cpp
   damaged_file_errors_test.cpp

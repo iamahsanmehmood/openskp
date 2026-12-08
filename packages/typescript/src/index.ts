@@ -75,6 +75,8 @@ export { toOBJ, toMTL, exportOBJ } from './obj';
 export * from './stl';
 export * from './ply';
 export * from './dxf';
+export * from './dae';
+export * from './kmz';
 export { toIFC, exportIFC, generateIFCGUID, classifyElement, METRES_TO_MM, stepText } from './ifc';
 export { toTypeScriptCode } from './codegen';
 export {
@@ -1071,9 +1073,11 @@ export function toJSON(model: SkpModel, scene?: SkpScene): Record<string, unknow
  */
 export class SkpFile {
   private buffer: BinaryInput;
+  readonly path?: string;
 
-  constructor(buffer: BinaryInput) {
+  constructor(buffer: BinaryInput, path?: string) {
     this.buffer = buffer;
+    this.path = path;
   }
 
   static fromBuffer(buffer: BinaryInput): SkpFile {
@@ -1091,7 +1095,7 @@ export class SkpFile {
       if (ext.toLowerCase() !== '.skp') {
         throw new Error(`Expected a .skp file, got: ${ext}`);
       }
-      return new SkpFile(fs.readFileSync(filePath));
+      return new SkpFile(fs.readFileSync(filePath), filePath);
     } else {
       throw new Error('SkpFile.open is only supported in Node.js environment');
     }

@@ -77,6 +77,25 @@ def test_dae_include_filter_and_export_writes_textures(tmp_path: Path) -> None:
 
 def test_dae_escapes_names() -> None:
     assert dae._xml_attr('a<b>&"c"\n\x01') == "a&lt;b&gt;&amp;&quot;c&quot;&#10;"
+    assert dae._ncname("[0037_SandyBrown]") == "_0037_SandyBrown_"
+    assert dae._ncname("01 Wall\x01") == "_01_Wall"
+    assert dae._ncname("SketchUp model") == "SketchUp_model"
+
+
+def test_dae_omits_empty_libraries_and_sets_asset_timestamps() -> None:
+    untextured = SkpFile.open(str(NOT_GEOLOCATED)).build_scene()
+    doc = dae.to_dae(untextured)
+    root = ElementTree.fromstring(doc.xml)
+    assert root.find(f"{C}asset/{C}created").text == "1970-01-01T00:00:00Z"
+    assert root.find(f"{C}asset/{C}modified").text == "1970-01-01T00:00:00Z"
+    assert root.find(f"{C}library_images") is None
+
+    empty_doc = dae.to_dae(Scene())
+    empty_root = ElementTree.fromstring(empty_doc.xml)
+    assert empty_doc.triangle_count == 0
+    assert empty_doc.bounds is None
+    assert empty_root.find(f"{C}library_geometries") is None
+    assert empty_root.find(f"{C}scene") is None
 
 
 # ── Geo-location ────────────────────────────────────────────────────────

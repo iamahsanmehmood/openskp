@@ -24,7 +24,7 @@ static ByteBuffer read_file(const std::filesystem::path& p) {
   return d;
 }
 
-SkpFile SkpFile::open(const std::filesystem::path& p) { return SkpFile(read_file(p)); }
+SkpFile SkpFile::open(const std::filesystem::path& p) { return SkpFile(read_file(p), p); }
 
 SkpFile SkpFile::from_buffer(ByteBuffer b) { return SkpFile(std::move(b)); }
 

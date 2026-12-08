@@ -5,6 +5,12 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **COLLADA 1.4.1 (`.dae`) and Google Earth KMZ export:** added `toDae`,
+  `exportDae`, `DaeDocument`, `GeoLocation`, `locationFromAttributes`,
+  `locationFromModel`, `defaultKmzInclude`, `toKml`, `toKmzBytes`, and
+  `exportKmz` matching Python's COLLADA 1.4.1 (Z-up metres, normals, UVs,
+  textures, `GOOGLEEARTH/double_sided`) and geo-located KMZ output (#285).
+
 - **Pre-2014 classic `CImage` records and overstated definition counts:**
   `LegacyReaders.readImage` now gates the 16-byte GUID on `ar.ver >= 14`
   (SketchUp 2014+, matching `CComponentInstance` and `CGroup`) and the
