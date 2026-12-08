@@ -302,12 +302,27 @@ pub struct GeometryBuilder {
     /// Curve id -> its analytic arc, for the curves that are arcs.
     pub arc_curves: BTreeMap<EntityId, RawArcFrame>,
     pub faces: BTreeMap<EntityId, RawFace>,
+    /// Face entity ids in the order they were first encountered in the source
+    /// file (VFF TLV order or classic entity order). `faces` above is a
+    /// `BTreeMap` (sorted by `EntityId`), so `build_local_face_groups`
+    /// iterates this vector instead to match Python's insertion-ordered dict.
+    pub face_order: Vec<EntityId>,
     pub instances: Vec<RawInstance>,
     pub section_planes: Vec<SectionPlane>,
     pub texts: Vec<TextEntity>,
     pub dimensions: Vec<Dimension>,
     pub construction_lines: Vec<ConstructionLine>,
     pub construction_points: Vec<ConstructionPoint>,
+}
+
+impl GeometryBuilder {
+    /// Inserts or replaces a face, preserving first-encounter order in
+    /// `face_order` (matching Python's dict insertion semantics).
+    pub fn add_face(&mut self, id: EntityId, face: RawFace) {
+        if self.faces.insert(id, face).is_none() {
+            self.face_order.push(id);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

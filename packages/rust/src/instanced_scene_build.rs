@@ -534,13 +534,6 @@ impl<'a> Instancer<'a> {
                 if let Some(d) = p.definitions.get(&r) {
                     self.active.insert(r);
                     node.definition_name = d.name.clone();
-                    node.mesh_resource_id = self.mesh_resource_for_builder(
-                        &d.builder,
-                        &d.name,
-                        Some(r),
-                        inst_material,
-                        &l_name,
-                    )?;
                     node.children = self.walk(&d.builder, &new_matrix, &l_name, inst_material)?;
                     if l_name == "Layer0" && node.children.is_empty() {
                         let summary = self.face_layer_summary(Some(r), &d.builder);
@@ -548,8 +541,16 @@ impl<'a> Instancer<'a> {
                             node.layer = uniform.clone();
                         }
                     }
-                    // After the children, as in the Python reference, so curve
-                    // resource ids number the same there and here.
+                    // After the children (post-order), as in the Python
+                    // reference, so mesh_resources, gltf_materials and
+                    // curve_resources register in identical order across ports.
+                    node.mesh_resource_id = self.mesh_resource_for_builder(
+                        &d.builder,
+                        &d.name,
+                        Some(r),
+                        inst_material,
+                        &l_name,
+                    )?;
                     node.curve_resource_id =
                         self.curve_resource_for(&d.builder, &d.name, Some(r), &l_name);
                     self.active.remove(&r);

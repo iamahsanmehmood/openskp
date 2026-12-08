@@ -140,13 +140,15 @@ struct FaceGroupContext {
 };
 
 // Group a definition's faces by resolved material identity, in local
-// space.
+// space, preserving first-encounter (face-order) group ordering to match
+// Python's insertion-ordered dict.
 //
 // A face whose front/back resolve to the SAME color is emitted once with
 // double_sided set; a face whose sides genuinely differ is emitted as two
 // single-sided triangle sets (one normal-wound front, one reverse-wound
 // back) so each side keeps its own color.
-std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const GeometryBuilder& b,
-                                                  const FaceGroupContext& ctx);
+std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed& parsed,
+                                                                const GeometryBuilder& b,
+                                                                const FaceGroupContext& ctx);
 
 }  // namespace openskp

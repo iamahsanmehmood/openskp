@@ -2235,6 +2235,620 @@ jobs:
               print("\nPython, TypeScript, and .NET 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
           PY
 
+      - name: Run cross-language instanced-scene order parity check (all 6 ports)
+        env:
+          REPO_ROOT: ${{ github.workspace }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          import tempfile
+
+          from openskp import SkpFile, create, create_vff
+
+          repo = pathlib.Path(os.environ["REPO_ROOT"]).resolve()
+
+          def build_synthetic_model(builder, out_path: pathlib.Path) -> None:
+              # Non-RGB-sorted materials plus a nested Parent -> Child hierarchy
+              # where Parent has both its own faces and a child instance, so both
+              # face-encounter grouping order and post-order mesh/material
+              # registration are exercised.
+              white = builder.add_material("White", (240, 235, 230))
+              dark = builder.add_material("Dark", (30, 35, 40))
+              warm = builder.add_material("Warm", (190, 110, 60))
+              mid = builder.add_material("Mid", (90, 140, 70))
+              front_mat = builder.add_material("FrontMat", (210, 80, 70))
+              back_mat = builder.add_material("BackMat", (50, 90, 190))
+              child_mat = builder.add_material("ChildMat", (200, 180, 160))
+              parent_mat = builder.add_material("ParentMat", (40, 60, 80))
+              root_mat = builder.add_material("RootMat", (120, 130, 140))
+
+              def quad_at(x: float):
+                  return [(x, 0, 0), (x + 10, 0, 0), (x + 10, 10, 0), (x, 10, 0)]
+
+              with builder.add_component_definition("Child") as child:
+                  child.add_face(quad_at(0), material=child_mat, back_material=child_mat)
+
+              with builder.add_component_definition("Parent") as parent:
+                  parent.add_face(quad_at(0), material=parent_mat, back_material=parent_mat)
+                  parent.add_instance(child, name="ChildInst", translation=(20, 0, 0))
+
+              with builder.add_component_definition("Palette") as palette:
+                  palette.add_face(quad_at(0), material=white, back_material=white)
+                  palette.add_face(quad_at(20), material=dark, back_material=dark)
+                  palette.add_face(quad_at(40), material=warm, back_material=warm)
+                  palette.add_face(quad_at(60), material=mid, back_material=mid)
+                  palette.add_face(quad_at(80), material=front_mat, back_material=back_mat)
+
+              builder.add_instance(parent, name="ParentInst")
+              builder.add_instance(palette, name="PaletteInst", translation=(0, 40, 0))
+              builder.add_face(quad_at(0), material=root_mat, back_material=root_mat)
+              builder.save(str(out_path))
+
+          def dump_py_nodes(node, out):
+              out.append([
+                  node.name,
+                  node.definition_name,
+                  node.mesh_resource_id or "",
+                  node.curve_resource_id or "",
+              ])
+              for child in node.children:
+                  dump_py_nodes(child, out)
+
+          def run_python(paths):
+              records = []
+              for idx, p in enumerate(paths):
+                  scene = SkpFile.open(p).build_instanced_scene()
+                  meshes = [
+                      {
+                          "id": mr.id,
+                          "def_name": mr.definition_name,
+                          "prims": [
+                              {"mat": pr.material_index, "unpainted_back": bool(pr.unpainted_back)}
+                              for pr in mr.primitives
+                          ],
+                      }
+                      for mr in scene.mesh_resources
+                  ]
+                  mats = []
+                  for m in scene.gltf_materials:
+                      pbr = m.get("pbrMetallicRoughness") or {}
+                      bcf = pbr.get("baseColorFactor") or [1.0, 1.0, 1.0, 1.0]
+                      tex_obj = pbr.get("baseColorTexture")
+                      has_tex = isinstance(tex_obj, dict) and tex_obj.get("index") is not None
+                      mats.append({
+                          "name": m.get("name") or "",
+                          "rgba": [round(float(x) * 255) for x in bcf[:4]],
+                          "double_sided": bool(m.get("doubleSided", False)),
+                          "has_tex": has_tex,
+                      })
+                  nodes = []
+                  dump_py_nodes(scene.scene_hierarchy, nodes)
+                  curves = [
+                      {"id": cr.id, "def_name": cr.definition_name, "count": len(cr.curves)}
+                      for cr in scene.curve_resources
+                  ]
+                  records.append({
+                      "idx": idx,
+                      "meshes": meshes,
+                      "materials": mats,
+                      "nodes": nodes,
+                      "curves": curves,
+                  })
+              return records
+
+          def mat_equal(a, b):
+              if a["name"] != b["name"] or a["double_sided"] != b["double_sided"] or a["has_tex"] != b["has_tex"]:
+                  return False
+              if not a["has_tex"]:
+                  for x, y in zip(a["rgba"], b["rgba"]):
+                      if abs(x - y) > 1:
+                          return False
+              return True
+
+          def check_order_parity(label: str, port: str, py_rec: dict, ot_rec: dict):
+              errs = []
+              py_meshes = [(m["id"], m["def_name"]) for m in py_rec["meshes"]]
+              ot_meshes = [(m["id"], m["def_name"]) for m in ot_rec["meshes"]]
+              if py_meshes != ot_meshes:
+                  errs.append(f"[{label}] {port} mesh order mismatch: py={py_meshes} vs {port}={ot_meshes}")
+
+              py_prims = [[(p["mat"], p["unpainted_back"]) for p in m["prims"]] for m in py_rec["meshes"]]
+              ot_prims = [[(p["mat"], p["unpainted_back"]) for p in m["prims"]] for m in ot_rec["meshes"]]
+              if py_prims != ot_prims:
+                  errs.append(f"[{label}] {port} primitive material-index order mismatch: py={py_prims} vs {port}={ot_prims}")
+
+              py_mat_names = [m["name"] for m in py_rec["materials"]]
+              ot_mat_names = [m["name"] for m in ot_rec["materials"]]
+              if py_mat_names != ot_mat_names:
+                  errs.append(f"[{label}] {port} material name order mismatch: py={py_mat_names} vs {port}={ot_mat_names}")
+              elif len(py_rec["materials"]) != len(ot_rec["materials"]) or any(
+                  not mat_equal(a, b) for a, b in zip(py_rec["materials"], ot_rec["materials"])
+              ):
+                  errs.append(f"[{label}] {port} material order mismatch (rgba/double_sided/texture)")
+
+              if py_rec["nodes"] != ot_rec["nodes"]:
+                  errs.append(f"[{label}] {port} node order mismatch: py_len={len(py_rec['nodes'])} vs {port}_len={len(ot_rec['nodes'])}")
+
+              if py_rec["curves"] != ot_rec["curves"]:
+                  errs.append(f"[{label}] {port} curve resource order mismatch: py={py_rec['curves']} vs {port}={ot_rec['curves']}")
+              return errs
+
+          with tempfile.TemporaryDirectory() as tmp:
+              work = pathlib.Path(tmp)
+              syn_classic = work / "synthetic_order_classic.skp"
+              syn_vff = work / "synthetic_order_vff.skp"
+              build_synthetic_model(create(), syn_classic)
+              build_synthetic_model(create_vff(), syn_vff)
+
+              fixtures = [
+                  ("synthetic_order_classic.skp", syn_classic),
+                  ("synthetic_order_vff.skp", syn_vff),
+                  ("gondola_v20.skp", repo / "packages/python/tests/fixtures/gondola_v20.skp"),
+                  ("legacy_v2019_synthetic.skp", repo / "packages/python/tests/fixtures/legacy_v2019_synthetic.skp"),
+                  ("nesting_2021.skp", repo / "packages/python/tests/fixtures/nesting_2021.skp"),
+                  ("instance_textured_paint_2021.skp", repo / "packages/python/tests/fixtures/instance_textured_paint_2021.skp"),
+                  ("garden_studio_su2017.skp", repo / "packages/cpp/tests/fixtures/garden_studio_su2017.skp"),
+                  ("chair_and_table.skp", repo / "examples/web-viewer/samples/chair_and_table.skp"),
+              ]
+              for label, path in fixtures:
+                  if not path.is_file():
+                      raise FileNotFoundError(f"Missing instanced parity fixture: {path}")
+
+              manifest = work / "manifest.txt"
+              manifest.write_text("\n".join(str(p) for _, p in fixtures) + "\n", encoding="utf-8")
+
+              # 1. Python (reference)
+              py_records = run_python([p for _, p in fixtures])
+
+              # 2. TypeScript
+              ts_script = work / "instanced_ts.cjs"
+              ts_script.write_text(
+                  """const fs = require('fs');
+          const { buildInstancedScene } = require(__TS_PKG__);
+          function dumpNodes(node, out) {
+            out.push([node.name || '', node.definitionName || '', node.meshResourceId || '', node.curveResourceId || '']);
+            for (const c of node.children || []) dumpNodes(c, out);
+          }
+          const paths = fs.readFileSync(process.argv[2], 'utf-8').split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+          const out = paths.map((p, idx) => {
+            const buf = fs.readFileSync(p);
+            const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+            const s = buildInstancedScene(ab);
+            const nodes = [];
+            dumpNodes(s.sceneHierarchy, nodes);
+            return JSON.stringify({
+              idx,
+              meshes: s.meshResources.map(mr => ({
+                id: mr.id,
+                def_name: mr.definitionName || '',
+                prims: mr.primitives.map(pr => ({ mat: pr.materialIndex, unpainted_back: Boolean(pr.unpaintedBack) })),
+              })),
+              materials: s.gltfMaterials.map(m => {
+                const pbr = (m && m.pbrMetallicRoughness) || {};
+                const bcf = pbr.baseColorFactor || [1, 1, 1, 1];
+                const hasTex = Boolean(pbr.baseColorTexture && typeof pbr.baseColorTexture.index === 'number');
+                return {
+                  name: (m && m.name) || '',
+                  rgba: bcf.slice(0, 4).map(x => Math.round(Number(x) * 255)),
+                  double_sided: Boolean(m && m.doubleSided),
+                  has_tex: hasTex,
+                };
+              }),
+              nodes,
+              curves: (s.curveResources || []).map(cr => ({ id: cr.id, def_name: cr.definitionName || '', count: cr.curves.length })),
+            });
+          });
+          fs.writeFileSync(process.argv[3], out.join('\\n') + '\\n', 'utf-8');
+          """.replace("__TS_PKG__", json.dumps(str(repo / "packages/typescript/dist/index.js"))),
+                  encoding="utf-8",
+              )
+              ts_out = work / "ts.jsonl"
+              subprocess.check_call(["node", str(ts_script), str(manifest), str(ts_out)])
+
+              # 3. .NET
+              net_dir = work / "net_instanced"
+              net_dir.mkdir()
+              (net_dir / "Driver.csproj").write_text(
+                  """<Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net9.0</TargetFramework>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <Nullable>enable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="__CSPROJ__" />
+            </ItemGroup>
+          </Project>
+          """.replace("__CSPROJ__", str(repo / "packages/dotnet/OpenSkp/OpenSkp.csproj")),
+                  encoding="utf-8",
+              )
+              (net_dir / "Program.cs").write_text(
+                  """using System;
+          using System.Collections.Generic;
+          using System.IO;
+          using System.Linq;
+          using System.Text.Json;
+          using OpenSkp;
+
+          static void DumpNodes(InstancedNode n, List<string[]> outList)
+          {
+              outList.Add(new[] { n.Name ?? "", n.DefinitionName ?? "", n.MeshResourceId ?? "", n.CurveResourceId ?? "" });
+              foreach (var c in n.Children) DumpNodes(c, outList);
+          }
+
+          var paths = File.ReadAllLines(args[0]).Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+          using var w = new StreamWriter(args[1], false, new System.Text.UTF8Encoding(false));
+          for (int idx = 0; idx < paths.Count; idx++)
+          {
+              var s = SkpFile.BuildInstancedScene(paths[idx]);
+              var nodes = new List<string[]>();
+              DumpNodes(s.SceneHierarchy, nodes);
+              var materials = new List<object>();
+              foreach (var rawM in s.GltfMaterials)
+              {
+                  var m = rawM as IDictionary<string, object>;
+                  string name = m != null && m.TryGetValue("name", out var nv) && nv is string ns ? ns : "";
+                  bool ds = m != null && m.TryGetValue("doubleSided", out var dsv) && dsv is bool dsb && dsb;
+                  var pbr = m != null && m.TryGetValue("pbrMetallicRoughness", out var pv) ? pv as IDictionary<string, object> : null;
+                  int[] rgba = new[] { 255, 255, 255, 255 };
+                  if (pbr != null && pbr.TryGetValue("baseColorFactor", out var bcfObj) && bcfObj is double[] bcf && bcf.Length >= 4)
+                  {
+                      rgba = new[] {
+                          (int)Math.Round(bcf[0] * 255.0), (int)Math.Round(bcf[1] * 255.0),
+                          (int)Math.Round(bcf[2] * 255.0), (int)Math.Round(bcf[3] * 255.0),
+                      };
+                  }
+                  bool hasTex = pbr != null && pbr.TryGetValue("baseColorTexture", out var tv) && tv is IDictionary<string, object> td && td.ContainsKey("index");
+                  materials.Add(new { name, rgba, double_sided = ds, has_tex = hasTex });
+              }
+              w.WriteLine(JsonSerializer.Serialize(new
+              {
+                  idx,
+                  meshes = s.MeshResources.Select(mr => new {
+                      id = mr.Id,
+                      def_name = mr.DefinitionName ?? "",
+                      prims = mr.Primitives.Select(pr => new { mat = pr.MaterialIndex, unpainted_back = pr.UnpaintedBack }).ToList(),
+                  }).ToList(),
+                  materials,
+                  nodes,
+                  curves = s.CurveResources.Select(cr => new { id = cr.Id, def_name = cr.DefinitionName ?? "", count = cr.Curves.Count }).ToList(),
+              }));
+          }
+          """,
+                  encoding="utf-8",
+              )
+              net_out = work / "dotnet.jsonl"
+              subprocess.check_call([
+                  "dotnet", "run", "-c", "Release", "--project", str(net_dir / "Driver.csproj"),
+                  "--", str(manifest), str(net_out),
+              ])
+
+              # 4. Dart
+              dart_script = work / "instanced_dart.dart"
+              dart_script.write_text(
+                  """import 'dart:convert';
+          import 'dart:io';
+          import 'package:openskp/openskp.dart';
+
+          void dumpNodes(InstancedNode n, List<List<String>> out) {
+            out.add([n.name, n.definitionName, n.meshResourceId ?? '', n.curveResourceId ?? '']);
+            for (final c in n.children) dumpNodes(c, out);
+          }
+
+          void main(List<String> args) {
+            final paths = File(args[0]).readAsLinesSync().map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+            final lines = <String>[];
+            for (var idx = 0; idx < paths.length; idx++) {
+              final s = SkpFile.open(paths[idx]).buildInstancedScene();
+              final nodes = <List<String>>[];
+              dumpNodes(s.sceneHierarchy, nodes);
+              final materials = <Map<String, dynamic>>[];
+              for (final m in s.gltfMaterials) {
+                final pbr = (m['pbrMetallicRoughness'] as Map<String, dynamic>?) ?? const {};
+                final bcf = (pbr['baseColorFactor'] as List?) ?? const [1.0, 1.0, 1.0, 1.0];
+                final texObj = pbr['baseColorTexture'] as Map<String, dynamic>?;
+                materials.add({
+                  'name': (m['name'] as String?) ?? '',
+                  'rgba': [for (var k = 0; k < 4; k++) ((bcf[k] as num).toDouble() * 255.0).round()],
+                  'double_sided': m['doubleSided'] == true,
+                  'has_tex': texObj != null && texObj['index'] != null,
+                });
+              }
+              lines.add(jsonEncode({
+                'idx': idx,
+                'meshes': [
+                  for (final mr in s.meshResources) {
+                    'id': mr.id,
+                    'def_name': mr.definitionName,
+                    'prims': [for (final pr in mr.primitives) {'mat': pr.materialIndex, 'unpainted_back': pr.unpaintedBack}],
+                  }
+                ],
+                'materials': materials,
+                'nodes': nodes,
+                'curves': [for (final cr in s.curveResources) {'id': cr.id, 'def_name': cr.definitionName, 'count': cr.curves.length}],
+              }));
+            }
+            File(args[1]).writeAsStringSync(lines.join('\\n') + '\\n');
+          }
+          """,
+                  encoding="utf-8",
+              )
+              dart_out = work / "dart.jsonl"
+              subprocess.check_call([
+                  "dart", f"--packages={repo / 'packages/dart/.dart_tool/package_config.json'}",
+                  str(dart_script), str(manifest), str(dart_out),
+              ])
+
+              # 5. C++
+              cpp_dir = work / "cpp_instanced"
+              cpp_dir.mkdir()
+              (cpp_dir / "main.cpp").write_text(
+                  """#include <cmath>
+          #include <cstdio>
+          #include <fstream>
+          #include <sstream>
+          #include <string>
+          #include <vector>
+          #include <openskp/openskp.hpp>
+
+          static std::string jstr(const std::string& s) {
+            std::string out = "\\"";
+            for (unsigned char c : s) {
+              if (c == '"') out += "\\\\\\"";
+              else if (c == '\\\\') out += "\\\\\\\\";
+              else if (c == '\\n') out += "\\\\n";
+              else if (c == '\\r') out += "\\\\r";
+              else if (c == '\\t') out += "\\\\t";
+              else if (c < 0x20) { char b[8]; std::snprintf(b, sizeof(b), "\\\\u%04x", c); out += b; }
+              else out.push_back(static_cast<char>(c));
+            }
+            out.push_back('"');
+            return out;
+          }
+
+          static void dump_nodes(const openskp::InstancedNode& n, std::ostringstream& os, bool& first) {
+            if (!first) os << ',';
+            first = false;
+            os << '[' << jstr(n.name) << ',' << jstr(n.definition_name) << ','
+               << jstr(n.mesh_resource_id.value_or("")) << ','
+               << jstr(n.curve_resource_id.value_or("")) << ']';
+            for (const auto& c : n.children) dump_nodes(c, os, first);
+          }
+
+          int main(int argc, char** argv) {
+            if (argc < 3) return 2;
+            std::ifstream in(argv[1]);
+            std::ofstream out(argv[2], std::ios::binary);
+            std::string line;
+            std::size_t idx = 0;
+            while (std::getline(in, line)) {
+              while (!line.empty() && (line.back() == '\\r' || line.back() == '\\n')) line.pop_back();
+              if (line.empty()) continue;
+              auto s = openskp::SkpFile::open(line).build_instanced_scene();
+              std::ostringstream os;
+              os << "{\\"idx\\":" << idx++ << ",\\"meshes\\":[";
+              for (std::size_t mi = 0; mi < s.mesh_resources.size(); ++mi) {
+                if (mi) os << ',';
+                const auto& mr = s.mesh_resources[mi];
+                os << "{\\"id\\":" << jstr(mr.id) << ",\\"def_name\\":" << jstr(mr.definition_name) << ",\\"prims\\":[";
+                for (std::size_t pi = 0; pi < mr.primitives.size(); ++pi) {
+                  if (pi) os << ',';
+                  const auto& pr = mr.primitives[pi];
+                  os << "{\\"mat\\":" << pr.material_index
+                     << ",\\"unpainted_back\\":" << (pr.unpainted_back ? "true" : "false") << '}';
+                }
+                os << "]}";
+              }
+              os << "],\\"materials\\":[";
+              for (std::size_t gi = 0; gi < s.gltf_materials.size(); ++gi) {
+                if (gi) os << ',';
+                const auto& m = s.gltf_materials[gi];
+                const auto& bcf = m.pbr_metallic_roughness.base_color_factor;
+                os << "{\\"name\\":" << jstr(m.name) << ",\\"rgba\\":["
+                   << static_cast<int>(std::llround(bcf[0] * 255.0)) << ','
+                   << static_cast<int>(std::llround(bcf[1] * 255.0)) << ','
+                   << static_cast<int>(std::llround(bcf[2] * 255.0)) << ','
+                   << static_cast<int>(std::llround(bcf[3] * 255.0)) << "]"
+                   << ",\\"double_sided\\":" << (m.double_sided ? "true" : "false")
+                   << ",\\"has_tex\\":" << (m.pbr_metallic_roughness.base_color_texture.has_value() ? "true" : "false") << '}';
+              }
+              os << "],\\"nodes\\":[";
+              bool first = true;
+              dump_nodes(s.scene_hierarchy, os, first);
+              os << "],\\"curves\\":[";
+              for (std::size_t ci = 0; ci < s.curve_resources.size(); ++ci) {
+                if (ci) os << ',';
+                const auto& cr = s.curve_resources[ci];
+                os << "{\\"id\\":" << jstr(cr.id) << ",\\"def_name\\":" << jstr(cr.definition_name)
+                   << ",\\"count\\":" << cr.curves.size() << '}';
+              }
+              os << "]}";
+              out << os.str() << '\\n';
+            }
+            return 0;
+          }
+          """,
+                  encoding="utf-8",
+              )
+              (cpp_dir / "CMakeLists.txt").write_text(
+                  """cmake_minimum_required(VERSION 3.21)
+          project(instanced_parity_driver LANGUAGES C CXX)
+          add_subdirectory("__CPP_REPO__" openskp_build)
+          add_executable(driver main.cpp)
+          target_link_libraries(driver PRIVATE OpenSkp::OpenSkp)
+          """.replace("__CPP_REPO__", (repo / "packages/cpp").as_posix()),
+                  encoding="utf-8",
+              )
+              cpp_build = cpp_dir / "build"
+              subprocess.check_call([
+                  "cmake", "-S", str(cpp_dir), "-B", str(cpp_build),
+                  "-DOPENSKP_BUILD_TESTS=OFF", "-DCMAKE_BUILD_TYPE=Release",
+              ])
+              subprocess.check_call([
+                  "cmake", "--build", str(cpp_build), "--config", "Release", "--target", "driver", "--parallel", "2",
+              ])
+              cpp_bin = cpp_build / "driver"
+              if not cpp_bin.exists():
+                  cpp_bin = cpp_build / "Release" / "driver.exe"
+              cpp_out = work / "cpp.jsonl"
+              subprocess.check_call([str(cpp_bin), str(manifest), str(cpp_out)])
+
+              # 6. Rust
+              rust_dir = work / "rust_instanced"
+              (rust_dir / "src").mkdir(parents=True)
+              (rust_dir / "Cargo.toml").write_text(
+                  """[package]
+          name = "instanced_parity_driver"
+          version = "0.1.0"
+          edition = "2021"
+
+          [dependencies]
+          openskp = { path = __RUST_REPO__ }
+          """.replace("__RUST_REPO__", json.dumps(str(repo / "packages/rust"))),
+                  encoding="utf-8",
+              )
+              (rust_dir / "src/main.rs").write_text(
+                  """use std::env;
+          use std::fmt::Write as _;
+          use std::fs::{self, File};
+          use std::io::{BufWriter, Write};
+          use openskp::{InstancedNode, ParseOptions, SkpFile};
+
+          fn jstr(s: &str) -> String {
+              let mut out = String::with_capacity(s.len() + 2);
+              out.push('"');
+              for ch in s.chars() {
+                  match ch {
+                      '"' => out.push_str("\\\\\\""),
+                      '\\\\' => out.push_str("\\\\\\\\"),
+                      '\\n' => out.push_str("\\\\n"),
+                      '\\r' => out.push_str("\\\\r"),
+                      '\\t' => out.push_str("\\\\t"),
+                      c if (c as u32) < 0x20 => { let _ = write!(out, "\\\\u{:04x}", c as u32); }
+                      c => out.push(c),
+                  }
+              }
+              out.push('"');
+              out
+          }
+
+          fn dump_nodes(n: &InstancedNode, out: &mut String, first: &mut bool) {
+              if !*first { out.push(','); }
+              *first = false;
+              let _ = write!(
+                  out, "[{},{},{},{}]",
+                  jstr(&n.name), jstr(&n.definition_name),
+                  jstr(n.mesh_resource_id.as_deref().unwrap_or("")),
+                  jstr(n.curve_resource_id.as_deref().unwrap_or("")),
+              );
+              for c in &n.children { dump_nodes(c, out, first); }
+          }
+
+          fn main() -> Result<(), Box<dyn std::error::Error>> {
+              let args: Vec<String> = env::args().collect();
+              let manifest = fs::read_to_string(&args[1])?;
+              let mut w = BufWriter::new(File::create(&args[2])?);
+              let opts = ParseOptions::default();
+              for (idx, line) in manifest.lines().map(str::trim).filter(|l| !l.is_empty()).enumerate() {
+                  let scene = SkpFile::open(line)?.build_instanced_scene(&opts)?;
+                  let mut s = String::new();
+                  let _ = write!(s, "{{\\"idx\\":{idx},\\"meshes\\":[");
+                  for (mi, mr) in scene.mesh_resources.iter().enumerate() {
+                      if mi > 0 { s.push(','); }
+                      let _ = write!(s, "{{\\"id\\":{},\\"def_name\\":{},\\"prims\\":[", jstr(&mr.id), jstr(&mr.definition_name));
+                      for (pi, pr) in mr.primitives.iter().enumerate() {
+                          if pi > 0 { s.push(','); }
+                          let _ = write!(
+                              s, "{{\\"mat\\":{},\\"unpainted_back\\":{}}}",
+                              pr.material_index, if pr.unpainted_back { "true" } else { "false" }
+                          );
+                      }
+                      s.push_str("]}");
+                  }
+                  s.push_str("],\\"materials\\":[");
+                  for (gi, m) in scene.gltf_materials.iter().enumerate() {
+                      if gi > 0 { s.push(','); }
+                      let bcf = m.pbr_metallic_roughness.base_color_factor;
+                      let has_tex = m.pbr_metallic_roughness.base_color_texture.is_some();
+                      let _ = write!(
+                          s, "{{\\"name\\":{},\\"rgba\\":[{},{},{},{}],\\"double_sided\\":{},\\"has_tex\\":{}}}",
+                          jstr(&m.name),
+                          (bcf[0] * 255.0).round() as i32, (bcf[1] * 255.0).round() as i32,
+                          (bcf[2] * 255.0).round() as i32, (bcf[3] * 255.0).round() as i32,
+                          if m.double_sided { "true" } else { "false" },
+                          if has_tex { "true" } else { "false" },
+                      );
+                  }
+                  s.push_str("],\\"nodes\\":[");
+                  let mut first = true;
+                  dump_nodes(&scene.scene_hierarchy, &mut s, &mut first);
+                  s.push_str("],\\"curves\\":[");
+                  for (ci, cr) in scene.curve_resources.iter().enumerate() {
+                      if ci > 0 { s.push(','); }
+                      let _ = write!(s, "{{\\"id\\":{},\\"def_name\\":{},\\"count\\":{}}}", jstr(&cr.id), jstr(&cr.definition_name), cr.curves.len());
+                  }
+                  s.push_str("]}");
+                  writeln!(w, "{s}")?;
+              }
+              Ok(())
+          }
+          """,
+                  encoding="utf-8",
+              )
+              subprocess.check_call([
+                  "cargo", "build", "--release", "-j", "2",
+                  "--manifest-path", str(rust_dir / "Cargo.toml"),
+                  "--target-dir", str(rust_dir / "target"),
+              ])
+              rust_bin = rust_dir / "target/release/instanced_parity_driver"
+              if not rust_bin.exists():
+                  rust_bin = rust_dir / "target/release/instanced_parity_driver.exe"
+              rust_out = work / "rust.jsonl"
+              subprocess.check_call([str(rust_bin), str(manifest), str(rust_out)])
+
+              def load_records(path: pathlib.Path):
+                  return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+              port_outputs = {
+                  "ts": load_records(ts_out),
+                  "dotnet": load_records(net_out),
+                  "dart": load_records(dart_out),
+                  "cpp": load_records(cpp_out),
+                  "rust": load_records(rust_out),
+              }
+
+              failures = []
+              for idx, (label, _) in enumerate(fixtures):
+                  py_rec = py_records[idx]
+                  file_ok = True
+                  for port, recs in port_outputs.items():
+                      errs = check_order_parity(label, port, py_rec, recs[idx])
+                      if errs:
+                          failures.extend(errs)
+                          file_ok = False
+                  if file_ok:
+                      print(
+                          f"  PASS [instanced-order]: {label} "
+                          f"(meshes={len(py_rec['meshes'])}, "
+                          f"prims={sum(len(m['prims']) for m in py_rec['meshes'])}, "
+                          f"mats={len(py_rec['materials'])}, "
+                          f"nodes={len(py_rec['nodes'])}; all 6 ports match by position)"
+                      )
+
+              if failures:
+                  print("\nINSTANCED-SCENE ORDER PARITY CHECK FAILED:", file=sys.stderr)
+                  for f in failures:
+                      print(f"  - {f}", file=sys.stderr)
+                  sys.exit(1)
+
+              print(f"\nAll 6 ports passed instanced-scene order parity checks across all {len(fixtures)} models.")
+          PY
+
   required:
     name: Writer Parity CI required
     needs: [changes, cross-writer]

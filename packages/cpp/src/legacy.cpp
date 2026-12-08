@@ -2357,7 +2357,7 @@ void fill(GeometryBuilder& b,
           }
         }
       }
-      b.faces[s] = std::move(f);
+      b.add_face(s, std::move(f));
     } else if (v->k == "instance") {
       RawInstance i;
       if (v->native_pid) i.id = v->native_pid;

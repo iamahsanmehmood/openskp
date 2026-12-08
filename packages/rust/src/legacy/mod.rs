@@ -1050,7 +1050,7 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                 f.attribute_dicts = extract_legacy_attribute_dictionaries(v.attrs, slots);
                 f.typed_attribute_dicts =
                     extract_legacy_typed_attribute_dictionaries(v.attrs, slots);
-                b.faces.insert(s as EntityId, f);
+                b.add_face(s as EntityId, f);
             }
             LegacyKind::Instance => {
                 let dicts = extract_legacy_attribute_dictionaries(v.attrs, slots);

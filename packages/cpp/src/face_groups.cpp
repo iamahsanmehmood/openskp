@@ -366,9 +366,11 @@ FilteredGltfTextures filter_gltf_textures(
   return out;
 }
 
-std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const GeometryBuilder& b,
-                                                  const FaceGroupContext& ctx) {
-  std::map<GroupKey, Group> groups;
+std::vector<std::pair<GroupKey, Group>> build_local_face_groups(const RawParsed& parsed,
+                                                                const GeometryBuilder& b,
+                                                                const FaceGroupContext& ctx) {
+  std::vector<std::pair<GroupKey, Group>> groups;
+  std::map<GroupKey, std::size_t> group_index;
   const auto fallback_back = ctx.fallback_back_color.value_or(ctx.fallback_color);
 
   // Built once per definition, not per face: rebuilding it inside the loop
@@ -376,8 +378,19 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
   std::map<EntityId, Vertex> vv;
   for (auto& x : b.vertices) vv[x.first] = {x.first, x.second[0], x.second[1], x.second[2]};
 
-  for (auto& fv : b.faces) {
-    auto& f = fv.second;
+  std::vector<const RawFace*> ordered_faces;
+  ordered_faces.reserve(b.faces.size());
+  if (!b.face_order.empty()) {
+    for (const auto fid : b.face_order) {
+      auto it = b.faces.find(fid);
+      if (it != b.faces.end()) ordered_faces.push_back(&it->second);
+    }
+  } else {
+    for (const auto& fv : b.faces) ordered_faces.push_back(&fv.second);
+  }
+
+  for (const RawFace* fp : ordered_faces) {
+    const auto& f = *fp;
     if (!ctx.options.include_hidden && f.hidden) continue;
     auto front_mat = find_material(parsed, f.material_id);
     if (!front_mat) front_mat = ctx.fallback_material;
@@ -410,7 +423,12 @@ std::map<GroupKey, Group> build_local_face_groups(const RawParsed& parsed, const
     const auto add_side = [&](const GroupKey& key, bool reverse,
                               const std::optional<std::array<double, 9>>& uv_transform,
                               double tile_w, double tile_h) {
-      auto& group = groups[key];
+      auto gi = group_index.find(key);
+      if (gi == group_index.end()) {
+        gi = group_index.emplace(key, groups.size()).first;
+        groups.emplace_back(key, Group{});
+      }
+      auto& group = groups[gi->second].second;
       const Vec3 side_normal = reverse ? Vec3{-f.normal[0], -f.normal[1], -f.normal[2]} : f.normal;
       const std::int64_t nx = quantize_normal(side_normal[0]);
       const std::int64_t ny = quantize_normal(side_normal[1]);

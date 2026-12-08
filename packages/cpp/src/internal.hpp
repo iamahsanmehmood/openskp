@@ -105,7 +105,22 @@ struct GeometryBuilder {
   // Curve id -> its analytic arc, for the curves that are arcs.
   std::map<EntityId, RawArcFrame> arc_curves;
   std::map<EntityId, RawFace> faces;
+  // Face entity ids in the order they were first encountered in the source
+  // file (VFF TLV order or classic entity order). `faces` above is a std::map
+  // (sorted by EntityId), so `build_local_face_groups` iterates this vector
+  // instead to match Python's insertion-ordered dict.
+  std::vector<EntityId> face_order;
   std::vector<RawInstance> instances;
+
+  void add_face(EntityId id, RawFace face) {
+    auto [it, inserted] = faces.try_emplace(id, std::move(face));
+    if (inserted) {
+      face_order.push_back(id);
+    } else {
+      it->second = std::move(face);
+    }
+  }
+
   std::vector<SectionPlane> section_planes;
   std::vector<TextEntity> texts;
   std::vector<Dimension> dimensions;
