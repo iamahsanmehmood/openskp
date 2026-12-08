@@ -5,6 +5,16 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Pre-2014 classic `CImage` records and overstated definition counts:**
+  `LegacyReaders.readImage` now gates the 16-byte GUID on `ar.ver >= 14`
+  (SketchUp 2014+, matching `CComponentInstance` and `CGroup`) and the
+  source-path string on `ar.ver >= 5` (or an inline string marker), and the
+  classic definition loop stops when `definitionStartsAt` is false so files
+  whose declared definition count exceeds the following definitions do not
+  misread the root entity count (**Changed results:** previously refused or
+  truncated SketchUp 4/7/8 files with images or overstated definition counts
+  now parse cleanly; existing files are unchanged) (#853).
+
 - **Hard-edge vertex normals:** `buildLocalFaceGroups` now includes the
   face side's normal (quantized to 6 decimal places, ties-to-even) in the
   vertex deduplication key, so faces meeting at a hard edge whose UVs

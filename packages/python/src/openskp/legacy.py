@@ -1108,23 +1108,23 @@ def _read_thumbnail(ar, r):
 def _read_image(ar, r):
     """CImage: an Image entity — instance-shaped: a back-ref to the
     (already walked) CComponentDefinition holding the image's face and
-    texture, a 3x4 placement, a constant 1.0, the source path string
-    (empty in every sample), and a 16-byte GUID. It appears as a normal
-    entity-list item inside the definition that owns the image (typically
-    a face-me/photo definition), whose own tail the ordinary definition
-    reader then consumes. Calibrated byte-exact on two real files — an
-    80 MB v18 and a 661 MB v17 — both previously rejected outright with
-    "no reader for class CImage"."""
+    texture, a 3x4 placement, a constant 1.0, an optional source path
+    string (from SketchUp 5 onward), and a 16-byte GUID (from SketchUp
+    2014 / ver >= 14 onward, matching CComponentInstance and CGroup;
+    #853). It appears as a normal entity-list item inside the definition
+    that owns the image (typically a face-me/photo definition) or at the
+    model root, whose own tail the ordinary definition reader then
+    consumes."""
     _preamble(ar, r)
     db = _drawbase(ar, r)
     ds, dn, _ = ar.read_object(r)             # the image's definition
     xform = r.f64s(12)
     r.f64()                                    # constant 1.0
-    src_path = r.utf16()                       # source path
-    guid = r.raw(16)
+    src_path = r.utf16() if (ar.ver >= _FIRST_NAMED_INSTANCE or r.peek(3) == _STR_MARKER) else ''
+    guid = r.raw(16) if ar.ver >= 14 else b''
     return {'k': 'image', 'db': db, 'def': ds, 'xform': xform,
             'path': src_path,
-            'guid': _guid_from_windows_bytes(guid)}
+            'guid': _guid_from_windows_bytes(guid) if len(guid) == 16 else ''}
 
 
 def _read_relationship(ar, r):
@@ -2487,7 +2487,13 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
                 r.pos = root_count_at
     if def_count > 1_000_000:
         raise LegacyParseError("implausible definition count")
+    # Older SketchUp files (e.g. v7) can write a definition count that is
+    # higher than the definitions that actually follow, jumping straight to
+    # the root entity count (#853). Stop once the cursor no longer points at
+    # a CComponentDefinition record so the root count is not misread.
     for _ in range(def_count):
+        if not _definition_starts_at(ar, r.pos):
+            break
         ar.read_object(r, expect='CComponentDefinition')
 
     # trailing definitions, back-to-back

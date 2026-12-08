@@ -1375,20 +1375,26 @@ function readThumbnail(ar: Archive, r: R): any {
 
 /** CImage: an Image entity - instance-shaped: a back-ref to the (already
  * walked) CComponentDefinition holding the image's face and texture, a 3x4
- * placement, a constant 1.0, the source path string (empty in every
- * sample), and a 16-byte GUID. It appears as a normal entity-list item
- * inside the definition that owns the image (typically a face-me/photo
- * definition), whose own tail the ordinary definition reader then
- * consumes. */
+ * placement, a constant 1.0, an optional source path string (SketchUp 5+),
+ * and a 16-byte GUID (SketchUp 2014+ / ver >= 14, matching
+ * CComponentInstance and CGroup; #853). */
 function readImage(ar: Archive, r: R): any {
   preamble(ar, r);
   const db = drawbase(ar, r);
   const [ds] = ar.readObject(r); // the image's definition
   const xform = r.f64s(12);
   r.f64(); // constant 1.0
-  r.utf16(); // source path
-  const guid = r.raw(16);
-  return { k: 'image', db, def: ds, xform, guid: guidFromWindowsBytes(guid) };
+  if (ar.ver >= FIRST_NAMED_INSTANCE || bytesEqual(r.peek(3), STR_MARKER)) {
+    r.utf16(); // source path (SketchUp 5+)
+  }
+  const guid = ar.ver >= 14 ? r.raw(16) : new Uint8Array(0);
+  return {
+    k: 'image',
+    db,
+    def: ds,
+    xform,
+    guid: guid.length === 16 ? guidFromWindowsBytes(guid) : '',
+  };
 }
 
 /** A reference-to-entity tag: dimension connection points and text leader
@@ -2517,7 +2523,14 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
   if (defCount > 1_000_000) {
     throw new LegacyParseError('implausible definition count');
   }
+  // Older SketchUp files (e.g. v7) can write a definition count that is
+  // higher than the definitions that actually follow, jumping straight to
+  // the root entity count (#853). Stop once the cursor no longer points at
+  // a CComponentDefinition record so the root count is not misread.
   for (let i = 0; i < defCount; i++) {
+    if (!definitionStartsAt(ar, r.data, r.pos)) {
+      break;
+    }
     ar.readObject(r, 'CComponentDefinition');
   }
 

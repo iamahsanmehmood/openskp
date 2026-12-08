@@ -855,16 +855,22 @@ impl<'a> Archive<'a> {
             "CImage" => {
                 // An Image entity - instance-shaped: a back-ref to the
                 // (already walked) CComponentDefinition holding the image's
-                // face and texture, a 3x4 placement, a constant 1.0, the
-                // source path string, and a 16-byte GUID.
+                // face and texture, a 3x4 placement, a constant 1.0, an
+                // optional source path string (SketchUp 5+), and a 16-byte
+                // GUID (SketchUp 2014+ / ver >= 14, matching
+                // CComponentInstance and CGroup; #853).
                 self.preamble()?;
                 v.k = LegacyKind::Image;
                 self.draw(v)?;
                 v.def = self.object(None)?.slot;
                 v.xf = self.r.f64s(12)?;
                 self.r.f64()?; // constant 1.0
-                self.r.utf16()?; // source path
-                v.guid = guid_from_windows_bytes(self.r.raw(16)?)?;
+                if self.ver >= FIRST_NAMED_INSTANCE || self.r.marker() {
+                    self.r.utf16()?; // source path (SketchUp 5+)
+                }
+                if legacy_instance_has_guid(self.ver) {
+                    v.guid = guid_from_windows_bytes(self.r.raw(16)?)?;
+                }
             }
             "CRelationship" => {
                 // two object pointers binding an annotation to the entity it
@@ -2006,7 +2012,14 @@ fn walk_model_on(
     if dc > 1_000_000 {
         return Err(Error::runtime("invalid definition count"));
     }
+    // Older SketchUp files (e.g. v7) can write a definition count that is
+    // higher than the definitions that actually follow, jumping straight to
+    // the root entity count (#853). Stop once the cursor no longer points at
+    // a CComponentDefinition record so the root count is not misread.
     for _ in 0..dc {
+        if !definition_starts_at(ar, ar.r.p) {
+            break;
+        }
         ar.object(Some("CComponentDefinition"))?;
     }
     let cs = ar.class_slot.get("CComponentDefinition").copied();

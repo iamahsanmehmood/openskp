@@ -1098,22 +1098,18 @@ struct Archive {
     } else if (n == "CImage") {
       // CImage: an Image entity - instance-shaped: a back-ref to the
       // (already walked) CComponentDefinition holding the image's face
-      // and texture, a 3x4 placement, a constant 1.0, the source path
-      // string (empty in every sample), and a 16-byte GUID. It appears as
-      // a normal entity-list item inside the definition that owns the
-      // image (typically a face-me/photo definition), whose own tail the
-      // ordinary definition reader then consumes. Its parsed value is
-      // never consumed downstream - it exists purely so the byte stream
-      // stays aligned.
+      // and texture, a 3x4 placement, a constant 1.0, an optional source
+      // path string (SketchUp 5+), and a 16-byte GUID (SketchUp 2014+ /
+      // ver >= 14, matching CComponentInstance and CGroup; #853).
       preamble(v.get());
       v->k = "image";
       draw(*v);
       auto q = object();
       v->def = std::get<0>(q);
       v->xf = r.f64s(12);
-      r.f64();    // constant 1.0
-      r.utf16();  // source path
-      v->guid = guid_from_windows_bytes(r.raw(16));
+      r.f64();                                                  // constant 1.0
+      if (ver >= kFirstNamedInstance || r.marker()) r.utf16();  // source path (SketchUp 5+)
+      if (legacy_instance_has_guid(ver)) v->guid = guid_from_windows_bytes(r.raw(16));
     } else if (n == "CRelationship") {
       // two object pointers (small maps: two u16 back-refs - which read
       // like the "u32" of the public notes; big maps escalate them to
@@ -1981,7 +1977,14 @@ WalkResult walk_model_on(Archive& ar, const ByteBuffer& data, int ver, size_t st
     }
   }
   if (dc > 1000000) throw std::runtime_error("invalid definition count");
-  while (dc--) ar.object("CComponentDefinition");
+  // Older SketchUp files (e.g. v7) can write a definition count that is
+  // higher than the definitions that actually follow, jumping straight to
+  // the root entity count (#853). Stop once the cursor no longer points at
+  // a CComponentDefinition record so the root count is not misread.
+  while (dc--) {
+    if (!definition_starts_at(ar, ar.r.p)) break;
+    ar.object("CComponentDefinition");
+  }
   auto cs = ar.class_slot.find("CComponentDefinition");
   while (ar.r.p + 2 <= data.size()) {
     auto t = read_u16(data, ar.r.p);
