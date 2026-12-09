@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: ZIP64 output for >4 GiB purged `.skp` results (`openskp.purge` and `openskp purge`) (#825, #731)
+
+- Extended `openskp.purge` (`packages/python/src/openskp/purge.py`, documented in `docs/PURGE.md`) so purged SketchUp 2021+ (VFF) files whose `model.dat` (or compressed archive / entry count) still exceeds 4 GiB write valid ZIP64 archives with `0063 >= 1` container high-size words instead of failing:
+  - Writes 20-byte ZIP64 local extra fields (`0x0001` with 64-bit uncompressed/compressed sizes and `0xFFFFFFFF` local header sentinels) and Central Directory ZIP64 extra fields (`version_made=45`, `version_needed=45`, overflowing fields in APPNOTE 4.5.3 order), matching SketchUp's >4 GiB VFF archive layout.
+  - Emits ZIP64 End of Central Directory (`PK\x06\x06`) and ZIP64 EOCD Locator (`PK\x06\x07`, with offsets relative to the VFF ZIP start) when entry count, central directory size, or central directory offset reaches ZIP64 limits.
+  - Streams both kept `7C15` definition payloads (`_Stream.iter_read`) and untouched ZIP entries (`_ArchiveWriter.copy_from`) in 16 MiB chunks so >4 GiB inputs and >4 GiB outputs stay in bounded memory.
+
 ### Added — Python example: a parametric staircase written with `create()` (#798)
 
 - `examples/python/staircase.py` writes a straight staircase from a total rise, a step count, a run per step and a width: one `Step` component definition placed once per step, two `Stringer` instances on a `Stringers` tag, and a wood material. `python examples/python/staircase.py --rise 108 --steps 15 --output stairs.skp` gives 15 steps with 7.2 in. risers. Example and test only; no library code changes.

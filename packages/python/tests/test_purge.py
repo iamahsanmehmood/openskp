@@ -1087,3 +1087,139 @@ def test_cli_purge_errors(tmp_path, capsys):
     assert openskp.main(["purge", str(PRE_2021), str(tmp_path / "out.skp")]) == 1
     assert "not a SketchUp 2021+ file" in capsys.readouterr().err
     assert not (tmp_path / "out.skp").exists()
+
+
+def test_size_fields_and_stream_container_over_4gib():
+    import io
+    from openskp.purge import _F401, _Stream, _size_fields
+
+    for payload_size, expected_high in [
+        (10, 0),
+        (0xFFFFFFFF, 0),
+        (1 << 32, 1),
+        ((1 << 32) + 12345, 1),
+        ((2 << 32) + 99, 2),
+    ]:
+        low, rec = _size_fields(payload_size)
+        assert low == (payload_size & 0xFFFFFFFF)
+        tag, rsz, high = struct.unpack("<HII", rec)
+        assert (tag, rsz, high) == (0x0063, 4, expected_high)
+        header_bytes = struct.pack("<HI", _F401, low) + rec
+        s = _Stream(io.BytesIO(header_bytes), 6 + payload_size)
+        assert s.container(_F401) == 6 + payload_size
+
+
+def test_archive_writer_zip64_entry_and_eocd64(tmp_path):
+    from openskp.purge import (
+        _ZIP64_EOCD,
+        _ZIP64_EOCD_STRUCT,
+        _ZIP64_LIMIT,
+        _ZIP64_LOCATOR,
+        _ZIP64_LOCATOR_STRUCT,
+        _ArchiveWriter,
+    )
+
+    preamble = b"VFF_PREAMBLE_69_BYTES_" + b"\x00" * 47
+    assert len(preamble) == 69
+
+    # Case 1: entry uncompressed size triggers ZIP64 while compressed size,
+    # offset, CD size, and entry count stay under the limit -> matches
+    # SketchUp's >4 GiB model.dat layout (ZIP64 local+CD extra, no EOCD64).
+    p1 = tmp_path / "entry_z64_only.skp"
+    big_text = b"A" * 1024  # compresses to ~16 bytes (< 256), uncompressed 1024 (>= 256)
+    small_text = b"hello"
+    with open(p1, "wb") as fp:
+        fp.write(preamble)
+        w = _ArchiveWriter(fp, zip64_limit=256, zip64_count_limit=100)
+        zi_small = zipfile.ZipInfo("meta/meta.dat")
+        zi_small.compress_type = zipfile.ZIP_DEFLATED
+        w.stream(zi_small, b"meta/meta.dat", [small_text])
+        zi_big = zipfile.ZipInfo("model.dat")
+        zi_big.compress_type = zipfile.ZIP_DEFLATED
+        assert w.stream(zi_big, b"model.dat", [big_text]) == len(big_text)
+        w.finish()
+
+    raw1 = p1.read_bytes()
+    assert _ZIP64_EOCD not in raw1
+    assert _ZIP64_LOCATOR not in raw1
+    with zipfile.ZipFile(p1) as zf:
+        assert zf.read("meta/meta.dat") == small_text
+        assert zf.read("model.dat") == big_text
+        info_big = zf.getinfo("model.dat")
+        assert info_big.extract_version == 45
+        assert info_big.create_version == 45
+        assert info_big.file_size == len(big_text)
+        # Verify local header wrote 0xFFFFFFFF sentinels + 20-byte ZIP64 extra
+        lh_off = info_big.header_offset
+        _, _, _, _, _, _, _, lh_c, lh_u, nlen, xlen = struct.unpack_from("<IHHHHHIIIHH", raw1, lh_off)
+        assert (lh_c, lh_u, xlen) == (_ZIP64_LIMIT, _ZIP64_LIMIT, 20)
+        xtag, xsz, x_u, x_c = struct.unpack_from("<HHQQ", raw1, lh_off + 30 + nlen)
+        assert (xtag, xsz, x_u, x_c) == (0x0001, 16, len(big_text), info_big.compress_size)
+
+    # Case 2: offset + CD offset + entry count trigger ZIP64 EOCD + Locator
+    # (verifying relative offset to VFF preamble works with zipfile.ZipFile).
+    p2 = tmp_path / "eocd64_full.skp"
+    payloads = [
+        ("a.bin", bytes(range(256)) * 2),
+        ("b.bin", bytes(range(255, -1, -1)) * 2),
+        ("c.bin", b"final-entry-after-offset-limit"),
+    ]
+    with open(p2, "wb") as fp:
+        fp.write(preamble)
+        w = _ArchiveWriter(fp, zip64_limit=200, zip64_count_limit=2)
+        for name, data in payloads:
+            zi = zipfile.ZipInfo(name)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            assert w.stream(zi, name.encode("utf-8"), [data]) == len(data)
+        w.finish()
+
+    raw2 = p2.read_bytes()
+    e64_pos = raw2.rfind(_ZIP64_EOCD)
+    loc_pos = raw2.rfind(_ZIP64_LOCATOR)
+    assert e64_pos > len(preamble)
+    assert loc_pos == e64_pos + _ZIP64_EOCD_STRUCT.size
+    _, _, rel_e64, total_disks = _ZIP64_LOCATOR_STRUCT.unpack_from(raw2, loc_pos)
+    assert rel_e64 == e64_pos - len(preamble)
+    assert total_disks == 1
+    with zipfile.ZipFile(p2) as zf:
+        assert zf.testzip() is None
+        for name, data in payloads:
+            assert zf.read(name) == data
+
+
+def test_purge_zip64_roundtrip_and_re_purge(tmp_path, monkeypatch):
+    import sys
+    from openskp.health import health_report
+
+    purge_mod = sys.modules["openskp.purge"]
+
+    src = _build(tmp_path / "bloated.skp")
+    dst1 = tmp_path / "purged_z64.skp"
+    dst2 = tmp_path / "purged_z64_again.skp"
+
+    # Lower ZIP64 threshold so model.dat and CD offsets exercise full ZIP64
+    # output (local extra, CD extra, ZIP64 EOCD + Locator) end-to-end.
+    monkeypatch.setattr(purge_mod, "_ZIP64_LIMIT", 512)
+    monkeypatch.setattr(purge_mod, "_ZIP64_COUNT_LIMIT", 2)
+
+    r1 = purge(src, dst1)
+    assert r1.written is True
+    assert r1.definitions_removed == 2
+    assert r1.materials_removed == 3
+    raw = dst1.read_bytes()
+    assert purge_mod._ZIP64_EOCD in raw
+    assert purge_mod._ZIP64_LOCATOR in raw
+
+    with zipfile.ZipFile(dst1) as zf:
+        assert zf.testzip() is None
+    assert _names(dst1) == (USED_DEFINITIONS, USED_MATERIALS)
+    assert health_report(dst1).verdict == "fine"
+
+    # Purging the ZIP64 archive a second time must read it back cleanly
+    # (including copy_from on ZIP64-offset entries) with zero further removals.
+    r2 = purge(dst1, dst2)
+    assert r2.written is True
+    assert r2.definitions_removed == 0
+    assert r2.materials_removed == 0
+    assert _names(dst2) == (USED_DEFINITIONS, USED_MATERIALS)
+    assert health_report(dst2).verdict == "fine"
