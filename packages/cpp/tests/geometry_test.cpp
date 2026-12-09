@@ -335,6 +335,23 @@ TEST(Geometry, AttributeDictionariesLeaveUnrecognizedValueTagAsNull) {
   EXPECT_EQ(dicts.at("fbd-einfo").at("mystery").to_string(), "");
 }
 
+TEST(Geometry, ExtractsTheFromPositionOfAVffConstructionPoint) {
+  using test::f64s;
+  auto builder = geometry(concat({
+      tlv("9213", concat({tlv("6C42", concat({tlv("6D42", f64s({-10, 40, 0})), tlv("6E42", f64s({20, 25, 0})),
+                                              tlv("6F42", {1})})),
+                          // From the origin: a zero from position, but still drawn as a line.
+                          tlv("6C42", concat({tlv("6D42", f64s({-10, 25, 0})), tlv("6E42", f64s({0, 0, 0})),
+                                              tlv("6F42", {1})}))})),
+  }));
+  ASSERT_EQ(builder.construction_points.size(), 2u);
+  EXPECT_TRUE(builder.construction_points[0].display_as_line);
+  EXPECT_NEAR(builder.construction_points[0].from_position[0], 20.0, 1e-9);
+  EXPECT_NEAR(builder.construction_points[0].from_position[1], 25.0, 1e-9);
+  EXPECT_TRUE(builder.construction_points[1].display_as_line);
+  EXPECT_NEAR(builder.construction_points[1].from_position[0], 0.0, 1e-9);
+}
+
 TEST(Geometry, ExtractsVffConstructionPointAndLine) {
   using test::f64s;
   auto builder = geometry(concat({
@@ -344,6 +361,8 @@ TEST(Geometry, ExtractsVffConstructionPointAndLine) {
                           tlv("6942", tlv("6A42", f64s({0, 0, 4, 0, 0, 1, -1e30, 1e30})))})),
   }));
   ASSERT_EQ(builder.construction_points.size(), 1u);
+  // A clear 6F42 flag: not drawn as a line.
+  EXPECT_FALSE(builder.construction_points[0].display_as_line);
   EXPECT_NEAR(builder.construction_points[0].position[0], 1.0, 1e-9);
   EXPECT_NEAR(builder.construction_points[0].position[1], 2.0, 1e-9);
   EXPECT_NEAR(builder.construction_points[0].position[2], 3.0, 1e-9);

@@ -127,6 +127,8 @@ draws every one of them.
 | `9213` | **CPoint list** | Container | Construction/guide points in this definition |
 | `6C42` | **CConstructionPoint** | Container | Guide point entity |
 | `6D42` | Point position | 24B: 3×`float64` | X, Y, Z (inches) |
+| `6E42` | From position | 24B: 3×`float64` | The point the guide was measured from (inches); zeros without one |
+| `6F42` | Display as line | u8 | `1` when SketchUp draws a dashed leader back to `6E42` (Tape Measure points), `0` otherwise |
 
 ### 3.2 Topology Tags
 

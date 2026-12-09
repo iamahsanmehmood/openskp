@@ -436,13 +436,22 @@ void collect_geometry(const std::vector<TlvNode>& es, GeometryBuilder& b) {
         b.construction_lines.push_back(std::move(cl));
       }
     } else if (e.tag == "6C42") {
-      // VFF CConstructionPoint (list `9213`): 6D42 position, 6E42 a second
-      // 3×f64 block (often zeros, not decoded), 6F42 u8.
+      // VFF CConstructionPoint (list `9213`): 6D42 position, 6E42 the from
+      // position, 6F42 u8 set when SketchUp draws the point as a line back to
+      // it (SketchUp 2027 ground truth: a Tape Measure point from the origin
+      // stores a zero 6E42 with the flag set; Ruby's add_cpoint stores zeros
+      // and a clear flag).
       auto* p = find_node(e.children, "6D42");
       if (p && p->payload.size() >= 24) {
         ConstructionPoint cp;
         cp.persistent_id = entity_id(e).value_or(0);
         cp.position = {read_f64(p->payload, 0), read_f64(p->payload, 8), read_f64(p->payload, 16)};
+        if (auto* from = find_node(e.children, "6E42"); from && from->payload.size() >= 24) {
+          cp.from_position = {read_f64(from->payload, 0), read_f64(from->payload, 8), read_f64(from->payload, 16)};
+        }
+        if (auto* flag = find_node(e.children, "6F42"); flag && !flag->payload.empty()) {
+          cp.display_as_line = flag->payload[0] != 0;
+        }
         read_guide_drawbase(e, cp);
         b.construction_points.push_back(std::move(cp));
       }
