@@ -12,6 +12,7 @@
 
 pub mod codegen;
 pub mod create;
+pub mod create_vff;
 pub mod dae_export;
 pub mod dxf_export;
 pub mod edit;

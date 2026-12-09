@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `add_material(..., opacity=nan)` was accepted by `create()` and by `create_vff()`, and `add_texture_material` / `add_texture_material_bytes` by `create()`. All of them now raise `SkpWriteError`.
 - **Changed results:** none for finite input; the bytes written are the same.
 
+### Added — Rust: SketchUp 2021+ VFF writer (`create_vff()`) (#285, #862)
+
+- Added a native SketchUp 2021+ VFF writer to `packages/rust` (`create_vff::create_vff`, `VffBuilder`, `build_blank_vff()`, `ComponentDefinitionBuilder`) matching the Python `create_vff()` and TypeScript `createVff()` feature set: faces with holes and auto-triangulation, solid and PNG/JPEG textured materials (with pure-Rust PNG including 16-bit greyscale and baseline/extended/progressive 8-bit JPEG average-colour decoding) and attribute dictionaries, positioned front/back UVs, tags/layers, component definitions with seeded deterministic GUIDs, groups and nested placements, circles, arcs, polylines, all typed attribute values on models/definitions/instances/groups/faces/layers/materials (written into `materials/<folder>/material.xml` under `<n0:AttributeDictionaries>`), leader and screen texts, linear dimensions, construction lines/points, section planes, camera, and scenes with hidden tags.
+- Builds the empty 2021+ VFF document completely in code (`build_blank_vff()`), reusing the existing in-tree `deflate`, `zip::crc32`, TLV and legacy `create` option types. No `.skp` file, rendered SketchUp thumbnail, or byte blob is shipped or read at run time; `tests/vff_package_guard_test.rs` scans `src/` for `.skp` files and long hex/base64 blobs and checks the canonical blank-document SHA-256 digests.
+- Added Rust as the fourth writer in the 2021+ VFF section of `.github/workflows/ci-writer-parity.yml` for the four blank-document scenarios (05, template extension, follows with the template API in the follow-up PR): seeded output matches Python with 0 masked bytes, unseeded output differs only in model/definition/instance GUIDs and timestamps, and parsed-model summaries match.
+
 ### Added — Python: ZIP64 output for >4 GiB purged `.skp` results (`openskp.purge` and `openskp purge`) (#825, #731)
 
 - Extended `openskp.purge` (`packages/python/src/openskp/purge.py`, documented in `docs/PURGE.md`) so purged SketchUp 2021+ (VFF) files whose `model.dat` (or compressed archive / entry count) still exceeds 4 GiB write valid ZIP64 archives with `0063 >= 1` container high-size words instead of failing:

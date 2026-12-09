@@ -38,7 +38,7 @@
 
 mod archive;
 pub(crate) mod blank_document;
-mod geometry;
+pub(crate) mod geometry;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
