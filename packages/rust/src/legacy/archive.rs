@@ -835,22 +835,18 @@ impl<'a> Archive<'a> {
                 self.r.skip(137)?;
                 self.r.u16()?;
                 self.r.utf16()?;
-                self.r.skip(if self.ver >= 6 { 33 } else { 10 })?;
+                self.r.skip(if self.ver >= 6 { 33 } else { 8 })?;
             }
             "CThumbnail" => {
-                self.preamble()?;
                 if self.ver < FIRST_V4 {
-                    // SketchUp 3: a fixed 129-byte camera block, no name, no
-                    // image.
+                    // SketchUp 3: no entity preamble; a fixed 129-byte inline
+                    // camera block followed by the CDib thumbnail pointer.
                     self.r.skip(129)?;
                 } else {
+                    self.preamble()?;
                     self.object(Some("CCamera"))?;
-                    // SketchUp 4 and 5 end the thumbnail with its camera: no
-                    // trailing image pointer (not even a null one).
-                    if self.ver >= 6 {
-                        self.object(Some("CDib"))?;
-                    }
                 }
+                self.object(Some("CDib"))?;
             }
             "CImage" => {
                 // An Image entity - instance-shaped: a back-ref to the
@@ -1572,8 +1568,13 @@ impl<'a> Archive<'a> {
             at + 19 <= d.len() && d[at + 16] == 255 && d[at + 17] == 254 && d[at + 18] == 255
         };
         if !marker_after_guid(self.r.p) {
-            if let Some(skip) = (1..=4).find(|&skip| marker_after_guid(self.r.p + skip)) {
-                self.r.p += skip;
+            for skip in [-1_isize, 1, -2, 2, -3, 3, -4, 4] {
+                if let Some(at) = self.r.p.checked_add_signed(skip) {
+                    if marker_after_guid(at) {
+                        self.r.p = at;
+                        break;
+                    }
+                }
             }
         }
         v.guid = guid_from_windows_bytes(self.r.raw(16)?)?;
@@ -1677,6 +1678,12 @@ impl<'a> Archive<'a> {
                         return Err(e);
                     }
                     if root {
+                        if v.is_empty() {
+                            return Err(Error::runtime(format!(
+                                "root entity list unreadable (declared {n}, read 0): {}",
+                                e.message
+                            )));
+                        }
                         // over-declared root counts run into the document
                         // tail - stop
                         self.r.p = save;

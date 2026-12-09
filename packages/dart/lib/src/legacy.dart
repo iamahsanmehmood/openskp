@@ -1018,7 +1018,7 @@ class LegacyReaders {
 
   /// [preamble] for the entity types that carry NO attribute-container
   /// pointer in a SketchUp 3 file: vertex, loop, edge-use, curve, arc-curve,
-  /// font, material, layer. (Edge, face, definition, instance and thumbnail
+  /// font, material, layer, thumbnail. (Edge, face, definition and instance
   /// still open with one.)
   static PreambleResult earlyPreamble(Archive ar, LR r) {
     if (ar.ver < firstV4) return PreambleResult(null, 0);
@@ -1633,22 +1633,18 @@ class LegacyReaders {
     r.raw(137);
     r.u16();
     r.utf16();
-    r.raw(ar.ver >= 6 ? 33 : 10);
+    r.raw(ar.ver >= 6 ? 33 : 8);
     return CameraRec();
   }
 
   static Object readThumbnail(Archive ar, LR r) {
-    preamble(ar, r);
     if (ar.ver < firstV4) {
-      // SketchUp 3: a fixed 129-byte camera block, no name, no image.
+      // SketchUp 3: no entity preamble; a fixed 129-byte inline camera block
+      // followed by the CDib thumbnail pointer (null or a CDib).
       r.raw(129);
-      return ThumbnailRec(null);
-    }
-    ar.readObject(r, 'CCamera');
-    if (ar.ver < 6) {
-      // SketchUp 4 and 5 end the thumbnail with its camera: no trailing
-      // image pointer (not even a null one).
-      return ThumbnailRec(null);
+    } else {
+      preamble(ar, r);
+      ar.readObject(r, 'CCamera');
     }
     final (dibSlot, _, __) = ar.readObject(r, 'CDib');
     return ThumbnailRec(dibSlot);
@@ -2245,9 +2241,14 @@ class LegacyReaders {
       Object? v;
       try {
         (s, n, v) = ar.readObject(r);
-      } on LegacyParseError {
+      } on LegacyParseError catch (e) {
         ar.inEntityList = prevFlag;
         if (owner == 'root') {
+          if (ents.isEmpty) {
+            throw LegacyParseError(
+              'root entity list unreadable (declared $count, read 0): ${e.message}',
+            );
+          }
           // over-declared root counts run into the document tail - stop
           r.pos = p;
           ar.rootStoppedEarly = true;
@@ -2340,15 +2341,14 @@ class LegacyReaders {
       ar.readObject(r, 'CRelationship');
     }
     r.u16();
-    // The GUID is followed immediately by the name string. Some files
-    // (SketchUp 2020) carry two extra bytes ahead of the GUID, which would
-    // shift this read and leave the cursor mid-record. Anchor on the string
-    // marker that must follow the 16 GUID bytes instead of trusting the
-    // fixed prefix width.
+    // The GUID is followed immediately by the name string. Some files skew
+    // the prefix by a few bytes in either direction; anchor on the string
+    // marker that must follow the 16 GUID bytes, searching nearest offsets in
+    // both directions like Python's _reanchor_on_string_marker.
     if (!_bytesEqualAt(r.data, r.pos + 16, _strMarker)) {
-      for (int skip = 1; skip <= 4; skip++) {
+      for (final skip in const [-1, 1, -2, 2, -3, 3, -4, 4]) {
         final at = r.pos + skip;
-        if (_bytesEqualAt(r.data, at + 16, _strMarker)) {
+        if (at >= 0 && _bytesEqualAt(r.data, at + 16, _strMarker)) {
           r.pos = at;
           break;
         }

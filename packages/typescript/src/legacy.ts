@@ -739,7 +739,7 @@ const FIRST_SINGLE_PREAMBLE_LINE_STYLE = 20;
 
 /** `preamble` for the entity types that carry NO attribute-container
  * pointer in a SketchUp 3 file: vertex, loop, edge-use, curve, arc-curve,
- * font, material, layer. (Edge, face, definition, instance and thumbnail
+ * font, material, layer, thumbnail. (Edge, face, definition and instance
  * still open with one.) */
 function earlyPreamble(ar: Archive, r: R): { attrs: any; pid: number; attrsSlot: number | null } {
   if (ar.ver < FIRST_V4) return { attrs: null, pid: 0, attrsSlot: null };
@@ -1352,22 +1352,18 @@ function readCamera(ar: Archive, r: R): any {
   r.raw(137);
   r.u16();
   r.utf16();
-  r.raw(ar.ver >= 6 ? 33 : 10);
+  r.raw(ar.ver >= 6 ? 33 : 8);
   return { k: 'camera' };
 }
 
 function readThumbnail(ar: Archive, r: R): any {
-  preamble(ar, r);
   if (ar.ver < FIRST_V4) {
-    // SketchUp 3: a fixed 129-byte camera block, no name, no image.
+    // SketchUp 3: no entity preamble; a fixed 129-byte inline camera block
+    // followed by the CDib thumbnail pointer (null or a CDib).
     r.raw(129);
-    return { k: 'thumbnail', dib: null };
-  }
-  ar.readObject(r, 'CCamera');
-  if (ar.ver < 6) {
-    // SketchUp 4 and 5 end the thumbnail with its camera: no trailing image
-    // pointer (not even a null one).
-    return { k: 'thumbnail', dib: null };
+  } else {
+    preamble(ar, r);
+    ar.readObject(r, 'CCamera');
   }
   const [, , dib] = ar.readObject(r, 'CDib');
   return { k: 'thumbnail', dib };
@@ -1997,6 +1993,11 @@ function readEntityListInner(
         throw e;
       }
       if (owner === 'root') {
+        if (ents.length === 0) {
+          throw new LegacyParseError(
+            `root entity list unreadable (declared ${count}, read 0): ${e.message}`,
+          );
+        }
         // over-declared root counts run into the document tail - stop
         r.pos = p;
         ar.rootStoppedEarly = true;
@@ -2082,14 +2083,16 @@ function readDefinition(ar: Archive, r: R): any {
     ar.readObject(r, 'CRelationship');
   }
   r.u16();
-  // The GUID is followed immediately by the name string. Some files (SketchUp
-  // 2020) carry two extra bytes ahead of the GUID, which would shift this read
-  // and leave the cursor mid-record. Anchor on the string marker that must
-  // follow the 16 GUID bytes instead of trusting the fixed prefix width.
+  // The GUID is followed immediately by the name string. Some files skew the
+  // prefix by a few bytes in either direction (SketchUp 2020 carries two extra
+  // bytes ahead of the GUID; some older/imported definitions run two bytes
+  // shorter). Anchor on the string marker that must follow the 16 GUID bytes,
+  // searching nearest offsets in both directions like Python's
+  // _reanchor_on_string_marker.
   if (!bytesEqual(r.peek(19).subarray(16, 19), STR_MARKER)) {
-    for (let skip = 1; skip <= 4; skip++) {
+    for (const skip of [-1, 1, -2, 2, -3, 3, -4, 4]) {
       const at = r.pos + skip;
-      if (bytesEqual(r.data.subarray(at + 16, at + 19), STR_MARKER)) {
+      if (at >= 0 && at + 19 <= r.data.length && bytesEqual(r.data.subarray(at + 16, at + 19), STR_MARKER)) {
         r.pos = at;
         break;
       }
