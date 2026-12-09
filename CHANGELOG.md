@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: quantity takeoff to CSV and JSON (`openskp.quantities` and `openskp quantities`) (#731)
+
+- Added `openskp.quantities(src, *, by="component", include_hidden=False)` (`QuantitiesReport`, `QuantityRow`, `SkippedNonSolid`, `GROUP_BY_CHOICES`) and the `openskp quantities file.skp --by tag|component|material [--json] [-o PATH] [--include-hidden]` CLI command (documented in `docs/QUANTITIES.md`):
+  - Computes world-space face areas (exact for concave polygons, faces with holes, and non-uniformly scaled/mirrored placements), solid volumes via the divergence theorem for closed manifold groups and components, instance counts, and world-space edge lengths, reported in both native inches and SI metres.
+  - Explicitly reports every skipped non-solid placement and its exact reason (`open edges`, `stray edges`, `non-manifold edges`, `contains nested instances`, `no faces`, or `non-orientable surface`) in `skipped_non_solids` and the CSV `skipped_non_solid_reasons` column.
+  - Verified against SketchUp 2025's C API (`SUFaceGetAreaWithTransform`, `SUEdgeGetLengthWithTransform`, `SUComponentInstanceComputeVolume`, and entity counts) on writer-made classic/VFF files and repository fixtures (`chair_and_table.skp`, `SU_File.skp`, `capilla_quiroz_v17.skp`, `gondola_v20.skp`, `Untitled.skp`) with identical entity counts and relative differences `<= 3.4e-10`.
+
 ### Fixed — C++: host-build warnings (`/W4` / `-Wshadow`), unity-build clashes, and optional glTF/Fragments CMake options (#833)
 
 - Resolved all host-build issues from #833 so `packages/cpp` builds cleanly inside external build systems (such as Unreal Engine UBT) with strict warnings, single-translation-unit unity builds, and reader-only dependency footprints:
