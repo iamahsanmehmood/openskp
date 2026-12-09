@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `create()` saved a NaN or an infinite number passed in geometry or in a placement, and the file read back with it. These calls now raise `SkpWriteError` and write nothing, as `create_vff()` and the classic writer's own `add_construction_point`, `add_text` and `add_dimension` already did: an `add_face` point (also in `holes`), an `add_polyline` point, the `center`, `normal` and `radius` of `add_circle` and `add_arc`, the `add_arc` angles, and the `translation`, `matrix3x3` and `rotation` of `add_instance`, `add_group_instance`, `add_group` and `add_image`, at the root and inside a component definition.
 - `add_material(..., opacity=nan)` was accepted by `create()` and by `create_vff()`, and `add_texture_material` / `add_texture_material_bytes` by `create()`. All of them now raise `SkpWriteError`.
 - **Changed results:** none for finite input; the bytes written are the same.
+### Added — Python: ZIP64 output for >4 GiB purged `.skp` results (`openskp.purge` and `openskp purge`) (#825, #731)
+
+- Extended `openskp.purge` (`packages/python/src/openskp/purge.py`, documented in `docs/PURGE.md`) so purged SketchUp 2021+ (VFF) files whose `model.dat` (or compressed archive / entry count) still exceeds 4 GiB write valid ZIP64 archives with `0063 >= 1` container high-size words instead of failing:
+  - Writes 20-byte ZIP64 local extra fields (`0x0001` with 64-bit uncompressed/compressed sizes and `0xFFFFFFFF` local header sentinels) and Central Directory ZIP64 extra fields (`version_made=45`, `version_needed=45`, overflowing fields in APPNOTE 4.5.3 order), matching SketchUp's >4 GiB VFF archive layout.
+  - Emits ZIP64 End of Central Directory (`PK\x06\x06`) and ZIP64 EOCD Locator (`PK\x06\x07`, with offsets relative to the VFF ZIP start) when entry count, central directory size, or central directory offset reaches ZIP64 limits.
+  - Streams both kept `7C15` definition payloads (`_Stream.iter_read`) and untouched ZIP entries (`_ArchiveWriter.copy_from`) in 16 MiB chunks so >4 GiB inputs and >4 GiB outputs stay in bounded memory.
 
 ### Added — Python example: a parametric staircase written with `create()` (#798)
 
