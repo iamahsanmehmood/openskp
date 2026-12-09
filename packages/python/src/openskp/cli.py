@@ -1,4 +1,4 @@
-"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
+"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp quantities``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
 
 from __future__ import annotations
 
@@ -17,9 +17,11 @@ from . import (
     health_report,
     provenance_report,
     purge,
+    quantities,
     repair,
     scrub,
 )
+from .quantities import GROUP_BY_CHOICES
 from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
 SUPPORTED_FORMATS: tuple[str, ...] = (
@@ -221,6 +223,35 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_quantities(args: argparse.Namespace) -> int:
+    """Report face areas, solid volumes, instance counts, and edge lengths as CSV or JSON."""
+    try:
+        report = quantities(
+            args.file,
+            by=args.by,
+            include_hidden=bool(getattr(args, "include_hidden", False)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        text = json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    else:
+        text = report.to_csv()
+
+    output = getattr(args, "output", None)
+    if output:
+        try:
+            pathlib.Path(output).write_text(text, encoding="utf-8", newline="")
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
 def _cmd_purge(args: argparse.Namespace) -> int:
     """Write a copy of a ``.skp`` file without unused definitions, materials, tags, styles, or thumbnails."""
     dry_run = bool(getattr(args, "dry_run", False))
@@ -415,6 +446,37 @@ def build_parser() -> argparse.ArgumentParser:
     )
     diff_parser.set_defaults(func=_cmd_diff)
 
+    qty_parser = subparsers.add_parser(
+        "quantities",
+        help=(
+            "Compute face area, solid volume for closed groups/components, "
+            "instance counts, and edge length as CSV or JSON"
+        ),
+    )
+    qty_parser.add_argument("file", help="Path to the input .skp file")
+    qty_parser.add_argument(
+        "--by",
+        choices=GROUP_BY_CHOICES,
+        default="component",
+        help="Group quantities by tag, component, or material (default: component)",
+    )
+    qty_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON (default output is CSV)",
+    )
+    qty_parser.add_argument(
+        "-o",
+        "--output",
+        help="Optional output file path (prints to stdout when omitted)",
+    )
+    qty_parser.add_argument(
+        "--include-hidden",
+        action="store_true",
+        help="Include hidden faces, edges, and placements",
+    )
+    qty_parser.set_defaults(func=_cmd_quantities)
+
     scrub_parser = subparsers.add_parser(
         "scrub",
         help=(
@@ -571,7 +633,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         len(args_list) == 1
         and not args_list[0].startswith("-")
-        and args_list[0] not in ("info", "convert", "diff", "scrub", "purge", "repair", "dataset")
+        and args_list[0] not in ("info", "convert", "diff", "quantities", "scrub", "purge", "repair", "dataset")
     ):
         args_list = ["info", args_list[0]]
 
