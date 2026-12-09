@@ -589,7 +589,7 @@ _FIRST_NAMED_INSTANCE = 5
 def _early_preamble(ar, r):
     """``_preamble`` for the entity types that carry NO attribute-container
     pointer in a SketchUp 3 file: vertex, loop, edge-use, curve, arc-curve,
-    font, material, layer. (Edge, face, definition, instance and thumbnail
+    font, material, layer, thumbnail. (Edge, face, definition and instance
     still open with one.)"""
     if ar.ver < _FIRST_V4:
         return {'attrs': None, 'pid': 0}
@@ -1086,21 +1086,18 @@ def _read_camera(ar, r):
     r.raw(137)
     r.u16()
     r.utf16()
-    r.raw(33 if ar.ver >= 6 else 10)
+    r.raw(33 if ar.ver >= 6 else 8)
     return {'k': 'camera'}
 
 
 def _read_thumbnail(ar, r):
-    _preamble(ar, r)
     if ar.ver < _FIRST_V4:
-        # SketchUp 3: a fixed 129-byte camera block, no name, no image.
+        # SketchUp 3: no entity preamble; a fixed 129-byte inline camera
+        # block followed by the CDib thumbnail pointer (null or a CDib).
         r.raw(129)
-        return {'k': 'thumbnail', 'dib': None}
-    ar.read_object(r, expect='CCamera')
-    if ar.ver < 6:
-        # SketchUp 4 and 5 end the thumbnail with its camera: no trailing
-        # image pointer (not even a null one).
-        return {'k': 'thumbnail', 'dib': None}
+    else:
+        _preamble(ar, r)
+        ar.read_object(r, expect='CCamera')
     _, _, dib = ar.read_object(r, expect='CDib')
     return {'k': 'thumbnail', 'dib': dib}
 
@@ -2043,8 +2040,12 @@ def _read_entity_list_inner(ar, r, count, owner, ents):
         ar.in_entity_list = True
         try:
             s, n, v = ar.read_object(r)
-        except LegacyParseError:
+        except LegacyParseError as exc:
             if owner == 'root':
+                if not ents:
+                    raise LegacyParseError(
+                        f"root entity list unreadable (declared {count}, read 0): {exc}"
+                    ) from exc
                 # over-declared root counts run into the document tail — stop
                 r.pos = p
                 ar.root_stopped_early = True
@@ -3338,7 +3339,10 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
     for s, v in materials:
         rgba = v.get('rgba', (128, 128, 128, 255))
         # the stored f64 is a TRANSPARENCY (0 = opaque), gated by the
-        # trailing use-flag byte; expose opacity like the VFF path
+        # trailing use-flag byte; expose opacity like the VFF path.
+        # SketchUp ignores CMaterial's 4th RGBA byte (it always writes 255
+        # and reads opacity solely from the f64 + use_opacity flag, #837),
+        # so colour alpha stays 255 here just like VFF and textured CMaterial.
         if v.get('use_opacity'):
             trans = min(max(1.0 - v['opacity'], 0.0), 1.0)
         else:
@@ -3346,7 +3350,7 @@ def full_parse_legacy(skp_path: str) -> Dict[str, Any]:
         colorized = v.get('colorized', False)
         mat_obj: Dict[str, Any] = {
             'name': v['name'],
-            'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': rgba[3]},
+            'color': {'r': rgba[0], 'g': rgba[1], 'b': rgba[2], 'a': 255},
             'transparency': trans,
             'colorized': colorized, 'colorize_type': v.get('colorize_type', 0),
             'owner_type': v.get('owner_type', 0),

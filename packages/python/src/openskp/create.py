@@ -470,6 +470,54 @@ def _resolve_matrix3x3(
     return matrix3x3
 
 
+def _resolve_placement(
+    translation: Sequence[float],
+    matrix3x3: Optional[Tuple[float, float, float, float, float, float, float, float, float]],
+    rotation: Optional[Tuple[Tuple[float, float, float], float]],
+) -> Optional[Tuple[float, float, float, float, float, float, float, float, float]]:
+    """:func:`_resolve_matrix3x3`, after rejecting a placement whose
+    translation, matrix or rotation holds a NaN or an infinite number."""
+    if rotation is not None:
+        axis, angle = rotation
+        if not all(math.isfinite(float(v)) for v in axis) or not math.isfinite(float(angle)):
+            raise SkpWriteError("rotation axis and angle must contain only finite numbers")
+    matrix = _resolve_matrix3x3(matrix3x3, rotation)
+    if matrix is not None and not all(math.isfinite(float(v)) for v in matrix):
+        raise SkpWriteError("matrix3x3 must contain only finite numbers")
+    if not all(math.isfinite(float(v)) for v in translation):
+        raise SkpWriteError("translation must contain only finite numbers")
+    return matrix
+
+
+def _check_finite_curve(
+    center: Point3,
+    normal: Tuple[float, float, float],
+    radius: float,
+    *angles: float,
+) -> None:
+    """Reject a circle or arc whose centre, normal, radius or angles hold
+    a NaN or an infinite number. ``normal`` is the normalized one: a
+    non-finite input normal normalizes to NaN."""
+    if not all(math.isfinite(c) for c in center):
+        raise SkpWriteError("a curve centre must contain only finite numbers")
+    if not all(math.isfinite(c) for c in normal):
+        raise SkpWriteError("a curve normal must contain only finite numbers")
+    if not math.isfinite(radius):
+        raise SkpWriteError("a curve radius must be finite")
+    if not all(math.isfinite(a) for a in angles):
+        raise SkpWriteError("arc angles must contain only finite numbers")
+
+
+def _finite_points(points: Sequence[Sequence[float]], label: str) -> List[Point3]:
+    out: List[Point3] = []
+    for p in points:
+        pt = (float(p[0]), float(p[1]), float(p[2]))
+        if not all(math.isfinite(c) for c in pt):
+            raise SkpWriteError(f"{label} point coordinate must be finite, got {pt!r}")
+        out.append(pt)
+    return out
+
+
 def _circle_basis(
     normal: Tuple[float, float, float],
 ) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
@@ -1125,6 +1173,8 @@ class _ArchiveWriter:
         attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
     ) -> int:
         """Write one solid-color ``CMaterial`` record and return its slot."""
+        if opacity is not None and not math.isfinite(float(opacity)):
+            raise SkpWriteError("material opacity must be finite")
         for _dn, entries in attribute_dicts:
             self._validate_attribute_entries(entries)
         slot = self._new_of_known_class("CMaterial", schema=_MATERIAL_SCHEMA)
@@ -1197,6 +1247,8 @@ class _ArchiveWriter:
         the material's applied width/height, for a default-projected face
         exactly as much as a `front_uv`/`back_uv`-positioned one.
         """
+        if opacity is not None and not math.isfinite(float(opacity)):
+            raise SkpWriteError("texture opacity must be finite")
         for _dn, entries in attribute_dicts:
             self._validate_attribute_entries(entries)
         slot = self._new_of_known_class("CMaterial", schema=_MATERIAL_SCHEMA)
@@ -2247,10 +2299,10 @@ class ComponentDefinitionBuilder:
         self._skp._check_material_handle(material, "material")
         self._skp._check_material_handle(back_material, "back_material")
         self._skp._check_layer_handle(layer)
-        points = [(float(p[0]), float(p[1]), float(p[2])) for p in points]
+        points = _finite_points(points, "face")
         if len(points) < 3:
             raise SkpWriteError("a face needs at least 3 points")
-        holes = [[(float(p[0]), float(p[1]), float(p[2])) for p in hole] for hole in holes]
+        holes = [_finite_points(hole, "face hole") for hole in holes]
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         front_uv = _scale_pins(front_uv, self._skp._applied_sizes.get(material or 0))
         back_uv = _scale_pins(back_uv, self._skp._applied_sizes.get(back_material or 0))
@@ -2290,6 +2342,7 @@ class ComponentDefinitionBuilder:
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
         radius = _positive_radius(radius)
+        _check_finite_curve(center, normal, radius)
         writer = self._skp._definition_writer
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])
@@ -2329,6 +2382,7 @@ class ComponentDefinitionBuilder:
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
         radius = _positive_radius(radius)
+        _check_finite_curve(center, normal, radius, float(start_angle), float(end_angle))
         writer = self._skp._definition_writer
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])
@@ -2353,7 +2407,7 @@ class ComponentDefinitionBuilder:
         vertices/edges are shared only within this definition."""
         self._check_writable("polylines")
         self._skp._check_layer_handle(layer)
-        points = [(float(p[0]), float(p[1]), float(p[2])) for p in points]
+        points = _finite_points(points, "polyline")
         if len(points) < 2:
             raise SkpWriteError("a polyline needs at least 2 points")
         self._new_entity_count += self._skp._definition_writer.write_polyline(
@@ -2414,7 +2468,7 @@ class ComponentDefinitionBuilder:
             )
         if definition is self:
             raise SkpWriteError(f"component definition {self.name!r} cannot nest an instance of itself")
-        matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
+        matrix3x3 = _resolve_placement(translation, matrix3x3, rotation)
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         # See SkpBuilder.add_instance's own comment on `name if name is not
         # None else ...` vs `name or ...` - an explicit empty string must
@@ -2478,7 +2532,7 @@ class ComponentDefinitionBuilder:
             )
         if definition is self:
             raise SkpWriteError(f"component definition {self.name!r} cannot nest a group instance of itself")
-        matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
+        matrix3x3 = _resolve_placement(translation, matrix3x3, rotation)
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         self._new_entity_count += self._skp._definition_writer.write_group(
             definition.slot, name if name is not None else definition.name, translation, matrix3x3, material or 0, layer or 0,
@@ -3193,7 +3247,7 @@ class SkpBuilder:
         """
         self._check_material_handle(material, "material")
         self._check_layer_handle(layer)
-        matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
+        matrix3x3 = _resolve_placement(translation, matrix3x3, rotation)
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         return self._start_definition(
             name or "Group", "add_group",
@@ -3263,7 +3317,7 @@ class SkpBuilder:
                 f"component definition {definition.name!r} is still open - "
                 "exit its `with` block before calling add_instance"
             )
-        matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
+        matrix3x3 = _resolve_placement(translation, matrix3x3, rotation)
         self._ensure_geometry_writer()
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         # `name if name is not None else definition.name`, not `name or
@@ -3310,7 +3364,7 @@ class SkpBuilder:
                 f"component definition {definition.name!r} is still open - "
                 "exit its `with` block before calling add_group_instance"
             )
-        matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
+        matrix3x3 = _resolve_placement(translation, matrix3x3, rotation)
         self._ensure_geometry_writer()
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         if definition._group_flag_pos is not None:
@@ -3396,7 +3450,7 @@ class SkpBuilder:
                     ((0.0, height, 0.0), (0.0, 1.0)),
                 ],
             )
-        matrix3x3 = _resolve_matrix3x3(matrix3x3, rotation)
+        matrix3x3 = _resolve_placement(translation, matrix3x3, rotation)
         self._ensure_geometry_writer()
         self._new_entity_count += self._geometry_writer.write_image(
             image_def.slot, translation, matrix3x3, layer or 0, hidden,
@@ -3541,10 +3595,10 @@ class SkpBuilder:
         self._check_material_handle(material, "material")
         self._check_material_handle(back_material, "back_material")
         self._check_layer_handle(layer)
-        points = [(float(p[0]), float(p[1]), float(p[2])) for p in points]
+        points = _finite_points(points, "face")
         if len(points) < 3:
             raise SkpWriteError("a face needs at least 3 points")
-        holes = [[(float(p[0]), float(p[1]), float(p[2])) for p in hole] for hole in holes]
+        holes = [_finite_points(hole, "face hole") for hole in holes]
         self._ensure_geometry_writer()
         resolved_attribute_dicts = _resolve_attribute_dicts(attributes, attribute_dict_name, attribute_dicts)
         front_uv = _scale_pins(front_uv, self._applied_sizes.get(material or 0))
@@ -3599,6 +3653,7 @@ class SkpBuilder:
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
         radius = _positive_radius(radius)
+        _check_finite_curve(center, normal, radius)
         self._ensure_geometry_writer()
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])
@@ -3658,6 +3713,7 @@ class SkpBuilder:
         center = (float(center[0]), float(center[1]), float(center[2]))
         normal = _normalize3((float(normal[0]), float(normal[1]), float(normal[2])))
         radius = _positive_radius(radius)
+        _check_finite_curve(center, normal, radius, float(start_angle), float(end_angle))
         self._ensure_geometry_writer()
         u, w = _circle_basis(normal)
         xaxis = (radius * u[0], radius * u[1], radius * u[2])
@@ -3697,7 +3753,7 @@ class SkpBuilder:
         >>> builder.add_polyline([(0, 0, 0), (10, 10, 0), (20, 0, 0), (30, 10, 0)])
         """
         self._check_layer_handle(layer)
-        points = [(float(p[0]), float(p[1]), float(p[2])) for p in points]
+        points = _finite_points(points, "polyline")
         if len(points) < 2:
             raise SkpWriteError("a polyline needs at least 2 points")
         self._ensure_geometry_writer()

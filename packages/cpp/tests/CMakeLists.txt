@@ -16,6 +16,7 @@ add_executable(
   dxf_export_test.cpp
   dxf_unicode_safety_test.cpp
   edit_test.cpp
+  face_attribute_dictionaries_test.cpp
   face_instance_hidden_test.cpp
   fragments_export_test.cpp
   geometry_test.cpp
@@ -59,11 +60,13 @@ add_executable(
   legacy_zero_material_custom_layer_test.cpp
   legacy_v20_filler_test.cpp
   legacy_v20_test.cpp
+  legacy_v345_def_thumbnail_test.cpp
   legacy_v3_format_test.cpp
   legacy_v4_v5_v2019_test.cpp
   legacy_v6_attribute_trailer_test.cpp
   loose_edge_curves_test.cpp
   lowlevel_test.cpp
+  material_color_alpha_test.cpp
   meta_units_test.cpp
   model_face_colors_test.cpp
   no_stderr_output_test.cpp

@@ -26,6 +26,8 @@ jobs:
               - 'packages/cpp/src/**'
               - 'packages/cpp/include/**'
               - 'packages/rust/src/**'
+              - 'packages/rust/examples/**'
+              - 'packages/rust/Cargo.toml'
               - '.github/workflows/ci-writer-parity.yml'
 
   cross-writer:
@@ -1173,7 +1175,7 @@ jobs:
               print("\nAll 6 writers passed cross-writer parity checks.")
           PY
 
-      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript vs .NET)
+      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript vs .NET vs Rust)
         env:
           REPO_ROOT: ${{ github.workspace }}
         run: |
@@ -2198,16 +2200,41 @@ jobs:
                   cwd=str(work),
               )
 
+              # Rust 2021+ VFF parity driver: a committed example exercising
+              # the public crate API. Scenario 05 (template extension) joins
+              # this list when the template API ships in the follow-up PR.
+              rust_vff_root = work / "rust-vff"
+              rust_vff_root.mkdir()
+              subprocess.check_call(
+                  [
+                      "cargo", "run", "--release", "--example", "vff_parity_driver",
+                      "--manifest-path", str(repo / "packages/rust/Cargo.toml"),
+                      "--", str(rust_vff_root),
+                  ],
+                  cwd=str(repo),
+              )
+              rust_seeded = rust_vff_root / "seeded"
+              rust_unseeded = rust_vff_root / "unseeded"
+              rust_scenarios = {
+                  name for name, *_ in SCENARIOS if name != "05_template_extension.skp"
+              }
+
               failures = []
 
               # Verify unseeded builders without set_guid write fresh random UUIDv4 model GUIDs.
               blank_vff_guid = extract_meta_guid(build_blank_vff().data)
-              for prefix in ("py", "ts", "net"):
+              dirs_by_prefix = {
+                  "py": (py_seeded, py_unseeded),
+                  "ts": (ts_seeded, ts_unseeded),
+                  "net": (net_seeded, net_unseeded),
+                  "rust": (rust_seeded, rust_unseeded),
+              }
+              for prefix in ("py", "ts", "net", "rust"):
                   seen_guids = []
                   for name, _fn, mask_guid, *_ in SCENARIOS:
-                      if not mask_guid:
+                      if not mask_guid or (prefix == "rust" and name not in rust_scenarios):
                           continue
-                      guid = extract_meta_guid((work / f"{prefix}_unseeded" / name).read_bytes())
+                      guid = extract_meta_guid((dirs_by_prefix[prefix][1] / name).read_bytes())
                       if guid == blank_vff_guid:
                           failures.append(f"[{name}] {prefix} wrote static blank VFF model GUID")
                       parsed_uuid = uuid.UUID(bytes_le=guid)
@@ -2245,7 +2272,9 @@ jobs:
                           failures.append(f"[{name}] CurveGold material attrs mismatch: {gm.attribute_dictionaries}")
 
                   scenario_ok = True
-                  for lang, lang_s_dir, lang_u_dir in (("ts", ts_seeded, ts_unseeded), ("net", net_seeded, net_unseeded)):
+                  for lang, lang_s_dir, lang_u_dir in (("ts", ts_seeded, ts_unseeded), ("net", net_seeded, net_unseeded), ("rust", rust_seeded, rust_unseeded)):
+                      if lang == "rust" and name not in rust_scenarios:
+                          continue
                       # 1. Seeded comparison: 0 masked bytes (69-byte header + all uncompressed ZIP entries)
                       other_s = (lang_s_dir / name).read_bytes()
                       if not check_integrity(other_s):
@@ -2309,7 +2338,8 @@ jobs:
                           failures.append(f"[{name}] {lang} parsed model summary mismatch: {summary_py} vs {summary_other}")
                           scenario_ok = False
                   if scenario_ok:
-                      print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, py == ts == net, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
+                      peers = "py == ts == net" if name not in rust_scenarios else "py == ts == net == rust"
+                      print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, {peers}, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
 
               if failures:
                   print("\nVFF WRITER PARITY CHECK FAILED:", file=sys.stderr)
@@ -2317,7 +2347,7 @@ jobs:
                       print(f"  - {f}", file=sys.stderr)
                   sys.exit(1)
 
-              print("\nPython, TypeScript, and .NET 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
+              print("\nPython, TypeScript, .NET and Rust 2021+ VFF writers passed byte-parity checks across all 5 scenarios (Rust covers the four blank-document scenarios until its template API lands in the follow-up PR).")
           PY
 
       - name: Run cross-language scene parity check (instanced + baked, all 6 ports)

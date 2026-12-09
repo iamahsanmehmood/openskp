@@ -90,9 +90,10 @@ Every rule follows **"when unsure, keep"**:
   - Removes all other styles and drops their `styles/<folder>/...` ZIP entries only when no kept style record, working copy, or kept `style.xml` references `styles/<folder>/`.
   - Never leaves a model with zero styles if the active style ID is missing or unresolvable.
 - **Definition thumbnails (`thumbnails/...`)**: dropped only when referenced (`2A23`) exclusively by removed definitions and not by the root model or any kept definition.
-- **Container sizes and integrity word**:
-  - Container sizes are read as 64-bit values combining each outer container's 32-bit header size with its `0063` upper-32-bit size word (`F401`, `F901`, `7017`, `7117`), and rewritten with updated low/high words when purged (so a file that started over 4 GiB drops back to `0063 = 0` once under 4 GiB).
-  - Every untouched ZIP entry is copied with its raw compressed stream and exact original filename bytes (preventing CP437 corruption of non-ASCII UTF-8 entry names written without ZIP bit 11).
+- **Container sizes, ZIP64, and integrity word**:
+  - Container sizes are read as 64-bit values combining each outer container's 32-bit header size with its `0063` upper-32-bit size word (`F401`, `F901`, `7017`, `7117`), and rewritten with updated low/high words when purged — dropping back to `0063 = 0` once under 4 GiB, or keeping `0063 >= 1` when the purged model still exceeds 4 GiB.
+  - When a purged entry's uncompressed size, compressed size, archive offset, central directory size/offset, or entry count reaches the 32-bit/16-bit ZIP limits, `openskp.purge` writes standard ZIP64 local extra fields, Central Directory ZIP64 extra fields, and (when needed) ZIP64 End of Central Directory / Locator records matching SketchUp's layout.
+  - Every untouched ZIP entry is streamed directly with its raw compressed bytes and exact original filename bytes (preventing CP437 corruption of non-ASCII UTF-8 entry names written without ZIP bit 11).
   - The 4-byte VFF header integrity word is recomputed with `_vff_integrity_word_from_crcs` (shared with `openskp.health_report`), matching SketchUp 2021–2026 desktop and C SDK saves.
 
 ## Safety & Error Handling
@@ -103,5 +104,4 @@ Every rule follows **"when unsure, keep"**:
 
 ## Current Scope & Limitations
 
-- **2021+ VFF files only**: pre-2021 classic MFC `.skp` files raise `ValueError` (`not a SketchUp 2021+ file`).
-- **Output under 4 GiB**: input `model.dat` may exceed 4 GiB, provided the purged output fits under 4 GiB (ZIP64 output is planned separately under `#825`).
+- **2021+ VFF files only**: pre-2021 classic MFC `.skp` files raise `ValueError` (`not a SketchUp 2021+ file`); pre-2021 reporting/purging and other language ports are tracked separately under `#825`.

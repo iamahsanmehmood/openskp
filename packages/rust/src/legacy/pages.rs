@@ -91,7 +91,7 @@ fn read_camera_body(r: &mut R, ver: i32) -> Result<()> {
     r.skip(137)?;
     r.u16()?;
     r.utf16()?;
-    r.skip(if ver >= 6 { 33 } else { 10 })
+    r.skip(if ver >= 6 { 33 } else { 8 })
 }
 
 fn read_dib_body(r: &mut R) -> Result<()> {

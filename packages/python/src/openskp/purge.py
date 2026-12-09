@@ -97,6 +97,15 @@ _714C, _7150, _7159 = 0x714C, 0x7150, 0x7159
 _WRAP = 1 << 32
 _CHUNK = 1 << 24  # 16 MiB streaming read buffer
 _EMPTY_FROZENSET: FrozenSet[int] = frozenset()
+_ZIP64_SENTINEL = 0xFFFFFFFF
+_ZIP64_COUNT_SENTINEL = 0xFFFF
+_ZIP64_LIMIT = _ZIP64_SENTINEL
+_ZIP64_COUNT_LIMIT = _ZIP64_COUNT_SENTINEL
+_ZIP64_EXTRA_TAG = 0x0001
+_ZIP64_EOCD = b"PK\x06\x06"
+_ZIP64_LOCATOR = b"PK\x06\x07"
+_ZIP64_EOCD_STRUCT = struct.Struct("<IQHHIIQQQQ")
+_ZIP64_LOCATOR_STRUCT = struct.Struct("<IIQI")
 
 # Conservative reference patterns: tag + 1..8 byte little-endian entity id.
 # 6719 = placed definition ref (instance/group/image);
@@ -235,6 +244,8 @@ def _children(buf: bytes) -> Optional[List[Tuple[int, bytes]]]:
 
 
 def _pack(tag: int, payload: bytes) -> bytes:
+    if len(payload) >= _WRAP:
+        raise _bad(f"record {tag:04x} exceeds the 32-bit TLV size limit")
     return struct.pack("<HI", tag, len(payload)) + payload
 
 
@@ -318,6 +329,18 @@ class _Stream:
                 raise _bad(f"model data ends early at offset {self.pos}")
             left -= len(block)
             self.pos += len(block)
+
+    def iter_read(self, n: int) -> Iterable[bytes]:
+        if n > self.total - self.pos:
+            raise _bad(f"a record at offset {self.pos} declares more bytes than the file holds")
+        left = n
+        while left:
+            block = self._fp.read(min(left, _CHUNK))
+            if not block:
+                raise _bad(f"model data ends early at offset {self.pos + n - left}")
+            self.pos += len(block)
+            left -= len(block)
+            yield block
 
     def header(self) -> Tuple[int, int]:
         return struct.unpack("<HI", self.read(6))
@@ -925,8 +948,8 @@ def _filter_styles(
     return _pack(_6978, bytes(rebuilt)), styles_before, styles_removed, removed_folders, kept_folders
 
 
-def _raw_entry_and_name(fp, info: zipfile.ZipInfo, zip_at: int) -> Tuple[bytes, bytes]:
-    """Return ``(raw_name_bytes, compressed_bytes)`` directly from the entry's local header."""
+def _locate_local_payload(fp, info: zipfile.ZipInfo, zip_at: int) -> Tuple[bytes, int]:
+    """Return ``(raw_name_bytes, payload_file_offset)`` from an entry's local header."""
     pos = int(info.header_offset)
     fp.seek(pos)
     head = fp.read(30)
@@ -940,20 +963,33 @@ def _raw_entry_and_name(fp, info: zipfile.ZipInfo, zip_at: int) -> Tuple[bytes, 
     name_bytes = fp.read(name_len)
     if len(name_bytes) != name_len:
         raise _bad(f"archive entry {info.filename!r} has a truncated local filename")
-    fp.seek(pos + 30 + name_len + extra_len)
-    data = fp.read(info.compress_size)
-    if len(data) != info.compress_size:
-        raise _bad(f"archive entry {info.filename!r} is cut short")
-    return name_bytes, data
+    return name_bytes, pos + 30 + name_len + extra_len
 
 
 class _ArchiveWriter:
-    """Writes a VFF ZIP archive in SketchUp's layout, streaming one entry at a time."""
+    """Writes a VFF ZIP archive in SketchUp's layout, streaming one entry at a time.
 
-    def __init__(self, fp) -> None:
+    Automatically writes ZIP64 local extra fields, Central Directory ZIP64 extra
+    fields, and ZIP64 End of Central Directory / Locator records (with offsets
+    relative to the start of the ZIP archive, matching SketchUp and Python's
+    :mod:`zipfile`) whenever any size, offset, or entry count reaches the
+    32-bit / 16-bit ZIP limits.
+    """
+
+    def __init__(
+        self,
+        fp,
+        *,
+        zip64_limit: Optional[int] = None,
+        zip64_count_limit: Optional[int] = None,
+    ) -> None:
         self._fp = fp
         self._base = fp.tell()
         self._central = bytearray()
+        self._zip64_limit = _ZIP64_LIMIT if zip64_limit is None else zip64_limit
+        self._zip64_count_limit = (
+            _ZIP64_COUNT_LIMIT if zip64_count_limit is None else zip64_count_limit
+        )
         self.crcs: List[int] = []
 
     def _local(
@@ -965,6 +1001,14 @@ class _ArchiveWriter:
         csize: int,
         usize: int,
     ) -> None:
+        if csize >= self._zip64_limit or usize >= self._zip64_limit:
+            hdr_csize = _ZIP64_SENTINEL
+            hdr_usize = _ZIP64_SENTINEL
+            extra = struct.pack("<HHQQ", _ZIP64_EXTRA_TAG, 16, usize, csize)
+        else:
+            hdr_csize = csize
+            hdr_usize = usize
+            extra = _ZIP64_EXTRA
         self._fp.write(
             _LOCAL.pack(
                 int.from_bytes(ZIP_LOCAL, "little"),
@@ -974,14 +1018,14 @@ class _ArchiveWriter:
                 0,
                 _DOS_DATE,
                 crc,
-                csize,
-                usize,
+                hdr_csize,
+                hdr_usize,
                 len(name),
-                len(_ZIP64_EXTRA),
+                len(extra),
             )
         )
         self._fp.write(name)
-        self._fp.write(_ZIP64_EXTRA)
+        self._fp.write(extra)
 
     def _record(
         self,
@@ -994,28 +1038,61 @@ class _ArchiveWriter:
         internal: int,
         offset: int,
     ) -> None:
-        if max(csize, usize, offset) >= 0xFFFFFFFF:
-            raise _bad("the result is still larger than 4 GiB, which this version cannot write")
+        # PKWARE APPNOTE 4.5.3 order in Central Directory ZIP64 extra:
+        # uncompressed size, compressed size, relative header offset —
+        # including only fields whose 32-bit header slot is set to 0xFFFFFFFF.
+        extra_vals: List[int] = []
+        if usize >= self._zip64_limit:
+            cd_usize = _ZIP64_SENTINEL
+            extra_vals.append(usize)
+        else:
+            cd_usize = usize
+        if csize >= self._zip64_limit:
+            cd_csize = _ZIP64_SENTINEL
+            extra_vals.append(csize)
+        else:
+            cd_csize = csize
+        if offset >= self._zip64_limit:
+            cd_offset = _ZIP64_SENTINEL
+            extra_vals.append(offset)
+        else:
+            cd_offset = offset
+
+        if extra_vals:
+            extra = struct.pack(
+                f"<HH{'Q' * len(extra_vals)}",
+                _ZIP64_EXTRA_TAG,
+                8 * len(extra_vals),
+                *extra_vals,
+            )
+            ver_made = _VERSION_NEEDED
+            ver_need = _VERSION_NEEDED
+        else:
+            extra = b""
+            ver_made = 0
+            ver_need = _CENTRAL_VERSION_NEEDED
+
         self._central += _CENTRAL.pack(
             int.from_bytes(ZIP_CENTRAL, "little"),
-            0,
-            _CENTRAL_VERSION_NEEDED,
+            ver_made,
+            ver_need,
             flag,
             method,
             0,
             _DOS_DATE,
             crc,
-            csize,
-            usize,
+            cd_csize,
+            cd_usize,
             len(name),
-            0,
+            len(extra),
             0,
             0,
             internal,
             0,
-            offset,
+            cd_offset,
         )
         self._central += name
+        self._central += extra
         self.crcs.append(crc & 0xFFFFFFFF)
 
     def copy(self, info: zipfile.ZipInfo, name_bytes: bytes, raw: bytes) -> None:
@@ -1032,6 +1109,33 @@ class _ArchiveWriter:
             info.CRC,
             len(raw),
             info.file_size,
+            info.internal_attr,
+            offset,
+        )
+
+    def copy_from(self, src_fp, info: zipfile.ZipInfo, zip_at: int) -> None:
+        """Stream an entry's raw compressed bytes directly from *src_fp*."""
+        name_bytes, payload_off = _locate_local_payload(src_fp, info, zip_at)
+        offset = self._fp.tell() - self._base
+        flag = info.flag_bits & ~0x0008
+        csize = int(info.compress_size)
+        usize = int(info.file_size)
+        self._local(name_bytes, flag, info.compress_type, info.CRC, csize, usize)
+        src_fp.seek(payload_off)
+        left = csize
+        while left:
+            chunk = src_fp.read(min(left, _CHUNK))
+            if not chunk:
+                raise _bad(f"archive entry {info.filename!r} is cut short")
+            self._fp.write(chunk)
+            left -= len(chunk)
+        self._record(
+            name_bytes,
+            flag,
+            info.compress_type,
+            info.CRC,
+            csize,
+            usize,
             info.internal_attr,
             offset,
         )
@@ -1058,24 +1162,67 @@ class _ArchiveWriter:
         csize = end - start
         crc &= 0xFFFFFFFF
         self._record(name_bytes, flag, zipfile.ZIP_DEFLATED, crc, csize, size, info.internal_attr, offset)
-        self._fp.seek(self._base + offset + 14)
-        self._fp.write(struct.pack("<III", crc, csize, size))
+        if size >= self._zip64_limit or csize >= self._zip64_limit:
+            self._fp.seek(self._base + offset + 14)
+            self._fp.write(struct.pack("<III", crc, _ZIP64_SENTINEL, _ZIP64_SENTINEL))
+            self._fp.seek(self._base + offset + 30 + len(name_bytes))
+            self._fp.write(struct.pack("<HHQQ", _ZIP64_EXTRA_TAG, 16, size, csize))
+        else:
+            self._fp.seek(self._base + offset + 14)
+            self._fp.write(struct.pack("<III", crc, csize, size))
         self._fp.seek(end)
         return size
 
     def finish(self) -> None:
-        offset = self._fp.tell() - self._base
+        cd_offset = self._fp.tell() - self._base
+        cd_size = len(self._central)
         self._fp.write(self._central)
         count = len(self.crcs)
+        need_zip64 = (
+            count >= self._zip64_count_limit
+            or cd_size >= self._zip64_limit
+            or cd_offset >= self._zip64_limit
+        )
+        if need_zip64:
+            eocd64_offset = self._fp.tell() - self._base
+            self._fp.write(
+                _ZIP64_EOCD_STRUCT.pack(
+                    int.from_bytes(_ZIP64_EOCD, "little"),
+                    44,
+                    _VERSION_NEEDED,
+                    _VERSION_NEEDED,
+                    0,
+                    0,
+                    count,
+                    count,
+                    cd_size,
+                    cd_offset,
+                )
+            )
+            self._fp.write(
+                _ZIP64_LOCATOR_STRUCT.pack(
+                    int.from_bytes(_ZIP64_LOCATOR, "little"),
+                    0,
+                    eocd64_offset,
+                    1,
+                )
+            )
+            eocd_count = _ZIP64_COUNT_SENTINEL if count >= self._zip64_count_limit else count
+            eocd_cd_size = _ZIP64_SENTINEL if cd_size >= self._zip64_limit else cd_size
+            eocd_cd_offset = _ZIP64_SENTINEL if cd_offset >= self._zip64_limit else cd_offset
+        else:
+            eocd_count = count
+            eocd_cd_size = cd_size
+            eocd_cd_offset = cd_offset
         self._fp.write(
             _END.pack(
                 int.from_bytes(ZIP_END, "little"),
                 0,
                 0,
-                count,
-                count,
-                len(self._central),
-                offset,
+                eocd_count,
+                eocd_count,
+                eocd_cd_size,
+                eocd_cd_offset,
                 0,
             )
         )
@@ -1124,8 +1271,8 @@ def purge(
 
     Raises:
         ValueError: *dst* resolves to *src*, or *src* is not a SketchUp 2021+ file.
-        SkpParseError: the file is damaged, has an unsupported layout, or its
-            purged ``model.dat`` is still 4 GiB or larger; nothing is written.
+        SkpParseError: the file is damaged or has an unsupported layout;
+            nothing is written.
     """
     try:
         return _purge(src, dst, dry_run=dry_run)
@@ -1389,8 +1536,6 @@ def _purge(
         )
         if not write:
             return result
-        if new_total >= _WRAP:
-            raise _bad("the result is still larger than 4 GiB, which this version cannot write")
 
         def model_data() -> Iterable[bytes]:
             low, word = _size_fields(root_payload)
@@ -1410,7 +1555,7 @@ def _purge(
                         (dsize,) = struct.unpack_from("<I", head6, 2)
                         if ident is None or ident in used:
                             yield head6
-                            yield source.read(dsize)
+                            yield from source.iter_read(dsize)
                         else:
                             source.skip(dsize)
             yield after_bytes
@@ -1428,8 +1573,7 @@ def _purge(
                         if written != new_total:
                             raise _bad("internal error: the written model data has the wrong size")
                     else:
-                        name_bytes, raw = _raw_entry_and_name(raw_fp, info, zip_at)
-                        writer.copy(info, name_bytes, raw)
+                        writer.copy_from(raw_fp, info, zip_at)
                 writer.finish()
                 word = _integrity_word(bytes(header), orig_crcs, writer.crcs, notes)
                 if word is not None:

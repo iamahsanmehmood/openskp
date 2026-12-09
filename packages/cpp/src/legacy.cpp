@@ -1039,7 +1039,8 @@ struct Archive {
         v->r = c[0];
         v->g = c[1];
         v->b = c[2];
-        v->a = c[3];
+        // c[3] is ignored by SketchUp (#837); opacity comes solely from the
+        // f64 + use_opacity flag below, so v->a stays 255 like texture_block().
         r.utf16();
         r.raw(8);
         v->opacity = r.f64();
@@ -1082,19 +1083,18 @@ struct Archive {
       v->camera = view;
       r.u16();
       r.utf16();
-      r.raw(ver >= 6 ? 33 : 10);
+      r.raw(ver >= 6 ? 33 : 8);
     } else if (n == "CThumbnail") {
-      preamble(v.get());
       if (ver < kFirstV4) {
-        // SketchUp 3: a fixed 129-byte camera block, no name, no image.
+        // SketchUp 3: no entity preamble; a fixed 129-byte inline camera block
+        // followed by the CDib thumbnail pointer (null or a CDib).
         r.raw(129);
       } else {
+        preamble(v.get());
         auto camera = object("CCamera");
         if (std::get<2>(camera)) v->camera = std::get<2>(camera)->camera;
-        // SketchUp 4 and 5 end the thumbnail with its camera: no trailing
-        // image pointer (not even a null one).
-        if (ver >= 6) object("CDib");
       }
+      object("CDib");
     } else if (n == "CImage") {
       // CImage: an Image entity - instance-shaped: a back-ref to the
       // (already walked) CComponentDefinition holding the image's face
@@ -1506,8 +1506,9 @@ struct Archive {
       // trusting the fixed prefix width.
       if (!(r.p + 19 <= r.d.size() && r.d[r.p + 16] == 255 && r.d[r.p + 17] == 254 &&
             r.d[r.p + 18] == 255)) {
-        for (size_t skip = 1; skip <= 4; ++skip) {
-          size_t at = r.p + skip;
+        for (int skip : {-1, 1, -2, 2, -3, 3, -4, 4}) {
+          if (skip < 0 && r.p < static_cast<size_t>(-skip)) continue;
+          size_t at = static_cast<size_t>(static_cast<std::ptrdiff_t>(r.p) + skip);
           if (at + 19 <= r.d.size() && r.d[at + 16] == 255 && r.d[at + 17] == 254 &&
               r.d[at + 18] == 255) {
             r.p = at;
@@ -1715,8 +1716,28 @@ struct Archive {
         v.push_back(std::move(item));
       } catch (const SkpParseError&) {
         throw;
+      } catch (const std::exception& ex) {
+        if (root) {
+          if (v.empty()) {
+            throw std::runtime_error("root entity list unreadable (declared " + std::to_string(n) +
+                                     ", read 0): " + ex.what());
+          }
+          // over-declared root counts run into the document tail - stop
+          r.p = save;
+          root_stopped_early = true;
+          break;
+        }
+        if (has_burn_credit) {
+          r.p = save;
+          break;
+        }
+        throw;
       } catch (...) {
         if (root) {
+          if (v.empty()) {
+            throw std::runtime_error("root entity list unreadable (declared " + std::to_string(n) +
+                                     ", read 0)");
+          }
           // over-declared root counts run into the document tail - stop
           r.p = save;
           root_stopped_early = true;
@@ -2543,7 +2564,7 @@ void read_camera_body(R& r, int ver) {
   r.raw(137);
   r.u16();
   r.utf16();
-  r.raw(ver >= 6 ? 33 : 10);
+  r.raw(ver >= 6 ? 33 : 8);
 }
 
 void read_dib_body(R& r) {

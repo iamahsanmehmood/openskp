@@ -137,6 +137,8 @@ def _validated_rgba(
         isinstance(channel, int) and 0 <= channel <= 255 for channel in rgba
     ):
         raise SkpWriteError("rgba must be 3 or 4 integers in 0-255")
+    if opacity is not None and not math.isfinite(float(opacity)):
+        raise SkpWriteError("material opacity must be finite")
     return int(rgba[0]), int(rgba[1]), int(rgba[2]), int(rgba[3])
 
 
