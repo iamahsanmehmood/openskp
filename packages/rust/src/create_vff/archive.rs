@@ -17,15 +17,21 @@
 //! last four followed by that table.
 
 use crate::deflate::deflate_raw;
-#[cfg(test)]
 use crate::inflate::inflate_raw;
 use crate::zip::crc32;
 
 pub const ZIP_LOCAL: &[u8; 4] = b"PK\x03\x04";
 const ZIP_CENTRAL: &[u8; 4] = b"PK\x01\x02";
-#[cfg(test)]
 const LOCAL_HEADER_SIZE: usize = 30;
 const ZIP_END: &[u8; 4] = b"PK\x05\x06";
+
+// Template `model.dat` files are user-supplied, so treat their ZIP metadata as
+// untrusted: cap each entry and the total declared expansion, and reject the
+// declared-size lie / extreme-ratio shape of a decompression bomb.
+const MAX_TEMPLATE_ENTRY_BYTES: usize = 2 * 1024 * 1024 * 1024;
+const MAX_TEMPLATE_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_TEMPLATE_COMPRESSION_RATIO: u64 = 1000;
+const RATIO_CHECK_THRESHOLD_BYTES: u64 = 1024 * 1024;
 
 /// Local header version needed (4.5, ZIP64).
 const VERSION_NEEDED: u16 = 45;
@@ -76,7 +82,6 @@ impl ZipEntry {
 }
 
 /// Decompress one entry payload.
-#[cfg(test)]
 pub fn decompress_entry(raw: &[u8], method: u16, limit: usize) -> Result<Vec<u8>, String> {
     match method {
         0 => Ok(raw.to_vec()),
@@ -86,14 +91,15 @@ pub fn decompress_entry(raw: &[u8], method: u16, limit: usize) -> Result<Vec<u8>
 }
 
 /// Read the local-header chain of the archive starting at `offset`.
-#[cfg(test)]
 pub fn read_zip(data: &[u8], offset: usize) -> Result<Vec<ZipEntry>, String> {
     let mut entries = Vec::new();
     let mut pos = offset;
-    while data.get(pos..pos + 4) == Some(&ZIP_LOCAL[..]) {
-        if pos + LOCAL_HEADER_SIZE > data.len() {
-            return Err("truncated ZIP local header".to_owned());
-        }
+    let mut total_uncompressed = 0u64;
+    while pos.checked_add(4).and_then(|end| data.get(pos..end)) == Some(&ZIP_LOCAL[..]) {
+        let header_end = pos
+            .checked_add(LOCAL_HEADER_SIZE)
+            .filter(|end| *end <= data.len())
+            .ok_or_else(|| "truncated ZIP local header".to_owned())?;
         let flag = u16::from_le_bytes([data[pos + 6], data[pos + 7]]);
         let method = u16::from_le_bytes([data[pos + 8], data[pos + 9]]);
         let crc = u32::from_le_bytes([
@@ -116,9 +122,13 @@ pub fn read_zip(data: &[u8], offset: usize) -> Result<Vec<ZipEntry>, String> {
         ]) as usize;
         let name_length = u16::from_le_bytes([data[pos + 26], data[pos + 27]]) as usize;
         let extra_length = u16::from_le_bytes([data[pos + 28], data[pos + 29]]) as usize;
-        let name_start = pos + LOCAL_HEADER_SIZE;
-        let name_end = name_start + name_length;
-        let body_start = name_end + extra_length;
+        let name_start = header_end;
+        let name_end = name_start
+            .checked_add(name_length)
+            .ok_or_else(|| "ZIP entry name overflows the address space".to_owned())?;
+        let body_start = name_end
+            .checked_add(extra_length)
+            .ok_or_else(|| "ZIP entry extra field overflows the address space".to_owned())?;
         let Some(body_end) = body_start.checked_add(compressed_size) else {
             return Err("truncated ZIP entry".to_owned());
         };
@@ -127,6 +137,30 @@ pub fn read_zip(data: &[u8], offset: usize) -> Result<Vec<ZipEntry>, String> {
         }
         let name = String::from_utf8(data[name_start..name_end].to_vec())
             .map_err(|_| "ZIP entry name is not UTF-8".to_owned())?;
+        if uncompressed_size > MAX_TEMPLATE_ENTRY_BYTES {
+            return Err(format!(
+                "ZIP entry {name:?} declares {uncompressed_size} bytes uncompressed, exceeding the \
+                 {MAX_TEMPLATE_ENTRY_BYTES}-byte template safety ceiling"
+            ));
+        }
+        let declared = uncompressed_size as u64;
+        total_uncompressed = total_uncompressed
+            .checked_add(declared)
+            .filter(|total| *total <= MAX_TEMPLATE_TOTAL_BYTES)
+            .ok_or_else(|| {
+                format!(
+                    "ZIP archive declares more than {MAX_TEMPLATE_TOTAL_BYTES} bytes uncompressed"
+                )
+            })?;
+        if declared >= RATIO_CHECK_THRESHOLD_BYTES {
+            let compressed = compressed_size as u64;
+            if compressed == 0 || declared / compressed > MAX_TEMPLATE_COMPRESSION_RATIO {
+                return Err(format!(
+                    "ZIP entry {name:?} declares an implausible compression ratio ({declared} bytes \
+                     from {compressed_size} bytes compressed) - likely a decompression bomb"
+                ));
+            }
+        }
         let body = decompress_entry(
             &data[body_start..body_end],
             method,
@@ -316,6 +350,34 @@ fn header_word_offset(data: &[u8]) -> Option<usize> {
     data.windows(MARKER.len())
         .position(|window| window == MARKER)
         .map(|start| start + 9)
+}
+
+/// Offset of the VFF trailer header (just before the ZIP archive).
+pub fn header_offset(data: &[u8]) -> Option<usize> {
+    header_word_offset(data).map(|offset| offset - 9)
+}
+
+/// The integrity word currently stored in the 13-byte VFF header block.
+pub fn stored_integrity_word(data: &[u8]) -> Result<u32, String> {
+    let offset = header_word_offset(data)
+        .ok_or_else(|| "not a VFF container (no 13-byte header)".to_owned())?;
+    let end = offset
+        .checked_add(4)
+        .ok_or_else(|| "truncated VFF header".to_owned())?;
+    let bytes = data
+        .get(offset..end)
+        .ok_or_else(|| "truncated VFF header".to_owned())?;
+    Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+/// Whether the stored header word matches the archive it describes.
+pub fn verify_integrity(data: &[u8]) -> Result<bool, String> {
+    let offset = data
+        .windows(4)
+        .position(|window| window == ZIP_LOCAL)
+        .ok_or_else(|| "no embedded ZIP archive".to_owned())?;
+    let entries = read_zip(data, offset)?;
+    Ok(stored_integrity_word(data)? == integrity_word(&entries)?)
 }
 
 /// Assemble a complete VFF file: `header` (through the revision) + ZIP.

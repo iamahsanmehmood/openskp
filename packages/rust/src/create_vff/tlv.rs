@@ -74,7 +74,6 @@ impl Record {
         }
     }
 
-    /// Every direct child with `tag`.
     /// Mutable access to the child vector, when this is a container.
     pub fn children_mut(&mut self) -> Option<&mut Vec<Record>> {
         match &mut self.data {
@@ -88,6 +87,16 @@ impl Record {
         match &self.data {
             RecordData::Container(children) => Some(children),
             RecordData::Leaf(_) => None,
+        }
+    }
+
+    /// Every direct child with `tag`.
+    pub fn children_with(&self, tag: u16) -> Vec<&Record> {
+        match &self.data {
+            RecordData::Container(children) => {
+                children.iter().filter(|child| child.tag == tag).collect()
+            }
+            RecordData::Leaf(_) => Vec::new(),
         }
     }
 
