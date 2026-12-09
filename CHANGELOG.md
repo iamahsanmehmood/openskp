@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Rust: hide internal modules and move white-box tests into the crate (#285)
+
+- `packages/rust/src/lib.rs` now declares the eight implementation modules (`curves`, `earcut`, `face_groups`, `glb_textures`, `instanced_scene_build`, `internal`, `legacy`, `scene_build`) as `pub(crate) mod` instead of `#[doc(hidden)] pub mod`, so none of them leaks into `openskp::*`.
+- Moved 23 white-box test files from `packages/rust/tests/` into `packages/rust/src/unit_tests/` (`#[cfg(test)] mod unit_tests;`), keeping `tests/` for public-API integration tests only and linking those unit tests once instead of as separate test binaries. `tests/public_api_surface_test.rs` verifies all eight module names stay private.
+- `Cargo.toml` excludes `src/unit_tests/` from the published crate; `cargo package --allow-dirty` verified the 143-file package builds without them. Internal re-exports needed only by tests are `#[cfg(test)]`-gated, and dead test-only helpers were removed.
+
 ### Fixed — C++: host-build warnings (`/W4` / `-Wshadow`), unity-build clashes, and optional glTF/Fragments CMake options (#833)
 
 - Resolved all host-build issues from #833 so `packages/cpp` builds cleanly inside external build systems (such as Unreal Engine UBT) with strict warnings, single-translation-unit unity builds, and reader-only dependency footprints:
@@ -25,7 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added — Python: a definition's attribute dictionaries in the instanced scene
 
 - `InstancedNode.definition_attribute_dictionaries` gives every node of `build_instanced_scene()` the dictionaries of the definition it places, as `InstanceNode.definition_attribute_dictionaries` already does for `build_scene()`: stringified like `properties`, once per definition, and shared by all its placements. The root node's stays empty. `properties` and `attribute_dictionaries` are unchanged.
-
 ### Added — Python: repair damaged 2021+ `.skp` files (`openskp.repair` and `openskp repair`) (#827, #731)
 
 - Added `openskp.repair(src, dst=None, *, dry_run=False)` (`RepairResult`) and the `openskp repair INPUT [OUTPUT] [--dry-run] [--json]` CLI subcommand for SketchUp 2021+ (VFF) `.skp` files (`packages/python/src/openskp/repair.py`, `docs/REPAIR.md`), never modifying the input file and writing atomically via a temporary sibling file:
