@@ -113,6 +113,7 @@ impl<'a> R<'a> {
     /// `read_typed`): `Byte` (2), `Short` (3), `Int32` (4), `Float` (5),
     /// `Double` (6), `Bool` (7), `Color` (8), `Time` (9), `String` (10),
     /// nested `Array` (11), `Length` (12), `Point3d` (17), `Vector3d` (18).
+    #[cfg(test)]
     pub fn attr_value(&mut self, t: u8) -> Result<ParsedAttribute> {
         Ok(self.attr_value_pair_depth(t, 0)?.0)
     }

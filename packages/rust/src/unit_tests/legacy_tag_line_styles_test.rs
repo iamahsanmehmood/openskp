@@ -8,12 +8,10 @@
 // back-ref for a style that an earlier tag already wrote. The style is an
 // object in the walk like any other and takes a store-map slot.
 
-mod common;
-
 use std::fs;
 use std::path::PathBuf;
 
-use common::fixture;
+use super::common::fixture;
 use openskp::legacy::parse_legacy;
 use openskp::{Color4, ParseOptions, SkpFile};
 

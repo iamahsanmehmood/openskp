@@ -498,6 +498,7 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
 }
 
 /// Layer ids -> names and visibility from every 993A layer-manager list.
+#[cfg(test)]
 pub fn collect_layers(
     ns: &[TlvNode],
     out: &mut BTreeMap<EntityId, String>,

@@ -16,11 +16,9 @@
 // still count right - so each is paired with a relation the file itself
 // forces.
 
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::fixture;
+use super::common::fixture;
 use openskp::create::{
     create, AttributeValue, DefinitionOptions, FaceOptions, InstanceOptions, LayerOptions,
 };
@@ -33,7 +31,7 @@ const CAPILLA: &str = "capilla_quiroz_v17.skp"; // v17, circles only, one layer
 const GONDOLA: &str = "gondola_v20.skp"; // v20, circles + ellipses, two layers
 
 fn raw(name: &str) -> RawParsed {
-    full_parse(&common::read_fixture(name), &ParseOptions::default()).unwrap()
+    full_parse(&super::common::read_fixture(name), &ParseOptions::default()).unwrap()
 }
 
 /// Every definition's geometry builder, the root's included.

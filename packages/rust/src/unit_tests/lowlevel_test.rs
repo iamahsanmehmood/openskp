@@ -1,5 +1,3 @@
-mod common;
-
 use openskp::internal::{
     extract_version, is_legacy, legacy_instance_has_guid, multiply_matrices, parse_tlv_recursive,
     parse_varint, read_f64, read_u16, read_u32, transform_determinant, transform_normal,
@@ -55,8 +53,10 @@ fn vff_header_and_version() {
 
 #[test]
 fn legacy_detects_classic_container() {
-    assert!(is_legacy(&common::read_fixture("capilla_quiroz_v17.skp")));
-    assert!(!is_legacy(&common::read_fixture("Untitled.skp")));
+    assert!(is_legacy(&super::common::read_fixture(
+        "capilla_quiroz_v17.skp"
+    )));
+    assert!(!is_legacy(&super::common::read_fixture("Untitled.skp")));
 }
 
 // A class-schema gate looked plausible but doesn't hold across real files

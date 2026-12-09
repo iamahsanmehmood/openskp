@@ -31,8 +31,8 @@ use crate::internal::{
 use crate::model::{
     stringify_attr_dict, stringify_attr_dictionaries, AttributeValue, CoEdge, Color3,
     ConstructionLine, ConstructionPoint, Dimension, EntityId, OrderedAttributeDict,
-    OrderedAttributeDictList, ParsedAttrDict, ParsedAttrDictionaries, ParsedAttribute,
-    SectionPlane, TextEntity, Vec3, ViewCamera,
+    OrderedAttributeDictList, ParsedAttrDict, ParsedAttrDictionaries, SectionPlane, TextEntity,
+    Vec3, ViewCamera,
 };
 use crate::observability::{emit_log, emit_progress, LogLevel, ParseOptions, ParseStage};
 
@@ -41,7 +41,11 @@ pub use self::pages::scan_pages_for_layers;
 use self::archive::{
     bootstrap_two_materials, probe_layer_anchor_bases, walk_with_bases, Archive, WalkResult,
 };
-use self::reader::{header_major, R};
+use self::reader::header_major;
+#[cfg(test)]
+use self::reader::R;
+#[cfg(test)]
+use crate::model::ParsedAttribute;
 
 // The trailing GUID looked plausible as a class-schema gate at first
 // (CComponentInstance schema >= 5, CGroup schema >= 1), but it doesn't
@@ -433,6 +437,7 @@ pub(crate) fn anchored_text_connection(d: &[u8], pos: usize) -> bool {
 /// A legacy definition's entity list, read by [`read_legacy_entity_list`]:
 /// each item's slot and class name, and the offset just past the list.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg(test)]
 pub struct LegacyEntityListResult {
     pub items: Vec<(u64, String)>,
     pub next: usize,
@@ -443,6 +448,7 @@ pub struct LegacyEntityListResult {
 /// [`scan_pages_for_layers`], so the list's bookkeeping is unit-testable: an
 /// instance a text label's connection path writes in full is one of the
 /// list's items whether or not the list names it again.
+#[cfg(test)]
 pub fn read_legacy_entity_list(
     data: &[u8],
     pos: usize,
@@ -546,6 +552,7 @@ pub(crate) const MAX_V20_FILLER_PAD: usize = 29;
 /// Result of [`find_count_after_v20_filler`]: the recovered count and the
 /// offset just past it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(test)]
 pub struct V20FillerHit {
     pub count: u32,
     pub next: usize,
@@ -571,6 +578,7 @@ pub struct V20FillerHit {
 /// and moving the cursor past it would corrupt the parse.
 ///
 /// Returns `None` when the bytes do not match the filler layout.
+#[cfg(test)]
 pub fn find_count_after_v20_filler(d: &[u8], count_pos: usize, limit: u32) -> Option<V20FillerHit> {
     let marker_at = find_v20_filler_marker(d, count_pos)?;
     // The count sits past a run of zero padding whose length varies per call
@@ -637,6 +645,7 @@ pub(crate) fn find_v20_filler_marker(d: &[u8], count_pos: usize) -> Option<usize
 
 /// Decodes one typed `CAttributeNamed` value of type `type_tag` starting at
 /// `pos`; returns the value and the offset just past it. Exposed for tests.
+#[cfg(test)]
 pub fn read_legacy_attribute_value(
     data: &[u8],
     pos: usize,
