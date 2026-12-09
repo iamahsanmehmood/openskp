@@ -1,5 +1,5 @@
 //! Development-only parity driver for the Rust VFF writer. It mirrors the
-//! four builder scenarios in `.github/workflows/ci-writer-parity.yml` and
+//! five builder scenarios in `.github/workflows/ci-writer-parity.yml` and
 //! writes seeded/unseeded output into `target/vff-rust` for comparison with
 //! the Python reference.
 
@@ -12,9 +12,9 @@ use openskp::create::{
     TextOptions,
 };
 use openskp::create_vff::{
-    create_vff, VffArcOptions, VffCameraOptions, VffCircleOptions, VffCreateOptions,
-    VffCurveOptions, VffDimensionOptions, VffSceneOptions, VffSectionPlaneOptions,
-    VffTextureOptions,
+    create_vff, create_vff_with_template, VffArcOptions, VffCameraOptions, VffCircleOptions,
+    VffCreateOptions, VffCurveOptions, VffDimensionOptions, VffSceneOptions,
+    VffSectionPlaneOptions, VffTemplate, VffTextureOptions,
 };
 use openskp::model::Vec3;
 
@@ -1092,12 +1092,86 @@ fn build4(seed: Option<u32>) -> Vec<u8> {
     b.to_bytes().unwrap()
 }
 
+fn build5(seed: Option<u32>) -> Vec<u8> {
+    let template = VffTemplate::Path(fixture("definition_attribute_dictionaries_2026.skp"));
+    let mut b = create_vff_with_template(template, seeded(seed)).unwrap();
+    let accent = b
+        .add_material("ExtensionTeal", &[20, 155, 145], None, &[])
+        .unwrap();
+    let ext_tag = b
+        .add_layer("ExtensionLayer", Some(&[20, 155, 145]), false, &[])
+        .unwrap();
+    b.add_face(
+        &[
+            [60.0, 0.0, 0.0],
+            [90.0, 0.0, 0.0],
+            [90.0, 30.0, 0.0],
+            [60.0, 30.0, 0.0],
+        ],
+        &FaceOptions {
+            material: Some(accent),
+            layer: Some(ext_tag),
+            ordered_attribute_dicts: vec![dict(
+                "attributes",
+                &[("addedBy", AttributeValue::String("OpenSKP".to_owned()))],
+            )],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let post = {
+        let mut definition = b
+            .add_component_definition("ExtensionPost", &DefinitionOptions::default())
+            .unwrap();
+        definition
+            .add_face(
+                &[
+                    [0.0, 0.0, 0.0],
+                    [6.0, 0.0, 0.0],
+                    [6.0, 6.0, 0.0],
+                    [0.0, 6.0, 0.0],
+                ],
+                &FaceOptions {
+                    material: Some(accent),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        definition.close().unwrap()
+    };
+    b.add_instance(
+        &post,
+        &InstanceOptions {
+            translation: [95.0, 0.0, 0.0],
+            layer: Some(ext_tag),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_scene(
+        "Extended View",
+        [135.0, -105.0, 90.0],
+        [45.0, 15.0, 10.0],
+        &VffSceneOptions {
+            camera: VffCameraOptions {
+                fov: 35.0,
+                ortho_height: 200.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.to_bytes().unwrap()
+}
+
 fn base_scenarios() -> Vec<Scenario> {
     vec![
         ("01_basic_box_and_components.skp", build1),
         ("02_textures_uvs_holes_and_nesting.skp", build2),
         ("03_curves_and_attributes.skp", build3),
         ("04_annotations_scenes_and_camera.skp", build4),
+        ("05_template_extension.skp", build5),
     ]
 }
 
