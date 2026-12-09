@@ -167,6 +167,8 @@ export type {
   AddSceneOptions,
 } from './create-vff';
 export { openExisting } from './edit';
+export { purge, purgeFile, formatPurgeResult } from './purge';
+export type { PurgeOptions, PurgeResult, PurgeFileResult } from './purge';
 
 declare const process: any;
 
