@@ -1,13 +1,12 @@
 include(GoogleTest)
 
-add_executable(
-  openskp_tests
+set(
+  OPENSKP_TEST_SOURCES
   annotation_materials_test.cpp
   blank_document_test.cpp
   classic_instance_attrs_test.cpp
   classic_instance_paint_test.cpp
   codegen_test.cpp
-  colorized_textures_glb_test.cpp
   create_non_finite_test.cpp
   create_test.cpp
   dae_kmz_export_test.cpp
@@ -19,15 +18,10 @@ add_executable(
   edit_test.cpp
   face_attribute_dictionaries_test.cpp
   face_instance_hidden_test.cpp
-  fragments_export_test.cpp
   geometry_test.cpp
-  glb_test.cpp
-  glb_textures_test.cpp
   hard_edge_normals_test.cpp
   ifc_conformance_and_curves_test.cpp
   ifc_export_test.cpp
-  inherited_texture_test.cpp
-  instanced_glb_test.cpp
   arc_curves_test.cpp
   attribute_string_whitespace_test.cpp
   definition_and_model_attribute_dictionaries_test.cpp
@@ -70,11 +64,9 @@ add_executable(
   material_color_alpha_test.cpp
   meta_units_test.cpp
   model_face_colors_test.cpp
-  no_stderr_output_test.cpp
   obj_export_test.cpp
   obj_material_names_test.cpp
   observability_test.cpp
-  original_textures_test.cpp
   same_size_textures_test.cpp
   pages_dimensions_test.cpp
   parser_limits_test.cpp
@@ -94,17 +86,45 @@ add_executable(
   zip_entry_size_cap_test.cpp
 )
 
+if(OPENSKP_ENABLE_GLTF)
+  list(
+    APPEND OPENSKP_TEST_SOURCES
+    colorized_textures_glb_test.cpp
+    glb_test.cpp
+    glb_textures_test.cpp
+    inherited_texture_test.cpp
+    instanced_glb_test.cpp
+    original_textures_test.cpp
+  )
+endif()
+
+if(OPENSKP_ENABLE_FRAGMENTS)
+  list(
+    APPEND OPENSKP_TEST_SOURCES
+    fragments_export_test.cpp
+    no_stderr_output_test.cpp
+  )
+endif()
+
+add_executable(openskp_tests ${OPENSKP_TEST_SOURCES})
+set_target_properties(openskp_tests PROPERTIES UNITY_BUILD OFF)
+
 target_link_libraries(openskp_tests PRIVATE OpenSkp::OpenSkp GTest::gtest_main)
 
 target_include_directories(
   openskp_tests
   PRIVATE
     ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/third_party/stb
     ${OPENSKP_MINIZ_INCLUDE_DIR}
     ${miniz_SOURCE_DIR}
-    ${tinygltf_SOURCE_DIR}
-    ${flatbuffers_SOURCE_DIR}/include
 )
+if(OPENSKP_ENABLE_GLTF)
+  target_include_directories(openskp_tests SYSTEM PRIVATE ${tinygltf_SOURCE_DIR})
+endif()
+if(OPENSKP_ENABLE_FRAGMENTS)
+  target_include_directories(openskp_tests SYSTEM PRIVATE ${flatbuffers_SOURCE_DIR}/include)
+endif()
 
 target_compile_definitions(
   openskp_tests

@@ -4,7 +4,6 @@
 #include <cstring>
 #include <functional>
 #include <limits>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -17,22 +16,6 @@
 
 namespace openskp {
 namespace {
-
-// Matches SketchUp's own auto-generated placeholder definition names
-// ("Group#1", "Component#12"), which carry no more meaning than the
-// internal index they'd otherwise fall back to - mirrors Python's
-// _is_generic_definition_name() exactly (same pattern, same purpose).
-bool is_generic_definition_name(const std::string& name) {
-  static const std::regex kPattern(R"(^(?:Group|Component)\d*#\d+$)");
-  return std::regex_match(name, kPattern);
-}
-
-// Same exclusions as scene.cpp / scene.py: dynamic_attributes is already
-// on `properties`, and SU_InstanceSet is SketchUp's Owner/Status
-// boilerplate. The model keeps both dictionaries unfiltered.
-bool omitted_from_scene(const std::string& dict_name) {
-  return dict_name == "dynamic_attributes" || dict_name == "SU_InstanceSet";
-}
 
 constexpr double kInchesToMm = 25.4;
 constexpr double kInchesToM = 0.0254;
@@ -398,7 +381,7 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
                                            const std::vector<double>&, const std::string&,
                                            const std::shared_ptr<RawMaterial>&)>
       walk;
-  walk = [&](const GeometryBuilder& builder, std::optional<EntityId> defid,
+  walk = [&](const GeometryBuilder& builder, std::optional<EntityId> /*defid*/,
              const std::vector<double>& current_matrix, const std::string& parent_layer,
              const std::shared_ptr<RawMaterial>& inherited_material) {
     std::vector<InstancedNode> nodes;

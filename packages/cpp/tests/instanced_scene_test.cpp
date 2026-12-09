@@ -331,12 +331,14 @@ TEST(InstancedNodeHidden, WriterAndFragmentsRoundTrip) {
   };
   EXPECT_EQ(names_and_hidden(root.children[3].children), expected_nested);
 
+#if OPENSKP_ENABLE_FRAGMENTS
   const auto rebuilt = from_fragments(to_fragments(scene, true));
   std::function<void(const InstancedNode&)> check_unset = [&](const InstancedNode& node) {
     EXPECT_FALSE(node.hidden.has_value()) << node.name;
     for (const auto& child : node.children) check_unset(child);
   };
   check_unset(rebuilt.scene_hierarchy);
+#endif
 }
 
 TEST(InstancedSceneOrder, PreservesFaceEncounterOrderAndPostOrderTraversal) {

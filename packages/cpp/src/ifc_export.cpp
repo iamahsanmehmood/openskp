@@ -363,7 +363,8 @@ namespace {
 
 std::optional<std::pair<std::string, std::string>> classify_by_keyword(const std::string& name) {
   std::string l = name;
-  std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return std::tolower(c); });
+  std::transform(l.begin(), l.end(), l.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (l.find("wall") != std::string::npos) return std::pair{"IFCWALL", "IfcWall"};
   if (l.find("door") != std::string::npos) return std::pair{"IFCDOOR", "IfcDoor"};
   if (l.find("window") != std::string::npos) return std::pair{"IFCWINDOW", "IfcWindow"};
@@ -450,7 +451,7 @@ std::string to_ifc(const Scene& scene, double scale, const std::string& schema,
   }
   std::string schema_str = schema.empty() ? "IFC4" : schema;
   std::transform(schema_str.begin(), schema_str.end(), schema_str.begin(),
-                 [](unsigned char c) { return std::toupper(c); });
+                 [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
   const bool is_ifc2x3 = schema_str.rfind("IFC2X3", 0) == 0;
 
   auto now = std::chrono::system_clock::now();

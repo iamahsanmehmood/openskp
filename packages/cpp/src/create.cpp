@@ -682,8 +682,12 @@ bool is_coplanar(const std::vector<Point3>& points) {
   return true;
 }
 
+}  // namespace
+
 // ---------------------------------------------------------------------------------------------
 // ArchiveWriter - write-side mirror of legacy._Archive's slot/class-ref bookkeeping.
+// Kept in `openskp::detail` (not the anonymous namespace) so external-linkage `::Impl` structs
+// holding `ArchiveWriter` members do not trigger GCC `-Wsubobject-linkage` in unity builds.
 // ---------------------------------------------------------------------------------------------
 
 // Curve parameters shared by every edge a circle/arc's chain declares - see
@@ -700,6 +704,8 @@ struct ArcCurveParams {
 };
 
 using EdgeRegistry = std::map<std::pair<int, int>, std::pair<int, int>>;
+
+namespace {
 
 void validate_attribute_value(const AttributeValue& v, int depth = 0) {
   if (depth > 64) throw SkpWriteError("attribute array nesting exceeds maximum depth");
@@ -811,6 +817,8 @@ OrderedAttributeDictList named_dicts(const std::map<std::string, AttributeDict>&
   validate_ordered_attribute_dicts(dicts);
   return dicts;
 }
+
+}  // namespace
 
 struct EdgeChainResult {
   std::vector<int> edge_slots;
@@ -1009,7 +1017,7 @@ class ArchiveWriter {
   // 0-angle reference direction (a unit vector times radius); start_angle/end_angle are offsets
   // from it. The last three doubles preserve the affine y-axis vector independently.
   int write_arc_curve(Point3 center, Point3 normal, Point3 xaxis, double start_angle,
-                      double end_angle, double radius, int num_segments, Point3 yaxis) {
+                      double end_angle, double /*radius*/, int num_segments, Point3 yaxis) {
     if (num_segments < 0 || num_segments > 0xFF) {
       throw SkpWriteError("num_segments must be between 0 and 255, got " +
                           std::to_string(num_segments));
@@ -1998,6 +2006,8 @@ void ArchiveWriter::write_attribute_dict(const std::string& dict_name,
   write_str("");  // empty-key terminator
   append_u32(buf, 0);
 }
+
+namespace {
 
 // ---------------------------------------------------------------------------------------------
 // Shared face-writing helper (SkpBuilder::add_face and ComponentDefinitionBuilder::add_face).

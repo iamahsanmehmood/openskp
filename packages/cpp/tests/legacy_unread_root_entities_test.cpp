@@ -46,7 +46,9 @@ TEST(LegacyUnreadRootEntities, AnUnreadableTextDropsTheRestOfTheRoot) {
   EXPECT_EQ(complete_skp.build_scene().unread_root_entities, 0u);
   const auto complete_instanced = complete_skp.build_instanced_scene();
   EXPECT_EQ(complete_instanced.unread_root_entities, 0u);
+#if OPENSKP_ENABLE_FRAGMENTS
   EXPECT_EQ(from_fragments(to_fragments(complete_instanced)).unread_root_entities, 0u);
+#endif
 
   // Break the second text's string marker so the reader can't find its text.
   const ByteBuffer marker{0x01, 0xff, 0xfe, 0xff, 0x06, 'B', 0};

@@ -1216,10 +1216,10 @@ struct Archive {
         if (pid) {
           // the mask byte says how many pid bytes follow (SketchUp 2017+ writes two or more here)
           const int mask = r.u8();
-          int n = 0;
+          int pid_bytes = 0;
           for (int bit = 0; bit < 8; ++bit)
-            if (mask & (1 << bit)) ++n;
-          r.raw(n);
+            if (mask & (1 << bit)) ++pid_bytes;
+          r.raw(pid_bytes);
         }
       }
       r.utf16();
@@ -1678,7 +1678,7 @@ struct Archive {
     burn_stack.push_back(0);
     inline_stack.emplace_back();
     // indexed, not held by reference: nested lists grow the stack
-    const auto depth = inline_stack.size() - 1;
+    const auto stack_depth = inline_stack.size() - 1;
 
     struct PopGuard {
       Archive* a;
@@ -1692,7 +1692,7 @@ struct Archive {
     std::vector<std::tuple<uint64_t, std::string, std::shared_ptr<V>>> v;
     while (v.size() < n) {
       auto save = r.p;
-      const auto& pending = inline_stack[depth];
+      const auto& pending = inline_stack[stack_depth];
       if (!pending.empty() && v.size() + pending.size() >= n) {
         // every item left is an instance an annotation already wrote in
         // full and the list does not list again (see below)
@@ -1711,7 +1711,7 @@ struct Archive {
       }
       try {
         auto item = object();
-        auto& listed = inline_stack[depth];
+        auto& listed = inline_stack[stack_depth];
         listed.erase(std::remove(listed.begin(), listed.end(), std::get<0>(item)), listed.end());
         v.push_back(std::move(item));
       } catch (const SkpParseError&) {
@@ -1761,7 +1761,7 @@ struct Archive {
     // auditorium: of five instances written in a definition's labels, three
     // were listed again, two not). Keep the ones never listed, as the list's
     // own entities.
-    for (auto slot : inline_stack[depth]) {
+    for (auto slot : inline_stack[stack_depth]) {
       if (v.size() >= n) break;
       const auto& e = slots.at(slot);
       v.emplace_back(slot, e.name, e.v);
@@ -2041,13 +2041,13 @@ void merge_ordered_attribute_dict(OrderedAttributeDictList& dst, const std::stri
                                   const std::vector<OrderedAttributeEntry>& entries) {
   for (auto& existing : dst) {
     if (existing.name == dict_name) {
-      for (const auto& [k, val] : entries) {
+      for (const auto& entry : entries) {
         auto it = std::find_if(existing.entries.begin(), existing.entries.end(),
-                               [&](const auto& e) { return e.first == k; });
+                               [&](const auto& e) { return e.first == entry.first; });
         if (it != existing.entries.end()) {
-          it->second = val;
+          it->second = entry.second;
         } else {
-          existing.entries.emplace_back(k, val);
+          existing.entries.emplace_back(entry.first, entry.second);
         }
       }
       return;
@@ -3033,7 +3033,8 @@ std::optional<std::vector<RawPage>> read_page_list(const ByteBuffer& data, Archi
         std::vector<EntityId> pids;
         for (auto id : page.hidden_entity_ids) {
           std::optional<uint64_t> walker = id;
-          if (!ar.burns.empty() && id >= ar.burns[0].first) walker = ar.translate_ref(id);
+          if (!ar.burns.empty() && id >= 0 && static_cast<uint64_t>(id) >= ar.burns[0].first)
+            walker = ar.translate_ref(static_cast<uint64_t>(id));
           if (!walker) continue;
           auto it = ar.slots.find(*walker);
           if (it == ar.slots.end() || it->second.cls || !it->second.v) continue;

@@ -543,6 +543,8 @@ void collect_definitions(const std::vector<TlvNode>&, std::map<EntityId, RawDefi
 void collect_model_attribute_dictionaries(const TlvNode&, ParsedAttrDictionaries&);
 SkpModel build_model(RawParsed&&, const ParseOptions& = {});
 std::vector<Page> build_pages(const RawParsed&);
+bool is_generic_definition_name(const std::string& name);
+bool omitted_from_scene(const std::string& dict_name);
 Scene build_scene_raw(RawParsed&&, const ParseOptions&);
 InstancedScene build_instanced_scene_raw(RawParsed&&, const ParseOptions&);
 std::vector<double> fold_scale(const std::vector<double>&);

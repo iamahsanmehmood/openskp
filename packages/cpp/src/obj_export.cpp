@@ -63,10 +63,10 @@ std::string to_mtl(const Scene& scene) {
     const auto& mat = scene.gltf_materials[idx];
     const std::string& mat_name = names[idx];
 
-    float r = mat.pbr_metallic_roughness.base_color_factor[0];
-    float g = mat.pbr_metallic_roughness.base_color_factor[1];
-    float b = mat.pbr_metallic_roughness.base_color_factor[2];
-    float a = mat.pbr_metallic_roughness.base_color_factor[3];
+    float r = static_cast<float>(mat.pbr_metallic_roughness.base_color_factor[0]);
+    float g = static_cast<float>(mat.pbr_metallic_roughness.base_color_factor[1]);
+    float b = static_cast<float>(mat.pbr_metallic_roughness.base_color_factor[2]);
+    float a = static_cast<float>(mat.pbr_metallic_roughness.base_color_factor[3]);
 
     ss << "newmtl " << mat_name << "\n";
     ss << "Ka 1.000000 1.000000 1.000000\n";
@@ -129,8 +129,8 @@ std::string to_obj(const Scene& scene, const std::string& mtl_filename) {
          << prim.normals[i * 3 + 1] << " " << prim.normals[i * 3 + 2] << "\n";
     }
 
-    std::int32_t mat_idx = prim.material_index;
-    if (mat_idx >= 0 && static_cast<std::size_t>(mat_idx) < scene.gltf_materials.size()) {
+    std::size_t mat_idx = prim.material_index;
+    if (mat_idx < scene.gltf_materials.size()) {
       ss << "usemtl " << names[mat_idx] << "\n";
     }
 

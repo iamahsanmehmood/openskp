@@ -19,6 +19,7 @@
 
 namespace openskp {
 namespace {
+namespace edit_detail {
 
 // ---------------------------------------------------------------------------------------------
 // Loop/edge reconstruction - mirrors packages/python/src/openskp/scene.py's own
@@ -564,6 +565,7 @@ void replay_body(Target& target, const Definition& defn, const SkpModel& model,
   }
 }
 
+}  // namespace edit_detail
 }  // namespace
 
 OpenExistingResult open_existing(const std::filesystem::path& path) {
@@ -590,8 +592,8 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
     if (lay.name == "Layer0") {
       defaults.layer0_color = {lay.color[0], lay.color[1], lay.color[2], 255};
       defaults.layer0_hidden = lay.hidden;
-      defaults.layer0_attribute_dicts =
-          resolve_entity_dicts(lay.typed_attribute_dictionaries, lay.parsed_dictionaries);
+      defaults.layer0_attribute_dicts = edit_detail::resolve_entity_dicts(
+          lay.typed_attribute_dictionaries, lay.parsed_dictionaries);
       break;
     }
   }
@@ -621,18 +623,19 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
   SkpBuilder& builder = *result.builder;
 
   std::map<EntityId, const Material*> by_id = model.materials_by_id();
-  std::map<const Material*, int> material_slots = replay_materials(builder, model, result.warnings);
-  std::map<std::string, int> layer_slots = replay_layers(builder, model);
+  std::map<const Material*, int> material_slots =
+      edit_detail::replay_materials(builder, model, result.warnings);
+  std::map<std::string, int> layer_slots = edit_detail::replay_layers(builder, model);
 
   std::map<EntityId, ComponentDefinitionBuilder*> def_builders;
-  for (EntityId def_id : definition_order(model)) {
+  for (EntityId def_id : edit_detail::definition_order(model)) {
     auto it = model.definitions.find(def_id);
     if (it == model.definitions.end()) continue;
     const Definition& defn = it->second;
     std::string context_name =
         defn.name.empty() ? ("Definition" + std::to_string(def_id)) : defn.name;
     std::string context = "definition '" + context_name + "'";
-    if (!definition_has_content(defn, def_builders)) {
+    if (!edit_detail::definition_has_content(defn, def_builders)) {
       result.warnings.push_back(context + ": skipped (no replayable geometry)");
       continue;
     }
@@ -648,17 +651,17 @@ OpenExistingResult open_existing(const std::filesystem::path& path) {
     options.always_faces_camera = defn.always_faces_camera;
     options.shadows_face_sun = defn.shadows_face_sun;
     options.is_group = defn.is_group;
-    options.ordered_attribute_dicts =
-        resolve_entity_dicts(defn.typed_attribute_dictionaries, defn.parsed_dictionaries);
+    options.ordered_attribute_dicts = edit_detail::resolve_entity_dicts(
+        defn.typed_attribute_dictionaries, defn.parsed_dictionaries);
     ComponentDefinitionBuilder& db = builder.add_component_definition(defn.name, options);
-    replay_body(db, defn, model, by_id, material_slots, layer_slots, result.warnings, context,
-                def_builders);
+    edit_detail::replay_body(db, defn, model, by_id, material_slots, layer_slots, result.warnings,
+                             context, def_builders);
     db.close();
     def_builders[def_id] = &db;
   }
 
-  replay_body(builder, model.root(), model, by_id, material_slots, layer_slots, result.warnings,
-              "root", def_builders);
+  edit_detail::replay_body(builder, model.root(), model, by_id, material_slots, layer_slots,
+                           result.warnings, "root", def_builders);
 
   for (const auto& [def_id, db] : def_builders) {
     const std::string& n = model.definitions.at(def_id).name;
