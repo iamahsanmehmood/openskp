@@ -66,6 +66,7 @@ add_executable(
   legacy_v6_attribute_trailer_test.cpp
   loose_edge_curves_test.cpp
   lowlevel_test.cpp
+  material_color_alpha_test.cpp
   meta_units_test.cpp
   model_face_colors_test.cpp
   no_stderr_output_test.cpp

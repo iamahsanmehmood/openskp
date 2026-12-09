@@ -4023,7 +4023,9 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
   for (const [s, v] of materials) {
     const rgba: number[] = v.rgba || [128, 128, 128, 255];
     // the stored f64 is a TRANSPARENCY (0 = opaque), gated by the trailing
-    // use-flag byte; expose opacity like the VFF path
+    // use-flag byte; expose opacity like the VFF path. SketchUp ignores
+    // CMaterial's 4th RGBA byte (#837), so colour alpha stays 255 here just
+    // like VFF and textured CMaterial.
     let trans: number;
     if (v.use_opacity) {
       trans = Math.min(Math.max(1.0 - v.opacity, 0.0), 1.0);
@@ -4046,7 +4048,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     }
     const matObj: Material = {
       name: v.name,
-      color: { r: rgba[0], g: rgba[1], b: rgba[2], a: rgba[3] },
+      color: { r: rgba[0], g: rgba[1], b: rgba[2], a: 255 },
       transparency: trans,
       id: null,
       texture,

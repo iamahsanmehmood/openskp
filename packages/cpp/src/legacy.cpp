@@ -1039,7 +1039,8 @@ struct Archive {
         v->r = c[0];
         v->g = c[1];
         v->b = c[2];
-        v->a = c[3];
+        // c[3] is ignored by SketchUp (#837); opacity comes solely from the
+        // f64 + use_opacity flag below, so v->a stays 255 like texture_block().
         r.utf16();
         r.raw(8);
         v->opacity = r.f64();

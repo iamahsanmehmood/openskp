@@ -3335,12 +3335,15 @@ class Legacy {
         texture = RawTexture(
             filename: fname, xScale: v.texW, yScale: v.texH, data: texData);
       }
+      // SketchUp ignores CMaterial's 4th RGBA byte (#837) and reads opacity
+      // solely from the f64 + use_opacity flag, so alpha stays 255 here just
+      // like VFF and textured CMaterial.
       final matObj = RawMaterial(
         name: v.name,
         r: rgba[0],
         g: rgba[1],
         b: rgba[2],
-        a: rgba[3],
+        a: 255,
         transparency: trans,
         colorized: colorized,
         colorizeType: v.colorizeType,

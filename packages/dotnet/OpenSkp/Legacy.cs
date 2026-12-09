@@ -3523,13 +3523,16 @@ namespace OpenSkp
                     string fname = v.TexFile.Length > 0 ? v.TexFile : v.Name + ext;
                     texture = new Geometry.RawTexture { Filename = fname, XScale = v.TexW, YScale = v.TexH, Data = texData };
                 }
+                // SketchUp ignores CMaterial's 4th RGBA byte (#837) and reads
+                // opacity solely from the f64 + use_opacity flag, so A stays
+                // 255 here just like VFF and textured CMaterial.
                 var matObj = new Geometry.RawMaterial
                 {
                     Name = v.Name,
                     R = rgba[0],
                     G = rgba[1],
                     B = rgba[2],
-                    A = rgba.Length > 3 ? rgba[3] : 255,
+                    A = 255,
                     Transparency = trans,
                     Colorized = colorized,
                     ColorizeType = v.ColorizeType,

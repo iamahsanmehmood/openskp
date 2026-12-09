@@ -1090,7 +1090,8 @@ impl<'a> Archive<'a> {
             v.r = i32::from(c[0]);
             v.g = i32::from(c[1]);
             v.b = i32::from(c[2]);
-            v.a = i32::from(c[3]);
+            // c[3] is ignored by SketchUp (#837); opacity comes solely from the
+            // f64 + use_opacity flag below, so v.a stays 255 like texture_block().
             self.r.utf16()?;
             self.r.skip(8)?;
             v.opacity = self.r.f64()?;
