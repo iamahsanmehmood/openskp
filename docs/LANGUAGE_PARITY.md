@@ -58,7 +58,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Model rendering-options face colours (`face_front_color`/`face_back_color`, SketchUp 4–2025, [#533](https://github.com/iamahsanmehmood/openskp/issues/533)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Model rendering-options "Color by Tag" setting (`color_by_tag` / `colorByTag` / `ColorByTag`, SketchUp 4–2025, [#697](https://github.com/iamahsanmehmood/openskp/issues/697)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes show unpainted faces in the model's front/back face colours (`unpainted_faces`, `surface_primitives`, [#533](https://github.com/iamahsanmehmood/openskp/issues/533)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Dynamic Component / entity attributes (instance & face dictionaries; single & multiple dictionaries) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Dynamic Component / entity attributes (instance & face dictionaries in classic MFC + 2021+ VFF; single, multiple, and empty dictionaries; [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Definition- & model-level attribute dictionaries (Dynamic Components formulas/options, VFF + classic) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Attribute dicts: full 9-value-type support, **legacy (pre-2021) format** (`Point3d`/`Vector3d`/`Length`/`Timestamp`/nested lists) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Attribute dicts: typed value decoding, **VFF (2021+) format** (`AD38`/`AA38`/`AF38`/`A938`/`A738`/`AC38`/`B438`/`B538`/`AE38`) | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 | ✅ 9/9 |

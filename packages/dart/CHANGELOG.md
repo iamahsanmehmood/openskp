@@ -5,6 +5,13 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **2021+ and classic face attribute dictionaries parity tests:** verified
+  `Face.attributeDictionaries` against SketchUp's C library across 2021+ VFF
+  and classic MFC models (multiple dictionaries, all VFF value types, empty
+  dictionaries, UV-positioned faces, and component-definition faces) and added
+  matching cross-language tests in `test/face_attribute_dictionaries_test.dart`
+  (#285).
+
 - **SketchUp 3, 4, and 5 definition thumbnails and unreadable root error:**
   fixed `LegacyReaders.readCamera` (`8`-byte tail instead of `10` for `ver < 6`),
   `LegacyReaders.readThumbnail` (no entity preamble in SketchUp 3; always read

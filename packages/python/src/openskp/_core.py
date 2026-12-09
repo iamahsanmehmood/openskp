@@ -2658,6 +2658,7 @@ def _extract_geometry_nodes(elements, builder):
                 uv_front = uv_back = None
                 face_hidden = False
                 face_layer_id = None
+                face_attribute_dicts = None
                 d007 = _direct_child(el.children, 'D007')
                 if d007:
                     d107 = _direct_child(d007.children, 'D107')
@@ -2682,6 +2683,13 @@ def _extract_geometry_nodes(elements, builder):
                     dc05 = _direct_child(d007.children, 'DC05')
                     if dc05 is not None:
                         uv_front, uv_back = _extract_uv_transforms(dc05.payload)
+                        # Guard TLV sub-tree parsing on the B436 dictionary-name
+                        # tag bytes so faces with only an entity id or UV
+                        # transform pay no extra parse cost.
+                        if b'\xb4\x36' in dc05.payload:
+                            extracted_dicts = extract_attribute_dictionaries(d007)
+                            if extracted_dicts:
+                                face_attribute_dicts = extracted_dicts
                     # D307 = display flags, same record edges already read
                     # (base 0x06, +0x01 hidden) - faces carry the identical
                     # tag under their own D007 container.
@@ -2696,16 +2704,19 @@ def _extract_geometry_nodes(elements, builder):
                 af0d = _direct_child(el.children, 'AF0D')
                 if af0d and af0d.payload:
                     back_mat_id = parse_var_int(af0d.payload, 0, len(af0d.payload))
-                faces[f_id] = {'loops': loops, 'normal': normal,
-                                       'material_id': face_mat_id,
-                                       'back_material_id': back_mat_id,
-                                       'uv_transform': uv_front,
-                                       'uv_transform_back': uv_back,
-                                       'hidden': face_hidden,
-                                       # See the
-                                       # D207 comment above - matches the
-                                       # legacy walker's face['layer'].
-                                       'layer': face_layer_id}
+                face_record = {'loops': loops, 'normal': normal,
+                               'material_id': face_mat_id,
+                               'back_material_id': back_mat_id,
+                               'uv_transform': uv_front,
+                               'uv_transform_back': uv_back,
+                               'hidden': face_hidden,
+                               # See the
+                               # D207 comment above - matches the
+                               # legacy walker's face['layer'].
+                               'layer': face_layer_id}
+                if face_attribute_dicts:
+                    face_record['attribute_dictionaries'] = face_attribute_dicts
+                faces[f_id] = face_record
 
         elif tag == '6419':
             nodes_to_search = el.children if el.children else [el]
