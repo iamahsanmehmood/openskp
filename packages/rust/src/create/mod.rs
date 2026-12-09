@@ -980,6 +980,54 @@ fn check_positive_radius(radius: f64) -> Result<f64, SkpWriteError> {
     Ok(radius)
 }
 
+fn resolve_placement(
+    translation: Point3,
+    matrix3x3: Option<Matrix3x3>,
+    rotation: Option<Rotation>,
+) -> Result<Option<Matrix3x3>, SkpWriteError> {
+    if let Some((axis, angle)) = rotation {
+        if axis.iter().any(|c| !c.is_finite()) || !angle.is_finite() {
+            return Err(SkpWriteError::new(
+                "rotation axis and angle must contain only finite numbers",
+            ));
+        }
+    }
+    let resolved = resolve_matrix3x3(matrix3x3, rotation)?;
+    if let Some(m) = resolved {
+        if m.iter().any(|v| !v.is_finite()) {
+            return Err(SkpWriteError::new(
+                "matrix3x3 must contain only finite numbers",
+            ));
+        }
+    }
+    if translation.iter().any(|c| !c.is_finite()) {
+        return Err(SkpWriteError::new(
+            "translation must contain only finite numbers",
+        ));
+    }
+    Ok(resolved)
+}
+
+fn check_finite_curve(
+    center: Point3,
+    normal: Point3,
+    radius: f64,
+    angles: &[f64],
+) -> Result<(), SkpWriteError> {
+    check_finite_point(center, "a curve centre")?;
+    check_finite_point(normal, "a curve normal")?;
+    check_positive_radius(radius)?;
+    if !radius.is_finite() {
+        return Err(SkpWriteError::new("a curve radius must be finite"));
+    }
+    if angles.iter().any(|a| !a.is_finite()) {
+        return Err(SkpWriteError::new(
+            "arc angles must contain only finite numbers",
+        ));
+    }
+    Ok(())
+}
+
 fn add_circle_to(
     writer: &mut ArchiveWriter,
     topo: &mut Topology,
@@ -989,13 +1037,8 @@ fn add_circle_to(
     radius: f64,
     options: &CircleOptions,
 ) -> Result<i32, SkpWriteError> {
-    check_finite_point(center, "circle center")?;
-    check_finite_point(normal, "circle normal")?;
-    if !radius.is_finite() {
-        return Err(SkpWriteError::new("circle radius must be finite"));
-    }
     check_segments(options.num_segments)?;
-    let radius = check_positive_radius(radius)?;
+    check_finite_curve(center, normal, radius, &[])?;
     let n = normalize3(normal)?;
     let (u, w) = circle_basis(n)?;
     let params = ArcCurveParams {
@@ -1050,21 +1093,13 @@ fn add_arc_to(
     end_angle: f64,
     options: &ArcOptions,
 ) -> Result<i32, SkpWriteError> {
-    check_finite_point(center, "arc center")?;
-    check_finite_point(normal, "arc normal")?;
-    if !radius.is_finite() {
-        return Err(SkpWriteError::new("arc radius must be finite"));
-    }
-    if !start_angle.is_finite() || !end_angle.is_finite() {
-        return Err(SkpWriteError::new("arc angles must be finite"));
-    }
     check_segments(options.num_segments)?;
     if end_angle == start_angle {
         return Err(SkpWriteError::new(
             "start_angle and end_angle must differ - use add_circle for a full circle",
         ));
     }
-    let radius = check_positive_radius(radius)?;
+    check_finite_curve(center, normal, radius, &[start_angle, end_angle])?;
     let n = normalize3(normal)?;
     let basis = circle_basis(n)?;
     let (u, w) = basis;
@@ -1803,7 +1838,8 @@ impl SkpBuilder {
     ) -> Result<ComponentDefinitionBuilder<'_>, SkpWriteError> {
         self.check_material_handle(options.material, "material")?;
         self.check_layer_handle(options.layer)?;
-        let matrix3x3 = resolve_matrix3x3(options.matrix3x3, options.rotation)?;
+        let matrix3x3 =
+            resolve_placement(options.translation, options.matrix3x3, options.rotation)?;
         let attribute_dicts = resolve_attribute_dicts(
             &options.attributes,
             &options.attribute_dict_name,
@@ -1847,7 +1883,8 @@ impl SkpBuilder {
                 self.definitions[index].name
             )));
         }
-        let matrix3x3 = resolve_matrix3x3(options.matrix3x3, options.rotation)?;
+        let matrix3x3 =
+            resolve_placement(options.translation, options.matrix3x3, options.rotation)?;
         let dicts = resolve_attribute_dicts(
             &options.attributes,
             &options.attribute_dict_name,
@@ -1889,7 +1926,8 @@ impl SkpBuilder {
                 self.definitions[index].name
             )));
         }
-        let matrix3x3 = resolve_matrix3x3(options.matrix3x3, options.rotation)?;
+        let matrix3x3 =
+            resolve_placement(options.translation, options.matrix3x3, options.rotation)?;
         let dicts = resolve_attribute_dicts(
             &options.attributes,
             &options.attribute_dict_name,
@@ -1939,6 +1977,8 @@ impl SkpBuilder {
         options: &ImageOptions,
     ) -> Result<(), SkpWriteError> {
         self.check_layer_handle(options.layer)?;
+        let matrix3x3 =
+            resolve_placement(options.translation, options.matrix3x3, options.rotation)?;
         let material_name = format!("__openskp_image_{}", self.material_count);
         let mat = self.add_texture_material_with_options(
             &material_name,
@@ -1974,7 +2014,6 @@ impl SkpBuilder {
             )?;
             def.close()?
         };
-        let matrix3x3 = resolve_matrix3x3(options.matrix3x3, options.rotation)?;
         self.ensure_geometry_writer()?;
         let slot = self.definitions[image_def.index].slot;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
@@ -2001,8 +2040,12 @@ impl SkpBuilder {
         self.check_material_handle(options.material, "material")?;
         self.check_material_handle(options.back_material, "back_material")?;
         self.check_layer_handle(options.layer)?;
+        check_finite_points(points, "face")?;
         if points.len() < 3 {
             return Err(SkpWriteError::new("a face needs at least 3 points"));
+        }
+        for hole in &options.holes {
+            check_finite_points(hole, "hole")?;
         }
         resolve_attribute_dicts(
             &options.attributes,
@@ -2041,7 +2084,8 @@ impl SkpBuilder {
             &options.attribute_dicts,
             &options.ordered_attribute_dicts,
         )?;
-        check_positive_radius(radius)?;
+        check_segments(options.num_segments)?;
+        check_finite_curve(center, normal, radius, &[])?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         self.new_entity_count += add_circle_to(
@@ -2069,7 +2113,13 @@ impl SkpBuilder {
         end_angle: f64,
         options: &ArcOptions,
     ) -> Result<(), SkpWriteError> {
-        check_positive_radius(radius)?;
+        check_segments(options.num_segments)?;
+        if end_angle == start_angle {
+            return Err(SkpWriteError::new(
+                "start_angle and end_angle must differ - use add_circle for a full circle",
+            ));
+        }
+        check_finite_curve(center, normal, radius, &[start_angle, end_angle])?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         self.new_entity_count += add_arc_to(
@@ -2094,6 +2144,10 @@ impl SkpBuilder {
         options: &PolylineOptions,
     ) -> Result<(), SkpWriteError> {
         self.check_layer_handle(options.layer)?;
+        check_finite_points(points, "polyline")?;
+        if points.len() < 2 {
+            return Err(SkpWriteError::new("a polyline needs at least 2 points"));
+        }
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         self.new_entity_count += add_polyline_to(writer, &mut self.root_topology, points, options)?;
@@ -2733,7 +2787,8 @@ impl ComponentDefinitionBuilder<'_> {
             .check_material_handle(options.material, "material")?;
         self.skp.check_layer_handle(options.layer)?;
         let target = self.nested_target(definition, "an instance")?;
-        let matrix3x3 = resolve_matrix3x3(options.matrix3x3, options.rotation)?;
+        let matrix3x3 =
+            resolve_placement(options.translation, options.matrix3x3, options.rotation)?;
         let dicts = resolve_attribute_dicts(
             &options.attributes,
             &options.attribute_dict_name,
@@ -2766,7 +2821,8 @@ impl ComponentDefinitionBuilder<'_> {
             .check_material_handle(options.material, "material")?;
         self.skp.check_layer_handle(options.layer)?;
         let target = self.nested_target(definition, "a group instance")?;
-        let matrix3x3 = resolve_matrix3x3(options.matrix3x3, options.rotation)?;
+        let matrix3x3 =
+            resolve_placement(options.translation, options.matrix3x3, options.rotation)?;
         let dicts = resolve_attribute_dicts(
             &options.attributes,
             &options.attribute_dict_name,

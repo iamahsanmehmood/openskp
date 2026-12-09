@@ -1079,6 +1079,11 @@ impl ArchiveWriter {
         opacity: Option<f64>,
         dicts: &[OrderedAttributeDict],
     ) -> Result<i32, SkpWriteError> {
+        if let Some(op) = opacity {
+            if !op.is_finite() {
+                return Err(SkpWriteError::new("material opacity must be finite"));
+            }
+        }
         let slot = self.new_of_known_class("CMaterial", MATERIAL_SCHEMA);
         if dicts.is_empty() {
             self.preamble(None, false);
@@ -1137,6 +1142,11 @@ impl ArchiveWriter {
         opacity: Option<f64>,
         dicts: &[OrderedAttributeDict],
     ) -> Result<i32, SkpWriteError> {
+        if let Some(op) = opacity {
+            if !op.is_finite() {
+                return Err(SkpWriteError::new("texture opacity must be finite"));
+            }
+        }
         let slot = self.new_of_known_class("CMaterial", MATERIAL_SCHEMA);
         if dicts.is_empty() {
             self.preamble(None, false);
