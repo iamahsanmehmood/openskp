@@ -1198,18 +1198,31 @@ def _scan_vff_tlv_buffer(
         while pos <= limit:
             tag_val, size = unpack_hdr(data, pos)
             avail = end - pos - 6
-            if size > avail:
+            declared = size
+            high_word = 0
+            if (
+                entry_name == "model.dat"
+                and tag_val in (0x01F4, 0x01F9, 0x1770, 0x1771)
+                and pos + 16 <= end
+            ):
+                next_tag, next_sz = unpack_hdr(data, pos + 6)
+                if next_tag == 0x0063 and next_sz == 4:
+                    high_word = struct.unpack_from("<I", data, pos + 12)[0]
+                    if high_word:
+                        declared = (high_word << 32) | size
+            if declared > avail:
                 tag_hex = tag_strings[tag_val]
                 parent_tag = "TOP" if parent_tv < 0 else tag_strings[parent_tv]
+                high_note = f" (0063={high_word})" if high_word else ""
                 wrong.append(
                     WrongSizeWord(
                         tag=tag_hex,
                         offset=pos,
-                        declared_size=size,
+                        declared_size=declared,
                         available_bytes=avail,
                         kind="overflow",
                         detail=(
-                            f"record {tag_hex} inside {parent_tag} declares {size} B "
+                            f"record {tag_hex} inside {parent_tag} declares {declared} B{high_note} "
                             f"but only {avail} B remain"
                         ),
                         source=HealthSource(
