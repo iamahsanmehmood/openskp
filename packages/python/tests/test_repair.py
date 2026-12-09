@@ -472,3 +472,102 @@ def test_repair_cli_text_json_dry_run_and_errors(
     assert cli_main(["repair", str(unrec), str(unrec_dst)]) == 1
     assert "Unrepaired:" in capsys.readouterr().out
     assert not unrec_dst.exists()
+
+
+def _strip_0063_records(src: pathlib.Path, dst: pathlib.Path) -> pathlib.Path:
+    """Create a SketchUp 2021.0/2021.1-style VFF copy with all four 0063 records removed."""
+    with zipfile.ZipFile(src) as zf:
+        md = zf.read("model.dat")
+    t0, f4_sz = struct.unpack_from("<HI", md, 0)
+    assert t0 == 0x01F4 and struct.unpack_from("<HI", md, 6) == (0x0063, 4)
+    pos = 16
+    f9_pos = -1
+    while pos + 6 <= len(md):
+        t, sz = struct.unpack_from("<HI", md, pos)
+        if t == 0x01F9:
+            f9_pos = pos
+            break
+        pos += 6 + sz
+    assert f9_pos > 0
+    p70 = f9_pos + 16
+    p71 = p70 + 16
+    f9_sz = struct.unpack_from("<I", md, f9_pos + 2)[0]
+    w70_sz = struct.unpack_from("<I", md, p70 + 2)[0]
+    l71_sz = struct.unpack_from("<I", md, p71 + 2)[0]
+    stripped = (
+        struct.pack("<HI", 0x01F4, f4_sz - 40)
+        + md[16:f9_pos]
+        + struct.pack("<HI", 0x01F9, f9_sz - 30)
+        + struct.pack("<HI", 0x1770, w70_sz - 20)
+        + struct.pack("<HI", 0x1771, l71_sz - 10)
+        + md[p71 + 16 :]
+    )
+    assert len(stripped) == len(md) - 40
+    return _rewrite_vff(src, dst, md_fn=lambda _: stripped)
+
+
+def _find_no63_containers(md: bytes) -> dict[str, int]:
+    out: dict[str, int] = {"F401": 0}
+    assert struct.unpack_from("<H", md, 0)[0] == 0x01F4
+    assert struct.unpack_from("<H", md, 6)[0] != 0x0063
+    pos = 6
+    while pos + 6 <= len(md):
+        t, sz = struct.unpack_from("<HI", md, pos)
+        if t == 0x01F9:
+            out["F901"] = pos
+            out["7017"] = pos + 6
+            out["7117"] = pos + 12
+            assert struct.unpack_from("<H", md, pos + 6)[0] == 0x1770
+            assert struct.unpack_from("<H", md, pos + 12)[0] == 0x1771
+            break
+        pos += 6 + sz
+    return out
+
+
+def test_repair_sketchup_2021_0_without_0063_clean_and_damaged(tmp_path: pathlib.Path) -> None:
+    base = _build_writer_model(tmp_path / "base.skp")
+    no63 = _strip_0063_records(base, tmp_path / "no63.skp")
+
+    # 1. Undamaged no-0063 file dry-runs clean (no fixes, no unrepaired, nothing written).
+    clean_dry = openskp.repair(no63, dry_run=True)
+    assert clean_dry.written is False
+    assert clean_dry.repaired is False
+    assert clean_dry.fixes == []
+    assert clean_dry.unrepaired == []
+    assert openskp.health_report(no63).verdict == "fine"
+
+    # 2. Wrong container sizes (F401, F901, 7017, 7117) on a no-0063 file repair
+    #    cleanly WITHOUT inventing any 0063 records.
+    with zipfile.ZipFile(no63) as zf:
+        orig_md = zf.read("model.dat")
+    offs = _find_no63_containers(orig_md)
+    bad_md = bytearray(orig_md)
+    for tag_name in ("F401", "F901", "7017", "7117"):
+        cpos = offs[tag_name]
+        cur = struct.unpack_from("<I", bad_md, cpos + 2)[0]
+        struct.pack_into("<I", bad_md, cpos + 2, cur + 123)
+    dmg_sizes = _rewrite_vff(no63, tmp_path / "dmg_sizes.skp", md_fn=lambda _: bytes(bad_md))
+    # Also cut off the ZIP archive directory and corrupt the header integrity word.
+    raw_dmg = bytearray(dmg_sizes.read_bytes())
+    with zipfile.ZipFile(dmg_sizes) as zf:
+        start_cd = zf.start_dir
+    word_off = _header_word_offset(bytes(raw_dmg[: raw_dmg.index(ZIP_LOCAL)]))
+    struct.pack_into("<I", raw_dmg, word_off, struct.unpack_from("<I", raw_dmg, word_off)[0] ^ 0x55AA55AA)
+    dmg_combo = tmp_path / "dmg_combo.skp"
+    dmg_combo.write_bytes(bytes(raw_dmg[: raw_dmg.index(ZIP_LOCAL) + start_cd]))
+
+    fixed = tmp_path / "fixed_no63.skp"
+    res = openskp.repair(dmg_combo, fixed)
+    assert res.written is True
+    assert res.repaired is True
+    assert res.unrepaired == []
+    assert any("F401" in f and "0063" not in f for f in res.fixes)
+    assert any("F901" in f and "0063" not in f for f in res.fixes)
+    assert any("7017" in f and "0063" not in f for f in res.fixes)
+    assert any("7117" in f and "0063" not in f for f in res.fixes)
+
+    # Output model.dat must match the undamaged no-0063 bytes exactly (no 0063 invented!).
+    with zipfile.ZipFile(fixed) as zf:
+        fixed_md = zf.read("model.dat")
+    assert fixed_md == orig_md
+    _assert_clean_model(fixed)

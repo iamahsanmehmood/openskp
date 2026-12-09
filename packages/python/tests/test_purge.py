@@ -1015,7 +1015,15 @@ def test_sizes_over_4_gib_use_the_high_word():
     assert _size_fields(1234) == (1234, struct.pack("<HII", 0x0063, 4, 0))
 
     stream = _Stream(io.BytesIO(struct.pack("<HI", 0x01F4, 16) + record), 16)
-    assert stream.container(0x01F4) == 6 + (1 << 32) + 16
+    assert stream.container(0x01F4) == (6 + (1 << 32) + 16, True)
+
+    # SketchUp 2021.0/2021.1 omits 0063: container() reads 6 bytes and leaves the next record unread.
+    bare = struct.pack("<HI", 0x01F4, 10) + struct.pack("<HI", 0x020A, 4) + b"test"
+    s_bare = _Stream(io.BytesIO(bare), len(bare))
+    assert s_bare.container(0x01F4) == (16, False)
+    assert s_bare.pos == 6
+    assert s_bare.header() == (0x020A, 4)
+    assert s_bare.read(4) == b"test"
 
 
 def test_all_vff_repo_fixtures_purge_cleanly(tmp_path):
@@ -1106,7 +1114,7 @@ def test_size_fields_and_stream_container_over_4gib():
         assert (tag, rsz, high) == (0x0063, 4, expected_high)
         header_bytes = struct.pack("<HI", _F401, low) + rec
         s = _Stream(io.BytesIO(header_bytes), 6 + payload_size)
-        assert s.container(_F401) == 6 + payload_size
+        assert s.container(_F401) == (6 + payload_size, True)
 
 
 def test_archive_writer_zip64_entry_and_eocd64(tmp_path):
@@ -1223,3 +1231,206 @@ def test_purge_zip64_roundtrip_and_re_purge(tmp_path, monkeypatch):
     assert r2.materials_removed == 0
     assert _names(dst2) == (USED_DEFINITIONS, USED_MATERIALS)
     assert health_report(dst2).verdict == "fine"
+
+
+def _strip_container_size_words_skp(src: pathlib.Path, dst: pathlib.Path) -> pathlib.Path:
+    """Create a SketchUp 2021.0/2021.1-style VFF copy with all four 0063 records removed."""
+    from openskp._vff_writer.archive import _header_word_offset
+    from openskp.health import _vff_integrity_word_from_crcs
+
+    raw = src.read_bytes()
+    zip_at = raw.index(ZIP_LOCAL)
+    header = bytearray(raw[:zip_at])
+    with zipfile.ZipFile(src) as zin:
+        entries = [(i, zin.read(i.filename)) for i in zin.infolist()]
+    md = dict((i.filename, d) for i, d in entries)["model.dat"]
+
+    t0, f4_sz = struct.unpack_from("<HI", md, 0)
+    assert t0 == 0x01F4 and struct.unpack_from("<HI", md, 6) == (0x0063, 4)
+    pos = 16
+    f9_pos = -1
+    while pos + 6 <= len(md):
+        t, sz = struct.unpack_from("<HI", md, pos)
+        if t == 0x01F9:
+            f9_pos = pos
+            break
+        pos += 6 + sz
+    assert f9_pos > 0
+    p70 = f9_pos + 16
+    p71 = p70 + 16
+    f9_sz = struct.unpack_from("<I", md, f9_pos + 2)[0]
+    w70_sz = struct.unpack_from("<I", md, p70 + 2)[0]
+    l71_sz = struct.unpack_from("<I", md, p71 + 2)[0]
+
+    new_md = (
+        struct.pack("<HI", 0x01F4, f4_sz - 40)
+        + md[16:f9_pos]
+        + struct.pack("<HI", 0x01F9, f9_sz - 30)
+        + struct.pack("<HI", 0x1770, w70_sz - 20)
+        + struct.pack("<HI", 0x1771, l71_sz - 10)
+        + md[p71 + 16 :]
+    )
+    assert len(new_md) == len(md) - 40
+
+    with open(dst, "wb") as fp:
+        fp.write(header)
+        with zipfile.ZipFile(fp, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            crcs = []
+            for info, data in entries:
+                payload = new_md if info.filename == "model.dat" else data
+                zout.writestr(info.filename, payload)
+                crcs.append(zout.getinfo(info.filename).CRC & 0xFFFFFFFF)
+        word = _vff_integrity_word_from_crcs(crcs)
+        fp.seek(_header_word_offset(bytes(header)))
+        fp.write(struct.pack("<I", word))
+    return dst
+
+
+def test_purge_sketchup_2021_0_without_0063_size_words(tmp_path):
+    from openskp.health import health_report
+
+    with63 = _build(tmp_path / "with63.skp")
+    no63 = _strip_container_size_words_skp(with63, tmp_path / "no63.skp")
+    ref_dst = tmp_path / "ref_purged.skp"
+    out_dst = tmp_path / "no63_purged.skp"
+
+    # Confirm the fixture matches SketchUp 2021.0/2021.1 layout (F401 -> 0A02, no 0063).
+    with zipfile.ZipFile(no63) as zf:
+        in_md = zf.read("model.dat")
+    assert struct.unpack_from("<H", in_md, 0)[0] == 0x01F4
+    assert struct.unpack_from("<H", in_md, 6)[0] != 0x0063
+
+    ref = purge(with63, ref_dst)
+    dry = purge(no63, dry_run=True)
+    assert dry.written is False
+    assert dry.definitions_removed == ref.definitions_removed
+    assert dry.materials_removed == ref.materials_removed
+    assert dry.model_data_bytes_after == ref.model_data_bytes_after - 40
+
+    res = purge(no63, out_dst)
+    assert res.written is True
+    assert res.definitions_removed == ref.definitions_removed
+    assert res.materials_removed == ref.materials_removed
+    assert res.model_data_bytes_after == ref.model_data_bytes_after - 40
+    assert _names(out_dst) == (USED_DEFINITIONS, USED_MATERIALS)
+    assert _scene(out_dst) == _scene(no63)
+    assert health_report(out_dst).verdict == "fine"
+
+    # Output preserves the no-0063 container layout (does not invent 0063 records).
+    with zipfile.ZipFile(out_dst) as zf:
+        out_md = zf.read("model.dat")
+    assert struct.unpack_from("<H", out_md, 0)[0] == 0x01F4
+    assert struct.unpack_from("<H", out_md, 6)[0] != 0x0063
+    assert len(out_md) == ref.model_data_bytes_after - 40
+
+    # Re-purging is a no-op.
+    second = purge(out_dst, dry_run=True)
+    assert second.definitions_removed == 0
+    assert second.materials_removed == 0
+
+
+def test_purge_strips_removed_definition_entities_from_scene_714b(tmp_path):
+    """When a scene's 714B hidden-entities list references an entity inside an
+    unused definition, purge strips that ID while preserving kept entity IDs."""
+    import importlib
+    from openskp._vff_writer.archive import _header_word_offset
+    from openskp.health import _vff_integrity_word_from_crcs, health_report
+
+    pmod = importlib.import_module("openskp.purge")
+
+    b = openskp.create_vff()
+    with b.add_component_definition("KeptDef") as dk:
+        dk.add_face([(0, 0, 0), (4, 0, 0), (4, 4, 0), (0, 4, 0)])
+    with b.add_component_definition("UnusedDef") as du:
+        du.add_face([(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)])
+    b.add_instance(dk, translation=(0, 0, 0))
+    b.add_scene("Plan", eye=(0, -30, 20), target=(0, 0, 0))
+    src = tmp_path / "base.skp"
+    b.save(src)
+
+    # Grab one entity ID inside KeptDef and one inside UnusedDef, and inject
+    # both into the scene's 714B hidden-entities list.
+    with zipfile.ZipFile(src) as zf:
+        md = zf.read("model.dat")
+        entries = [(i, zf.read(i.filename)) for i in zf.infolist()]
+    m = openskp.SkpFile.open(src).parse()
+    kept_def_id = next(did for did, d in m.definitions.items() if d.name == "KeptDef")
+    unused_def_id = next(did for did, d in m.definitions.items() if d.name == "UnusedDef")
+    kept_ent_id = next(iter(m.definitions[kept_def_id].faces.keys()))
+    unused_ent_id = next(iter(m.definitions[unused_def_id].faces.keys()))
+
+    def _encode_id_run(eid: int) -> bytes:
+        raw_id = eid.to_bytes((eid.bit_length() + 7) // 8 or 1, "little")
+        return bytes([len(raw_id)]) + raw_id
+
+    hidden_blob = _encode_id_run(kept_ent_id) + _encode_id_run(unused_ent_id)
+
+    # Inject 714B into the 0702 scene record.
+    pos = 16
+    parts = [md[:16]]
+    while pos + 6 <= len(md):
+        t, sz = struct.unpack_from("<HI", md, pos)
+        body = md[pos + 6 : pos + 6 + sz]
+        if t == 0x0207:
+            top = pmod._children(body)
+            d60 = pmod._children(top[0][1])
+            new_d60 = []
+            for dt, db in d60:
+                if dt != 0x6D61:
+                    new_d60.append((dt, db))
+                    continue
+                new_sc = []
+                for st, sb in pmod._children(db):
+                    fields = pmod._children(sb)
+                    replaced = False
+                    new_fields = []
+                    for ft, fb in fields:
+                        if ft == 0x714B:
+                            new_fields.append((ft, hidden_blob))
+                            replaced = True
+                        else:
+                            new_fields.append((ft, fb))
+                    if not replaced:
+                        new_fields.append((0x714B, hidden_blob))
+                    new_sc.append((st, b"".join(pmod._pack(a, x) for a, x in new_fields)))
+                new_d60.append((dt, b"".join(pmod._pack(a, x) for a, x in new_sc)))
+            body = pmod._pack(top[0][0], b"".join(pmod._pack(a, x) for a, x in new_d60))
+        parts.append(pmod._pack(t, body))
+        pos += 6 + sz
+    patched_md = bytearray(b"".join(parts))
+    struct.pack_into("<I", patched_md, 2, len(patched_md) - 6)
+
+    raw_src = src.read_bytes()
+    zip_at = raw_src.index(ZIP_LOCAL)
+    header = bytearray(raw_src[:zip_at])
+    with_714b = tmp_path / "with_714b.skp"
+    with open(with_714b, "wb") as fp:
+        fp.write(header)
+        with zipfile.ZipFile(fp, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            crcs = []
+            for info, data in entries:
+                payload = bytes(patched_md) if info.filename == "model.dat" else data
+                zout.writestr(info.filename, payload)
+                crcs.append(zout.getinfo(info.filename).CRC & 0xFFFFFFFF)
+        word = _vff_integrity_word_from_crcs(crcs)
+        fp.seek(_header_word_offset(bytes(header)))
+        fp.write(struct.pack("<I", word))
+
+    out = tmp_path / "purged_714b.skp"
+    res = purge(with_714b, out)
+    assert res.written is True
+    assert res.definitions_removed == 1
+    assert health_report(out).verdict == "fine"
+
+    # Verify unused_ent_id was stripped from 714B while kept_ent_id remains!
+    with zipfile.ZipFile(out) as zf:
+        out_md = zf.read("model.dat")
+    pos = 16
+    remaining_714b: set[int] = set()
+    while pos + 6 <= len(out_md):
+        t, sz = struct.unpack_from("<HI", out_md, pos)
+        if t == 0x0207:
+            remaining_714b = pmod._collect_scene_hidden_entity_ids([(t, out_md[pos + 6 : pos + 6 + sz])])
+            break
+        pos += 6 + sz
+    assert remaining_714b == {kept_ent_id}

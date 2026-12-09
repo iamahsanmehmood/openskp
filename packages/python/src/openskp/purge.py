@@ -92,7 +92,7 @@ _KNOWN_FOLDER_TAGS = frozenset((_05DC, _3E81, _3E82, _3E83, _3E84, _3E85))
 _6978, _6979, _697A, _697B = 0x6978, 0x6979, 0x697A, 0x697B
 _6B6C, _6B6F = 0x6B6C, 0x6B6F
 _6D60, _6D61, _7148 = 0x6D60, 0x6D61, 0x7148
-_714C, _7150, _7159 = 0x714C, 0x7150, 0x7159
+_714B, _714C, _7150, _7159 = 0x714B, 0x714C, 0x7150, 0x7159
 
 _WRAP = 1 << 32
 _CHUNK = 1 << 24  # 16 MiB streaming read buffer
@@ -116,6 +116,7 @@ _ZIP64_LOCATOR_STRUCT = struct.Struct("<IIQI")
 _DEF_REF = re.compile(rb"\x67\x19([\x01-\x08])\x00\x00\x00", re.DOTALL)
 _MAT_REF = re.compile(rb"(?:\xd1\x07|\xaf\x0d)([\x01-\x08])\x00\x00\x00", re.DOTALL)
 _LAYER_REF = re.compile(rb"\xd2\x07([\x01-\x08])\x00\x00\x00", re.DOTALL)
+_ENTITY_ID_REF = re.compile(rb"\xde\x05([\x01-\x08])\x00\x00\x00", re.DOTALL)
 _PATH_REF = re.compile(rb"\x2a\x23(....)", re.DOTALL)
 _CC32_REF = re.compile(rb"\xcc\x32(....)", re.DOTALL)
 _XML_MATERIAL_PATH = re.compile(rb"materials/([^/\"<>]+)/")
@@ -254,6 +255,14 @@ def _size_fields(size: int) -> Tuple[int, bytes]:
     return size & 0xFFFFFFFF, struct.pack("<HII", _SIZE_HIGH, 4, size >> 32)
 
 
+def _pack_container_head(tag: int, size: int, with_size_word: bool) -> bytes:
+    """Pack a container header, with an optional 10-byte ``0063`` high-size record."""
+    if not with_size_word:
+        return struct.pack("<HI", tag, size)
+    low, word = _size_fields(size)
+    return struct.pack("<HI", tag, low) + word
+
+
 def _entity_id_and_raw(fields: Sequence[Tuple[int, bytes]]) -> Tuple[Optional[int], Optional[bytes]]:
     """Extract ``(int_id, raw_05DE_bytes)`` from direct ``05DC > 05DE`` fields."""
     for tag, body in fields:
@@ -304,12 +313,22 @@ class _Stream:
         self._fp = fp
         self.total = total
         self.pos = 0
+        self._buf = b""
+
+    def _unread(self, data: bytes) -> None:
+        self._buf = data + self._buf
+        self.pos -= len(data)
 
     def read(self, n: int) -> bytes:
         if n > self.total - self.pos:
             raise _bad(f"a record at offset {self.pos} declares more bytes than the file holds")
         parts: List[bytes] = []
         left = n
+        if self._buf:
+            take = min(left, len(self._buf))
+            parts.append(self._buf[:take])
+            self._buf = self._buf[take:]
+            left -= take
         while left:
             block = self._fp.read(min(left, _CHUNK))
             if not block:
@@ -323,6 +342,11 @@ class _Stream:
         if n > self.total - self.pos:
             raise _bad(f"a record at offset {self.pos} declares more bytes than the file holds")
         left = n
+        if self._buf:
+            take = min(left, len(self._buf))
+            self._buf = self._buf[take:]
+            left -= take
+            self.pos += take
         while left:
             block = self._fp.read(min(left, _CHUNK))
             if not block:
@@ -334,6 +358,13 @@ class _Stream:
         if n > self.total - self.pos:
             raise _bad(f"a record at offset {self.pos} declares more bytes than the file holds")
         left = n
+        if self._buf:
+            take = min(left, len(self._buf))
+            piece = self._buf[:take]
+            self._buf = self._buf[take:]
+            left -= take
+            self.pos += take
+            yield piece
         while left:
             block = self._fp.read(min(left, _CHUNK))
             if not block:
@@ -345,17 +376,24 @@ class _Stream:
     def header(self) -> Tuple[int, int]:
         return struct.unpack("<HI", self.read(6))
 
-    def container(self, expected: int) -> int:
-        """Read a container header and its ``0063`` high-word record; return its end offset."""
+    def _optional_size_high(self, start: int, low: int) -> Tuple[int, bool]:
+        """Consume an optional ``0063`` high-word record; return ``(end, has_size_word)``."""
+        if self.total - self.pos >= 10:
+            peek = self.read(6)
+            htag, hsize = struct.unpack("<HI", peek)
+            if htag == _SIZE_HIGH and hsize == 4:
+                (high,) = struct.unpack("<I", self.read(4))
+                return start + 6 + ((high << 32) | low), True
+            self._unread(peek)
+        return start + 6 + low, False
+
+    def container(self, expected: int) -> Tuple[int, bool]:
+        """Read a container header and optional ``0063`` record; return ``(end, has_size_word)``."""
         start = self.pos
         tag, low = self.header()
         if tag != expected:
             raise _bad(f"expected record {expected:04x} at offset {start}, found {tag:04x}")
-        tag, size = self.header()
-        if tag != _SIZE_HIGH or size != 4:
-            raise _bad(f"record {expected:04x} at offset {start} has no size word")
-        (high,) = struct.unpack("<I", self.read(4))
-        return start + 6 + ((high << 32) | low)
+        return self._optional_size_high(start, low)
 
 
 @dataclass(slots=True)
@@ -370,6 +408,10 @@ class _Definition:
 @dataclass
 class _Survey:
     total: int
+    f4_has_size_word: bool
+    f9_has_size_word: bool
+    w70_has_size_word: bool
+    l71_has_size_word: bool
     before: List[Tuple[int, bytes]]
     after: List[Tuple[int, bytes]]
     has_definitions: bool
@@ -388,7 +430,7 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
     info = zf.getinfo("model.dat")
     with zf.open("model.dat") as fp:
         stream = _Stream(fp, info.file_size)
-        end = stream.container(_F401)
+        end, f4_has_63 = stream.container(_F401)
         if end != info.file_size:
             raise _bad(
                 f"the model data is {info.file_size} bytes but its top record says {end}; "
@@ -396,6 +438,10 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
             )
         survey = _Survey(
             total=info.file_size,
+            f4_has_size_word=f4_has_63,
+            f9_has_size_word=False,
+            w70_has_size_word=False,
+            l71_has_size_word=False,
             before=[],
             after=[],
             has_definitions=False,
@@ -427,13 +473,9 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
             if survey.has_definitions:
                 raise _bad("the file has two definition sections")
             survey.has_definitions = True
-            htag, hsize = stream.header()
-            if htag != _SIZE_HIGH or hsize != 4:
-                raise _bad("the definitions section has no size word")
-            (high,) = struct.unpack("<I", stream.read(4))
-            section_end = start + 6 + ((high << 32) | low)
-            wrapper_end = stream.container(_7017)
-            list_end = stream.container(_7117)
+            section_end, survey.f9_has_size_word = stream._optional_size_high(start, low)
+            wrapper_end, survey.w70_has_size_word = stream.container(_7017)
+            list_end, survey.l71_has_size_word = stream.container(_7117)
             if not (list_end == wrapper_end == section_end):
                 raise _bad("the definitions section holds more than the list of definitions")
             survey.definitions_start = stream.pos
@@ -817,13 +859,72 @@ def _collect_scene_style_ids(records: Sequence[Tuple[int, bytes]]) -> Set[int]:
     return used
 
 
+def _collect_scene_hidden_entity_ids(records: Sequence[Tuple[int, bytes]]) -> Set[int]:
+    """Collect every entity ID referenced by ``714B`` (hidden entities) inside ``0702`` scenes."""
+    ids: Set[int] = set()
+    for tag, payload in records:
+        if tag != _0702:
+            continue
+        for t60, p60 in _children(payload) or ():
+            if t60 != _6D60:
+                continue
+            for t61, p61 in _children(p60) or ():
+                if t61 != _6D61:
+                    continue
+                for t48, p48 in _children(p61) or ():
+                    if t48 != _7148:
+                        continue
+                    for k, v in _children(p48) or ():
+                        if k != _714B or not v:
+                            continue
+                        pos = 0
+                        n_v = len(v)
+                        while pos < n_v:
+                            ln = v[pos]
+                            if ln == 0 or ln > 8 or pos + 1 + ln > n_v:
+                                break
+                            ids.add(int.from_bytes(v[pos + 1 : pos + 1 + ln], "little"))
+                            pos += 1 + ln
+    return ids
+
+
+def _removed_definition_entity_ids(
+    zf: zipfile.ZipFile,
+    survey: _Survey,
+    used: Set[int],
+    candidates: Set[int],
+) -> Set[int]:
+    """Return the subset of *candidates* that appear as ``05DE`` entity IDs inside removed ``7C15`` definitions."""
+    if not candidates or not survey.has_definitions:
+        return set()
+    found: Set[int] = set()
+    with zf.open("model.dat") as fp:
+        stream = _Stream(fp, survey.total)
+        stream.skip(survey.definitions_start)
+        for ident in survey.order:
+            head6 = stream.read(6)
+            (dsize,) = struct.unpack_from("<I", head6, 2)
+            if ident is None or ident in used:
+                stream.skip(dsize)
+                continue
+            rec = head6 + stream.read(dsize)
+            for eid in _refs(_ENTITY_ID_REF, rec):
+                if eid in candidates:
+                    found.add(eid)
+            if len(found) == len(candidates):
+                break
+    return found
+
+
 def _filter_pages(
     payload: bytes,
     removed_layer_ids: Set[int],
     removed_folder_ids: Set[int],
+    removed_entity_ids: Optional[Set[int]] = None,
 ) -> Optional[bytes]:
-    """Strip removed tag IDs from ``7150`` and removed folder IDs from ``7159`` in ``0702`` scenes."""
-    if not removed_layer_ids and not removed_folder_ids:
+    """Strip removed entity/tag/folder IDs from ``714B``/``7150``/``7159`` in ``0702`` scenes."""
+    ent_ids = removed_entity_ids or set()
+    if not removed_layer_ids and not removed_folder_ids and not ent_ids:
         return payload
     top = _children(payload)
     if top is None:
@@ -854,7 +955,10 @@ def _filter_pages(
                     return None
                 out48 = bytearray()
                 for k, v in kids48:
-                    if k == _7150 and removed_layer_ids and v:
+                    if k == _714B and ent_ids and v:
+                        res = _filter_id_runs(v, drop_ids=ent_ids)
+                        out48 += _pack(k, res[0] if res is not None else v)
+                    elif k == _7150 and removed_layer_ids and v:
                         res = _filter_id_runs(v, drop_ids=removed_layer_ids)
                         out48 += _pack(k, res[0] if res is not None else v)
                     elif k == _7159 and removed_folder_ids and v:
@@ -1386,14 +1490,29 @@ def _purge(
                 ) = filtered_layers
                 section[index] = (tag, new_payload)
 
-        # 3. Strip removed tag/folder IDs from scenes (0702) and gather scene-used style IDs
+        # 3. Strip removed entity/tag/folder IDs from scenes (0702) and gather scene-used style IDs
         scene_style_ids = _collect_scene_style_ids(before) | _collect_scene_style_ids(after)
-        if removed_layer_ids or removed_folder_ids:
+        removed_scene_entity_ids: Set[int] = set()
+        if unused:
+            scene_hidden_entities = (
+                _collect_scene_hidden_entity_ids(before)
+                | _collect_scene_hidden_entity_ids(after)
+            )
+            if scene_hidden_entities:
+                removed_scene_entity_ids = _removed_definition_entity_ids(
+                    zf, survey, used, scene_hidden_entities
+                )
+        if removed_layer_ids or removed_folder_ids or removed_scene_entity_ids:
             for section in (before, after):
                 for index, (tag, payload) in enumerate(section):
                     if tag != _0702:
                         continue
-                    new_pages = _filter_pages(payload, removed_layer_ids, removed_folder_ids)
+                    new_pages = _filter_pages(
+                        payload,
+                        removed_layer_ids,
+                        removed_folder_ids,
+                        removed_scene_entity_ids,
+                    )
                     if new_pages is not None:
                         section[index] = (tag, new_pages)
 
@@ -1501,15 +1620,22 @@ def _purge(
         kept_definition_bytes = sum(survey.definitions[i].size for i in used)
         listed = survey.definitions_end - survey.definitions_start
         anonymous_bytes = listed - sum(d.size for d in survey.definitions.values())
-        list_payload = 10 + kept_definition_bytes + anonymous_bytes
-        wrapper_payload = 10 + 6 + list_payload
-        section_payload = 10 + 6 + wrapper_payload
+        l71_need_63 = survey.l71_has_size_word or (
+            kept_definition_bytes + anonymous_bytes >= (1 << 32)
+        )
+        list_payload = (10 if l71_need_63 else 0) + kept_definition_bytes + anonymous_bytes
+        w70_need_63 = survey.w70_has_size_word or (6 + list_payload >= (1 << 32))
+        wrapper_payload = (10 if w70_need_63 else 0) + 6 + list_payload
+        f9_need_63 = survey.f9_has_size_word or (6 + wrapper_payload >= (1 << 32))
+        section_payload = (10 if f9_need_63 else 0) + 6 + wrapper_payload
         before_bytes = b"".join(_pack(t, p) for t, p in before)
         after_bytes = b"".join(_pack(t, p) for t, p in after)
         if survey.has_definitions:
-            root_payload = 10 + len(before_bytes) + 6 + section_payload + len(after_bytes)
+            base_root = len(before_bytes) + 6 + section_payload + len(after_bytes)
         else:
-            root_payload = 10 + len(before_bytes) + len(after_bytes)
+            base_root = len(before_bytes) + len(after_bytes)
+        f4_need_63 = survey.f4_has_size_word or (base_root >= (1 << 32))
+        root_payload = (10 if f4_need_63 else 0) + base_root
         new_total = 6 + root_payload
 
         result = PurgeResult(
@@ -1538,15 +1664,11 @@ def _purge(
             return result
 
         def model_data() -> Iterable[bytes]:
-            low, word = _size_fields(root_payload)
-            yield struct.pack("<HI", _F401, low) + word + before_bytes
+            yield _pack_container_head(_F401, root_payload, f4_need_63) + before_bytes
             if survey.has_definitions:
-                low, word = _size_fields(section_payload)
-                yield struct.pack("<HI", _F901, low) + word
-                low, word = _size_fields(wrapper_payload)
-                yield struct.pack("<HI", _7017, low) + word
-                low, word = _size_fields(list_payload)
-                yield struct.pack("<HI", _7117, low) + word
+                yield _pack_container_head(_F901, section_payload, f9_need_63)
+                yield _pack_container_head(_7017, wrapper_payload, w70_need_63)
+                yield _pack_container_head(_7117, list_payload, l71_need_63)
                 with zf.open("model.dat") as def_fp:
                     source = _Stream(def_fp, survey.total)
                     source.skip(survey.definitions_start)
