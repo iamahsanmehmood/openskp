@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — TypeScript, .NET, Dart, C++, and Rust writers: reject NaN and infinite coordinates, placements, curve parameters, and material opacity (#844, #857) (#285)
+
+- Carried Python's non-finite writer input checks (#857, #844) to the other five ports (TypeScript `create.ts`, .NET `Create.cs`, Dart `create.dart`, C++ `create.cpp`, and Rust `src/create/mod.rs` + `src/create/archive.rs`), matching the 2021+ VFF writers (`create-vff.ts`, `CreateVff.cs`) which already validated finite inputs:
+  - **Classic geometry and curve inputs:** `add_face` / `addFace` / `AddFace` (outer points and `holes`, including `auto_triangulate`), `add_polyline` / `addPolyline` / `AddPolyline`, `add_circle` / `addCircle` / `AddCircle` (`center`, `normal`, `radius`), and `add_arc` / `addArc` / `AddArc` (`center`, `normal`, `radius`, `start_angle`, `end_angle`) at both root and definition level now reject `NaN`, `+Inf`, and `-Inf` with a write error before mutating the builder (`-Inf` radius continues to be caught by the positive radius check from #856).
+  - **Classic placements:** `add_instance`, `add_group_instance`, `add_group`, and `add_image` (root and nested definitions) now reject non-finite `translation`, `matrix3x3`, and `rotation` axis/angle before mutating the builder.
+  - **Material and texture opacity:** `add_material` and `add_texture_material` / `add_texture_material_bytes` in all five classic writers reject non-finite `opacity` (`material opacity must be finite` / `texture opacity must be finite`), matching `create-vff.ts` and `CreateVff.cs` (covered by cross-writer tests for both classic and VFF).
+- Added unit tests mirroring Python's `test_create_non_finite.py` in TypeScript (`create-non-finite.test.ts`), .NET (`CreateNonFiniteTests.cs`), Dart (`create_non_finite_test.dart`), C++ (`create_non_finite_test.cpp`), and Rust (`create_non_finite_test.rs`), including verifying that rejected calls leave the builder usable and byte-identical to a clean reference.
+- **Changed results:** none for finite input; the bytes written for finite inputs are identical.
+
 ### Fixed — All six readers: ignore classic `CMaterial` 4th RGBA byte to match SketchUp (#837)
 
 - All six classic MFC readers — Python (`packages/python/src/openskp/legacy.py`), TypeScript (`packages/typescript/src/legacy.ts`), .NET (`packages/dotnet/OpenSkp/Legacy.cs`), Dart (`packages/dart/lib/src/legacy.dart`), C++ (`packages/cpp/src/legacy.cpp`), and Rust (`packages/rust/src/legacy/archive.rs`) — now ignore the 4th byte of a solid `CMaterial`'s RGBA colour (`color.a` stays `255`, matching textured `CMaterial` and 2021+ VFF `material.xml`) and take material opacity solely from the `opacity` double gated by the `use_opacity` flag. Verified against SketchUp 2025's C API (`SketchUpAPI.dll`) across SketchUp 3–2020 classic files and 2021+ VFF files: SketchUp always writes `255` into `CMaterial`'s 4th RGBA byte and ignores any lower byte on read whether `use_opacity` is off or on (and VFF `material.xml` carries no colour-alpha attribute).

@@ -378,6 +378,65 @@ Matrix3x3? _resolveMatrix3x3(Matrix3x3? matrix3x3, Rotation? rotation) {
   return matrix3x3;
 }
 
+/// [_resolveMatrix3x3], after rejecting a placement whose translation, matrix
+/// or rotation holds a NaN or an infinite number.
+Matrix3x3? _resolvePlacement(Point3 translation, Matrix3x3? matrix3x3, Rotation? rotation) {
+  if (rotation != null) {
+    final (axis, angle) = rotation;
+    if (!axis.$1.isFinite || !axis.$2.isFinite || !axis.$3.isFinite || !angle.isFinite) {
+      throw SkpWriteError('rotation axis and angle must contain only finite numbers');
+    }
+  }
+  final resolved = _resolveMatrix3x3(matrix3x3, rotation);
+  if (resolved != null) {
+    if (!resolved.$1.isFinite ||
+        !resolved.$2.isFinite ||
+        !resolved.$3.isFinite ||
+        !resolved.$4.isFinite ||
+        !resolved.$5.isFinite ||
+        !resolved.$6.isFinite ||
+        !resolved.$7.isFinite ||
+        !resolved.$8.isFinite ||
+        !resolved.$9.isFinite) {
+      throw SkpWriteError('matrix3x3 must contain only finite numbers');
+    }
+  }
+  if (!translation.$1.isFinite || !translation.$2.isFinite || !translation.$3.isFinite) {
+    throw SkpWriteError('translation must contain only finite numbers');
+  }
+  return resolved;
+}
+
+void _checkFiniteCurve(
+  Point3 center,
+  Point3 normal,
+  double radius, [
+  List<double> angles = const [],
+]) {
+  if (!center.$1.isFinite || !center.$2.isFinite || !center.$3.isFinite) {
+    throw SkpWriteError('a curve centre must contain only finite numbers');
+  }
+  if (!normal.$1.isFinite || !normal.$2.isFinite || !normal.$3.isFinite) {
+    throw SkpWriteError('a curve normal must contain only finite numbers');
+  }
+  if (!radius.isFinite) {
+    throw SkpWriteError('a curve radius must be finite');
+  }
+  for (final a in angles) {
+    if (!a.isFinite) {
+      throw SkpWriteError('arc angles must contain only finite numbers');
+    }
+  }
+}
+
+void _checkFinitePoints(List<Point3> points, String label) {
+  for (final p in points) {
+    if (!p.$1.isFinite || !p.$2.isFinite || !p.$3.isFinite) {
+      throw SkpWriteError('$label point coordinate must be finite, got $p');
+    }
+  }
+}
+
 /// Turn `(point, (u, v))` pins from tiles into texture-space inches so
 /// SketchUp's read-side division by `(appliedWidth, appliedHeight)` lands
 /// back on `(u, v)`.
@@ -1486,6 +1545,9 @@ class _ArchiveWriter {
     double? opacity,
     List<TypedAttributeDict> attributeDicts = const [],
   }) {
+    if (opacity != null && !opacity.isFinite) {
+      throw SkpWriteError('material opacity must be finite');
+    }
     for (final dict in attributeDicts) {
       _validateAttributeEntries(dict.entries);
     }
@@ -1553,6 +1615,9 @@ class _ArchiveWriter {
     double? opacity,
     List<TypedAttributeDict> attributeDicts = const [],
   }) {
+    if (opacity != null && !opacity.isFinite) {
+      throw SkpWriteError('texture opacity must be finite');
+    }
     for (final dict in attributeDicts) {
       _validateAttributeEntries(dict.entries);
     }
@@ -2580,8 +2645,12 @@ class ComponentDefinitionBuilder implements GeometryHost {
     _skp._checkMaterialHandle(material, 'material');
     _skp._checkMaterialHandle(backMaterial, 'backMaterial');
     _skp._checkLayerHandle(layer);
+    _checkFinitePoints(points, 'face');
     if (points.length < 3) {
       throw SkpWriteError('a face needs at least 3 points');
+    }
+    for (final hole in holes) {
+      _checkFinitePoints(hole, 'face hole');
     }
     final resolvedAttributeDicts = _attrDicts(
       attributes,
@@ -2639,6 +2708,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     }
     final n = _normalize3(normal);
     radius = _positiveRadius(radius);
+    _checkFiniteCurve(center, n, radius);
     final writer = _skp._definitionWriter!;
     final (u, w) = _circleBasis(n);
     final xaxis = (radius * u.$1, radius * u.$2, radius * u.$3);
@@ -2690,6 +2760,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     }
     final n = _normalize3(normal);
     radius = _positiveRadius(radius);
+    _checkFiniteCurve(center, n, radius, [startAngle, endAngle]);
     final writer = _skp._definitionWriter!;
     final (u, w) = _circleBasis(n);
     final xaxis = (radius * u.$1, radius * u.$2, radius * u.$3);
@@ -2719,6 +2790,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
   }) {
     _checkWritable('polylines');
     _skp._checkLayerHandle(layer);
+    _checkFinitePoints(points, 'polyline');
     if (points.length < 2) {
       throw SkpWriteError('a polyline needs at least 2 points');
     }
@@ -2815,7 +2887,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     if (identical(definition, this)) {
       throw SkpWriteError("component definition '$name' cannot nest an instance of itself");
     }
-    final resolved = _resolveMatrix3x3(matrix3x3, rotation);
+    final resolved = _resolvePlacement(translation, matrix3x3, rotation);
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -2867,7 +2939,7 @@ class ComponentDefinitionBuilder implements GeometryHost {
     if (identical(definition, this)) {
       throw SkpWriteError("component definition '$name' cannot nest a group instance of itself");
     }
-    final resolved = _resolveMatrix3x3(matrix3x3, rotation);
+    final resolved = _resolvePlacement(translation, matrix3x3, rotation);
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -3557,7 +3629,7 @@ class SkpBuilder implements GeometryHost {
   }) {
     _checkMaterialHandle(material, 'material');
     _checkLayerHandle(layer);
-    final resolved = _resolveMatrix3x3(matrix3x3, rotation);
+    final resolved = _resolvePlacement(translation, matrix3x3, rotation);
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -3627,7 +3699,7 @@ class SkpBuilder implements GeometryHost {
         'finish its body before calling addInstance',
       );
     }
-    final resolved = _resolveMatrix3x3(matrix3x3, rotation);
+    final resolved = _resolvePlacement(translation, matrix3x3, rotation);
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -3678,7 +3750,7 @@ class SkpBuilder implements GeometryHost {
         'finish its body before calling addGroupInstance',
       );
     }
-    final resolved = _resolveMatrix3x3(matrix3x3, rotation);
+    final resolved = _resolvePlacement(translation, matrix3x3, rotation);
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -3754,6 +3826,7 @@ class SkpBuilder implements GeometryHost {
     String? filename,
   }) {
     _checkLayerHandle(layer);
+    final resolved = _resolvePlacement(translation, matrix3x3, rotation);
     final mat = addTextureMaterial('__openskp_image_$_materialCount', imagePath, filename: filename);
     late final ComponentDefinitionBuilder imageDef;
     imageDef = addComponentDefinition('Image$_definitionCount', (def) {
@@ -3773,7 +3846,6 @@ class SkpBuilder implements GeometryHost {
         ],
       );
     });
-    final resolved = _resolveMatrix3x3(matrix3x3, rotation);
     _ensureGeometryWriter();
     _newEntityCount += _geometryWriter!.writeImage(imageDef.slot, translation, resolved, layer ?? 0, hidden);
     _faceCount++; // reuses the "at least one root entity" check in toBytes
@@ -3863,8 +3935,12 @@ class SkpBuilder implements GeometryHost {
     _checkMaterialHandle(material, 'material');
     _checkMaterialHandle(backMaterial, 'backMaterial');
     _checkLayerHandle(layer);
+    _checkFinitePoints(points, 'face');
     if (points.length < 3) {
       throw SkpWriteError('a face needs at least 3 points');
+    }
+    for (final hole in holes) {
+      _checkFinitePoints(hole, 'face hole');
     }
     final resolvedAttributeDicts = _attrDicts(
       attributes,
@@ -3928,6 +4004,7 @@ class SkpBuilder implements GeometryHost {
     }
     final n = _normalize3(normal);
     radius = _positiveRadius(radius);
+    _checkFiniteCurve(center, n, radius);
     final resolvedAttributeDicts = _attrDicts(
       attributes,
       attributeDictName,
@@ -3985,6 +4062,7 @@ class SkpBuilder implements GeometryHost {
     }
     final n = _normalize3(normal);
     radius = _positiveRadius(radius);
+    _checkFiniteCurve(center, n, radius, [startAngle, endAngle]);
     _ensureGeometryWriter();
     final (u, w) = _circleBasis(n);
     final xaxis = (radius * u.$1, radius * u.$2, radius * u.$3);
@@ -4016,6 +4094,7 @@ class SkpBuilder implements GeometryHost {
     int? layer,
   }) {
     _checkLayerHandle(layer);
+    _checkFinitePoints(points, 'polyline');
     if (points.length < 2) {
       throw SkpWriteError('a polyline needs at least 2 points');
     }

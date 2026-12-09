@@ -311,6 +311,79 @@ function resolveMatrix3x3(matrix3x3?: Matrix3x3, rotation?: Rotation): Matrix3x3
   return matrix3x3;
 }
 
+/** `resolveMatrix3x3`, after rejecting a placement whose translation, matrix,
+ * or rotation holds a NaN or an infinite number. */
+function resolvePlacement(
+  translation: Point3,
+  matrix3x3?: Matrix3x3,
+  rotation?: Rotation
+): Matrix3x3 | undefined {
+  if (rotation !== undefined) {
+    const { axis, angleRadians } = rotation;
+    if (
+      !Number.isFinite(axis[0]) ||
+      !Number.isFinite(axis[1]) ||
+      !Number.isFinite(axis[2]) ||
+      !Number.isFinite(angleRadians)
+    ) {
+      throw new SkpWriteError('rotation axis and angle must contain only finite numbers');
+    }
+  }
+  const matrix = resolveMatrix3x3(matrix3x3, rotation);
+  if (matrix !== undefined) {
+    for (let i = 0; i < matrix.length; i++) {
+      if (!Number.isFinite(matrix[i])) {
+        throw new SkpWriteError('matrix3x3 must contain only finite numbers');
+      }
+    }
+  }
+  if (
+    !Number.isFinite(translation[0]) ||
+    !Number.isFinite(translation[1]) ||
+    !Number.isFinite(translation[2])
+  ) {
+    throw new SkpWriteError('translation must contain only finite numbers');
+  }
+  return matrix;
+}
+
+/** Reject a circle or arc whose centre, normal, radius or angles hold a NaN
+ * or an infinite number. `normal` is the normalized one: a non-finite input
+ * normal normalizes to NaN. */
+function checkFiniteCurve(
+  center: Point3,
+  normal: Point3,
+  radius: number,
+  ...angles: number[]
+): void {
+  if (!Number.isFinite(center[0]) || !Number.isFinite(center[1]) || !Number.isFinite(center[2])) {
+    throw new SkpWriteError('a curve centre must contain only finite numbers');
+  }
+  if (!Number.isFinite(normal[0]) || !Number.isFinite(normal[1]) || !Number.isFinite(normal[2])) {
+    throw new SkpWriteError('a curve normal must contain only finite numbers');
+  }
+  if (!Number.isFinite(radius)) {
+    throw new SkpWriteError('a curve radius must be finite');
+  }
+  for (const a of angles) {
+    if (!Number.isFinite(a)) {
+      throw new SkpWriteError('arc angles must contain only finite numbers');
+    }
+  }
+}
+
+function finitePoints(points: readonly Point3[], label: string): Point3[] {
+  const out: Point3[] = [];
+  for (const p of points) {
+    const pt = toPoint3(p);
+    if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1]) || !Number.isFinite(pt[2])) {
+      throw new SkpWriteError(`${label} point coordinate must be finite, got (${pt[0]}, ${pt[1]}, ${pt[2]})`);
+    }
+    out.push(pt);
+  }
+  return out;
+}
+
 /** Turn `(point, (u, v))` pins from tiles into texture-space inches so
  * SketchUp's read-side division by `(appliedWidth, appliedHeight)` lands
  * back on `(u, v)`. */
@@ -1279,6 +1352,9 @@ class ArchiveWriter {
     opacity?: number,
     attributeDicts: ReadonlyArray<[string, AttributeDict]> = []
   ): number {
+    if (opacity !== undefined && !Number.isFinite(opacity)) {
+      throw new SkpWriteError('material opacity must be finite');
+    }
     for (const [, entries] of attributeDicts) this.validateAttributeEntries(entries);
     const slot = this.newOfKnownClass('CMaterial', MATERIAL_SCHEMA);
     if (attributeDicts.length > 0) {
@@ -1355,6 +1431,9 @@ class ArchiveWriter {
     opacity?: number,
     attributeDicts: ReadonlyArray<[string, AttributeDict]> = []
   ): number {
+    if (opacity !== undefined && !Number.isFinite(opacity)) {
+      throw new SkpWriteError('texture opacity must be finite');
+    }
     for (const [, entries] of attributeDicts) this.validateAttributeEntries(entries);
     const slot = this.newOfKnownClass('CMaterial', MATERIAL_SCHEMA);
     if (attributeDicts.length > 0) {
@@ -2488,9 +2567,9 @@ export class ComponentDefinitionBuilder {
     this._skp._checkMaterialHandle(options.material, 'material');
     this._skp._checkMaterialHandle(options.backMaterial, 'backMaterial');
     this._skp._checkLayerHandle(options.layer);
-    const pts = points.map(toPoint3);
+    const pts = finitePoints(points, 'face');
     if (pts.length < 3) throw new SkpWriteError('a face needs at least 3 points');
-    const holes = (options.holes ?? []).map((h) => h.map(toPoint3));
+    const holes = (options.holes ?? []).map((h) => finitePoints(h, 'face hole'));
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     const frontUv = scalePins(options.frontUv, options.material !== undefined ? this._skp._appliedSizes.get(options.material) : undefined);
     const backUv = scalePins(options.backUv, options.backMaterial !== undefined ? this._skp._appliedSizes.get(options.backMaterial) : undefined);
@@ -2516,6 +2595,7 @@ export class ComponentDefinitionBuilder {
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
     radius = positiveRadius(radius);
+    checkFiniteCurve(c, n, radius);
     const [u, w] = circleBasis(n);
     const xaxis: Point3 = [radius * u[0], radius * u[1], radius * u[2]];
     const curveParams: CurveParams = { center: c, normal: n, xaxis, startAngle: 0, endAngle: 2 * Math.PI, radius, numSegments };
@@ -2543,6 +2623,7 @@ export class ComponentDefinitionBuilder {
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
     radius = positiveRadius(radius);
+    checkFiniteCurve(c, n, radius, startAngle, endAngle);
     const [u, w] = circleBasis(n);
     const xaxis: Point3 = [radius * u[0], radius * u[1], radius * u[2]];
     const curveParams: CurveParams = { center: c, normal: n, xaxis, startAngle, endAngle, radius, numSegments };
@@ -2556,7 +2637,7 @@ export class ComponentDefinitionBuilder {
   addPolyline(points: readonly Point3[], options: AddPolylineOptions = {}): void {
     this.checkWritable('polylines');
     this._skp._checkLayerHandle(options.layer);
-    const pts = points.map(toPoint3);
+    const pts = finitePoints(points, 'polyline');
     if (pts.length < 2) throw new SkpWriteError('a polyline needs at least 2 points');
     this.newEntityCount += this._skp._definitionWriter().writePolyline(
       pts, this.vertexSlots, this.edgeRegistry,
@@ -2613,10 +2694,11 @@ export class ComponentDefinitionBuilder {
     if (definition === (this as unknown as ComponentDefinitionBuilder)) {
       throw new SkpWriteError(`component definition ${JSON.stringify(this.name)} cannot nest an instance of itself`);
     }
-    const matrix3x3 = resolveMatrix3x3(options.matrix3x3, options.rotation);
+    const translation: Point3 = options.translation ?? [0, 0, 0];
+    const matrix3x3 = resolvePlacement(translation, options.matrix3x3, options.rotation);
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     this.newEntityCount += this._skp._definitionWriter().writeInstance(
-      definition.slot, options.name ?? definition.name, options.translation ?? [0, 0, 0], matrix3x3,
+      definition.slot, options.name ?? definition.name, translation, matrix3x3,
       options.material ?? 0, options.layer ?? 0, attributeDicts, options.hidden ?? false
     );
   }
@@ -2637,10 +2719,11 @@ export class ComponentDefinitionBuilder {
     if (definition === (this as unknown as ComponentDefinitionBuilder)) {
       throw new SkpWriteError(`component definition ${JSON.stringify(this.name)} cannot nest a group instance of itself`);
     }
-    const matrix3x3 = resolveMatrix3x3(options.matrix3x3, options.rotation);
+    const translation: Point3 = options.translation ?? [0, 0, 0];
+    const matrix3x3 = resolvePlacement(translation, options.matrix3x3, options.rotation);
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     this.newEntityCount += this._skp._definitionWriter().writeGroup(
-      definition.slot, options.name ?? definition.name, options.translation ?? [0, 0, 0], matrix3x3,
+      definition.slot, options.name ?? definition.name, translation, matrix3x3,
       options.material ?? 0, options.layer ?? 0, attributeDicts, options.hidden ?? false
     );
     // the definition behind a group is a group's definition to SketchUp: flag it (it closed earlier in the same definition buffer, which is only copied out on save). A definition placed both as a group and as a component instance reads as a group.
@@ -3171,10 +3254,11 @@ export class SkpBuilder {
   addGroup(build: (def: ComponentDefinitionBuilder) => void, options: AddGroupOptions = {}): ComponentDefinitionBuilder {
     this._checkMaterialHandle(options.material, 'material');
     this._checkLayerHandle(options.layer);
-    const matrix3x3 = resolveMatrix3x3(options.matrix3x3, options.rotation);
+    const translation: Point3 = options.translation ?? [0, 0, 0];
+    const matrix3x3 = resolvePlacement(translation, options.matrix3x3, options.rotation);
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     const placement: GroupPlacement = [
-      options.translation ?? [0, 0, 0], matrix3x3, options.material ?? 0, options.layer ?? 0, attributeDicts, options.hidden ?? false,
+      translation, matrix3x3, options.material ?? 0, options.layer ?? 0, attributeDicts, options.hidden ?? false,
     ];
     const def = this.startDefinition(options.name ?? 'Group', 'addGroup', placement);
     build(def);
@@ -3203,11 +3287,12 @@ export class SkpBuilder {
         `component definition ${JSON.stringify(definition.name)} belongs to a different builder (a different create() call) - its slot number is meaningless here`
       );
     }
-    const matrix3x3 = resolveMatrix3x3(options.matrix3x3, options.rotation);
+    const translation: Point3 = options.translation ?? [0, 0, 0];
+    const matrix3x3 = resolvePlacement(translation, options.matrix3x3, options.rotation);
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     this.ensureGeometryWriter();
     this.newEntityCount += (this.geometryWriter as ArchiveWriter).writeInstance(
-      definition.slot, options.name ?? definition.name, options.translation ?? [0, 0, 0], matrix3x3,
+      definition.slot, options.name ?? definition.name, translation, matrix3x3,
       options.material ?? 0, options.layer ?? 0, attributeDicts, options.hidden ?? false
     );
     this.faceCount += 1; // reuses the "at least one root entity" check in toBytes
@@ -3222,7 +3307,8 @@ export class SkpBuilder {
         `component definition ${JSON.stringify(definition.name)} belongs to a different builder (a different create() call) - its slot number is meaningless here`
       );
     }
-    const matrix3x3 = resolveMatrix3x3(options.matrix3x3, options.rotation);
+    const translation: Point3 = options.translation ?? [0, 0, 0];
+    const matrix3x3 = resolvePlacement(translation, options.matrix3x3, options.rotation);
     const attributeDicts = attributeDictsFrom(
       options.attributes,
       options.attributeDictName ?? 'attributes',
@@ -3235,7 +3321,7 @@ export class SkpBuilder {
     this.newEntityCount += (this.geometryWriter as ArchiveWriter).writeGroup(
       definition.slot,
       options.name ?? definition.name,
-      options.translation ?? [0, 0, 0],
+      translation,
       matrix3x3,
       options.material ?? 0,
       options.layer ?? 0,
@@ -3285,6 +3371,8 @@ export class SkpBuilder {
    * orientation/texture all confirmed correct there - see CHECKLIST.md). */
   addImage(imageBytes: Uint8Array, width: number, height: number, options: AddImageOptions = {}): void {
     this._checkLayerHandle(options.layer);
+    const translation: Point3 = options.translation ?? [0, 0, 0];
+    const matrix3x3 = resolvePlacement(translation, options.matrix3x3, options.rotation);
     const mat = this.addTextureMaterial(`__openskp_image_${this.materialCount}`, imageBytes, options.texturePath ?? '');
     const imageDef = this.addComponentDefinition(`Image${this.definitionCount}`, (def) => {
       // Standard (0,0)-at-bottom-left, V increasing upward - no vertical
@@ -3304,10 +3392,9 @@ export class SkpBuilder {
         }
       );
     });
-    const matrix3x3 = resolveMatrix3x3(options.matrix3x3, options.rotation);
     this.ensureGeometryWriter();
     this.newEntityCount += (this.geometryWriter as ArchiveWriter).writeImage(
-      imageDef.slot, options.translation ?? [0, 0, 0], matrix3x3, options.layer ?? 0, options.hidden ?? false
+      imageDef.slot, translation, matrix3x3, options.layer ?? 0, options.hidden ?? false
     );
     this.faceCount += 1; // reuses the "at least one root entity" check in toBytes
   }
@@ -3352,9 +3439,9 @@ export class SkpBuilder {
     this._checkMaterialHandle(options.material, 'material');
     this._checkMaterialHandle(options.backMaterial, 'backMaterial');
     this._checkLayerHandle(options.layer);
-    const pts = points.map(toPoint3);
+    const pts = finitePoints(points, 'face');
     if (pts.length < 3) throw new SkpWriteError('a face needs at least 3 points');
-    const holes = (options.holes ?? []).map((h) => h.map(toPoint3));
+    const holes = (options.holes ?? []).map((h) => finitePoints(h, 'face hole'));
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     const frontUv = scalePins(options.frontUv, options.material !== undefined ? this._appliedSizes.get(options.material) : undefined);
     const backUv = scalePins(options.backUv, options.backMaterial !== undefined ? this._appliedSizes.get(options.backMaterial) : undefined);
@@ -3383,6 +3470,7 @@ export class SkpBuilder {
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
     radius = positiveRadius(radius);
+    checkFiniteCurve(c, n, radius);
     const attributeDicts = attributeDictsFrom(options.attributes, options.attributeDictName ?? 'attributes', options.attributeDicts);
     const frontUv = scalePins(options.frontUv, options.material !== undefined ? this._appliedSizes.get(options.material) : undefined);
     const backUv = scalePins(options.backUv, options.backMaterial !== undefined ? this._appliedSizes.get(options.backMaterial) : undefined);
@@ -3414,6 +3502,7 @@ export class SkpBuilder {
     const c = toPoint3(center);
     const n = normalize3(toPoint3(normal));
     radius = positiveRadius(radius);
+    checkFiniteCurve(c, n, radius, startAngle, endAngle);
     this.ensureGeometryWriter();
     const [u, w] = circleBasis(n);
     const xaxis: Point3 = [radius * u[0], radius * u[1], radius * u[2]];
@@ -3430,7 +3519,7 @@ export class SkpBuilder {
    * into one genuine SketchUp "Curve" entity, no face. */
   addPolyline(points: readonly Point3[], options: AddPolylineOptions = {}): void {
     this._checkLayerHandle(options.layer);
-    const pts = points.map(toPoint3);
+    const pts = finitePoints(points, 'polyline');
     if (pts.length < 2) throw new SkpWriteError('a polyline needs at least 2 points');
     this.ensureGeometryWriter();
     this.newEntityCount += (this.geometryWriter as ArchiveWriter).writePolyline(
