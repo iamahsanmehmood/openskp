@@ -711,6 +711,13 @@ struct ConstructionLine {
 struct ConstructionPoint {
   /// The point's position, in inches (world space).
   Vec3 position{0.0, 0.0, 0.0};
+  /// The point the guide was measured from, in inches: where the Tape
+  /// Measure started, such as the origin or an edge's endpoint. Zeros for a
+  /// point made without one, as by Ruby's `add_cpoint`. VFF only.
+  Vec3 from_position{0.0, 0.0, 0.0};
+  /// True when SketchUp draws the point with a dashed leader back to
+  /// `from_position`, as for a Tape Measure point. VFF only.
+  bool display_as_line = false;
   /// Name of the layer (tag) the guide is assigned to, or "" for the
   /// default layer (Layer0).
   std::string layer;

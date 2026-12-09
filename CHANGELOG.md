@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — C++: the from position of a guide point
+
+- `ConstructionPoint::from_position` is the point the Tape Measure measured a guide point from,
+  read from the `6E42` block, and `ConstructionPoint::display_as_line` is the `6F42` flag, set when
+  SketchUp draws a dashed leader back to it. Points made without one, such as those Ruby's
+  `add_cpoint` makes, have a zero from position and a clear flag. VFF files only; the other
+  readers and the writers don't carry them yet.
+
 ### Fixed — C++: host-build warnings (`/W4` / `-Wshadow`), unity-build clashes, and optional glTF/Fragments CMake options (#833)
 
 - Resolved all host-build issues from #833 so `packages/cpp` builds cleanly inside external build systems (such as Unreal Engine UBT) with strict warnings, single-translation-unit unity builds, and reader-only dependency footprints:
