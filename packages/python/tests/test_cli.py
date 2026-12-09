@@ -133,6 +133,8 @@ def test_convert_all_supported_formats(
         assert b"<COLLADA" in out_file.read_bytes()[:200]
     elif ext == ".kmz":
         assert out_file.read_bytes()[:2] == b"PK"
+    elif ext == ".usda":
+        assert out_file.read_text(encoding="utf-8").startswith("#usda 1.0")
 
 
 def test_convert_uppercase_extension(tmp_path: pathlib.Path) -> None:

@@ -35,6 +35,7 @@ SUPPORTED_FORMATS: tuple[str, ...] = (
     ".json",
     ".dae",
     ".kmz",
+    ".usda",
 )
 
 
@@ -176,6 +177,10 @@ def _cmd_convert(args: argparse.Namespace) -> int:
             from .export import dae
 
             dae.export(SkpFile.open(src).build_scene(), dst)
+        elif ext == ".usda":
+            from .export import usd
+
+            usd.export(SkpFile.open(src), dst)
         elif ext == ".glb":
             from .export import glb, instanced_glb
 
