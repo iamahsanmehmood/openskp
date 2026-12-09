@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: repair damaged 2021+ `.skp` files (`openskp.repair` and `openskp repair`) (#827, #731)
+
+- Added `openskp.repair(src, dst=None, *, dry_run=False)` (`RepairResult`) and the `openskp repair INPUT [OUTPUT] [--dry-run] [--json]` CLI subcommand for SketchUp 2021+ (VFF) `.skp` files (`packages/python/src/openskp/repair.py`, `docs/REPAIR.md`), never modifying the input file and writing atomically via a temporary sibling file:
+  - **Rebuild cut or missing ZIP archive directory**: scans intact local `PK\x03\x04` headers (supporting both 32-bit and ZIP64 local headers), verifies each entry's DEFLATE stream, CRC-32, and uncompressed length, omits damaged non-essential entries with explicit reporting, and writes a clean Central Directory and End of Central Directory record (including ZIP64 EOCD/Locator when needed).
+  - **Recompute outer container sizes in `model.dat`**: walks actual top-level TLV records inside `F401` and `7C15` definition records inside `F901 > 7017 > 7117` from offset 0 through end-of-stream without trusting stored sizes, and recomputes wrong 32-bit length words and `0063` upper-32-bit size words on `F401`, `F901`, `7017`, and `7117`.
+  - **Recompute VFF header integrity word**: recomputes the 4-byte SketchUp 2021–2026 header integrity word from the output archive's entry CRCs.
+  - **Explicit unrepaired reporting**: never guesses over corrupted record interiors; refuses to write broken output when essential entries (`model.dat`, `meta/meta.dat`) are unreadable or when only unrepairable damage is present (inner definition TLV overrun, missing styles, dangling definition or material references, missing `material.xml`), listing every unrepaired item in `RepairResult.unrepaired`.
+- Verified every supported repair (cut/missing archive directory, wrong `F401`/`F901`/`7017`/`7117` low and `0063` high size words, wrong integrity word, damaged texture entry, and combined multi-fault damage) on damaged copies of writer-built models against SketchUp 2025's C API (`SketchUpAPI.dll`: `SUModelCreateFromFileWithStatus == 0`, `SUModelFixErrors == 0`, exact entity/material/tag/scene counts preserved, and `openskp.health_report().verdict == "fine"`).
+
 ### Changed — Python: read `0063` container high-size words and stream `model.dat` without loading it whole (#824, #731)
 
 - Updated `openskp`'s Python VFF reader (`packages/python/src/openskp/_core.py`) and health check (`packages/python/src/openskp/health.py`), and corrected `docs/BINARY_FORMAT.md`:
