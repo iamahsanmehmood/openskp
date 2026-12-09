@@ -1,4 +1,4 @@
-"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
+"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from . import (
     SkpParseError,
     __version__,
     dataset,
+    diff,
     health_report,
     provenance_report,
     purge,
@@ -201,6 +202,25 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_diff(args: argparse.Namespace) -> int:
+    """Report semantic differences between two ``.skp`` files matched by content."""
+    try:
+        report = diff(
+            args.before,
+            args.after,
+            tolerance=float(getattr(args, "tolerance", 1e-6)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(report.format_text())
+    return 0
+
+
 def _cmd_purge(args: argparse.Namespace) -> int:
     """Write a copy of a ``.skp`` file without unused definitions, materials, tags, styles, or thumbnails."""
     dry_run = bool(getattr(args, "dry_run", False))
@@ -373,6 +393,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     convert_parser.set_defaults(func=_cmd_convert)
 
+    diff_parser = subparsers.add_parser(
+        "diff",
+        help=(
+            "Show semantic differences between two .skp files matched by content "
+            "(definitions, instances, materials, and tags)"
+        ),
+    )
+    diff_parser.add_argument("before", help="Path to the baseline .skp file")
+    diff_parser.add_argument("after", help="Path to the updated .skp file")
+    diff_parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=1e-6,
+        help="Numeric tolerance in inches for geometry, bounds, and transforms (default: 1e-6)",
+    )
+    diff_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON",
+    )
+    diff_parser.set_defaults(func=_cmd_diff)
+
     scrub_parser = subparsers.add_parser(
         "scrub",
         help=(
@@ -529,7 +571,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         len(args_list) == 1
         and not args_list[0].startswith("-")
-        and args_list[0] not in ("info", "convert", "scrub", "purge", "repair", "dataset")
+        and args_list[0] not in ("info", "convert", "diff", "scrub", "purge", "repair", "dataset")
     ):
         args_list = ["info", args_list[0]]
 
