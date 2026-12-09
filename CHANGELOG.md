@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: face adjacency graph and seeded labelled point clouds (`openskp.build_face_graph`, `openskp.sample_point_cloud`) (#731)
+
+- Added `openskp.build_face_graph(src, *, include_hidden=False, units="m", max_faces=500_000)` (`FaceGraph`, `FaceNode`, `FaceEdge`): builds a deterministic face-adjacency graph with placed faces as nodes (world-space centroid, unit normal, area, hole count, and definition/material/tag labels) and shared edges as links (dihedral angle in radians/degrees, edge length, and SketchUp's `soft`/`smooth`/`hidden` flags), plus GNN-ready `edge_index()`, `node_features()`, `edge_features()`, `to_arrays()`, and `to_dict()`.
+- Added `openskp.sample_point_cloud(src, num_points=1024, *, seed=0, include_hidden=False, units="m")` (`LabelledPointCloud`): deterministic, seeded, area-weighted surface point sampling over the component definition DAG (triangulating each definition once with concave-polygon and overlapping-hole support, and respecting non-uniform/sheared/mirrored transforms and deeply nested repeating hierarchies), returning `points`, `normals`, `face_indices` (aligned 1-to-1 with `build_face_graph`), and per-point `definition`/`material`/`tag` labels with deterministic `save_npz()`, `to_arrays()`, and `to_dict()`.
+- Added unit tests (`packages/python/tests/test_face_graph_and_point_cloud.py`) and documentation with a runnable example (`docs/FACE_GRAPH_AND_POINT_CLOUDS.md`).
+
 ### Fixed — Legacy 2019/2020: 32-bit escaped (`0x7FFF`) `CCustomLineStyle`, `CLayer`, and drawbase layer refs past slot 32,766 in all six languages (#514)
 
 - Fixed `read_clayer_line_style` across Python, TypeScript, C++, Rust, .NET, and Dart to decode 32-bit escaped (`0x7FFF` + `u32`) `CCustomLineStyle` class-refs and object back-refs in large (>32,766-slot) SketchUp 2019/2020 classic files instead of treating `0x7FFF` as absent (which failed with `definition-list anchor is CCustomLineStyle, not a layer`).
