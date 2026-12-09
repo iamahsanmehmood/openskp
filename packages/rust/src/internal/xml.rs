@@ -46,7 +46,6 @@ fn boundary_after(s: &[u8], e: usize) -> bool {
 
 /// A match of an opening-tag pattern.
 pub struct OpenTag {
-    pub start: usize,
     pub attrs: Range<usize>,
     pub end: usize,
 }
@@ -68,7 +67,6 @@ pub fn find_open_tag(s: &[u8], from: usize, name: &str, require_gt: bool) -> Opt
             match (gt, require_gt) {
                 (Some(g), true) => {
                     return Some(OpenTag {
-                        start: i,
                         attrs: e..g,
                         end: g + 1,
                     })
@@ -77,7 +75,6 @@ pub fn find_open_tag(s: &[u8], from: usize, name: &str, require_gt: bool) -> Opt
                 (g, false) => {
                     let g = g.unwrap_or(s.len());
                     return Some(OpenTag {
-                        start: i,
                         attrs: e..g,
                         end: g,
                     });

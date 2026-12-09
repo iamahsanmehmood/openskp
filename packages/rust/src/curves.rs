@@ -371,6 +371,7 @@ fn dist(p: &Vec3, q: &Vec3) -> f64 {
 /// run's points as the caller produced them (metres, glTF Y-up, rounded to 6
 /// places) after transforming by `matrix` (`None` = local space); the result
 /// is in the same frame. A full turn comes back as two half-turn segments.
+#[cfg(test)]
 pub fn solve_run_arc(
     b: &GeometryBuilder,
     eids: &[EntityId],

@@ -8,12 +8,10 @@
 // path. The last two cases write dimensions placed by an offset vector
 // (`add_dimension_with_offset_vector`), at the root and inside a component definition.
 
-mod common;
-
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
-use common::{concat, f64s, read_fixture};
+use super::common::{concat, f64s, read_fixture};
 use openskp::create::{
     create, DefinitionOptions, DimensionOptions, FaceOptions, GroupOptions, GuideOptions,
     InstanceOptions, Point3, PolylineOptions,

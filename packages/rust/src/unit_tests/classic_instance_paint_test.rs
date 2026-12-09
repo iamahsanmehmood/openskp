@@ -1,5 +1,3 @@
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::Arc;
@@ -216,7 +214,7 @@ fn sdk_classic_and_vff_textured_painted_instances_and_tags() -> Result<(), Box<d
         "instance_textured_paint_2020.skp",
         "instance_textured_paint_2021.skp",
     ] {
-        let skp = SkpFile::open(common::fixture(fname))?;
+        let skp = SkpFile::open(super::common::fixture(fname))?;
         let baked = skp.build_scene(&opts)?;
         let instanced = skp.build_instanced_scene(&opts)?;
 
@@ -444,7 +442,7 @@ fn writer_unnamed_and_named_textured_materials_on_instances_and_groups(
 #[test]
 fn instanced_scene_isolates_same_name_same_rgb_inherited_material_variants(
 ) -> Result<(), Box<dyn Error>> {
-    let raw = std::fs::read(common::fixture("instance_textured_paint_2021.skp"))?;
+    let raw = std::fs::read(super::common::fixture("instance_textured_paint_2021.skp"))?;
     let opts = ParseOptions::default();
     let mut parsed = full_parse(&raw, &opts)?;
     parsed.materials.remove("BrickTex");
@@ -642,15 +640,15 @@ fn matches_sketchup_ground_truth_across_2017_2020_2021_and_writer_files(
     let sources = vec![
         (
             "2017",
-            SkpFile::open(common::fixture("sdk_scene_instance_paint_2017.skp"))?,
+            SkpFile::open(super::common::fixture("sdk_scene_instance_paint_2017.skp"))?,
         ),
         (
             "2020",
-            SkpFile::open(common::fixture("sdk_scene_instance_paint_2020.skp"))?,
+            SkpFile::open(super::common::fixture("sdk_scene_instance_paint_2020.skp"))?,
         ),
         (
             "2021",
-            SkpFile::open(common::fixture("sdk_scene_instance_paint_2021.skp"))?,
+            SkpFile::open(super::common::fixture("sdk_scene_instance_paint_2021.skp"))?,
         ),
         ("writer", build_ground_truth_writer_skp()?),
     ];

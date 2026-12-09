@@ -221,6 +221,7 @@ pub fn read_jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Reads PNG `IHDR` `(width, height)` before any `IDAT` inflation.
+#[cfg(test)]
 pub fn read_png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     if data.len() < 33 || data[..8] != PNG_SIG {
         return None;
@@ -967,30 +968,6 @@ fn colorize_single_pixel(src: [u8; 4], params: ColorizeParams) -> [u8; 4] {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn colorize_pixels_impl(
-    rgba: &[u8],
-    dst: &mut [u8],
-    width: u32,
-    height: u32,
-    target_rgb: [u8; 3],
-    colorize_type: i32,
-    keep_alpha: bool,
-    max_block_pixels: usize,
-) {
-    colorize_pixels_with_avg(
-        rgba,
-        dst,
-        width,
-        height,
-        target_rgb,
-        colorize_type,
-        keep_alpha,
-        max_block_pixels,
-        None,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
 fn colorize_pixels_with_avg(
     rgba: &[u8],
     dst: &mut [u8],
@@ -1067,6 +1044,7 @@ fn colorize_pixels_in_place(
 
 /// Applies SketchUp's HLS colorize rules (`colorize_type` `0` = shift, `1` = tint)
 /// in `f32` row blocks, matching `SUTextureGetColorizedImageRep` within `1/255`.
+#[cfg(test)]
 pub fn colorize_image_u8(
     rgba: &[u8],
     width: u32,
@@ -1845,17 +1823,9 @@ pub(crate) fn bake_scene_textures(
 }
 
 #[doc(hidden)]
-pub fn count_scene_bake_stats(
-    textures: &mut Vec<SceneTexture>,
-    materials: &mut [GltfMaterial],
-    image_codec: Option<&Arc<dyn ImageCodec>>,
-) -> GltfTextureBakeStats {
-    let mut stats = GltfTextureBakeStats::default();
-    bake_scene_textures(textures, materials, None, image_codec, Some(&mut stats));
-    stats
-}
-
+#[cfg(test)]
 #[doc(hidden)]
+#[cfg(test)]
 pub fn count_texture_bake_stats(
     scene: &crate::scene::Scene,
     embed: bool,

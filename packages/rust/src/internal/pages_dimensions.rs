@@ -623,40 +623,10 @@ pub fn scan_vertex_positions(top: &TlvNode, id2pos: &mut BTreeMap<String, Vec3>)
 /// every 6419. A dimension connects to geometry INSIDE a placed component; the
 /// vertex position is definition-local, so it must be lifted to world by the
 /// instance's transform.
-pub fn scan_instance_transforms(top: &TlvNode, world: &mut BTreeMap<String, Vec<f64>>) {
-    fn visit(el: &TlvNode, parent: &[f64], world: &mut BTreeMap<String, Vec<f64>>) {
-        if el.tag == "6419" {
-            let d007 = find_child_tag(&el.children, "D007");
-            let dc05 = d007.and_then(|d| find_child_tag(&d.children, "DC05"));
-            let iid = dc05.map(|d| hex_upper(strip_de05(&d.payload)));
-            let mat = find_child_tag(&el.children, "6619")
-                .filter(|m| m.payload.len() == 104)
-                .map(|m| {
-                    (0..13)
-                        .map(|i| read_f64(&m.payload, i * 8).unwrap_or(0.0))
-                        .collect::<Vec<f64>>()
-                });
-            let here = match &mat {
-                Some(m) => multiply_matrices(parent, m),
-                None => parent.to_vec(),
-            };
-            if let Some(iid) = iid {
-                world.insert(iid, here.clone());
-            }
-            for c in &el.children {
-                visit(c, &here, world);
-            }
-        } else {
-            for c in &el.children {
-                visit(c, parent, world);
-            }
-        }
-    }
-    visit(top, &[], world);
-}
-
+#[cfg(test)]
 /// Composes parent x local transforms through the definition graph starting at
 /// `root`, populating `world` by each instance's `persistent_id`.
+#[cfg(test)]
 pub fn compose_instance_world(
     root: &RawDefinition,
     definitions: &BTreeMap<EntityId, RawDefinition>,
@@ -667,6 +637,7 @@ pub fn compose_instance_world(
 
 /// Bounded variant of [`compose_instance_world`] capping visited placements at
 /// `max_visits`.
+#[cfg(test)]
 pub fn compose_instance_world_with_limit(
     root: &RawDefinition,
     definitions: &BTreeMap<EntityId, RawDefinition>,
@@ -1141,6 +1112,7 @@ impl InstancePathResolver {
 /// definition are model-root (world space). See [`assign_vff_annotations`].
 /// `parse_dimensions` keeps the older "every 5BCC against one xf map" behaviour
 /// for unit tests and `SkpModel::dimensions`.
+#[cfg(test)]
 pub fn parse_dimensions(
     model_dat: &[u8],
     id2pos: &BTreeMap<String, Vec3>,

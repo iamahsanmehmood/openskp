@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Rust: hide internal modules and move white-box tests into the crate (#285)
+
+- `packages/rust/src/lib.rs` now declares the eight implementation modules (`curves`, `earcut`, `face_groups`, `glb_textures`, `instanced_scene_build`, `internal`, `legacy`, `scene_build`) as `pub(crate) mod` instead of `#[doc(hidden)] pub mod`, so none of them leaks into `openskp::*`.
+- Moved 23 white-box test files from `packages/rust/tests/` into `packages/rust/src/unit_tests/` (`#[cfg(test)] mod unit_tests;`), keeping `tests/` for public-API integration tests only and linking those unit tests once instead of as separate test binaries. `tests/public_api_surface_test.rs` verifies all eight module names stay private.
+- `Cargo.toml` excludes `src/unit_tests/` from the published crate; `cargo package --allow-dirty` verified the 143-file package builds without them. Internal re-exports needed only by tests are `#[cfg(test)]`-gated, and dead test-only helpers were removed.
+
 ### Fixed — Legacy 2019/2020: 32-bit escaped (`0x7FFF`) `CCustomLineStyle`, `CLayer`, and drawbase layer refs past slot 32,766 in all six languages (#514)
 
 - Fixed `read_clayer_line_style` across Python, TypeScript, C++, Rust, .NET, and Dart to decode 32-bit escaped (`0x7FFF` + `u32`) `CCustomLineStyle` class-refs and object back-refs in large (>32,766-slot) SketchUp 2019/2020 classic files instead of treating `0x7FFF` as absent (which failed with `definition-list anchor is CCustomLineStyle, not a layer`).
@@ -92,7 +98,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > - *Dart:* classes that **implement** the model interfaces need the new members (`Edge.castsShadows`).
 >   *.NET:* recompile. *C++:* recompile, public structs have new fields. *Rust:* structs built field by
 >   field have new fields.
-
 ### Added — TypeScript: repair damaged 2021+ `.skp` files (`repair`, `repairFile`, `npx openskp repair`) (#827, #731)
 
 - Ported `openskp.repair` for SketchUp 2021+ (VFF) `.skp` files to TypeScript (`packages/typescript/src/repair.ts`, `docs/REPAIR.md`), working directly on `Uint8Array` / `ArrayBuffer` in both browsers and Node.js without native dependencies or mutating the input:
@@ -148,7 +153,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added the 6-way classic `multi_attr_dicts` parity scenario to `.github/workflows/ci-writer-parity.yml` covering model, solid material, textured material (including an empty dictionary), layer, component definition, definition face and circle, nested instance and group instance, root group and instance, and root face and circle with caller-ordered non-alphabetical dictionaries, verifying both parsed dictionary order/values and 0-byte-difference parity across Python, TypeScript, .NET, Dart, C++, and Rust.
 - Upgraded the 2021+ VFF `03_curves_and_attributes.skp` parity scenario across all four VFF writers (Python, TypeScript, .NET, and Rust `packages/rust/examples/vff_parity_driver.rs`) to write multiple dictionaries on layers, circles, component definitions, instances, and groups in addition to model, materials, and faces, verified for 0-byte seeded parity and read back via SketchUp 2025's C API (`SketchUpAPI.dll`: `SUModelCreateFromFileWithStatus == 0`, `SUModelFixErrors == 0`, `SUEntityGetNumAttributeDictionaries` / `SUAttributeDictionaryGetKeys`).
 - **Changed results:** none (CI and parity-driver coverage only; all six classic writers and all four 2021+ VFF writers already support multi-dictionary `attribute_dicts`).
-
 ### Fixed — C++: host-build warnings (`/W4` / `-Wshadow`), unity-build clashes, and optional glTF/Fragments CMake options (#833)
 
 - Resolved all host-build issues from #833 so `packages/cpp` builds cleanly inside external build systems (such as Unreal Engine UBT) with strict warnings, single-translation-unit unity builds, and reader-only dependency footprints:
@@ -167,7 +171,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added — Python: a definition's attribute dictionaries in the instanced scene
 
 - `InstancedNode.definition_attribute_dictionaries` gives every node of `build_instanced_scene()` the dictionaries of the definition it places, as `InstanceNode.definition_attribute_dictionaries` already does for `build_scene()`: stringified like `properties`, once per definition, and shared by all its placements. The root node's stays empty. `properties` and `attribute_dictionaries` are unchanged.
-
 ### Added — Python: repair damaged 2021+ `.skp` files (`openskp.repair` and `openskp repair`) (#827, #731)
 
 - Added `openskp.repair(src, dst=None, *, dry_run=False)` (`RepairResult`) and the `openskp repair INPUT [OUTPUT] [--dry-run] [--json]` CLI subcommand for SketchUp 2021+ (VFF) `.skp` files (`packages/python/src/openskp/repair.py`, `docs/REPAIR.md`), never modifying the input file and writing atomically via a temporary sibling file:

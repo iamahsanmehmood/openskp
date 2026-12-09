@@ -8,9 +8,7 @@
 // file was rejected with an invalid definition count. The same file is a fixture of the other
 // ports. No private content.
 
-mod common;
-
-use common::fixture;
+use super::common::fixture;
 use openskp::internal::find_empty_root_after_v20_filler;
 use openskp::{ParseOptions, SkpFile};
 
