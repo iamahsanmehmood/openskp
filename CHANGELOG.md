@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Writer Parity CI: multi-dictionary `attribute_dicts` parity across all six classic writers and all four 2021+ VFF writers (#285)
+
+- Added the 6-way classic `multi_attr_dicts` parity scenario to `.github/workflows/ci-writer-parity.yml` covering model, solid material, textured material (including an empty dictionary), layer, component definition, definition face and circle, nested instance and group instance, root group and instance, and root face and circle with caller-ordered non-alphabetical dictionaries, verifying both parsed dictionary order/values and 0-byte-difference parity across Python, TypeScript, .NET, Dart, C++, and Rust.
+- Upgraded the 2021+ VFF `03_curves_and_attributes.skp` parity scenario across all four VFF writers (Python, TypeScript, .NET, and Rust `packages/rust/examples/vff_parity_driver.rs`) to write multiple dictionaries on layers, circles, component definitions, instances, and groups in addition to model, materials, and faces, verified for 0-byte seeded parity and read back via SketchUp 2025's C API (`SketchUpAPI.dll`: `SUModelCreateFromFileWithStatus == 0`, `SUModelFixErrors == 0`, `SUEntityGetNumAttributeDictionaries` / `SUAttributeDictionaryGetKeys`).
+- **Changed results:** none (CI and parity-driver coverage only; all six classic writers and all four 2021+ VFF writers already support multi-dictionary `attribute_dicts`).
+
 ### Fixed — C++: host-build warnings (`/W4` / `-Wshadow`), unity-build clashes, and optional glTF/Fragments CMake options (#833)
 
 - Resolved all host-build issues from #833 so `packages/cpp` builds cleanly inside external build systems (such as Unreal Engine UBT) with strict warnings, single-translation-unit unity builds, and reader-only dependency footprints:
