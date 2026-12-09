@@ -53,7 +53,7 @@ fn solve3x3(a: &Mat3, b: &[f64; 3]) -> Result<[f64; 3], SkpWriteError> {
     Ok(cols)
 }
 
-pub(super) fn cross3(a: Point3, b: Point3) -> Point3 {
+pub(crate) fn cross3(a: Point3, b: Point3) -> Point3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -65,7 +65,7 @@ fn length3(v: Point3) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
-pub(super) fn normalize3(v: Point3) -> Result<Point3, SkpWriteError> {
+pub(crate) fn normalize3(v: Point3) -> Result<Point3, SkpWriteError> {
     let length = length3(v);
     if length < 1e-9 {
         return Err(SkpWriteError::new("cannot normalize a zero-length vector"));
@@ -100,7 +100,7 @@ fn rotation_matrix3x3(axis: Point3, angle: f64) -> Result<Matrix3x3, SkpWriteErr
 
 /// `matrix3x3` and `rotation` are two spellings of the same transform field, so at most one may
 /// be given (neither means identity).
-pub(super) fn resolve_matrix3x3(
+pub(crate) fn resolve_matrix3x3(
     matrix3x3: Option<Matrix3x3>,
     rotation: Option<Rotation>,
 ) -> Result<Option<Matrix3x3>, SkpWriteError> {
@@ -144,7 +144,7 @@ fn face_uv_basis(n: Point3) -> (Point3, Point3) {
 
 /// An arbitrary orthonormal in-plane basis (U, W) for a circle/arc plane: Gram-Schmidt whichever
 /// of world +Z/+X is less parallel to `normal`, then W = normal x U.
-pub(super) fn circle_basis(normal: Point3) -> Result<(Point3, Point3), SkpWriteError> {
+pub(crate) fn circle_basis(normal: Point3) -> Result<(Point3, Point3), SkpWriteError> {
     let seed = if normal[2].abs() < 0.9 {
         [0.0, 0.0, 1.0]
     } else {
@@ -170,7 +170,7 @@ fn point_on_circle(center: Point3, radius: f64, u: Point3, w: Point3, angle: f64
     ]
 }
 
-pub(super) fn circle_points(
+pub(crate) fn circle_points(
     center: Point3,
     radius: f64,
     num_segments: u32,
@@ -184,7 +184,7 @@ pub(super) fn circle_points(
 }
 
 /// The `num_segments + 1` points (both endpoints included) of a partial arc.
-pub(super) fn arc_points(
+pub(crate) fn arc_points(
     center: Point3,
     radius: f64,
     num_segments: u32,
@@ -203,7 +203,7 @@ pub(super) fn arc_points(
 
 /// Fit the 3x3 UV-to-world affine matrix real SketchUp stores for a positioned texture, from
 /// exactly 3 (world point, (u, v)) correspondences, in the face's own UV basis.
-pub(super) fn uv_matrix_for_face(
+pub(crate) fn uv_matrix_for_face(
     pairs: &[UvPoint],
     normal: Point3,
 ) -> Result<Matrix3x3, SkpWriteError> {
@@ -227,7 +227,7 @@ pub(super) fn uv_matrix_for_face(
 }
 
 /// The largest axis-aligned extent of `points`.
-pub(super) fn polygon_span(points: &[Point3]) -> f64 {
+pub(crate) fn polygon_span(points: &[Point3]) -> f64 {
     let mut span = 0.0;
     for axis in 0..3 {
         let mut mn = points[0][axis];
@@ -242,13 +242,13 @@ pub(super) fn polygon_span(points: &[Point3]) -> f64 {
 }
 
 /// The coplanarity tolerance for a polygon: scales with the face's own size.
-pub(super) fn plane_tolerance(points: &[Point3]) -> f64 {
+pub(crate) fn plane_tolerance(points: &[Point3]) -> f64 {
     max_like_cpp(polygon_span(points), 1.0) * 1e-6
 }
 
 /// A plane `nx*x + ny*y + nz*z = d` with a unit normal.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Plane {
+pub(crate) struct Plane {
     pub nx: f64,
     pub ny: f64,
     pub nz: f64,
@@ -268,7 +268,7 @@ impl Plane {
 /// Newell's method: sums a cross-product-like term over every edge rather than reading the
 /// normal off the first 3 points - correct for concave polygons too, as long as the polygon is
 /// planar and simple.
-pub(super) fn newell_plane(points: &[Point3]) -> Result<Plane, SkpWriteError> {
+pub(crate) fn newell_plane(points: &[Point3]) -> Result<Plane, SkpWriteError> {
     let n = points.len();
     let (mut nx, mut ny, mut nz) = (0.0, 0.0, 0.0);
     for i in 0..n {
@@ -302,7 +302,7 @@ pub(super) fn newell_plane(points: &[Point3]) -> Result<Plane, SkpWriteError> {
 }
 
 /// The polygon's plane; every point must actually lie on it.
-pub(super) fn plane_from_polygon(points: &[Point3]) -> Result<Plane, SkpWriteError> {
+pub(crate) fn plane_from_polygon(points: &[Point3]) -> Result<Plane, SkpWriteError> {
     let plane = newell_plane(points)?;
     let tol = plane_tolerance(points);
     if points.iter().any(|&p| plane.distance(p).abs() > tol) {
@@ -316,7 +316,7 @@ pub(super) fn plane_from_polygon(points: &[Point3]) -> Result<Plane, SkpWriteErr
 
 /// `hole` in the order SketchUp saves it: reversed when its Newell normal points the same way as
 /// `normal`, the outer boundary's.
-pub(super) fn wound_opposite(hole: &[Point3], normal: Point3) -> Cow<'_, [Point3]> {
+pub(crate) fn wound_opposite(hole: &[Point3], normal: Point3) -> Cow<'_, [Point3]> {
     let n = hole.len();
     let (mut hx, mut hy, mut hz) = (0.0, 0.0, 0.0);
     for i in 0..n {
@@ -335,7 +335,7 @@ pub(super) fn wound_opposite(hole: &[Point3], normal: Point3) -> Cow<'_, [Point3
 
 /// Same fit/tolerance as [`plane_from_polygon`], but answers instead of failing on a non-planar
 /// polygon (still fails on a degenerate one).
-pub(super) fn is_coplanar(points: &[Point3]) -> Result<bool, SkpWriteError> {
+pub(crate) fn is_coplanar(points: &[Point3]) -> Result<bool, SkpWriteError> {
     let plane = newell_plane(points)?;
     let tol = plane_tolerance(points);
     // `!any(> tol)` rather than `all(<= tol)`: a NaN distance counts as on-plane, as in C++.
