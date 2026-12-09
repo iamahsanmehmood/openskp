@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python example: synthetic `.skp` dataset generator and notebook (#731)
+
+- Added `examples/python/synthetic_dataset.py`, a deterministic script that writes varied parametric models across four categories (`box`, `stairs`, `frame`, and `room`) in classic and 2021+ VFF formats with OpenSKP's writer, together with `labels.csv` and `manifest.jsonl` (categories, stratified train/val/test splits, parameters, and analytical solid volumes). Generated `.skp` files stay out of git; generating and verifying 200 models runs in a few seconds.
+- Added `examples/python/synthetic_dataset.ipynb`, a runnable notebook that generates the synthetic dataset in a temporary directory and loads it with `openskp.quantities`, `openskp.build_face_graph`, and `openskp.sample_point_cloud` (verifying measured solid volumes against analytical ground truth, face-graph dihedral angles, point-cloud label alignment, and deterministic `.npz` round-trip).
+- Added fast CI test coverage in `packages/python/tests/test_synthetic_dataset_example.py` covering 200-model generation, determinism, and end-to-end execution of every notebook code cell.
+
 ### Changed — Rust: hide internal modules and move white-box tests into the crate (#285)
 
 - `packages/rust/src/lib.rs` now declares the eight implementation modules (`curves`, `earcut`, `face_groups`, `glb_textures`, `instanced_scene_build`, `internal`, `legacy`, `scene_build`) as `pub(crate) mod` instead of `#[doc(hidden)] pub mod`, so none of them leaks into `openskp::*`.
