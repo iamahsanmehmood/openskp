@@ -350,6 +350,8 @@ namespace OpenSkp
         /// call - matrix3x3 and rotation are alternate ways to specify the
         /// same underlying transform field, not two separate ones, so at
         /// most one (or neither, for identity) may be given.</summary>
+        internal static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
         internal static double[]? ResolveMatrix3x3(double[]? matrix3x3, ((double X, double Y, double Z) Axis, double AngleRadians)? rotation)
         {
             if (matrix3x3 != null && rotation != null)
@@ -361,6 +363,78 @@ namespace OpenSkp
                 return RotationMatrix3x3(rotation.Value.Axis, rotation.Value.AngleRadians);
             }
             return matrix3x3;
+        }
+
+        internal static double[]? ResolvePlacement(
+            (double X, double Y, double Z) translation,
+            double[]? matrix3x3,
+            ((double X, double Y, double Z) Axis, double AngleRadians)? rotation)
+        {
+            if (rotation != null)
+            {
+                var (axis, angle) = rotation.Value;
+                if (!IsFinite(axis.X) || !IsFinite(axis.Y) || !IsFinite(axis.Z) || !IsFinite(angle))
+                {
+                    throw new SkpWriteException("rotation axis and angle must contain only finite numbers");
+                }
+            }
+            var resolved = ResolveMatrix3x3(matrix3x3, rotation);
+            if (resolved != null)
+            {
+                for (int i = 0; i < resolved.Length; i++)
+                {
+                    if (!IsFinite(resolved[i]))
+                    {
+                        throw new SkpWriteException("matrix3x3 must contain only finite numbers");
+                    }
+                }
+            }
+            if (!IsFinite(translation.X) || !IsFinite(translation.Y) || !IsFinite(translation.Z))
+            {
+                throw new SkpWriteException("translation must contain only finite numbers");
+            }
+            return resolved;
+        }
+
+        internal static void CheckFiniteCurve(
+            (double X, double Y, double Z) center,
+            (double X, double Y, double Z) normal,
+            double radius,
+            params double[] angles)
+        {
+            if (!IsFinite(center.X) || !IsFinite(center.Y) || !IsFinite(center.Z))
+            {
+                throw new SkpWriteException("a curve centre must contain only finite numbers");
+            }
+            if (!IsFinite(normal.X) || !IsFinite(normal.Y) || !IsFinite(normal.Z))
+            {
+                throw new SkpWriteException("a curve normal must contain only finite numbers");
+            }
+            if (!IsFinite(radius))
+            {
+                throw new SkpWriteException("a curve radius must be finite");
+            }
+            for (int i = 0; i < angles.Length; i++)
+            {
+                if (!IsFinite(angles[i]))
+                {
+                    throw new SkpWriteException("arc angles must contain only finite numbers");
+                }
+            }
+        }
+
+        internal static void CheckFinitePoints(
+            IReadOnlyList<(double X, double Y, double Z)> points,
+            string label)
+        {
+            for (int i = 0; i < points.Count; i++)
+            {
+                var p = points[i];
+                if (!IsFinite(p.X) || !IsFinite(p.Y) || !IsFinite(p.Z))
+                {
+                    throw new SkpWriteException($"{label} point coordinate must be finite, got ({p.X}, {p.Y}, {p.Z})");
+                }
+            }
         }
 
         /// <summary>Turn (point, (u, v)) pins from tiles into texture-space
@@ -1673,6 +1747,10 @@ namespace OpenSkp
             double? opacity = null,
             IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
+            if (opacity.HasValue && !CreateMath.IsFinite(opacity.Value))
+            {
+                throw new SkpWriteException("material opacity must be finite");
+            }
             if (attributeDicts != null)
             {
                 foreach (var ad in attributeDicts) ValidateAttributeDict(ad);
@@ -1753,6 +1831,10 @@ namespace OpenSkp
             double? appliedHeight = null, double? appliedWidth = null, double? opacity = null,
             IReadOnlyList<AttributeDict>? attributeDicts = null)
         {
+            if (opacity.HasValue && !CreateMath.IsFinite(opacity.Value))
+            {
+                throw new SkpWriteException("texture opacity must be finite");
+            }
             if (attributeDicts != null)
             {
                 foreach (var ad in attributeDicts) ValidateAttributeDict(ad);
@@ -2828,9 +2910,14 @@ namespace OpenSkp
             Skp.CheckMaterialHandle(material, "material");
             Skp.CheckMaterialHandle(backMaterial, "backMaterial");
             Skp.CheckLayerHandle(layer);
+            CreateMath.CheckFinitePoints(points, "face");
             if (points.Count < 3)
             {
                 throw new SkpWriteException("a face needs at least 3 points");
+            }
+            if (holes != null)
+            {
+                for (int i = 0; i < holes.Count; i++) CreateMath.CheckFinitePoints(holes[i], "face hole");
             }
             var resolvedAttributeDicts = BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             var scaledFront = CreateMath.ScalePins(frontUv, Skp.AppliedSizes, material);
@@ -2865,6 +2952,7 @@ namespace OpenSkp
             }
             normal = CreateMath.Normalize3(normal);
             radius = CreateMath.PositiveRadius(radius);
+            CreateMath.CheckFiniteCurve(center, normal, radius);
             var writer = Skp.DefinitionWriter!;
             var (u, w) = CreateMath.CircleBasis(normal);
             var xAxis = (radius * u.X, radius * u.Y, radius * u.Z);
@@ -2901,6 +2989,7 @@ namespace OpenSkp
             }
             normal = CreateMath.Normalize3(normal);
             radius = CreateMath.PositiveRadius(radius);
+            CreateMath.CheckFiniteCurve(center, normal, radius, startAngle, endAngle);
             var writer = Skp.DefinitionWriter!;
             var (u, w) = CreateMath.CircleBasis(normal);
             var xAxis = (radius * u.X, radius * u.Y, radius * u.Z);
@@ -2919,6 +3008,7 @@ namespace OpenSkp
         {
             CheckWritable("polylines");
             Skp.CheckLayerHandle(layer);
+            CreateMath.CheckFinitePoints(points, "polyline");
             if (points.Count < 2)
             {
                 throw new SkpWriteException("a polyline needs at least 2 points");
@@ -3021,7 +3111,7 @@ namespace OpenSkp
             {
                 throw new SkpWriteException($"component definition '{Name}' cannot nest an instance of itself");
             }
-            var resolved = CreateMath.ResolveMatrix3x3(matrix3x3, rotation);
+            var resolved = CreateMath.ResolvePlacement(translation, matrix3x3, rotation);
             var resolvedAttributeDicts = BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             _newEntityCount += Skp.DefinitionWriter!.WriteInstance(
                 definition.Slot, name ?? definition.Name, translation, resolved, material ?? 0, layer ?? 0,
@@ -3060,7 +3150,7 @@ namespace OpenSkp
             {
                 throw new SkpWriteException($"component definition '{Name}' cannot nest a group instance of itself");
             }
-            var resolved = CreateMath.ResolveMatrix3x3(matrix3x3, rotation);
+            var resolved = CreateMath.ResolvePlacement(translation, matrix3x3, rotation);
             var resolvedAttributeDicts = BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             _newEntityCount += Skp.DefinitionWriter!.WriteGroup(definition.Slot, name ?? definition.Name, translation, resolved, material ?? 0, layer ?? 0, resolvedAttributeDicts, hidden);
             // the definition behind a group is a group's definition to SketchUp: flag it (it closed earlier in the same definition buffer, which is only copied out on save). A definition placed both as a group and as a component instance reads as a group.
@@ -3847,7 +3937,7 @@ namespace OpenSkp
         {
             CheckMaterialHandle(material, "material");
             CheckLayerHandle(layer);
-            var resolved = CreateMath.ResolveMatrix3x3(matrix3x3, rotation);
+            var resolved = CreateMath.ResolvePlacement(translation, matrix3x3, rotation);
             var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             var placement = new GroupPlacement(translation, resolved, material ?? 0, layer ?? 0, resolvedAttributeDicts, hidden);
             return StartDefinition(name ?? "Group", "AddGroup", placement, null);
@@ -3901,7 +3991,7 @@ namespace OpenSkp
                 throw new SkpWriteException(
                     $"component definition '{definition.Name}' is still open - exit its using block before calling AddInstance");
             }
-            var resolved = CreateMath.ResolveMatrix3x3(matrix3x3, rotation);
+            var resolved = CreateMath.ResolvePlacement(translation, matrix3x3, rotation);
             var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             EnsureGeometryWriter();
             _newEntityCount += _geometryWriter!.WriteInstance(
@@ -3933,7 +4023,7 @@ namespace OpenSkp
                 throw new SkpWriteException(
                     $"component definition '{definition.Name}' is still open - exit its using block before calling AddGroupInstance");
             }
-            var resolved = CreateMath.ResolveMatrix3x3(matrix3x3, rotation);
+            var resolved = CreateMath.ResolvePlacement(translation, matrix3x3, rotation);
             var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             EnsureGeometryWriter();
             _newEntityCount += _geometryWriter!.WriteGroup(
@@ -3995,6 +4085,7 @@ namespace OpenSkp
             string? filename = null)
         {
             CheckLayerHandle(layer);
+            var resolved = CreateMath.ResolvePlacement(translation, matrix3x3, rotation);
             int mat = AddTextureMaterial($"__openskp_image_{_materialCount}", imagePath, filename: filename);
             ComponentDefinitionBuilder imageDef;
             using (imageDef = AddComponentDefinition($"Image{_definitionCount}"))
@@ -4016,7 +4107,6 @@ namespace OpenSkp
                         new UvCorrespondence((0, height, 0), (0.0, 1.0)),
                     });
             }
-            var resolved = CreateMath.ResolveMatrix3x3(matrix3x3, rotation);
             EnsureGeometryWriter();
             _newEntityCount += _geometryWriter!.WriteImage(imageDef.Slot, translation, resolved, layer ?? 0, hidden);
             _faceCount += 1; // reuses the "at least one root entity" check in ToBytes
@@ -4117,9 +4207,14 @@ namespace OpenSkp
             CheckMaterialHandle(material, "material");
             CheckMaterialHandle(backMaterial, "backMaterial");
             CheckLayerHandle(layer);
+            CreateMath.CheckFinitePoints(points, "face");
             if (points.Count < 3)
             {
                 throw new SkpWriteException("a face needs at least 3 points");
+            }
+            if (holes != null)
+            {
+                for (int i = 0; i < holes.Count; i++) CreateMath.CheckFinitePoints(holes[i], "face hole");
             }
             var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             var scaledFront = CreateMath.ScalePins(frontUv, AppliedSizes, material);
@@ -4162,6 +4257,7 @@ namespace OpenSkp
             }
             normal = CreateMath.Normalize3(normal);
             radius = CreateMath.PositiveRadius(radius);
+            CreateMath.CheckFiniteCurve(center, normal, radius);
             var resolvedAttributeDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             var scaledFront = CreateMath.ScalePins(frontUv, AppliedSizes, material);
             var scaledBack = CreateMath.ScalePins(backUv, AppliedSizes, backMaterial);
@@ -4205,6 +4301,7 @@ namespace OpenSkp
             }
             normal = CreateMath.Normalize3(normal);
             radius = CreateMath.PositiveRadius(radius);
+            CreateMath.CheckFiniteCurve(center, normal, radius, startAngle, endAngle);
             EnsureGeometryWriter();
             var (u, w) = CreateMath.CircleBasis(normal);
             var xAxis = (radius * u.X, radius * u.Y, radius * u.Z);
@@ -4227,6 +4324,7 @@ namespace OpenSkp
             int? layer = null)
         {
             CheckLayerHandle(layer);
+            CreateMath.CheckFinitePoints(points, "polyline");
             if (points.Count < 2)
             {
                 throw new SkpWriteException("a polyline needs at least 2 points");

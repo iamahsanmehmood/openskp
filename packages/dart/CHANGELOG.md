@@ -5,6 +5,17 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Writer non-finite coordinate, placement, and opacity checks:** `create()`
+  now throws `SkpWriteError` before writing anything when `NaN`, `+infinity`,
+  or `-infinity` is passed to `addFace` (including `holes` and
+  `autoTriangulate`), `addPolyline`, `addCircle` (`center`, `normal`,
+  `radius`), `addArc` (`center`, `normal`, `radius`, `startAngle`,
+  `endAngle`), `addInstance` / `addGroupInstance` / `addGroup` / `addImage`
+  (`translation`, `matrix3x3`, `rotation`), or `addMaterial` /
+  `addTextureMaterial` / `addTextureMaterialBytes` (`opacity`), matching
+  Python (#844, #857) while leaving the builder usable on rejected calls
+  (**Changed results:** none for finite inputs) (#285).
+
 - **Classic `CMaterial` colour alpha without the opacity flag:** `Legacy` now
   ignores the unused 4th RGBA byte of a solid classic `CMaterial` (`color.a`
   stays `255`, matching textured `CMaterial`, 2021+ VFF `material.xml`, and

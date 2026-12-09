@@ -8,11 +8,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::archive::{build_skp, ZipEntry};
+use super::archive::{build_skp, header_offset, read_zip, ZipEntry};
 use super::blank::{
     build_plain_png, BlankDocumentVff, Point3, DEFAULT_CAMERA_EYE, DEFAULT_CAMERA_FOV,
     DEFAULT_CAMERA_ORTHO_HEIGHT, DEFAULT_CAMERA_PERSPECTIVE, DEFAULT_CAMERA_TARGET,
-    DEFAULT_CAMERA_UP,
+    DEFAULT_CAMERA_UP, DEFAULT_NEW_LAYER_COLOR_RGB,
 };
 use super::blank::{
     T_ATTR_DICT, T_ATTR_EMPTY, T_ATTR_ENTRIES, T_ATTR_KEY, T_ATTR_LIST, T_ATTR_NAME, T_ATTR_SET,
@@ -155,6 +155,9 @@ pub const T_GUIDE_POINT: u16 = 0x426C;
 pub const T_GUIDE_POSITION: u16 = 0x426D;
 pub const T_GUIDE_ANCHOR: u16 = 0x426E;
 pub const T_GUIDE_TAIL: u16 = 0x426F;
+
+pub const T_STYLES: u16 = 0x0206;
+const DEFAULT_LAYER_COLOR: (u8, u8, u8) = DEFAULT_NEW_LAYER_COLOR_RGB;
 
 pub const T_RENDERING: u16 = 0x01FB;
 pub const T_SHADOWS: u16 = 0x0204;
@@ -1076,6 +1079,232 @@ impl Template {
         };
         template.refresh_definition_names();
         Ok(template)
+    }
+
+    pub fn from_bytes(data: &[u8], options: TemplateOptions) -> Result<Self, SkpWriteError> {
+        let zip_offset = data
+            .windows(4)
+            .position(|window| window == super::archive::ZIP_LOCAL)
+            .ok_or_else(|| SkpWriteError::new("not a VFF file: no embedded ZIP archive"))?;
+        header_offset(data)
+            .ok_or_else(|| SkpWriteError::new("not a VFF container (no 13-byte header)"))?;
+        let entries = read_zip(data, zip_offset).map_err(SkpWriteError::new)?;
+        let by_name: BTreeMap<String, usize> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.name.clone(), index))
+            .collect();
+        let entry_names = by_name.keys().cloned().collect();
+        let model = by_name
+            .get("model.dat")
+            .and_then(|index| entries.get(*index))
+            .map(|entry| entry.data.clone())
+            .ok_or_else(|| SkpWriteError::new("template has no model.dat"))?;
+        let top = parse_records(&model, MODEL_CONTAINERS, true)
+            .map_err(|error| SkpWriteError::new(format!("cannot use VFF template: {error}")))?;
+        let document = top
+            .into_iter()
+            .next()
+            .filter(|record| record.tag == T_DOCUMENT)
+            .ok_or_else(|| {
+                SkpWriteError::new("template model.dat is not a single 0x01f4 document")
+            })?;
+        for required in [T_NEXT_ID, T_ENTITIES, T_MATERIALS, T_LAYERS, T_DEFINITIONS] {
+            if document.child(required).is_none() {
+                return Err(SkpWriteError::new(format!(
+                    "template is missing the 0x{required:04x} section this writer edits"
+                )));
+            }
+        }
+        let mut template = Template {
+            options,
+            guid_counter: 0,
+            header: data[..zip_offset].to_vec(),
+            entries,
+            by_name,
+            document,
+            next_id: 0,
+            layers: BTreeMap::new(),
+            layer_ids: BTreeMap::new(),
+            layer_names_lower: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            material_ids: BTreeMap::new(),
+            material_names_lower: BTreeMap::new(),
+            texture_sizes: BTreeMap::new(),
+            material_folders: Vec::new(),
+            material_folder_keys: BTreeSet::new(),
+            default_layer_color: DEFAULT_LAYER_COLOR,
+            thumbnail_png: None,
+            font_id: None,
+            style_id: None,
+            scenes: Vec::new(),
+            camera: None,
+            definitions: Vec::new(),
+            new_entries: Vec::new(),
+            entry_names,
+        };
+        template.material_folders = template
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                if entry.name.starts_with("materials/") && entry.name.ends_with("/material.xml") {
+                    entry.name.split('/').nth(1).map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        template.material_folder_keys = template
+            .material_folders
+            .iter()
+            .map(|folder| folder.to_lowercase())
+            .collect();
+        template.next_id = template.read_next_id()?;
+        template.read_layers();
+        template.read_materials()?;
+        template.font_id = template.read_font_id();
+        template.style_id = template.read_style_id();
+        template.definitions = template.read_definitions();
+        Ok(template)
+    }
+
+    fn read_next_id(&self) -> Result<u32, SkpWriteError> {
+        let section = self
+            .document
+            .child(T_NEXT_ID)
+            .ok_or_else(|| SkpWriteError::new("template has no next-id record"))?;
+        let wrapper = section
+            .child(0x03E8)
+            .ok_or_else(|| SkpWriteError::new("template has no next-id record"))?;
+        let value = wrapper
+            .child(0x03E9)
+            .ok_or_else(|| SkpWriteError::new("template has an empty next-id record"))?;
+        Ok(read_varint(&value.value()) as u32)
+    }
+
+    fn read_layers(&mut self) {
+        let layers: Vec<(u32, String)> = {
+            let Ok(list) = self.layer_list_mut() else {
+                return;
+            };
+            let Some(children) = list.children() else {
+                return;
+            };
+            children
+                .iter()
+                .filter(|child| child.tag == T_LAYER)
+                .filter_map(|layer| {
+                    let id = find_entity_id(layer)?;
+                    let name_node = layer.child(T_LAYER_NAME)?;
+                    Some((id, String::from_utf8_lossy(&name_node.value()).into_owned()))
+                })
+                .collect()
+        };
+        for (id, name) in layers {
+            self.layers.entry(name.clone()).or_insert(id);
+            self.layer_ids.insert(id, name.clone());
+            self.layer_names_lower
+                .entry(name.to_lowercase())
+                .or_insert(name);
+        }
+    }
+
+    fn material_xml_name(&self, folder: &str) -> String {
+        let Some(entry) = self
+            .by_name
+            .get(&format!("materials/{folder}/material.xml"))
+        else {
+            return folder.to_owned();
+        };
+        let data = &self.entries[*entry].data;
+        let Ok(text) = std::str::from_utf8(data) else {
+            return folder.to_owned();
+        };
+        // The material element's own `name` attribute is the display name;
+        // its pbrMR child has no name attribute, so the first `name="` after
+        // `<mat:material ` is the one.
+        let Some(pos) = text.find("<mat:material ") else {
+            return folder.to_owned();
+        };
+        let tail = &text[pos..];
+        let Some(name_pos) = tail.find("name=\"") else {
+            return folder.to_owned();
+        };
+        let value_start = name_pos + 6;
+        let Some(end) = tail[value_start..].find('"') else {
+            return folder.to_owned();
+        };
+        let raw = &tail[value_start..value_start + end];
+        raw.replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    }
+
+    fn read_materials(&mut self) -> Result<(), SkpWriteError> {
+        let folders: Vec<(u32, String)> = {
+            let list = self.material_list_mut()?;
+            let Some(children) = list.children() else {
+                return Ok(());
+            };
+            children
+                .iter()
+                .filter(|child| child.tag == T_MATERIAL)
+                .filter_map(|material| {
+                    let id = find_entity_id(material)?;
+                    let folder = material.child(T_MATERIAL_NAME)?;
+                    Some((id, String::from_utf8_lossy(&folder.value()).into_owned()))
+                })
+                .collect()
+        };
+        for (id, folder) in folders {
+            let name = self.material_xml_name(&folder);
+            self.material_ids.insert(id, name.clone());
+            self.materials.insert(name.clone(), id);
+            self.material_names_lower
+                .entry(name.to_lowercase())
+                .or_insert(name);
+        }
+        Ok(())
+    }
+
+    fn read_font_id(&self) -> Option<u32> {
+        let section = self.document.child(0x01FD)?;
+        let nodes = parse_records(
+            &section.value(),
+            &[0x4E20, 0x4E21, 0x5014, T_ENTITY_BASE],
+            true,
+        )
+        .ok()?;
+        for wrapper in nodes.iter().filter(|node| node.tag == 0x4E20) {
+            for pool in wrapper.children_with(0x4E21) {
+                for font in pool.children_with(0x5014) {
+                    if let Some(id) = find_entity_id(font) {
+                        return Some(id);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn read_style_id(&self) -> Option<u32> {
+        let section = self.document.child(T_STYLES)?;
+        let nodes = parse_records(
+            &section.value(),
+            &[0x6978, 0x6979, 0x6B6C, T_ENTITY_BASE],
+            true,
+        )
+        .ok()?;
+        for wrapper in nodes.iter().filter(|node| node.tag == 0x6978) {
+            for pool in wrapper.children_with(0x6979) {
+                if let Some(style) = pool.children_with(0x6B6C).into_iter().next() {
+                    return find_entity_id(style);
+                }
+            }
+        }
+        None
     }
 
     fn refresh_definition_names(&mut self) {

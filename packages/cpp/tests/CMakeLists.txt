@@ -8,6 +8,7 @@ add_executable(
   classic_instance_paint_test.cpp
   codegen_test.cpp
   colorized_textures_glb_test.cpp
+  create_non_finite_test.cpp
   create_test.cpp
   dae_kmz_export_test.cpp
   io_fidelity_test.cpp

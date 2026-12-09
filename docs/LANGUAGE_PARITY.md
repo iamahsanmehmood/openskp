@@ -88,11 +88,11 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-180).
 | Large-file `F901 > 7017 > 7117` per-definition streaming ([#264](https://github.com/iamahsanmehmood/openskp/issues/264)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Opt-in progress reporting, structured parse errors, no unsolicited stderr/console output | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Writing** | | | | | | |
-| Writer base (`create()`): materials, layers, definitions (`guid`), groups, faces, holes, auto-triangulate, `set_document_options`, `attribute_dicts`, long strings | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: circular/arc curves (positive radius check, [#856](https://github.com/iamahsanmehmood/openskp/pull/856)) + polylines (`layer` on polylines) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer base (`create()`): materials, layers, definitions (`guid`), groups, faces, holes, auto-triangulate, `set_document_options`, `attribute_dicts`, long strings, non-finite coordinate/placement checks ([#857](https://github.com/iamahsanmehmood/openskp/pull/857)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: circular/arc curves (positive + finite radius check, [#856](https://github.com/iamahsanmehmood/openskp/pull/856), [#857](https://github.com/iamahsanmehmood/openskp/pull/857)) + polylines (`layer` on polylines) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: instance/group rotation + visibility | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: Image entities (`add_image`), in-memory texture materials (`add_texture_material_bytes`), + optional stored texture `filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer: applied texture width + material opacity (including RGBA alpha-as-opacity, [#841](https://github.com/iamahsanmehmood/openskp/pull/841)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer: applied texture width + material opacity (including RGBA alpha-as-opacity and finite opacity check, [#841](https://github.com/iamahsanmehmood/openskp/pull/841), [#857](https://github.com/iamahsanmehmood/openskp/pull/857)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: textured-material average colour (`CMaterial` image average + paint colour, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(PNG, JPEG, TIFF via Pillow)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG & JPEG built-in; TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* |
 | Writer: material/layer handle validation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: linear dimensions (`offset_vector`, `layer`, `hidden`, `text`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

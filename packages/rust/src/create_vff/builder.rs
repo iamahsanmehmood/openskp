@@ -5,7 +5,7 @@
 //! from a template, plus the integrity helpers, ships in the follow-up PR.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::blank::build_blank_vff;
 use super::template::{Camera, EntityEditor, Scene, Template, TemplateOptions};
@@ -41,6 +41,57 @@ impl VffCreateOptions {
             save_time: self.save_time,
             definition_time: self.definition_time,
         }
+    }
+}
+
+/// A source VFF document to extend instead of the code-built blank document.
+#[derive(Clone, Debug)]
+pub enum VffTemplate {
+    /// Read the document from a `.skp` file.
+    Path(PathBuf),
+    /// Use these bytes as the document.
+    Bytes(Vec<u8>),
+}
+
+impl From<PathBuf> for VffTemplate {
+    fn from(path: PathBuf) -> Self {
+        VffTemplate::Path(path)
+    }
+}
+
+impl From<&Path> for VffTemplate {
+    fn from(path: &Path) -> Self {
+        VffTemplate::Path(path.to_owned())
+    }
+}
+
+impl From<&PathBuf> for VffTemplate {
+    fn from(path: &PathBuf) -> Self {
+        VffTemplate::Path(path.clone())
+    }
+}
+
+impl From<&str> for VffTemplate {
+    fn from(path: &str) -> Self {
+        VffTemplate::Path(PathBuf::from(path))
+    }
+}
+
+impl From<String> for VffTemplate {
+    fn from(path: String) -> Self {
+        VffTemplate::Path(PathBuf::from(path))
+    }
+}
+
+impl From<Vec<u8>> for VffTemplate {
+    fn from(bytes: Vec<u8>) -> Self {
+        VffTemplate::Bytes(bytes)
+    }
+}
+
+impl From<&[u8]> for VffTemplate {
+    fn from(bytes: &[u8]) -> Self {
+        VffTemplate::Bytes(bytes.to_vec())
     }
 }
 
@@ -228,6 +279,25 @@ pub struct VffBuilder {
 pub fn create_vff(options: VffCreateOptions) -> Result<VffBuilder, SkpWriteError> {
     let template_options = options.into_template_options();
     let source = Template::from_blank(build_blank_vff()?, template_options)?;
+    into_builder(source)
+}
+
+/// Start a new VFF model by extending an existing VFF document.
+pub fn create_vff_with_template(
+    template: impl Into<VffTemplate>,
+    options: VffCreateOptions,
+) -> Result<VffBuilder, SkpWriteError> {
+    let bytes = match template.into() {
+        VffTemplate::Bytes(bytes) => bytes,
+        VffTemplate::Path(path) => std::fs::read(&path).map_err(|error| {
+            SkpWriteError::new(format!("cannot read VFF template {path:?}: {error}"))
+        })?,
+    };
+    let source = Template::from_bytes(&bytes, options.into_template_options())?;
+    into_builder(source)
+}
+
+fn into_builder(source: Template) -> Result<VffBuilder, SkpWriteError> {
     let root_container = source.root_container_clone()?;
     let root = EntityEditor::new(&source, Some(root_container), None, &[])?;
     let materials_by_name = source

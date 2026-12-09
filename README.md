@@ -281,7 +281,7 @@ version.
 | Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
-| Dataset builder, provenance report, `openskp scrub`, `openskp info --health`, and `openskp purge` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Dataset builder, provenance report, `openskp scrub`, `openskp info --health`, `openskp purge`, and `openskp repair` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### Real SketchUp file version support
@@ -858,6 +858,25 @@ selected-material `30D6` handling, active-tag reset, scene tag/folder/style
 preservation, and shared asset protection), Python API fields, and current
 limitations.
 
+### Repair Damaged Files (Python)
+
+Python includes `openskp.repair(src, dst=None, *, dry_run=False)` and
+`openskp repair` to write a repaired copy of a damaged SketchUp 2021+ (VFF)
+`.skp` file without modifying the input — rebuilding a missing or cut ZIP
+archive directory from intact local entries, recomputing wrong `F401` / `F901` /
+`7017` / `7117` container sizes and `0063` upper-32-bit size words in
+`model.dat`, and recomputing the VFF header integrity word, while explicitly
+reporting any damage that cannot be repaired safely instead of guessing:
+
+```bash
+openskp repair broken.skp --dry-run
+openskp repair broken.skp fixed.skp
+openskp repair broken.skp fixed.skp --json
+```
+
+See **[docs/REPAIR.md](docs/REPAIR.md)** for supported repairs, unrepairable
+damage reporting, and safety guarantees.
+
 ---
 
 ## 📖 Documentation
@@ -879,6 +898,7 @@ The full source for each topic also lives here as plain Markdown:
 | [Dataset Builder](docs/DATASET.md) | Turn folders of `.skp` files into deterministic JSONL, NumPy `.npz` arrays, and optional Parquet for ML pipelines (`openskp.dataset.build`, `openskp dataset build`) |
 | [Model Health](docs/HEALTH.md) | Per-definition and model-wide solids, open/stray/non-manifold edges, unused definitions, duplicate/unused materials, unused tags, size breakdown and purge estimate, container/TLV damage checks, broken references, and verdict (`health_report`, `openskp info --health`) |
 | [Purge Unused Data](docs/PURGE.md) | Streaming removal of unused definitions, materials, tags, empty tag folders, styles, and thumbnails from 2021+ `.skp` files without rebuilding the model (`purge`, `PurgeResult`, `openskp purge`) |
+| [Repair Damaged Files](docs/REPAIR.md) | Rebuild cut ZIP archive directories, recompute `model.dat` container sizes and `0063` high words, and recompute the VFF header integrity word on damaged 2021+ `.skp` files without modifying the input (`repair`, `RepairResult`, `openskp repair`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

@@ -190,6 +190,11 @@ openskp purge model.skp --dry-run
 openskp purge model.skp model_purged.skp
 openskp purge model.skp model_purged.skp --json
 
+# Write a repaired copy of a damaged 2021+ .skp file (input file is never modified)
+openskp repair broken.skp --dry-run
+openskp repair broken.skp fixed.skp
+openskp repair broken.skp fixed.skp --json
+
 # Build deterministic JSONL + per-model .npz arrays (+ models.parquet if openskp[parquet] is installed)
 openskp dataset build ./skp_models ./out_dataset
 openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
@@ -210,6 +215,8 @@ For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_data
 `openskp.health_report("model.skp")` (or `openskp.health_report(model)`) returns a `ModelHealthReport` with per-definition and whole-model solids (every edge used by two faces, plus `is_manifold` with no nested placements), open/stray/non-manifold/zero-length edges, unused/unreachable/empty definitions, duplicate materials (same colour, texture bytes, and opacity under different names), unused or missing-texture materials, unused tags, size breakdown and estimated purge savings (heaviest/unused definitions, textures, and attribute dictionaries), file and container damage checks (`model.dat` over 4 GiB, wrong TLV/ZIP size words, VFF integrity word, bad ZIP CRCs, classic truncation and partial reads), broken definition/material/style references, and a plain verdict (`fine` / `purge would save ...` / `needs repair`), each paired with its binary `HealthSource` — see [docs/HEALTH.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/HEALTH.md).
 
 `openskp.purge("model.skp", "model_purged.skp", dry_run=False)` returns a `PurgeResult` and writes a copy of a SketchUp 2021+ (VFF) `.skp` file without unreachable component/group definitions (including nested definitions placed only inside unused definitions), unused paint materials and their embedded image files (keeping the selected `30D6` material, omitting dangling `30D6` tags, and preserving kept layer/image materials and shared texture folders), unused tags/layers (keeping `Layer0` and every tag on hidden, nested, edge, or instance entities, resetting an unused active tag `3A9A` to `Layer0`, cleaning scene `7150` hidden-tag lists, and dropping unreferenced `materials/Layer_*` folders), empty tag folders (including folders emptied by removing unused tags or subfolders, cleaning scene `7159` hidden-folder lists), unused styles and their `styles/<folder>/...` archive entries (keeping the active `697A` style, its `697B` working copy, every scene `714C` style, and any shared style asset folder), or thumbnails referenced only by removed definitions. `model.dat` is streamed one definition at a time (reading 64-bit `0063` container sizes so files over 4 GiB can be purged in bounded memory), every kept record and archive entry is copied verbatim, and the input file is never modified — see [docs/PURGE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PURGE.md).
+
+`openskp.repair("broken.skp", "fixed.skp", dry_run=False)` returns a `RepairResult` and writes a repaired copy of a damaged SketchUp 2021+ (VFF) `.skp` file without modifying the input: rebuilding a missing or cut ZIP archive directory from verified intact local entries (omitting damaged non-essential entries and reporting them), recomputing wrong `F401`, `F901`, `7017`, and `7117` container sizes and `0063` upper-32-bit size words in `model.dat` after walking exact top-level record boundaries, and recomputing the VFF header integrity word. Unrepairable damage (cut or corrupt `model.dat`/`meta/meta.dat`, child TLV records overrunning their definition, missing styles, dangling definition/material references, or missing `material.xml`) is reported in `unrepaired` instead of guessed over — see [docs/REPAIR.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/REPAIR.md).
 
 ## Writing
 
