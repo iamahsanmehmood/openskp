@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: `openskp info` escapes control characters in tag and material names
+
+- `openskp info`'s text output printed tag and material names exactly as the file stored them, so a downloaded `.skp` whose tag name holds a newline forged an extra row in the summary table, and one whose material name holds an ANSI escape sequence drove the terminal. Both lists now go through the same control-character escaping `openskp diff` already applies to the names it prints: `\n`, `\r`, `\t`, other `Cc`/`Zl`/`Zp` characters and `0x7F` are escaped, and a name with leading or trailing whitespace is quoted so its padding stays visible. `--json` output is unchanged, since JSON escapes on its own.
+- **Changed results:** `openskp info` text output only, and only for a name that holds a control character or edge whitespace; every other name prints exactly as before.
+
 ### Fixed — C++: host-build warnings (`/W4` / `-Wshadow`), unity-build clashes, and optional glTF/Fragments CMake options (#833)
 
 - Resolved all host-build issues from #833 so `packages/cpp` builds cleanly inside external build systems (such as Unreal Engine UBT) with strict warnings, single-translation-unit unity builds, and reader-only dependency footprints:

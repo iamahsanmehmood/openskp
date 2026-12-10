@@ -20,6 +20,7 @@ from . import (
     repair,
     scrub,
 )
+from .diff import _fmt_name
 from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
 SUPPORTED_FORMATS: tuple[str, ...] = (
@@ -99,6 +100,15 @@ def _cmd_info(args: argparse.Namespace) -> int:
         )
         return 0
 
+    # Names come from the file, so they are escaped before they reach the
+    # terminal: one holding a newline would forge an extra row in this table,
+    # and one holding an ANSI escape would drive the terminal. `diff` escapes
+    # the names it prints the same way.
+    tag_list = ", ".join(_fmt_name(name) for name in tag_names) if tag_names else "(none)"
+    material_list = (
+        ", ".join(_fmt_name(name) for name in material_names) if material_names else "(none)"
+    )
+
     rows = [
         ("File:", str(src)),
         ("Version:", model.version.strip("{}")),
@@ -108,8 +118,8 @@ def _cmd_info(args: argparse.Namespace) -> int:
         ("Faces:", str(faces_count)),
         ("Tags:", str(tags_count)),
         ("Materials:", str(materials_count)),
-        ("Tag list:", ", ".join(tag_names) if tag_names else "(none)"),
-        ("Material list:", ", ".join(material_names) if material_names else "(none)"),
+        ("Tag list:", tag_list),
+        ("Material list:", material_list),
     ]
     for label, value in rows:
         print(f"{label:<15} {value}")
