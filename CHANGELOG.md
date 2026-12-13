@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: meshes far from the origin keep their millimetres (#834)
+
+- `build_scene()` stored every vertex as a float32 in metres, so a mesh far from the world origin lost its size: at 3,000 km the spacing between representable float32 values is about 0.25 m, and a 254 mm edge came back as 250 mm. Each mesh is now stored relative to a per-mesh origin once its bounds centre is further than 100 m from the world origin: the origin is that centre rounded to whole metres, carried as float64 metres on `GlbPrimitive.origin` and `MeshMetadata.origin`, with the stored positions being world space minus the origin.
+- The GLB writer puts the origin on the node's translation (float64, scaled with the export units), so the file opens in the right place at full precision. Every other exporter adds it back through `openskp.scene.world_positions()`, so OBJ, STL, PLY, DAE, DXF and IFC output is unchanged in world space.
+- `build_instanced_scene()` does the same for a definition whose own geometry sits far from its origin: `InstancedMeshResource.origin` and `InstancedNode.mesh_origin` carry it, and the placing node's matrix already includes it, so placement is unchanged.
+- Added `packages/python/tests/test_per_mesh_origin.py`, covering the 3,000 km box in the baked scene, in the GLB and in the instanced scene, plus the zero-origin case that keeps near-origin files byte-identical.
+- **Changed results:** for a model whose meshes sit further than 100 m from the world origin, `GlbPrimitive.positions` are now relative to `GlbPrimitive.origin` and the GLB node carries that origin as its translation; the world-space geometry a viewer shows is unchanged apart from the millimetres it used to lose. `MeshMetadata.position_mm` is unchanged, and models nearer than 100 m write exactly the same vertex data and GLB bytes as before.
+
 ### Fixed — Python: `openskp info` escapes control characters in tag and material names
 
 - `openskp info`'s text output printed tag and material names exactly as the file stored them, so a downloaded `.skp` whose tag name holds a newline forged an extra row in the summary table, and one whose material name holds an ANSI escape sequence drove the terminal. Both lists now go through the same control-character escaping `openskp diff` already applies to the names it prints: `\n`, `\r`, `\t`, other `Cc`/`Zl`/`Zp` characters and `0x7F` are escaped, and a name with leading or trailing whitespace is quoted so its padding stays visible. `--json` output is unchanged, since JSON escapes on its own.
