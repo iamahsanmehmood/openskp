@@ -5,6 +5,12 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Concave and multi-hole triangulation area tests:** verified `earcut.dart`
+  against exact face areas across 7 writer-built concave and multi-hole shapes
+  (`L`, `U`, 5-tooth comb, rectangle/`L`/`U` with 3 holes, and a tilted 3D `U`
+  with a hole) in `test/triangulator_test.dart` (**Changed results:** none;
+  Dart already covered 100% of every shape) (#285).
+
 - **Writer non-finite coordinate, placement, and opacity checks:** `create()`
   now throws `SkpWriteError` before writing anything when `NaN`, `+infinity`,
   or `-infinity` is passed to `addFace` (including `holes` and

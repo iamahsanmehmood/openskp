@@ -203,3 +203,246 @@ fn falls_back_to_outer_loop_fan_when_earcut_yields_nothing() {
     // Fewer than 3 vertices in the outer loop must still yield nothing.
     assert!(triangulate_face_3d(&v, &[vec![0, 1]], [0.0, 0.0, 1.0]).is_empty());
 }
+
+#[test]
+fn concave_and_multi_hole_faces_cover_exact_area() {
+    use openskp::{create, FaceOptions, ParseOptions, SkpFile};
+
+    const SQ_IN_PER_SQ_M: f64 = 1.0 / (0.0254 * 0.0254);
+    let s2 = 1.0 / 2.0_f64.sqrt();
+    let s6 = 1.0 / 6.0_f64.sqrt();
+    let tilted = |x: f64, y: f64| -> [f64; 3] {
+        [
+            150.0 + x * s2 + y * s6,
+            150.0 - x * s2 + y * s6,
+            30.0 - 2.0 * y * s6,
+        ]
+    };
+
+    type Case<'a> = (&'a str, Vec<[f64; 3]>, Vec<Vec<[f64; 3]>>, usize, f64);
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "L_shape",
+            vec![
+                [0.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+                [20.0, 10.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [10.0, 20.0, 0.0],
+                [0.0, 20.0, 0.0],
+            ],
+            vec![],
+            4,
+            300.0,
+        ),
+        (
+            "U_shape",
+            vec![
+                [0.0, 0.0, 0.0],
+                [30.0, 0.0, 0.0],
+                [30.0, 20.0, 0.0],
+                [23.0, 20.0, 0.0],
+                [23.0, 5.0, 0.0],
+                [7.0, 5.0, 0.0],
+                [7.0, 20.0, 0.0],
+                [0.0, 20.0, 0.0],
+            ],
+            vec![],
+            6,
+            360.0,
+        ),
+        (
+            "Comb_5tooth",
+            vec![
+                [0.0, 0.0, 0.0],
+                [54.0, 0.0, 0.0],
+                [54.0, 20.0, 0.0],
+                [48.0, 20.0, 0.0],
+                [48.0, 6.0, 0.0],
+                [42.0, 6.0, 0.0],
+                [42.0, 20.0, 0.0],
+                [36.0, 20.0, 0.0],
+                [36.0, 6.0, 0.0],
+                [30.0, 6.0, 0.0],
+                [30.0, 20.0, 0.0],
+                [24.0, 20.0, 0.0],
+                [24.0, 6.0, 0.0],
+                [18.0, 6.0, 0.0],
+                [18.0, 20.0, 0.0],
+                [12.0, 20.0, 0.0],
+                [12.0, 6.0, 0.0],
+                [6.0, 6.0, 0.0],
+                [6.0, 20.0, 0.0],
+                [0.0, 20.0, 0.0],
+            ],
+            vec![],
+            18,
+            744.0,
+        ),
+        (
+            "Rect_3holes",
+            vec![
+                [0.0, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+                [100.0, 60.0, 0.0],
+                [0.0, 60.0, 0.0],
+            ],
+            vec![
+                vec![
+                    [8.0, 8.0, 0.0],
+                    [28.0, 8.0, 0.0],
+                    [28.0, 23.0, 0.0],
+                    [8.0, 23.0, 0.0],
+                ],
+                vec![
+                    [40.0, 12.0, 0.0],
+                    [58.0, 12.0, 0.0],
+                    [58.0, 32.0, 0.0],
+                    [40.0, 32.0, 0.0],
+                ],
+                vec![
+                    [72.0, 38.0, 0.0],
+                    [87.0, 38.0, 0.0],
+                    [87.0, 50.0, 0.0],
+                    [72.0, 50.0, 0.0],
+                ],
+            ],
+            20,
+            5160.0,
+        ),
+        (
+            "L_3holes",
+            vec![
+                [0.0, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+                [100.0, 50.0, 0.0],
+                [50.0, 50.0, 0.0],
+                [50.0, 100.0, 0.0],
+                [0.0, 100.0, 0.0],
+            ],
+            vec![
+                vec![
+                    [10.0, 10.0, 0.0],
+                    [20.0, 10.0, 0.0],
+                    [20.0, 20.0, 0.0],
+                    [10.0, 20.0, 0.0],
+                ],
+                vec![
+                    [65.0, 15.0, 0.0],
+                    [77.0, 15.0, 0.0],
+                    [77.0, 23.0, 0.0],
+                    [65.0, 23.0, 0.0],
+                ],
+                vec![
+                    [15.0, 65.0, 0.0],
+                    [25.0, 65.0, 0.0],
+                    [25.0, 77.0, 0.0],
+                    [15.0, 77.0, 0.0],
+                ],
+            ],
+            22,
+            7184.0,
+        ),
+        (
+            "U_3holes",
+            vec![
+                [0.0, 0.0, 0.0],
+                [100.0, 0.0, 0.0],
+                [100.0, 80.0, 0.0],
+                [70.0, 80.0, 0.0],
+                [70.0, 30.0, 0.0],
+                [30.0, 30.0, 0.0],
+                [30.0, 80.0, 0.0],
+                [0.0, 80.0, 0.0],
+            ],
+            vec![
+                vec![
+                    [10.0, 45.0, 0.0],
+                    [20.0, 45.0, 0.0],
+                    [20.0, 65.0, 0.0],
+                    [10.0, 65.0, 0.0],
+                ],
+                vec![
+                    [40.0, 10.0, 0.0],
+                    [60.0, 10.0, 0.0],
+                    [60.0, 20.0, 0.0],
+                    [40.0, 20.0, 0.0],
+                ],
+                vec![
+                    [80.0, 45.0, 0.0],
+                    [90.0, 45.0, 0.0],
+                    [90.0, 65.0, 0.0],
+                    [80.0, 65.0, 0.0],
+                ],
+            ],
+            24,
+            5400.0,
+        ),
+        (
+            "Tilted_U_hole",
+            vec![
+                tilted(0.0, 0.0),
+                tilted(40.0, 0.0),
+                tilted(40.0, 30.0),
+                tilted(28.0, 30.0),
+                tilted(28.0, 12.0),
+                tilted(12.0, 12.0),
+                tilted(12.0, 30.0),
+                tilted(0.0, 30.0),
+            ],
+            vec![vec![
+                tilted(4.0, 3.0),
+                tilted(10.0, 3.0),
+                tilted(10.0, 9.0),
+                tilted(4.0, 9.0),
+            ]],
+            12,
+            876.0,
+        ),
+    ];
+
+    for (name, outer, holes, expected_tris, expected_area) in cases {
+        let mut builder = create();
+        builder
+            .add_face(
+                &outer,
+                &FaceOptions {
+                    holes,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let bytes = builder.to_bytes().unwrap();
+        let scene = SkpFile::from_buffer(bytes)
+            .build_scene(&ParseOptions::default())
+            .unwrap();
+
+        let mut tris = 0usize;
+        let mut area_m2 = 0.0f64;
+        for prim in scene.surface_primitives() {
+            tris += prim.indices.len() / 3;
+            for tri in prim.indices.as_chunks::<3>().0 {
+                let ia = (tri[0] as usize) * 3;
+                let ib = (tri[1] as usize) * 3;
+                let ic = (tri[2] as usize) * 3;
+                let ux = f64::from(prim.positions[ib]) - f64::from(prim.positions[ia]);
+                let uy = f64::from(prim.positions[ib + 1]) - f64::from(prim.positions[ia + 1]);
+                let uz = f64::from(prim.positions[ib + 2]) - f64::from(prim.positions[ia + 2]);
+                let vx = f64::from(prim.positions[ic]) - f64::from(prim.positions[ia]);
+                let vy = f64::from(prim.positions[ic + 1]) - f64::from(prim.positions[ia + 1]);
+                let vz = f64::from(prim.positions[ic + 2]) - f64::from(prim.positions[ia + 2]);
+                let cx = uy * vz - uz * vy;
+                let cy = uz * vx - ux * vz;
+                let cz = ux * vy - uy * vx;
+                area_m2 += 0.5 * (cx * cx + cy * cy + cz * cz).sqrt();
+            }
+        }
+
+        assert_eq!(tris, expected_tris, "{name}: triangle count mismatch");
+        let area_in2 = area_m2 * SQ_IN_PER_SQ_M;
+        assert!(
+            (area_in2 - expected_area).abs() < 1e-2,
+            "{name}: area {area_in2} != expected {expected_area}"
+        );
+    }
+}

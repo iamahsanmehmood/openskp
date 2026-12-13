@@ -578,17 +578,14 @@ TEST(Parser, StreamingDefinitionsPreservesGeometryAndHierarchy) {
       }
     }
   }
-  // 16883, not the long-pinned 16949: this fixture is the same real file
-  // openskp#285's overlapping-hole-triangulation fix targets (two
-  // ~0.69"-radius circular holes 0.33in apart on several definitions).
-  // 16949 was earcut_2d's pre-fix, undefined-behavior-for-self-
-  // intersecting-input count; the fix (see triangulator_test.cpp's
-  // OverlappingHolesMatchIndependentAnalyticalCircleUnionArea) changed it
-  // to the new, actually-well-defined value - a real, intentional
-  // behavior change, not a regression. Every face in this fixture is
-  // unpainted, so GLB emits both front and back triangles (2 * 16883).
-  EXPECT_EQ(surface_faces, 16883u);
-  EXPECT_EQ(total_faces, 33766u);
+  // 18636 surface triangles (matching TypeScript, .NET, and Dart):
+  // Untitled.skp has both multi-hole stud faces and overlapping circular holes.
+  // The earlier ear-clipper under-covered multi-hole faces (16883 tris, 3.06 m^2
+  // missing); replacing it with Mapbox Earcut recovers those 1,753 triangles
+  // while keeping the overlapping-hole filter path. Every face in this fixture
+  // is unpainted, so GLB emits both front and back triangles (2 * 18636).
+  EXPECT_EQ(surface_faces, 18636u);
+  EXPECT_EQ(total_faces, 37272u);
 }
 
 // legacy_annotations.skp was generated with Python's own create() API

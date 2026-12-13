@@ -133,5 +133,125 @@ namespace OpenSkp.Tests
                 Assert.False(centroidInHole);
             }
         }
+
+        [Fact]
+        public void ConcaveAndMultiHoleFacesCoverExactArea()
+        {
+            const double sqInPerSqM = 1.0 / (0.0254 * 0.0254);
+            double s2 = 1.0 / System.Math.Sqrt(2.0);
+            double s6 = 1.0 / System.Math.Sqrt(6.0);
+            (double, double, double) Tilted(double x, double y) =>
+                (150.0 + x * s2 + y * s6, 150.0 - x * s2 + y * s6, 30.0 - 2.0 * y * s6);
+
+            var cases = new (string Name, (double, double, double)[] Outer, (double, double, double)[][] Holes, int ExpectedTris, double ExpectedArea)[]
+            {
+                (
+                    "L_shape",
+                    new[] { (0.0, 0.0, 0.0), (20.0, 0.0, 0.0), (20.0, 10.0, 0.0), (10.0, 10.0, 0.0), (10.0, 20.0, 0.0), (0.0, 20.0, 0.0) },
+                    System.Array.Empty<(double, double, double)[]>(),
+                    4,
+                    300.0
+                ),
+                (
+                    "U_shape",
+                    new[] { (0.0, 0.0, 0.0), (30.0, 0.0, 0.0), (30.0, 20.0, 0.0), (23.0, 20.0, 0.0), (23.0, 5.0, 0.0), (7.0, 5.0, 0.0), (7.0, 20.0, 0.0), (0.0, 20.0, 0.0) },
+                    System.Array.Empty<(double, double, double)[]>(),
+                    6,
+                    360.0
+                ),
+                (
+                    "Comb_5tooth",
+                    new[]
+                    {
+                        (0.0, 0.0, 0.0), (54.0, 0.0, 0.0), (54.0, 20.0, 0.0), (48.0, 20.0, 0.0), (48.0, 6.0, 0.0),
+                        (42.0, 6.0, 0.0), (42.0, 20.0, 0.0), (36.0, 20.0, 0.0), (36.0, 6.0, 0.0), (30.0, 6.0, 0.0),
+                        (30.0, 20.0, 0.0), (24.0, 20.0, 0.0), (24.0, 6.0, 0.0), (18.0, 6.0, 0.0), (18.0, 20.0, 0.0),
+                        (12.0, 20.0, 0.0), (12.0, 6.0, 0.0), (6.0, 6.0, 0.0), (6.0, 20.0, 0.0), (0.0, 20.0, 0.0),
+                    },
+                    System.Array.Empty<(double, double, double)[]>(),
+                    18,
+                    744.0
+                ),
+                (
+                    "Rect_3holes",
+                    new[] { (0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 60.0, 0.0), (0.0, 60.0, 0.0) },
+                    new[]
+                    {
+                        new[] { (8.0, 8.0, 0.0), (28.0, 8.0, 0.0), (28.0, 23.0, 0.0), (8.0, 23.0, 0.0) },
+                        new[] { (40.0, 12.0, 0.0), (58.0, 12.0, 0.0), (58.0, 32.0, 0.0), (40.0, 32.0, 0.0) },
+                        new[] { (72.0, 38.0, 0.0), (87.0, 38.0, 0.0), (87.0, 50.0, 0.0), (72.0, 50.0, 0.0) },
+                    },
+                    20,
+                    5160.0
+                ),
+                (
+                    "L_3holes",
+                    new[] { (0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 50.0, 0.0), (50.0, 50.0, 0.0), (50.0, 100.0, 0.0), (0.0, 100.0, 0.0) },
+                    new[]
+                    {
+                        new[] { (10.0, 10.0, 0.0), (20.0, 10.0, 0.0), (20.0, 20.0, 0.0), (10.0, 20.0, 0.0) },
+                        new[] { (65.0, 15.0, 0.0), (77.0, 15.0, 0.0), (77.0, 23.0, 0.0), (65.0, 23.0, 0.0) },
+                        new[] { (15.0, 65.0, 0.0), (25.0, 65.0, 0.0), (25.0, 77.0, 0.0), (15.0, 77.0, 0.0) },
+                    },
+                    22,
+                    7184.0
+                ),
+                (
+                    "U_3holes",
+                    new[] { (0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 80.0, 0.0), (70.0, 80.0, 0.0), (70.0, 30.0, 0.0), (30.0, 30.0, 0.0), (30.0, 80.0, 0.0), (0.0, 80.0, 0.0) },
+                    new[]
+                    {
+                        new[] { (10.0, 45.0, 0.0), (20.0, 45.0, 0.0), (20.0, 65.0, 0.0), (10.0, 65.0, 0.0) },
+                        new[] { (40.0, 10.0, 0.0), (60.0, 10.0, 0.0), (60.0, 20.0, 0.0), (40.0, 20.0, 0.0) },
+                        new[] { (80.0, 45.0, 0.0), (90.0, 45.0, 0.0), (90.0, 65.0, 0.0), (80.0, 65.0, 0.0) },
+                    },
+                    24,
+                    5400.0
+                ),
+                (
+                    "Tilted_U_hole",
+                    new[] { Tilted(0, 0), Tilted(40, 0), Tilted(40, 30), Tilted(28, 30), Tilted(28, 12), Tilted(12, 12), Tilted(12, 30), Tilted(0, 30) },
+                    new[] { new[] { Tilted(4, 3), Tilted(10, 3), Tilted(10, 9), Tilted(4, 9) } },
+                    12,
+                    876.0
+                ),
+            };
+
+            foreach (var c in cases)
+            {
+                var builder = SkpCreate.NewFile();
+                builder.AddFace(c.Outer, holes: c.Holes.Length > 0 ? c.Holes : null);
+                var scene = SkpFile.BuildScene(builder.ToBytes());
+
+                int tris = 0;
+                double areaM2 = 0.0;
+                foreach (var prim in scene.SurfacePrimitives)
+                {
+                    tris += prim.Indices.Length / 3;
+                    for (int t = 0; t < prim.Indices.Length; t += 3)
+                    {
+                        int ia = (int)prim.Indices[t] * 3;
+                        int ib = (int)prim.Indices[t + 1] * 3;
+                        int ic = (int)prim.Indices[t + 2] * 3;
+                        double ux = prim.Positions[ib] - prim.Positions[ia];
+                        double uy = prim.Positions[ib + 1] - prim.Positions[ia + 1];
+                        double uz = prim.Positions[ib + 2] - prim.Positions[ia + 2];
+                        double vx = prim.Positions[ic] - prim.Positions[ia];
+                        double vy = prim.Positions[ic + 1] - prim.Positions[ia + 1];
+                        double vz = prim.Positions[ic + 2] - prim.Positions[ia + 2];
+                        double cx = uy * vz - uz * vy;
+                        double cy = uz * vx - ux * vz;
+                        double cz = ux * vy - uy * vx;
+                        areaM2 += 0.5 * System.Math.Sqrt(cx * cx + cy * cy + cz * cz);
+                    }
+                }
+
+                Assert.Equal(c.ExpectedTris, tris);
+                double areaIn2 = areaM2 * sqInPerSqM;
+                Assert.True(
+                    System.Math.Abs(areaIn2 - c.ExpectedArea) < 1e-2,
+                    $"{c.Name}: area {areaIn2} != expected {c.ExpectedArea}");
+            }
+        }
     }
 }
