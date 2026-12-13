@@ -17,7 +17,8 @@ export type SkpParseStage =
   | 'tlv_walk'
   | 'legacy_walk'
   | 'legacy_defs'
-  | 'build_scene';
+  | 'build_scene'
+  | 'purge';
 
 export interface SkpParseErrorContext {
   stage?: SkpParseStage;

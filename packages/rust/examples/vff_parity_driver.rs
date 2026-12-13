@@ -529,10 +529,13 @@ fn build3(seed: Option<u32>) -> Vec<u8> {
             "CurvesTag",
             Some(&[25, 120, 200]),
             false,
-            &[dict(
-                "attributes",
-                &[("discipline", AttributeValue::String("A-DETL".to_owned()))],
-            )],
+            &[
+                dict(
+                    "layer_z",
+                    &[("discipline", AttributeValue::String("A-DETL".to_owned()))],
+                ),
+                dict("layer_a", &[("level", AttributeValue::Int32(2))]),
+            ],
         )
         .unwrap();
     b.add_circle(
@@ -544,10 +547,10 @@ fn build3(seed: Option<u32>) -> Vec<u8> {
                 num_segments: 7,
                 material: Some(mat),
                 layer: Some(curve_tag),
-                ordered_attribute_dicts: vec![dict(
-                    "attributes",
-                    &[("radiusIn", AttributeValue::Length(14.0))],
-                )],
+                ordered_attribute_dicts: vec![
+                    dict("circle_z", &[("radiusIn", AttributeValue::Length(14.0))]),
+                    dict("circle_a", &[("segments", AttributeValue::Int32(7))]),
+                ],
                 ..Default::default()
             },
             holes: vec![vec![
@@ -658,13 +661,19 @@ fn build3(seed: Option<u32>) -> Vec<u8> {
             .add_component_definition(
                 "ProfileUnit",
                 &DefinitionOptions {
-                    ordered_attribute_dicts: vec![dict(
-                        "dynamic_attributes",
-                        &[
-                            ("lenx", AttributeValue::Length(12.0)),
-                            ("material_code", AttributeValue::String("AU-1".to_owned())),
-                        ],
-                    )],
+                    ordered_attribute_dicts: vec![
+                        dict(
+                            "dynamic_attributes",
+                            &[
+                                ("lenx", AttributeValue::Length(12.0)),
+                                ("material_code", AttributeValue::String("AU-1".to_owned())),
+                            ],
+                        ),
+                        dict(
+                            "def_extra",
+                            &[("profile", AttributeValue::String("U-1".to_owned()))],
+                        ),
+                    ],
                     ..Default::default()
                 },
             )
@@ -716,13 +725,19 @@ fn build3(seed: Option<u32>) -> Vec<u8> {
             name: Some("Profile_1".to_owned()),
             translation: [120.0, 10.0, 0.0],
             layer: Some(curve_tag),
-            ordered_attribute_dicts: vec![dict(
-                "dynamic_attributes",
-                &[
-                    ("lenx", AttributeValue::Length(18.0)),
-                    ("copies", AttributeValue::Int32(3)),
-                ],
-            )],
+            ordered_attribute_dicts: vec![
+                dict(
+                    "dynamic_attributes",
+                    &[
+                        ("lenx", AttributeValue::Length(18.0)),
+                        ("copies", AttributeValue::Int32(3)),
+                    ],
+                ),
+                dict(
+                    "inst_extra",
+                    &[("mark", AttributeValue::String("P-1".to_owned()))],
+                ),
+            ],
             ..Default::default()
         },
     )
@@ -731,14 +746,20 @@ fn build3(seed: Option<u32>) -> Vec<u8> {
         .add_group(&openskp::create::GroupOptions {
             name: Some("AttributedGroup".to_owned()),
             translation: [120.0, 45.0, 0.0],
-            ordered_attribute_dicts: vec![dict(
-                "attributes",
-                &[
-                    ("bay", AttributeValue::Int32(2)),
-                    ("locked_spec", AttributeValue::Bool(false)),
-                    ("vec", AttributeValue::Vector3d(Vec3::from([1.0, 0.0, 0.0]))),
-                ],
-            )],
+            ordered_attribute_dicts: vec![
+                dict(
+                    "attributes",
+                    &[
+                        ("bay", AttributeValue::Int32(2)),
+                        ("locked_spec", AttributeValue::Bool(false)),
+                        ("vec", AttributeValue::Vector3d(Vec3::from([1.0, 0.0, 0.0]))),
+                    ],
+                ),
+                dict(
+                    "group_extra",
+                    &[("zone", AttributeValue::String("A".to_owned()))],
+                ),
+            ],
             ..Default::default()
         })
         .unwrap();
