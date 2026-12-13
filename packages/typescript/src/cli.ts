@@ -22,6 +22,8 @@ import {
   exportIFC,
   exportDAE,
   exportKMZ,
+  purgeFile,
+  formatPurgeResult,
 } from './index';
 import { nodeFs, nodePath } from './node-builtins';
 
@@ -50,11 +52,17 @@ Inspect and convert SketchUp (.skp) files.
 commands:
   info FILE            Show metadata, entity counts, tags, and materials for a .skp file
   convert FILE OUTPUT  Convert a .skp file to a target format (${SUPPORTED_FORMATS.join(', ')})
+  purge FILE [OUTPUT]  Write a copy of a 2021+ .skp file without unused definitions,
+                       materials, tags, empty tag folders, styles, or thumbnails
 
 .glb options (a .glb file is written in metres, glTF's own unit):
   --textures           Embed the texture images (off by default: they can make the file much larger)
   --instanced          Store each component's mesh once and place it with transforms,
                        instead of a copy for every placement
+
+purge options:
+  --dry-run            Report what would be removed without writing a file
+  --json               Format output as JSON
 
 options:
   -h, --help           show this help message and exit
@@ -224,9 +232,13 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     latitude?: string;
     longitude?: string;
     heading?: string;
+    'dry-run'?: boolean;
+    json?: boolean;
   };
   let positionals: string[];
   let opts: ConvertOptions;
+  let dryRun: boolean;
+  let asJson: boolean;
   try {
     ({ values, positionals } = parseArgs({
       args: normalizeGeoArgs(argv),
@@ -238,6 +250,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
         latitude: { type: 'string' },
         longitude: { type: 'string' },
         heading: { type: 'string' },
+        'dry-run': { type: 'boolean' },
+        json: { type: 'boolean' },
       },
       allowPositionals: true,
     }));
@@ -248,6 +262,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
       longitude: parseFloatFlag('longitude', values.longitude),
       heading: parseFloatFlag('heading', values.heading),
     };
+    dryRun = Boolean(values['dry-run']);
+    asJson = Boolean(values.json);
   } catch (err) {
     console.error(`${USAGE}\n\nError: ${(err as Error).message}`);
     return 2;
@@ -267,9 +283,37 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   }
 
   let [command, ...rest] = positionals;
-  if (rest.length === 0 && command !== 'info' && command !== 'convert') {
+  if (rest.length === 0 && command !== 'info' && command !== 'convert' && command !== 'purge') {
     rest = [command];
     command = 'info';
+  }
+
+  if (command === 'purge') {
+    if (rest.length < 1 || rest.length > 2) {
+      console.error(`usage: openskp purge FILE [OUTPUT] [--dry-run] [--json]\n\nError: 'purge' takes 1 or 2 arguments, got ${rest.length}`);
+      return 2;
+    }
+    if (rest.length === 1 && !dryRun) {
+      console.error('Error: give an output path, or --dry-run to only report');
+      return 1;
+    }
+    try {
+      const result = purgeFile(rest[0], rest[1] ?? null, { dryRun });
+      if (asJson) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(
+          formatPurgeResult(result, {
+            inputPath: result.inputPath,
+            outputPath: result.outputPath,
+          })
+        );
+      }
+      return 0;
+    } catch (err) {
+      console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
   }
 
   const expected = command === 'info' ? 1 : command === 'convert' ? 2 : -1;
