@@ -560,9 +560,12 @@ fn streaming_definitions_preserves_hierarchy() {
         .flat_map(|r| &r.primitives)
         .map(|p| p.indices.len() / 3)
         .sum();
-    // 16883: the post-openskp#285 overlapping-hole triangulation count.
-    assert_eq!(surface_faces, 16883);
-    assert_eq!(total_faces, 33766);
+    // 18636 surface triangles (matching TypeScript, .NET, Dart, and C++):
+    // replacing the hand-rolled ear-clipper with Mapbox Earcut recovered
+    // 1,753 dropped triangles on multi-hole stud faces while preserving the
+    // overlapping-hole filter path.
+    assert_eq!(surface_faces, 18636);
+    assert_eq!(total_faces, 37272);
 }
 
 #[test]
