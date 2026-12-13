@@ -956,7 +956,16 @@ def export(
             prim, scene_obj.gltf_materials, scene_obj.textures, textures, material_cache,
             scale=scale,
         )
-        trimesh_scene.add_geometry(mesh, geom_name=prim.geom_name)
+        # A mesh far from the world origin is stored relative to a per-mesh
+        # origin, so the node carries the offset. glTF node translations are
+        # float64, so the placement keeps its precision where the float32
+        # vertex data could not (openskp#834).
+        transform = None
+        if any(prim.origin):
+            transform = trimesh.transformations.translation_matrix(
+                [component * scale for component in prim.origin]
+            )
+        trimesh_scene.add_geometry(mesh, geom_name=prim.geom_name, transform=transform)
 
     output_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(output_dir, exist_ok=True)
@@ -987,6 +996,10 @@ def export(
                 "definition_name": m.definition_name,
                 "layer": m.layer,
                 "position_mm": list(m.position_mm),
+                # Metres, Y-up: the offset this mesh's stored positions are
+                # relative to. The GLB carries it on the node's translation;
+                # a consumer reading the sidecar adds it back itself.
+                "origin": list(m.origin),
                 "properties": dict(m.properties),
                 "attribute_dictionaries": {k: dict(v) for k, v in m.attribute_dictionaries.items()},
                 "path": m.path,

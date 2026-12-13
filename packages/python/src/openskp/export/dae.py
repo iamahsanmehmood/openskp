@@ -25,7 +25,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
-from ..scene import GlbPrimitive, MeshMetadata, Scene
+from ..scene import GlbPrimitive, MeshMetadata, Scene, world_positions
 
 #: ``include(primitive, mesh_metadata) -> bool``: whether a baked primitive
 #: is written. ``mesh_metadata`` is ``scene.mesh_index.get(primitive.geom_name)``.
@@ -184,14 +184,15 @@ def to_dae(
     # triangle winding (and so front/back) is preserved.
     groups: Dict[int, Dict[str, list]] = {}
     for prim in scene.glb_primitives:
+        positions = world_positions(prim)
         if include is not None and not include(prim, scene.mesh_index.get(prim.geom_name)):
             continue
-        count = len(prim.positions) // 3
+        count = len(positions) // 3
         if not prim.indices or not count:
             continue
         group = groups.setdefault(prim.material_index, {"pos": [], "nor": [], "uv": [], "idx": []})
         base = len(group["pos"]) // 3
-        pos, nor, uv = prim.positions, prim.normals, prim.uvs
+        pos, nor, uv = positions, prim.normals, prim.uvs
         for i in range(count):
             x, y, z = pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]
             group["pos"].extend((x, -z, y))

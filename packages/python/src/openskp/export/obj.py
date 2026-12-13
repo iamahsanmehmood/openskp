@@ -11,7 +11,7 @@ import pathlib
 import re
 from typing import IO, Union
 
-from ..scene import Scene
+from ..scene import Scene, world_positions
 
 
 def sanitize_material_name(name: str) -> str:
@@ -125,13 +125,14 @@ def to_obj(scene: Scene, mtl_filename: str | None = None) -> str:
     norm_offset = 1
 
     for prim in scene.surface_primitives:
+        positions = world_positions(prim)
         lines.append(f"o {prim.geom_name}")
 
-        vert_count = len(prim.positions) // 3
+        vert_count = len(positions) // 3
         for i in range(vert_count):
-            x = prim.positions[i * 3]
-            y = prim.positions[i * 3 + 1]
-            z = prim.positions[i * 3 + 2]
+            x = positions[i * 3]
+            y = positions[i * 3 + 1]
+            z = positions[i * 3 + 2]
             lines.append(f"v {x:.6f} {y:.6f} {z:.6f}")
 
         uv_count = len(prim.uvs) // 2 if prim.uvs else 0

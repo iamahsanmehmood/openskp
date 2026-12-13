@@ -51,6 +51,14 @@ _PROGRESS_INTERVAL = 500
 INCHES_TO_MM = 25.4
 INCHES_TO_M = 0.0254
 
+# Meshes whose vertices sit further than this from the world origin are
+# stored relative to a per-mesh origin, because float32 loses millimetres
+# out there: at 3,000 km the spacing between representable values is about
+# 0.25 m, so a 254 mm edge came back as 250 mm (openskp#834). Below the
+# threshold the origin stays zero, so models near the origin keep writing
+# exactly the same vertex data as before.
+MESH_ORIGIN_THRESHOLD_M = 100.0
+
 # See openskp.instanced_scene._is_generic_definition_name - same pattern,
 # duplicated rather than cross-imported since instanced_scene.py already
 # imports from this module and a name-resolution helper isn't worth a
@@ -60,6 +68,38 @@ _GENERIC_DEFINITION_NAME_RE = re.compile(r"^(?:Group|Component)\d*#\d+$")
 
 def _is_generic_definition_name(name: str) -> bool:
     return bool(_GENERIC_DEFINITION_NAME_RE.match(name))
+
+
+def _mesh_origin(world_verts: Sequence[Tuple[float, float, float]]) -> Tuple[float, float, float]:
+    """Return the float64 origin a mesh's float32 positions are stored relative to.
+
+    The centre of the mesh's bounds, rounded to whole metres so the offset
+    itself is exact and the residual stays small, and only once the mesh is
+    far enough from the world origin for float32 to lose precision. Meshes
+    nearer than :data:`MESH_ORIGIN_THRESHOLD_M` keep the origin at zero, so
+    their vertex data is unchanged.
+    """
+    if not world_verts:
+        return (0.0, 0.0, 0.0)
+    min_x = min_y = min_z = float("inf")
+    max_x = max_y = max_z = float("-inf")
+    for x, y, z in world_verts:
+        if x < min_x:
+            min_x = x
+        if x > max_x:
+            max_x = x
+        if y < min_y:
+            min_y = y
+        if y > max_y:
+            max_y = y
+        if z < min_z:
+            min_z = z
+        if z > max_z:
+            max_z = z
+    center = ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, (min_z + max_z) / 2.0)
+    if max(abs(c) for c in center) <= MESH_ORIGIN_THRESHOLD_M:
+        return (0.0, 0.0, 0.0)
+    return (float(round(center[0])), float(round(center[1])), float(round(center[2])))
 
 
 @dataclass
@@ -113,6 +153,9 @@ class MeshMetadata:
     # See InstanceNode.attribute_dictionaries.
     attribute_dictionaries: Dict[str, Dict[str, str]] = field(default_factory=dict)
     path: str = ""
+    # Metres, Y-up, float64: the offset this mesh's stored positions are
+    # relative to. Add it back to get world space. See GlbPrimitive.origin.
+    origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 @dataclass
@@ -161,6 +204,14 @@ class GlbPrimitive:
     material_index: int
     geom_name: str
     unpainted_back: bool = False
+    # Metres, Y-up, float64: the offset :attr:`positions` is stored
+    # relative to. Add it back to get world space. Non-zero only for a
+    # mesh whose vertices sit far from the world origin, where float32
+    # positions would lose millimetres: at 3,000 km the spacing between
+    # representable float32 values is about 0.25 m, so a 254 mm edge
+    # quantised to 250 mm (openskp#834). The GLB writer puts this on the
+    # node's translation, which is exact in float64.
+    origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 @dataclass
@@ -288,6 +339,26 @@ class Scene:
         aren't shown separately (printing, CAD and BIM formats, counting or
         measuring triangles). Every face is still there once."""
         return [p for p in self.glb_primitives if not p.unpainted_back]
+
+
+def world_positions(prim: "GlbPrimitive") -> array:
+    """Return *prim*'s positions with its per-mesh origin added back.
+
+    A primitive stores float32 positions relative to :attr:`GlbPrimitive.origin`
+    when it sits far from the world origin (openskp#834). Exporters that write
+    raw coordinates need the world values, so they read them through this.
+    The origin is zero for every other mesh, where the stored array is
+    returned unchanged.
+    """
+    ox, oy, oz = prim.origin
+    if not (ox or oy or oz):
+        return prim.positions
+    world = array("d", prim.positions)
+    for i in range(0, len(world), 3):
+        world[i] += ox
+        world[i + 1] += oy
+        world[i + 2] += oz
+    return world
 
 
 def _sniff_image_mime(data: bytes) -> Optional[str]:
@@ -713,16 +784,27 @@ def build_scene(
 
                 local_verts = group["local_verts"]
                 local_uvs = group["local_uvs"]
+                # World space first, in float64: the positions are stored
+                # relative to a per-mesh origin so a mesh far from the world
+                # origin keeps its millimetres in the float32 buffers below.
+                world_verts = []
+                for v in local_verts:
+                    pt = _core.transform_point(v, current_matrix)
+                    world_verts.append(
+                        (pt[0] * INCHES_TO_M, pt[2] * INCHES_TO_M, -pt[1] * INCHES_TO_M)
+                    )
+                origin = _mesh_origin(world_verts)
+                mesh_index[geom_name].origin = origin
+                ox, oy, oz = origin
                 positions = array("f", [0.0]) * (len(local_verts) * 3)
                 normals = array("f", [0.0]) * (len(local_verts) * 3)
                 uvs = array("f", [0.0]) * (len(local_verts) * 2)
                 vertex_normals_accum = group["normals_accum"]
 
-                for i, v in enumerate(local_verts):
-                    pt = _core.transform_point(v, current_matrix)
-                    positions[i * 3] = pt[0] * INCHES_TO_M
-                    positions[i * 3 + 1] = pt[2] * INCHES_TO_M
-                    positions[i * 3 + 2] = -pt[1] * INCHES_TO_M
+                for i, world in enumerate(world_verts):
+                    positions[i * 3] = world[0] - ox
+                    positions[i * 3 + 1] = world[1] - oy
+                    positions[i * 3 + 2] = world[2] - oz
 
                     uvs[i * 2] = local_uvs[i][0]
                     uvs[i * 2 + 1] = local_uvs[i][1]
@@ -768,6 +850,7 @@ def build_scene(
                         material_index=material_index,
                         geom_name=geom_name,
                         unpainted_back=unpainted_back,
+                        origin=origin,
                     )
                 )
 
