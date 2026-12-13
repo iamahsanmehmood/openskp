@@ -406,6 +406,29 @@ def _load_archive(
     return entries, lost, True
 
 
+def _parse_container_head(
+    md: bytes, pos: int, expected_tag: int
+) -> Optional[Tuple[int, int, bool]]:
+    """Parse a container header and optional ``0063`` high-size record.
+
+    Returns ``(stored_size, body_pos, has_size_word)``, or ``None`` if *md*
+    does not carry *expected_tag* at *pos*. SketchUp 2021.0 and 2021.1 omit
+    the 10-byte ``0063`` record on ``F401``, ``F901``, ``7017``, and ``7117``.
+    """
+    total = len(md)
+    if pos + 6 > total:
+        return None
+    tag, low = struct.unpack_from("<HI", md, pos)
+    if tag != expected_tag:
+        return None
+    if pos + 16 <= total:
+        htag, hsize = struct.unpack_from("<HI", md, pos + 6)
+        if htag == _SIZE_HIGH and hsize == 4:
+            (high,) = struct.unpack_from("<I", md, pos + 12)
+            return (high << 32) | low, pos + 16, True
+    return low, pos + 6, False
+
+
 def _check_unrepaired_references(
     md: bytes,
     by_name: Dict[str, _Entry],
@@ -413,9 +436,10 @@ def _check_unrepaired_references(
 ) -> None:
     """Report missing referenced definitions, materials, or material.xml files."""
     total = len(md)
-    if total < 16 or struct.unpack_from("<HI", md, 0)[0] != _F401:
+    f4 = _parse_container_head(md, 0, _F401)
+    if f4 is None:
         return
-    pos = 16
+    pos = f4[1]
     def_ids: set[int] = set()
     mat_ids: set[int] = set()
     def_refs: set[int] = set()
@@ -425,9 +449,12 @@ def _check_unrepaired_references(
     while pos + 6 <= total:
         tag, sz = struct.unpack_from("<HI", md, pos)
         if tag == _F901:
-            if pos + 48 > total:
+            f9 = _parse_container_head(md, pos, _F901)
+            c70 = _parse_container_head(md, f9[1], _7017) if f9 is not None else None
+            c71 = _parse_container_head(md, c70[1], _7117) if c70 is not None else None
+            if c71 is None:
                 return
-            dpos = pos + 48
+            dpos = c71[1]
             while dpos + 6 <= total:
                 dt, ds = struct.unpack_from("<HI", md, dpos)
                 if dt != _7C15 or dpos + 6 + ds > total:
@@ -523,22 +550,19 @@ def _repair_model_dat_containers(
     Returns ``(new_model_dat, modified)``.
     """
     total = len(md)
-    if total < 16:
+    if total < 6:
         unrepaired.append("model.dat is too short to hold an F401 header")
         return md, False
 
-    t0, l0 = struct.unpack_from("<HI", md, 0)
-    ht0, hs0 = struct.unpack_from("<HI", md, 6)
-    if t0 != _F401 or ht0 != _SIZE_HIGH or hs0 != 4:
-        unrepaired.append("model.dat does not begin with F401 + 0063 container header")
+    f4 = _parse_container_head(md, 0, _F401)
+    if f4 is None:
+        unrepaired.append("model.dat does not begin with an F401 container header")
         return md, False
-    (h0,) = struct.unpack_from("<I", md, 12)
-    stored_f4 = (h0 << 32) | l0
+    stored_f4, pos, f4_has_63 = f4
 
     # Walk actual top-level records inside F401 without trusting F401/F901/7017/7117 sizes.
-    pos = 16
-    f9_info: Optional[Tuple[int, int, int, int, int, int, int]] = None
-    # (f9_pos, p70, p71, defs_end, stored_f9, stored_70, stored_71)
+    f9_info: Optional[Tuple[int, bool, int, bool, int, bool, int, int, int, int]] = None
+    # (f9_pos, f9_has_63, p70, w70_has_63, p71, l71_has_63, defs_end, stored_f9, stored_70, stored_71)
     inner_issues: List[str] = []
 
     while pos < total:
@@ -553,36 +577,21 @@ def _repair_model_dat_containers(
             if f9_info is not None:
                 unrepaired.append("model.dat contains multiple F901 sections (not repaired)")
                 return md, False
-            if pos + 48 > total:
+            if pos + 18 > total:
                 unrepaired.append(f"F901 section at offset 0x{pos:X} is truncated")
                 return md, False
-            ht9, hs9 = struct.unpack_from("<HI", md, pos + 6)
-            t70, l70 = struct.unpack_from("<HI", md, pos + 16)
-            ht70, hs70 = struct.unpack_from("<HI", md, pos + 22)
-            t71, l71 = struct.unpack_from("<HI", md, pos + 32)
-            ht71, hs71 = struct.unpack_from("<HI", md, pos + 38)
-            if (
-                ht9 != _SIZE_HIGH
-                or hs9 != 4
-                or t70 != _7017
-                or ht70 != _SIZE_HIGH
-                or hs70 != 4
-                or t71 != _7117
-                or ht71 != _SIZE_HIGH
-                or hs71 != 4
-            ):
+            f9 = _parse_container_head(md, pos, _F901)
+            c70 = _parse_container_head(md, f9[1], _7017) if f9 is not None else None
+            c71 = _parse_container_head(md, c70[1], _7117) if c70 is not None else None
+            if f9 is None or c70 is None or c71 is None:
                 unrepaired.append(
                     f"F901 at offset 0x{pos:X} does not follow F901 > 7017 > 7117 layout"
                 )
                 return md, False
-            (h9,) = struct.unpack_from("<I", md, pos + 12)
-            (h70,) = struct.unpack_from("<I", md, pos + 28)
-            (h71,) = struct.unpack_from("<I", md, pos + 44)
-            stored_f9 = (h9 << 32) | low
-            stored_70 = (h70 << 32) | l70
-            stored_71 = (h71 << 32) | l71
+            stored_f9, p70, f9_has_63 = f9
+            stored_70, p71, w70_has_63 = c70
+            stored_71, dpos, l71_has_63 = c71
 
-            dpos = pos + 48
             while dpos + 6 <= total:
                 dtag, dsz = struct.unpack_from("<HI", md, dpos)
                 if dtag != _7C15:
@@ -597,7 +606,18 @@ def _repair_model_dat_containers(
                 if inner_err is not None:
                     inner_issues.append(inner_err)
                 dpos += 6 + dsz
-            f9_info = (pos, pos + 16, pos + 32, dpos, stored_f9, stored_70, stored_71)
+            f9_info = (
+                pos,
+                f9_has_63,
+                p70,
+                w70_has_63,
+                p71,
+                l71_has_63,
+                dpos,
+                stored_f9,
+                stored_70,
+                stored_71,
+            )
             pos = dpos
             continue
 
@@ -616,26 +636,51 @@ def _repair_model_dat_containers(
     buf = bytearray(md)
     modified = False
 
-    def _fix_container(name: str, cpos: int, stored: int, true_size: int) -> None:
+    def _fix_container(
+        name: str, cpos: int, has_63: bool, stored: int, true_size: int
+    ) -> None:
         nonlocal modified
         if stored == true_size:
             return
-        old_high = stored >> 32
-        new_high = true_size >> 32
+        if not has_63 and true_size >= (1 << 32):
+            unrepaired.append(
+                f"{name} container at 0x{cpos:X} requires {true_size} bytes "
+                "(>= 4 GiB) but has no 0063 high-size word (not repaired)"
+            )
+            return
         struct.pack_into("<I", buf, cpos + 2, true_size & 0xFFFFFFFF)
-        struct.pack_into("<I", buf, cpos + 12, new_high)
-        fixes.append(
-            f"recomputed {name} container size at 0x{cpos:X}: "
-            f"{stored} -> {true_size} bytes (0063: {old_high} -> {new_high})"
-        )
+        if has_63:
+            old_high = stored >> 32
+            new_high = true_size >> 32
+            struct.pack_into("<I", buf, cpos + 12, new_high)
+            fixes.append(
+                f"recomputed {name} container size at 0x{cpos:X}: "
+                f"{stored} -> {true_size} bytes (0063: {old_high} -> {new_high})"
+            )
+        else:
+            fixes.append(
+                f"recomputed {name} container size at 0x{cpos:X}: "
+                f"{stored} -> {true_size} bytes"
+            )
         modified = True
 
-    _fix_container("F401", 0, stored_f4, total - 6)
+    _fix_container("F401", 0, f4_has_63, stored_f4, total - 6)
     if f9_info is not None:
-        f9_pos, p70, p71, defs_end, stored_f9, stored_70, stored_71 = f9_info
-        _fix_container("F901", f9_pos, stored_f9, defs_end - f9_pos - 6)
-        _fix_container("7017", p70, stored_70, defs_end - p70 - 6)
-        _fix_container("7117", p71, stored_71, defs_end - p71 - 6)
+        (
+            f9_pos,
+            f9_has_63,
+            p70,
+            w70_has_63,
+            p71,
+            l71_has_63,
+            defs_end,
+            stored_f9,
+            stored_70,
+            stored_71,
+        ) = f9_info
+        _fix_container("F901", f9_pos, f9_has_63, stored_f9, defs_end - f9_pos - 6)
+        _fix_container("7017", p70, w70_has_63, stored_70, defs_end - p70 - 6)
+        _fix_container("7117", p71, l71_has_63, stored_71, defs_end - p71 - 6)
 
     return (bytes(buf) if modified else md), modified
 

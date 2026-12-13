@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `openskp info`'s text output printed tag and material names exactly as the file stored them, so a downloaded `.skp` whose tag name holds a newline forged an extra row in the summary table, and one whose material name holds an ANSI escape sequence drove the terminal. Both lists now go through the same control-character escaping `openskp diff` already applies to the names it prints: `\n`, `\r`, `\t`, other `Cc`/`Zl`/`Zp` characters and `0x7F` are escaped, and a name with leading or trailing whitespace is quoted so its padding stays visible. `--json` output is unchanged, since JSON escapes on its own.
 - **Changed results:** `openskp info` text output only, and only for a name that holds a control character or edge whitespace; every other name prints exactly as before.
+### Fixed — Python: support SketchUp 2021.0/2021.1 files without `0063` container size words in `purge` and `repair`, and strip removed entity IDs from scene `714B` lists (#825, #827, #731)
+
+- Fixed `openskp.purge` (`packages/python/src/openskp/purge.py`) and `openskp.repair` (`packages/python/src/openskp/repair.py`) so SketchUp 2021.0 and 2021.1 VFF files—whose `F401`, `F901`, `7017`, and `7117` containers omit the 10-byte `0063` high-size word—purge and repair cleanly without inventing `0063` records on containers that do not have them.
+- Fixed `openskp.purge` to also strip entity IDs belonging to removed unused `7C15` definitions from scene hidden-entity lists (`0702 > 6D60 > 6D61 > 7148 > 714B`), preventing SketchUp from rejecting purged files whose scenes hid an entity inside a deleted unused component.
+- Added unit tests in `packages/python/tests/test_purge.py` and `packages/python/tests/test_repair.py` covering no-`0063` purging, no-`0063` clean dry-run and damaged-copy repair, and `714B` hidden-entity cleanup; verified all 59 real SketchUp 2021.0/2021.1 models (`{21.0.339}`: 52, `{21.0.0}`: 6, `{21.1.332}`: 1) open cleanly in SketchUp 2025's C API (`SketchUpAPI.dll`) after both purge and damaged-copy repair with matching counts.
+
 ### Added — TypeScript: purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge`, `purgeFile`, `npx openskp purge`) (#825, #731)
 
 - Ported `openskp.purge` for SketchUp 2021+ (VFF) `.skp` files to TypeScript (`packages/typescript/src/purge.ts`, `docs/PURGE.md`), working directly on `Uint8Array` / `ArrayBuffer` in both browsers and Node.js without native dependencies or modifying the input:
