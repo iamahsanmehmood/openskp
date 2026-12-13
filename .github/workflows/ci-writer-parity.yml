@@ -80,6 +80,7 @@ jobs:
           import zlib
 
           from openskp import SkpFile, create
+          from openskp.create import Length
 
           repo = pathlib.Path(os.environ["REPO_ROOT"]).resolve()
 
@@ -107,30 +108,51 @@ jobs:
           # is compared unmasked against the single C++ reference baseline across all six writers.
           DEFAULT_BLANK_MODEL_GUID_LE = bytes.fromhex("bc4b7776de1cba5fb9ba6914fe7e4bda")
 
-          def mask_random_fields(raw: bytes, def_names: list[str]) -> bytes:
+          def mask_random_fields(
+              raw: bytes, def_names: list[str], inst_names: list[str] | None = None
+          ) -> bytes:
               buf = bytearray(raw)
               buf[0x34:0x44] = b"\x00" * 16
-              for name in def_names:
-                  marker = b"\xff\xfe\xff" + bytes([len(name)]) + name.encode("utf-16-le")
-                  pos = 0
-                  hits = []
-                  while True:
-                      idx = raw.find(marker, pos)
+              if inst_names is None:
+                  for name in def_names:
+                      marker = b"\xff\xfe\xff" + bytes([len(name)]) + name.encode("utf-16-le")
+                      pos = 0
+                      hits = []
+                      while True:
+                          idx = raw.find(marker, pos)
+                          if idx == -1:
+                              break
+                          hits.append(idx)
+                          pos = idx + len(marker)
+                      if len(hits) != 2:
+                          raise AssertionError(f"Expected 2 occurrences of {name!r}, got {len(hits)}")
+                      # 1st occurrence (CComponentDefinition tail): 16B UUID before name, 4B u32 timestamp after 2 empty strings.
+                      s0, e0 = hits[0], hits[0] + len(marker)
+                      if raw[e0:e0 + 8] != b"\xff\xfe\xff\x00\xff\xfe\xff\x00":
+                          raise AssertionError(f"Unexpected bytes after {name!r} definition name")
+                      buf[s0 - 16:s0] = b"\x00" * 16
+                      buf[e0 + 8:e0 + 12] = b"\x00" * 4
+                      # 2nd occurrence (CComponentInstance / CGroup): 16B placement UUID right after name.
+                      e1 = hits[1] + len(marker)
+                      buf[e1:e1 + 16] = b"\x00" * 16
+              else:
+                  for name in def_names:
+                      marker = b"\xff\xfe\xff" + bytes([len(name)]) + name.encode("utf-16-le")
+                      idx = raw.find(marker)
                       if idx == -1:
-                          break
-                      hits.append(idx)
-                      pos = idx + len(marker)
-                  if len(hits) != 2:
-                      raise AssertionError(f"Expected 2 occurrences of {name!r}, got {len(hits)}")
-                  # 1st occurrence (CComponentDefinition tail): 16B UUID before name, 4B u32 timestamp after 2 empty strings.
-                  s0, e0 = hits[0], hits[0] + len(marker)
-                  if raw[e0:e0 + 8] != b"\xff\xfe\xff\x00\xff\xfe\xff\x00":
-                      raise AssertionError(f"Unexpected bytes after {name!r} definition name")
-                  buf[s0 - 16:s0] = b"\x00" * 16
-                  buf[e0 + 8:e0 + 12] = b"\x00" * 4
-                  # 2nd occurrence (CComponentInstance / CGroup): 16B placement UUID right after name.
-                  e1 = hits[1] + len(marker)
-                  buf[e1:e1 + 16] = b"\x00" * 16
+                          raise AssertionError(f"Missing definition name {name!r}")
+                      s0, e0 = idx, idx + len(marker)
+                      if raw[e0:e0 + 8] != b"\xff\xfe\xff\x00\xff\xfe\xff\x00":
+                          raise AssertionError(f"Unexpected bytes after {name!r} definition name")
+                      buf[s0 - 16:s0] = b"\x00" * 16
+                      buf[e0 + 8:e0 + 12] = b"\x00" * 4
+                  for name in inst_names:
+                      marker = b"\xff\xfe\xff" + bytes([len(name)]) + name.encode("utf-16-le")
+                      idx = raw.rfind(marker)
+                      if idx == -1:
+                          raise AssertionError(f"Missing instance name {name!r}")
+                      e1 = idx + len(marker)
+                      buf[e1:e1 + 16] = b"\x00" * 16
               return bytes(buf)
 
           def format_diffs(a: bytes, b: bytes, limit: int = 12) -> str:
@@ -224,13 +246,75 @@ jobs:
                   b.add_face([(0, 0, 0), (50, 0, 0), (50, 50, 0), (0, 50, 0)], material=glass)
                   b.add_face([(60, 0, 0), (110, 0, 0), (110, 50, 0), (60, 50, 0)], material=explicit_glass)
                   b.save("py_rgba_opacity.skp")
+
+                  b = create(
+                      attribute_dicts=[
+                          ("model_z", {"project": "Tower", "rev": 2}),
+                          ("model_a", {"verified": True, "span_in": Length(48.0)}),
+                      ]
+                  )
+                  solid = b.add_material(
+                      "MatSolid", (200, 100, 50),
+                      attribute_dicts=[("mat_z", {"grade": "A", "coats": 2}), ("mat_a", {"matte": True})],
+                  )
+                  texm = b.add_texture_material_bytes(
+                      "MatTex", png_bytes, applied_width=12.0, applied_height=8.0, filename="tex.png",
+                      attribute_dicts=[
+                          ("tex_meta", {"supplier": "ACME", "tile_in": Length(12.0)}),
+                          ("empty_meta", {}),
+                      ],
+                  )
+                  lay = b.add_layer(
+                      "TaggedLayer", color=(40, 120, 200),
+                      attribute_dicts=[("layer_z", {"discipline": "STR"}), ("layer_a", {"level": 3})],
+                  )
+                  with b.add_component_definition("SubPart") as sub:
+                      sub.add_face([(0, 0, 0), (8, 0, 0), (8, 8, 0), (0, 8, 0)], material=solid)
+                  with b.add_component_definition(
+                      "CompDef",
+                      attribute_dicts=[("def_z", {"sku": "W-100", "weight": 12.5}), ("def_a", {"fire_rated": True})],
+                  ) as comp:
+                      comp.add_face(
+                          [(0, 0, 0), (20, 0, 0), (20, 20, 0), (0, 20, 0)], material=texm, layer=lay,
+                          attribute_dicts=[("df_z", {"panel": "front"}), ("df_a", {"idx": 1})],
+                      )
+                      comp.add_circle(
+                          (40, 10, 0), (0, 0, 1), 6.0, num_segments=4, material=solid,
+                          attribute_dicts=[("dc_z", {"bolt": "M12"}), ("dc_a", {"dia_in": Length(6.0)})],
+                      )
+                      comp.add_instance(
+                          sub, name="SubInst", translation=(0, 30, 0),
+                          attribute_dicts=[("ni_z", {"role": "clip"}), ("ni_a", {"qty": 4})],
+                      )
+                      comp.add_group_instance(
+                          sub, name="SubGrp", translation=(20, 30, 0),
+                          attribute_dicts=[("ng_z", {"zone": "core"}), ("ng_a", {"locked": False})],
+                      )
+                  with b.add_group(
+                      "RootGrp", translation=(0, 60, 0),
+                      attribute_dicts=[("grp_z", {"bay": "B2"}), ("grp_a", {"count": 5})],
+                  ) as grp:
+                      grp.add_face([(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], material=solid)
+                  b.add_instance(
+                      comp, name="CompInst", translation=(80, 0, 0), layer=lay,
+                      attribute_dicts=[("inst_z", {"mark": "M-1"}), ("inst_a", {"active": True})],
+                  )
+                  b.add_face(
+                      [(0, 0, 0), (30, 0, 0), (30, 30, 0), (0, 30, 0)], material=solid, layer=lay,
+                      attribute_dicts=[("face_z", {"finish": "smooth"}), ("face_a", {"cutout": False})],
+                  )
+                  b.add_circle(
+                      (50, 50, 0), (0, 0, 1), 10.0, num_segments=4, material=texm,
+                      attribute_dicts=[("circ_z", {"pipe": "DN50"}), ("circ_a", {"seg": 4})],
+                  )
+                  b.save("py_multi_attr_dicts.skp")
               finally:
                   os.chdir(prev_cwd)
 
               # 2. TypeScript
               ts_driver = work / "driver.cjs"
               ts_driver.write_text(f"""const fs = require('fs');
-          const {{ create }} = require({str(repo / 'packages/typescript/dist/index.js')!r});
+          const {{ create, attrBool, attrLength }} = require({str(repo / 'packages/typescript/dist/index.js')!r});
           {{
             const b = create();
             const red = b.addMaterial('Red', [255, 0, 0]);
@@ -318,6 +402,68 @@ jobs:
             b.addFace([[0, 0, 0], [50, 0, 0], [50, 50, 0], [0, 50, 0]], {{ material: glass }});
             b.addFace([[60, 0, 0], [110, 0, 0], [110, 50, 0], [60, 50, 0]], {{ material: explicitGlass }});
             b.save('ts_rgba_opacity.skp');
+          }}
+          {{
+            const png = new Uint8Array(fs.readFileSync('tex.png'));
+            const b = create({{
+              attributeDicts: [
+                ['model_z', {{ project: 'Tower', rev: 2 }}],
+                ['model_a', {{ verified: attrBool(true), span_in: attrLength(48.0) }}],
+              ],
+            }});
+            const solid = b.addMaterial('MatSolid', [200, 100, 50], {{
+              attributeDicts: [['mat_z', {{ grade: 'A', coats: 2 }}], ['mat_a', {{ matte: attrBool(true) }}]],
+            }});
+            const texm = b.addTextureMaterialBytes('MatTex', png, {{
+              appliedWidth: 12.0, appliedHeight: 8.0, filename: 'tex.png',
+              attributeDicts: [['tex_meta', {{ supplier: 'ACME', tile_in: attrLength(12.0) }}], ['empty_meta', {{}}]],
+            }});
+            const lay = b.addLayer('TaggedLayer', {{
+              color: [40, 120, 200],
+              attributeDicts: [['layer_z', {{ discipline: 'STR' }}], ['layer_a', {{ level: 3 }}]],
+            }});
+            const sub = b.addComponentDefinition('SubPart', (def) => {{
+              def.addFace([[0, 0, 0], [8, 0, 0], [8, 8, 0], [0, 8, 0]], {{ material: solid }});
+            }});
+            const comp = b.addComponentDefinition('CompDef', (def) => {{
+              def.addFace([[0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0]], {{
+                material: texm, layer: lay,
+                attributeDicts: [['df_z', {{ panel: 'front' }}], ['df_a', {{ idx: 1 }}]],
+              }});
+              def.addCircle([40, 10, 0], [0, 0, 1], 6.0, {{
+                numSegments: 4, material: solid,
+                attributeDicts: [['dc_z', {{ bolt: 'M12' }}], ['dc_a', {{ dia_in: attrLength(6.0) }}]],
+              }});
+              def.addInstance(sub, {{
+                name: 'SubInst', translation: [0, 30, 0],
+                attributeDicts: [['ni_z', {{ role: 'clip' }}], ['ni_a', {{ qty: 4 }}]],
+              }});
+              def.addGroupInstance(sub, {{
+                name: 'SubGrp', translation: [20, 30, 0],
+                attributeDicts: [['ng_z', {{ zone: 'core' }}], ['ng_a', {{ locked: attrBool(false) }}]],
+              }});
+            }}, {{
+              attributeDicts: [['def_z', {{ sku: 'W-100', weight: 12.5 }}], ['def_a', {{ fire_rated: attrBool(true) }}]],
+            }});
+            b.addGroup((grp) => {{
+              grp.addFace([[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0]], {{ material: solid }});
+            }}, {{
+              name: 'RootGrp', translation: [0, 60, 0],
+              attributeDicts: [['grp_z', {{ bay: 'B2' }}], ['grp_a', {{ count: 5 }}]],
+            }});
+            b.addInstance(comp, {{
+              name: 'CompInst', translation: [80, 0, 0], layer: lay,
+              attributeDicts: [['inst_z', {{ mark: 'M-1' }}], ['inst_a', {{ active: attrBool(true) }}]],
+            }});
+            b.addFace([[0, 0, 0], [30, 0, 0], [30, 30, 0], [0, 30, 0]], {{
+              material: solid, layer: lay,
+              attributeDicts: [['face_z', {{ finish: 'smooth' }}], ['face_a', {{ cutout: attrBool(false) }}]],
+            }});
+            b.addCircle([50, 50, 0], [0, 0, 1], 10.0, {{
+              numSegments: 4, material: texm,
+              attributeDicts: [['circ_z', {{ pipe: 'DN50' }}], ['circ_a', {{ seg: 4 }}]],
+            }});
+            b.save('ts_multi_attr_dicts.skp');
           }}
           """, encoding="utf-8")
               subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
@@ -445,6 +591,92 @@ jobs:
               b.AddFace(new (double, double, double)[] { (60, 0, 0), (110, 0, 0), (110, 50, 0), (60, 50, 0) }, material: explicitGlass);
               b.Save("dotnet_rgba_opacity.skp");
           }
+          {
+              byte[] png = File.ReadAllBytes("tex.png");
+              var b = SkpCreate.NewFile(attributeDicts: new[]
+              {
+                  new AttributeDict("model_z", new Dictionary<string, object> { ["project"] = "Tower", ["rev"] = 2 }),
+                  new AttributeDict("model_a", new Dictionary<string, object> { ["verified"] = new AttrBool(true), ["span_in"] = new AttrLength(48.0) }),
+              });
+              int solid = b.AddMaterial("MatSolid", (200, 100, 50), attributeDicts: new[]
+              {
+                  new AttributeDict("mat_z", new Dictionary<string, object> { ["grade"] = "A", ["coats"] = 2 }),
+                  new AttributeDict("mat_a", new Dictionary<string, object> { ["matte"] = new AttrBool(true) }),
+              });
+              int texm = b.AddTextureMaterialBytes("MatTex", png, new TextureMaterialOptions
+              {
+                  AppliedWidth = 12.0,
+                  AppliedHeight = 8.0,
+                  Filename = "tex.png",
+                  AttributeDicts = new[]
+                  {
+                      new AttributeDict("tex_meta", new Dictionary<string, object> { ["supplier"] = "ACME", ["tile_in"] = new AttrLength(12.0) }),
+                      new AttributeDict("empty_meta", new Dictionary<string, object>()),
+                  },
+              });
+              int lay = b.AddLayer("TaggedLayer", color: (40, 120, 200), attributeDicts: new[]
+              {
+                  new AttributeDict("layer_z", new Dictionary<string, object> { ["discipline"] = "STR" }),
+                  new AttributeDict("layer_a", new Dictionary<string, object> { ["level"] = 3 }),
+              });
+              ComponentDefinitionBuilder sub;
+              using (sub = b.AddComponentDefinition("SubPart"))
+              {
+                  sub.AddFace(new (double, double, double)[] { (0, 0, 0), (8, 0, 0), (8, 8, 0), (0, 8, 0) }, material: solid);
+              }
+              ComponentDefinitionBuilder comp;
+              using (comp = b.AddComponentDefinition("CompDef", attributeDicts: new[]
+              {
+                  new AttributeDict("def_z", new Dictionary<string, object> { ["sku"] = "W-100", ["weight"] = 12.5 }),
+                  new AttributeDict("def_a", new Dictionary<string, object> { ["fire_rated"] = new AttrBool(true) }),
+              }))
+              {
+                  comp.AddFace(new (double, double, double)[] { (0, 0, 0), (20, 0, 0), (20, 20, 0), (0, 20, 0) }, material: texm, layer: lay, attributeDicts: new[]
+                  {
+                      new AttributeDict("df_z", new Dictionary<string, object> { ["panel"] = "front" }),
+                      new AttributeDict("df_a", new Dictionary<string, object> { ["idx"] = 1 }),
+                  });
+                  comp.AddCircle((40, 10, 0), (0, 0, 1), 6.0, numSegments: 4, material: solid, attributeDicts: new[]
+                  {
+                      new AttributeDict("dc_z", new Dictionary<string, object> { ["bolt"] = "M12" }),
+                      new AttributeDict("dc_a", new Dictionary<string, object> { ["dia_in"] = new AttrLength(6.0) }),
+                  });
+                  comp.AddInstance(sub, name: "SubInst", translation: (0, 30, 0), attributeDicts: new[]
+                  {
+                      new AttributeDict("ni_z", new Dictionary<string, object> { ["role"] = "clip" }),
+                      new AttributeDict("ni_a", new Dictionary<string, object> { ["qty"] = 4 }),
+                  });
+                  comp.AddGroupInstance(sub, name: "SubGrp", translation: (20, 30, 0), attributeDicts: new[]
+                  {
+                      new AttributeDict("ng_z", new Dictionary<string, object> { ["zone"] = "core" }),
+                      new AttributeDict("ng_a", new Dictionary<string, object> { ["locked"] = new AttrBool(false) }),
+                  });
+              }
+              using (var grp = b.AddGroup("RootGrp", translation: (0, 60, 0), attributeDicts: new[]
+              {
+                  new AttributeDict("grp_z", new Dictionary<string, object> { ["bay"] = "B2" }),
+                  new AttributeDict("grp_a", new Dictionary<string, object> { ["count"] = 5 }),
+              }))
+              {
+                  grp.AddFace(new (double, double, double)[] { (0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0) }, material: solid);
+              }
+              b.AddInstance(comp, name: "CompInst", translation: (80, 0, 0), layer: lay, attributeDicts: new[]
+              {
+                  new AttributeDict("inst_z", new Dictionary<string, object> { ["mark"] = "M-1" }),
+                  new AttributeDict("inst_a", new Dictionary<string, object> { ["active"] = new AttrBool(true) }),
+              });
+              b.AddFace(new (double, double, double)[] { (0, 0, 0), (30, 0, 0), (30, 30, 0), (0, 30, 0) }, material: solid, layer: lay, attributeDicts: new[]
+              {
+                  new AttributeDict("face_z", new Dictionary<string, object> { ["finish"] = "smooth" }),
+                  new AttributeDict("face_a", new Dictionary<string, object> { ["cutout"] = new AttrBool(false) }),
+              });
+              b.AddCircle((50, 50, 0), (0, 0, 1), 10.0, numSegments: 4, material: texm, attributeDicts: new[]
+              {
+                  new AttributeDict("circ_z", new Dictionary<string, object> { ["pipe"] = "DN50" }),
+                  new AttributeDict("circ_a", new Dictionary<string, object> { ["seg"] = 4 }),
+              });
+              b.Save("dotnet_multi_attr_dicts.skp");
+          }
           """, encoding="utf-8")
               subprocess.check_call(["dotnet", "run", "-c", "Release", "--project", str(net_dir / "Driver.csproj")], cwd=str(work))
 
@@ -539,6 +771,77 @@ jobs:
               b.addFace([(0.0, 0.0, 0.0), (50.0, 0.0, 0.0), (50.0, 50.0, 0.0), (0.0, 50.0, 0.0)], material: glass);
               b.addFace([(60.0, 0.0, 0.0), (110.0, 0.0, 0.0), (110.0, 50.0, 0.0), (60.0, 50.0, 0.0)], material: explicitGlass);
               b.save('dart_rgba_opacity.skp');
+            }
+            {
+              final png = File('tex.png').readAsBytesSync();
+              final b = create(
+                attributeDicts: [
+                  ('model_z', {'project': 'Tower', 'rev': 2}),
+                  ('model_a', {'verified': AttrBool(true), 'span_in': const AttrLength(48.0)}),
+                ],
+              );
+              final solid = b.addMaterial(
+                'MatSolid', [200, 100, 50],
+                attributeDicts: [('mat_z', {'grade': 'A', 'coats': 2}), ('mat_a', {'matte': AttrBool(true)})],
+              );
+              final texm = b.addTextureMaterialBytes(
+                'MatTex', png, appliedWidth: 12.0, appliedHeight: 8.0, filename: 'tex.png',
+                attributeDicts: [
+                  ('tex_meta', {'supplier': 'ACME', 'tile_in': const AttrLength(12.0)}),
+                  ('empty_meta', <String, Object>{}),
+                ],
+              );
+              final lay = b.addLayer(
+                'TaggedLayer', color: [40, 120, 200],
+                attributeDicts: [('layer_z', {'discipline': 'STR'}), ('layer_a', {'level': 3})],
+              );
+              final sub = b.addComponentDefinition('SubPart', (def) {
+                def.addFace([(0.0, 0.0, 0.0), (8.0, 0.0, 0.0), (8.0, 8.0, 0.0), (0.0, 8.0, 0.0)], material: solid);
+              });
+              final comp = b.addComponentDefinition(
+                'CompDef',
+                (def) {
+                  def.addFace(
+                    [(0.0, 0.0, 0.0), (20.0, 0.0, 0.0), (20.0, 20.0, 0.0), (0.0, 20.0, 0.0)],
+                    material: texm, layer: lay,
+                    attributeDicts: [('df_z', {'panel': 'front'}), ('df_a', {'idx': 1})],
+                  );
+                  def.addCircle(
+                    (40.0, 10.0, 0.0), (0.0, 0.0, 1.0), 6.0, numSegments: 4, material: solid,
+                    attributeDicts: [('dc_z', {'bolt': 'M12'}), ('dc_a', {'dia_in': const AttrLength(6.0)})],
+                  );
+                  def.addInstance(
+                    sub, name: 'SubInst', translation: (0.0, 30.0, 0.0),
+                    attributeDicts: [('ni_z', {'role': 'clip'}), ('ni_a', {'qty': 4})],
+                  );
+                  def.addGroupInstance(
+                    sub, name: 'SubGrp', translation: (20.0, 30.0, 0.0),
+                    attributeDicts: [('ng_z', {'zone': 'core'}), ('ng_a', {'locked': AttrBool(false)})],
+                  );
+                },
+                attributeDicts: [('def_z', {'sku': 'W-100', 'weight': 12.5}), ('def_a', {'fire_rated': AttrBool(true)})],
+              );
+              b.addGroup(
+                (grp) {
+                  grp.addFace([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)], material: solid);
+                },
+                name: 'RootGrp', translation: (0.0, 60.0, 0.0),
+                attributeDicts: [('grp_z', {'bay': 'B2'}), ('grp_a', {'count': 5})],
+              );
+              b.addInstance(
+                comp, name: 'CompInst', translation: (80.0, 0.0, 0.0), layer: lay,
+                attributeDicts: [('inst_z', {'mark': 'M-1'}), ('inst_a', {'active': AttrBool(true)})],
+              );
+              b.addFace(
+                [(0.0, 0.0, 0.0), (30.0, 0.0, 0.0), (30.0, 30.0, 0.0), (0.0, 30.0, 0.0)],
+                material: solid, layer: lay,
+                attributeDicts: [('face_z', {'finish': 'smooth'}), ('face_a', {'cutout': AttrBool(false)})],
+              );
+              b.addCircle(
+                (50.0, 50.0, 0.0), (0.0, 0.0, 1.0), 10.0, numSegments: 4, material: texm,
+                attributeDicts: [('circ_z', {'pipe': 'DN50'}), ('circ_a', {'seg': 4})],
+              );
+              b.save('dart_multi_attr_dicts.skp');
             }
           }
           """, encoding="utf-8")
@@ -720,6 +1023,131 @@ jobs:
               b->add_face({{60, 0, 0}, {110, 0, 0}, {110, 50, 0}, {60, 50, 0}}, f2);
               b->save("cpp_rgba_opacity.skp");
             }
+            {
+              std::ifstream tf("tex.png", std::ios::binary);
+              openskp::ByteBuffer png((std::istreambuf_iterator<char>(tf)), std::istreambuf_iterator<char>());
+              openskp::OrderedAttributeDictList model_dicts{
+                  {"model_z", {{"project", std::string("Tower")}, {"rev", std::int32_t{2}}}},
+                  {"model_a", {{"verified", openskp::AttributeBool{true}}, {"span_in", openskp::AttributeLength{48.0}}}},
+              };
+              auto b = openskp::create(model_dicts);
+              openskp::MaterialOptions mat_opts;
+              mat_opts.ordered_attribute_dicts = {
+                  {"mat_z", {{"grade", std::string("A")}, {"coats", std::int32_t{2}}}},
+                  {"mat_a", {{"matte", openskp::AttributeBool{true}}}},
+              };
+              int solid = b->add_material("MatSolid", openskp::Color4{200, 100, 50, 255}, mat_opts);
+              openskp::TextureMaterialOptions tex_opts;
+              tex_opts.width = 12.0;
+              tex_opts.height = 8.0;
+              tex_opts.stored_filename = "tex.png";
+              tex_opts.ordered_attribute_dicts = {
+                  {"tex_meta", {{"supplier", std::string("ACME")}, {"tile_in", openskp::AttributeLength{12.0}}}},
+                  {"empty_meta", {}},
+              };
+              int texm = b->add_texture_material_bytes("MatTex", png, tex_opts);
+              openskp::LayerOptions lay_opts;
+              lay_opts.color = openskp::Color4{40, 120, 200, 255};
+              lay_opts.ordered_attribute_dicts = {
+                  {"layer_z", {{"discipline", std::string("STR")}}},
+                  {"layer_a", {{"level", std::int32_t{3}}}},
+              };
+              int lay = b->add_layer("TaggedLayer", lay_opts);
+              auto& sub = b->add_component_definition("SubPart");
+              {
+                openskp::FaceOptions fo;
+                fo.material = solid;
+                sub.add_face({{0, 0, 0}, {8, 0, 0}, {8, 8, 0}, {0, 8, 0}}, fo);
+              }
+              sub.close();
+              openskp::DefinitionOptions comp_opts;
+              comp_opts.ordered_attribute_dicts = {
+                  {"def_z", {{"sku", std::string("W-100")}, {"weight", 12.5}}},
+                  {"def_a", {{"fire_rated", openskp::AttributeBool{true}}}},
+              };
+              auto& comp = b->add_component_definition("CompDef", comp_opts);
+              {
+                openskp::FaceOptions fo;
+                fo.material = texm;
+                fo.layer = lay;
+                fo.ordered_attribute_dicts = {
+                    {"df_z", {{"panel", std::string("front")}}},
+                    {"df_a", {{"idx", std::int32_t{1}}}},
+                };
+                comp.add_face({{0, 0, 0}, {20, 0, 0}, {20, 20, 0}, {0, 20, 0}}, fo);
+                openskp::CircleOptions co;
+                co.num_segments = 4;
+                co.material = solid;
+                co.ordered_attribute_dicts = {
+                    {"dc_z", {{"bolt", std::string("M12")}}},
+                    {"dc_a", {{"dia_in", openskp::AttributeLength{6.0}}}},
+                };
+                comp.add_circle({40, 10, 0}, {0, 0, 1}, 6.0, co);
+                openskp::InstanceOptions io;
+                io.name = "SubInst";
+                io.translation = {0, 30, 0};
+                io.ordered_attribute_dicts = {
+                    {"ni_z", {{"role", std::string("clip")}}},
+                    {"ni_a", {{"qty", std::int32_t{4}}}},
+                };
+                comp.add_instance(sub, io);
+                openskp::GroupInstanceOptions gio;
+                gio.name = "SubGrp";
+                gio.translation = {20, 30, 0};
+                gio.ordered_attribute_dicts = {
+                    {"ng_z", {{"zone", std::string("core")}}},
+                    {"ng_a", {{"locked", openskp::AttributeBool{false}}}},
+                };
+                comp.add_group_instance(sub, gio);
+              }
+              comp.close();
+              openskp::GroupOptions go;
+              go.name = "RootGrp";
+              go.translation = {0, 60, 0};
+              go.ordered_attribute_dicts = {
+                  {"grp_z", {{"bay", std::string("B2")}}},
+                  {"grp_a", {{"count", std::int32_t{5}}}},
+              };
+              auto& grp = b->add_group(go);
+              {
+                openskp::FaceOptions fo;
+                fo.material = solid;
+                grp.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}}, fo);
+              }
+              grp.close();
+              {
+                openskp::InstanceOptions io;
+                io.name = "CompInst";
+                io.translation = {80, 0, 0};
+                io.layer = lay;
+                io.ordered_attribute_dicts = {
+                    {"inst_z", {{"mark", std::string("M-1")}}},
+                    {"inst_a", {{"active", openskp::AttributeBool{true}}}},
+                };
+                b->add_instance(comp, io);
+              }
+              {
+                openskp::FaceOptions fo;
+                fo.material = solid;
+                fo.layer = lay;
+                fo.ordered_attribute_dicts = {
+                    {"face_z", {{"finish", std::string("smooth")}}},
+                    {"face_a", {{"cutout", openskp::AttributeBool{false}}}},
+                };
+                b->add_face({{0, 0, 0}, {30, 0, 0}, {30, 30, 0}, {0, 30, 0}}, fo);
+              }
+              {
+                openskp::CircleOptions co;
+                co.num_segments = 4;
+                co.material = texm;
+                co.ordered_attribute_dicts = {
+                    {"circ_z", {{"pipe", std::string("DN50")}}},
+                    {"circ_a", {{"seg", std::int32_t{4}}}},
+                };
+                b->add_circle({50, 50, 0}, {0, 0, 1}, 10.0, co);
+              }
+              b->save("cpp_multi_attr_dicts.skp");
+            }
             return 0;
           }
           """, encoding="utf-8")
@@ -758,9 +1186,10 @@ jobs:
           """, encoding="utf-8")
               (rust_dir / "src/main.rs").write_text("""use std::fs;
           use openskp::create::{
-              create, AttributeDict, CircleOptions, DefinitionOptions, DimensionOptions, FaceOptions,
-              GroupOptions, InstanceOptions, LayerOptions, PolylineOptions, SectionPlaneOptions,
-              TextureMaterialOptions,
+              create, create_with_model_attributes, AttributeDict, AttributeValue, CircleOptions,
+              DefinitionOptions, DimensionOptions, FaceOptions, GroupInstanceOptions, GroupOptions,
+              InstanceOptions, LayerOptions, MaterialOptions, OrderedAttributeDict, PolylineOptions,
+              SectionPlaneOptions, TextureMaterialOptions,
           };
 
           fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -1030,6 +1459,127 @@ jobs:
                   )?;
                   b.save("rust_rgba_opacity.skp")?;
               }
+              {
+                  let odict = |name: &str, entries: Vec<(&str, AttributeValue)>| OrderedAttributeDict {
+                      name: name.to_owned(),
+                      entries: entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+                  };
+                  let png = fs::read("tex.png")?;
+                  let mut b = create_with_model_attributes(vec![
+                      odict("model_z", vec![("project", AttributeValue::String("Tower".to_owned())), ("rev", AttributeValue::Int32(2))]),
+                      odict("model_a", vec![("verified", AttributeValue::Bool(true)), ("span_in", AttributeValue::Length(48.0))]),
+                  ])?;
+                  let solid = b.add_material_with_options("MatSolid", [200, 100, 50, 255], &MaterialOptions {
+                      ordered_attribute_dicts: vec![
+                          odict("mat_z", vec![("grade", AttributeValue::String("A".to_owned())), ("coats", AttributeValue::Int32(2))]),
+                          odict("mat_a", vec![("matte", AttributeValue::Bool(true))]),
+                      ],
+                      ..Default::default()
+                  })?;
+                  let texm = b.add_texture_material_bytes_with_attributes(
+                      "MatTex", &png,
+                      &TextureMaterialOptions { applied_width: Some(12.0), applied_height: Some(8.0), opacity: None, filename: Some("tex.png".to_owned()) },
+                      &MaterialOptions {
+                          ordered_attribute_dicts: vec![
+                              odict("tex_meta", vec![("supplier", AttributeValue::String("ACME".to_owned())), ("tile_in", AttributeValue::Length(12.0))]),
+                              odict("empty_meta", vec![]),
+                          ],
+                          ..Default::default()
+                      },
+                  )?;
+                  let lay = b.add_layer("TaggedLayer", &LayerOptions {
+                      color: Some([40, 120, 200, 255]),
+                      ordered_attribute_dicts: vec![
+                          odict("layer_z", vec![("discipline", AttributeValue::String("STR".to_owned()))]),
+                          odict("layer_a", vec![("level", AttributeValue::Int32(3))]),
+                      ],
+                      ..Default::default()
+                  })?;
+                  let sub = {
+                      let mut def = b.add_component_definition("SubPart", &DefinitionOptions::default())?;
+                      def.add_face(&[[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 8.0, 0.0], [0.0, 8.0, 0.0]], &FaceOptions { material: Some(solid), ..Default::default() })?;
+                      def.close()?
+                  };
+                  let comp = {
+                      let mut def = b.add_component_definition("CompDef", &DefinitionOptions {
+                          ordered_attribute_dicts: vec![
+                              odict("def_z", vec![("sku", AttributeValue::String("W-100".to_owned())), ("weight", AttributeValue::Double(12.5))]),
+                              odict("def_a", vec![("fire_rated", AttributeValue::Bool(true))]),
+                          ],
+                          ..Default::default()
+                      })?;
+                      def.add_face(&[[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 20.0, 0.0], [0.0, 20.0, 0.0]], &FaceOptions {
+                          material: Some(texm), layer: Some(lay),
+                          ordered_attribute_dicts: vec![
+                              odict("df_z", vec![("panel", AttributeValue::String("front".to_owned()))]),
+                              odict("df_a", vec![("idx", AttributeValue::Int32(1))]),
+                          ],
+                          ..Default::default()
+                      })?;
+                      def.add_circle([40.0, 10.0, 0.0], [0.0, 0.0, 1.0], 6.0, &CircleOptions {
+                          num_segments: 4, material: Some(solid),
+                          ordered_attribute_dicts: vec![
+                              odict("dc_z", vec![("bolt", AttributeValue::String("M12".to_owned()))]),
+                              odict("dc_a", vec![("dia_in", AttributeValue::Length(6.0))]),
+                          ],
+                          ..Default::default()
+                      })?;
+                      def.add_instance(sub, &InstanceOptions {
+                          name: Some("SubInst".to_owned()), translation: [0.0, 30.0, 0.0],
+                          ordered_attribute_dicts: vec![
+                              odict("ni_z", vec![("role", AttributeValue::String("clip".to_owned()))]),
+                              odict("ni_a", vec![("qty", AttributeValue::Int32(4))]),
+                          ],
+                          ..Default::default()
+                      })?;
+                      def.add_group_instance(sub, &GroupInstanceOptions {
+                          name: Some("SubGrp".to_owned()), translation: [20.0, 30.0, 0.0],
+                          ordered_attribute_dicts: vec![
+                              odict("ng_z", vec![("zone", AttributeValue::String("core".to_owned()))]),
+                              odict("ng_a", vec![("locked", AttributeValue::Bool(false))]),
+                          ],
+                          ..Default::default()
+                      })?;
+                      def.close()?
+                  };
+                  {
+                      let mut grp = b.add_group(&GroupOptions {
+                          name: Some("RootGrp".to_owned()), translation: [0.0, 60.0, 0.0],
+                          ordered_attribute_dicts: vec![
+                              odict("grp_z", vec![("bay", AttributeValue::String("B2".to_owned()))]),
+                              odict("grp_a", vec![("count", AttributeValue::Int32(5))]),
+                          ],
+                          ..Default::default()
+                      })?;
+                      grp.add_face(&[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [0.0, 10.0, 0.0]], &FaceOptions { material: Some(solid), ..Default::default() })?;
+                      grp.close()?;
+                  }
+                  b.add_instance(comp, &InstanceOptions {
+                      name: Some("CompInst".to_owned()), translation: [80.0, 0.0, 0.0], layer: Some(lay),
+                      ordered_attribute_dicts: vec![
+                          odict("inst_z", vec![("mark", AttributeValue::String("M-1".to_owned()))]),
+                          odict("inst_a", vec![("active", AttributeValue::Bool(true))]),
+                      ],
+                      ..Default::default()
+                  })?;
+                  b.add_face(&[[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], [30.0, 30.0, 0.0], [0.0, 30.0, 0.0]], &FaceOptions {
+                      material: Some(solid), layer: Some(lay),
+                      ordered_attribute_dicts: vec![
+                          odict("face_z", vec![("finish", AttributeValue::String("smooth".to_owned()))]),
+                          odict("face_a", vec![("cutout", AttributeValue::Bool(false))]),
+                      ],
+                      ..Default::default()
+                  })?;
+                  b.add_circle([50.0, 50.0, 0.0], [0.0, 0.0, 1.0], 10.0, &CircleOptions {
+                      num_segments: 4, material: Some(texm),
+                      ordered_attribute_dicts: vec![
+                          odict("circ_z", vec![("pipe", AttributeValue::String("DN50".to_owned()))]),
+                          odict("circ_a", vec![("seg", AttributeValue::Int32(4))]),
+                      ],
+                      ..Default::default()
+                  })?;
+                  b.save("rust_multi_attr_dicts.skp")?;
+              }
               Ok(())
           }
           """, encoding="utf-8")
@@ -1084,7 +1634,22 @@ jobs:
                       2,
                       [],
                   ),
+                  (
+                      "multi_attr_dicts",
+                      ["SubPart", "CompDef", "RootGrp"],
+                      ["MatSolid", "MatTex"],
+                      ["Layer0", "TaggedLayer"],
+                      [("SubPart", 1, True), ("CompDef", 2, False), ("RootGrp", 1, True)],
+                      2,
+                      [
+                          ("RootGrp", {"grp_z": {"bay": "B2"}, "grp_a": {"count": 5}}),
+                          ("CompInst", {"inst_z": {"mark": "M-1"}, "inst_a": {"active": True}}),
+                      ],
+                  ),
               ]
+              scenario_inst_names = {
+                  "multi_attr_dicts": ["SubInst", "SubGrp", "RootGrp", "CompInst"],
+              }
 
               # Every writer must generate a fresh random UUIDv4 model GUID at 0x34..0x43 per builder.
               for w in writers:
@@ -1154,13 +1719,55 @@ jobs:
                           ]
                           if mat_info != expected_mat_info:
                               failures.append(f"[{scenario}] {w} RGBA opacity mismatch: {mat_info} != {expected_mat_info}")
+                      if scenario == "multi_attr_dicts":
+                          expected_model_dicts = [
+                              ("model_z", {"project": "Tower", "rev": 2}),
+                              ("model_a", {"verified": True, "span_in": 48.0}),
+                          ]
+                          if list(m.attribute_dictionaries.items()) != expected_model_dicts:
+                              failures.append(f"[{scenario}] {w} model dicts mismatch: {list(m.attribute_dictionaries.items())}")
+                          mat_dicts = {x.name: list(x.attribute_dictionaries.items()) for x in m.materials}
+                          expected_mat_dicts = {
+                              "MatSolid": [("mat_z", {"grade": "A", "coats": 2}), ("mat_a", {"matte": True})],
+                              "MatTex": [("tex_meta", {"supplier": "ACME", "tile_in": 12.0}), ("empty_meta", {})],
+                          }
+                          if mat_dicts != expected_mat_dicts:
+                              failures.append(f"[{scenario}] {w} material dicts mismatch: {mat_dicts}")
+                          lay_dicts = {x.name: list(x.attribute_dictionaries.items()) for x in m.layers}
+                          if lay_dicts.get("TaggedLayer") != [("layer_z", {"discipline": "STR"}), ("layer_a", {"level": 3})]:
+                              failures.append(f"[{scenario}] {w} layer dicts mismatch: {lay_dicts}")
+                          comp_def = next(d for d in m.definitions.values() if d.name == "CompDef")
+                          if list(comp_def.attribute_dictionaries.items()) != [
+                              ("def_z", {"sku": "W-100", "weight": 12.5}),
+                              ("def_a", {"fire_rated": True}),
+                          ]:
+                              failures.append(f"[{scenario}] {w} CompDef dicts mismatch: {list(comp_def.attribute_dictionaries.items())}")
+                          def_face_dicts = [list(f.attribute_dictionaries.items()) for f in comp_def.faces.values()]
+                          if def_face_dicts != [
+                              [("df_z", {"panel": "front"}), ("df_a", {"idx": 1})],
+                              [("dc_z", {"bolt": "M12"}), ("dc_a", {"dia_in": 6.0})],
+                          ]:
+                              failures.append(f"[{scenario}] {w} CompDef face dicts mismatch: {def_face_dicts}")
+                          def_inst_dicts = [(i.name, list(i.attribute_dictionaries.items())) for i in comp_def.instances]
+                          if def_inst_dicts != [
+                              ("SubInst", [("ni_z", {"role": "clip"}), ("ni_a", {"qty": 4})]),
+                              ("SubGrp", [("ng_z", {"zone": "core"}), ("ng_a", {"locked": False})]),
+                          ]:
+                              failures.append(f"[{scenario}] {w} CompDef instance dicts mismatch: {def_inst_dicts}")
+                          root_face_dicts = [list(f.attribute_dictionaries.items()) for f in m.root.faces.values()]
+                          if root_face_dicts != [
+                              [("face_z", {"finish": "smooth"}), ("face_a", {"cutout": False})],
+                              [("circ_z", {"pipe": "DN50"}), ("circ_a", {"seg": 4})],
+                          ]:
+                              failures.append(f"[{scenario}] {w} root face dicts mismatch: {root_face_dicts}")
 
                   # Unified 6-way baseline check: every writer must match C++ byte-for-byte
                   # outside the masked random UUIDs (0x34..0x43, definition/instance GUIDs)
                   # and u32 definition timestamps.
-                  masked_cpp = mask_random_fields(raw["cpp"], names)
+                  inst_names = scenario_inst_names.get(scenario)
+                  masked_cpp = mask_random_fields(raw["cpp"], names, inst_names)
                   for w in ["py", "ts", "dotnet", "dart", "rust"]:
-                      masked_w = mask_random_fields(raw[w], names)
+                      masked_w = mask_random_fields(raw[w], names, inst_names)
                       if masked_w != masked_cpp:
                           failures.append(f"[{scenario}] {w} != cpp: {format_diffs(masked_cpp, masked_w)}")
                       else:
@@ -1374,12 +1981,22 @@ jobs:
                       ("extra_mat", {"sku": "AU-230"}),
                   ],
               )
-              curve_tag = b.add_layer("CurvesTag", (25, 120, 200), attributes={"discipline": "A-DETL"})
+              curve_tag = b.add_layer(
+                  "CurvesTag",
+                  (25, 120, 200),
+                  attribute_dicts=[
+                      ("layer_z", {"discipline": "A-DETL"}),
+                      ("layer_a", {"level": 2}),
+                  ],
+              )
               b.add_circle(
                   (20, 20, 0), (0, 0, 1), 14.0, 7,
                   material=mat, layer=curve_tag,
                   holes=[[(16, 16, 0), (24, 16, 0), (24, 24, 0), (16, 24, 0)]],
-                  attributes={"radiusIn": Length(14.0)},
+                  attribute_dicts=[
+                      ("circle_z", {"radiusIn": Length(14.0)}),
+                      ("circle_a", {"segments": 7}),
+                  ],
               )
               hole_curve = b.add_circle_curve((60, 20, 0), (0, 0, 1), 5.0, 7)
               b.add_face(
@@ -1393,18 +2010,27 @@ jobs:
               b.add_polyline([(48, 8, 0), (72, 8, 0), (84, 8, 0), (84, 20, 0)], layer=curve_tag)
               with b.add_component_definition(
                   "ProfileUnit",
-                  attribute_dicts=[("dynamic_attributes", {"lenx": Length(12.0), "material_code": "AU-1"})],
+                  attribute_dicts=[
+                      ("dynamic_attributes", {"lenx": Length(12.0), "material_code": "AU-1"}),
+                      ("def_extra", {"profile": "U-1"}),
+                  ],
               ) as comp:
                   comp.add_circle((0, 0, 0), (1, 0, 0), 6.0, 7, material=mat)
                   comp.add_arc((0, 18, 0), (1, 0, 0), 6.0, 0.0, math.pi / 3, 6)
                   comp.add_polyline([(0, 30, 0), (0, 38, 6), (0, 46, 0)], layer=curve_tag)
               b.add_instance(
                   comp, name="Profile_1", translation=(120, 10, 0), layer=curve_tag,
-                  attribute_dicts=[("dynamic_attributes", {"lenx": Length(18.0), "copies": 3})],
+                  attribute_dicts=[
+                      ("dynamic_attributes", {"lenx": Length(18.0), "copies": 3}),
+                      ("inst_extra", {"mark": "P-1"}),
+                  ],
               )
               with b.add_group(
                   "AttributedGroup", translation=(120, 45, 0),
-                  attributes={"bay": 2, "locked_spec": False, "vec": Vector3d(1, 0, 0)},
+                  attribute_dicts=[
+                      ("attributes", {"bay": 2, "locked_spec": False, "vec": Vector3d(1, 0, 0)}),
+                      ("group_extra", {"zone": "A"}),
+                  ],
               ) as grp:
                   grp.add_face([(0, 0, 0), (12, 0, 0), (12, 12, 0), (0, 12, 0)], material=mat)
               return b.to_bytes()
@@ -1709,11 +2335,14 @@ jobs:
                 ['extra_mat', {{ sku: 'AU-230' }}],
               ],
             }});
-            const curveTag = b.addLayer('CurvesTag', {{ color: [25, 120, 200], attributes: {{ discipline: 'A-DETL' }} }});
+            const curveTag = b.addLayer('CurvesTag', {{
+              color: [25, 120, 200],
+              attributeDicts: [['layer_z', {{ discipline: 'A-DETL' }}], ['layer_a', {{ level: 2 }}]],
+            }});
             b.addCircle([20, 20, 0], [0, 0, 1], 14.0, {{
               numSegments: 7, material: mat, layer: curveTag,
               holes: [[[16,16,0],[24,16,0],[24,24,0],[16,24,0]]],
-              attributes: {{ radiusIn: attrLength(14.0) }},
+              attributeDicts: [['circle_z', {{ radiusIn: attrLength(14.0) }}], ['circle_a', {{ segments: 7 }}]],
             }});
             const holeCurve = b.addCircleCurve([60, 20, 0], [0, 0, 1], 5.0, 7);
             b.addFace([[48,8,0],[72,8,0],[72,32,0],[48,32,0]], {{
@@ -1729,15 +2358,27 @@ jobs:
               def.addArc([0, 18, 0], [1, 0, 0], 6.0, 0.0, Math.PI / 3, {{ numSegments: 6 }});
               def.addPolyline([[0,30,0],[0,38,6],[0,46,0]], {{ layer: curveTag }});
             }}, {{
-              attributeDicts: [['dynamic_attributes', {{ lenx: attrLength(12.0), material_code: 'AU-1' }}]],
+              attributeDicts: [
+                ['dynamic_attributes', {{ lenx: attrLength(12.0), material_code: 'AU-1' }}],
+                ['def_extra', {{ profile: 'U-1' }}],
+              ],
             }});
             b.addInstance(comp, {{
               name: 'Profile_1', translation: [120, 10, 0], layer: curveTag,
-              attributeDicts: [['dynamic_attributes', {{ lenx: attrLength(18.0), copies: 3 }}]],
+              attributeDicts: [
+                ['dynamic_attributes', {{ lenx: attrLength(18.0), copies: 3 }}],
+                ['inst_extra', {{ mark: 'P-1' }}],
+              ],
             }});
             b.addGroup('AttributedGroup', (grp) => {{
               grp.addFace([[0,0,0],[12,0,0],[12,12,0],[0,12,0]], {{ material: mat }});
-            }}, {{ translation: [120, 45, 0], attributes: {{ bay: 2, locked_spec: false, vec: attrVector3d(1, 0, 0) }} }});
+            }}, {{
+              translation: [120, 45, 0],
+              attributeDicts: [
+                ['attributes', {{ bay: 2, locked_spec: false, vec: attrVector3d(1, 0, 0) }}],
+                ['group_extra', {{ zone: 'A' }}],
+              ],
+            }});
             return b.toBytes();
           }}
 
@@ -2033,11 +2674,21 @@ jobs:
                       }),
                       new AttributeDict("extra_mat", new Dictionary<string, object> { ["sku"] = "AU-230" }),
                   });
-              int curveTag = b.AddLayer("CurvesTag", (25, 120, 200), attributes: new Dictionary<string, object> { ["discipline"] = "A-DETL" });
+              int curveTag = b.AddLayer(
+                  "CurvesTag", (25, 120, 200),
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("layer_z", new Dictionary<string, object> { ["discipline"] = "A-DETL" }),
+                      new AttributeDict("layer_a", new Dictionary<string, object> { ["level"] = 2 }),
+                  });
               b.AddCircle(
                   (20, 20, 0), (0, 0, 1), 14.0, numSegments: 7, material: mat, layer: curveTag,
                   holes: new[] { new (double, double, double)[] { (16, 16, 0), (24, 16, 0), (24, 24, 0), (16, 24, 0) } },
-                  attributes: new Dictionary<string, object> { ["radiusIn"] = new AttrLength(14.0) });
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("circle_z", new Dictionary<string, object> { ["radiusIn"] = new AttrLength(14.0) }),
+                      new AttributeDict("circle_a", new Dictionary<string, object> { ["segments"] = 7 }),
+                  });
               var holeCurve = b.AddCircleCurve((60, 20, 0), (0, 0, 1), 5.0, 7);
               b.AddFace(
                   new (double, double, double)[] { (48, 8, 0), (72, 8, 0), (72, 32, 0), (48, 32, 0) },
@@ -2054,7 +2705,11 @@ jobs:
               VffComponentDefinitionBuilder comp;
               using (comp = b.AddComponentDefinition(
                   "ProfileUnit",
-                  attributeDicts: new[] { new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(12.0), ["material_code"] = "AU-1" }) }))
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(12.0), ["material_code"] = "AU-1" }),
+                      new AttributeDict("def_extra", new Dictionary<string, object> { ["profile"] = "U-1" }),
+                  }))
               {
                   comp.AddCircle((0, 0, 0), (1, 0, 0), 6.0, numSegments: 7, material: mat);
                   comp.AddArc((0, 18, 0), (1, 0, 0), 6.0, 0.0, Math.PI / 3.0, numSegments: 6);
@@ -2062,10 +2717,18 @@ jobs:
               }
               b.AddInstance(
                   comp, name: "Profile_1", translation: (120, 10, 0), layer: curveTag,
-                  attributeDicts: new[] { new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(18.0), ["copies"] = 3 }) });
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("dynamic_attributes", new Dictionary<string, object> { ["lenx"] = new AttrLength(18.0), ["copies"] = 3 }),
+                      new AttributeDict("inst_extra", new Dictionary<string, object> { ["mark"] = "P-1" }),
+                  });
               using (var grp = b.AddGroup(
                   "AttributedGroup", translation: (120, 45, 0),
-                  attributes: new Dictionary<string, object> { ["bay"] = 2, ["locked_spec"] = false, ["vec"] = new AttrVector3d(1, 0, 0) }))
+                  attributeDicts: new[]
+                  {
+                      new AttributeDict("attributes", new Dictionary<string, object> { ["bay"] = 2, ["locked_spec"] = false, ["vec"] = new AttrVector3d(1, 0, 0) }),
+                      new AttributeDict("group_extra", new Dictionary<string, object> { ["zone"] = "A" }),
+                  }))
               {
                   grp.AddFace(new (double, double, double)[] { (0, 0, 0), (12, 0, 0), (12, 12, 0), (0, 12, 0) }, material: mat);
               }
@@ -2262,9 +2925,24 @@ jobs:
                       if pm.attribute_dictionaries != {"tex_meta": {"grade": "A", "tile_in": 12.0}, "empty_meta": {}}:
                           failures.append(f"[{name}] PanelPNG material attrs mismatch: {pm.attribute_dictionaries}")
                   if name == "03_curves_and_attributes.skp":
+                      if list(mp.attribute_dictionaries.keys()) != ["openskp_project", "openskp_audit"]:
+                          failures.append(f"[{name}] model dicts mismatch: {list(mp.attribute_dictionaries.keys())}")
                       gm = next(m for m in mp.materials if m.name == "CurveGold")
                       if gm.attribute_dictionaries.get("attributes", {}).get("finish") != "satin ]]> <bright>" or gm.attribute_dictionaries.get("extra_mat") != {"sku": "AU-230"}:
                           failures.append(f"[{name}] CurveGold material attrs mismatch: {gm.attribute_dictionaries}")
+                      pu = next(d for d in mp.definitions.values() if d.name == "ProfileUnit")
+                      if list(pu.attribute_dictionaries.keys()) != ["dynamic_attributes", "def_extra"]:
+                          failures.append(f"[{name}] ProfileUnit def dicts mismatch: {list(pu.attribute_dictionaries.items())}")
+                      p1 = next(i for i in mp.root.instances if i.name == "Profile_1")
+                      if list(p1.attribute_dictionaries.keys()) != ["dynamic_attributes", "inst_extra"]:
+                          failures.append(f"[{name}] Profile_1 inst dicts mismatch: {list(p1.attribute_dictionaries.items())}")
+                      ag = next(i for i in mp.root.instances if i.name == "AttributedGroup")
+                      if list(ag.attribute_dictionaries.keys()) != ["attributes", "group_extra"]:
+                          failures.append(f"[{name}] AttributedGroup dicts mismatch: {list(ag.attribute_dictionaries.items())}")
+                      model_dat = next(e.data for e in py_s_entries if e.name == "model.dat")
+                      for dname in ("layer_z", "layer_a", "circle_z", "circle_a", "face_meta", "face_extra"):
+                          if dname.encode("utf-8") not in model_dat:
+                              failures.append(f"[{name}] missing {dname!r} in model.dat")
 
                   scenario_ok = True
                   for lang, lang_s_dir, lang_u_dir in (("ts", ts_seeded, ts_unseeded), ("net", net_seeded, net_unseeded), ("rust", rust_seeded, rust_unseeded)):
