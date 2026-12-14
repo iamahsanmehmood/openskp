@@ -179,6 +179,24 @@ def _inject_selected_material_tag(model_dat: bytes, selected_id: int) -> bytes:
     return _pack(0x01F4, body)
 
 
+def _material_30d6_tags(f7_payload: bytes) -> list[bytes]:
+    """Return every ``30D6`` selected-material payload inside ``F701 > 30D4``."""
+    d4 = _children(f7_payload)
+    assert d4 is not None and len(d4) == 1 and d4[0][0] == 0x30D4
+    mgr = _children(d4[0][1])
+    assert mgr is not None
+    return [payload for tag, payload in mgr if tag == 0x30D6]
+
+
+def _model_30d6_tags(model_dat: bytes) -> list[bytes]:
+    """Return every ``30D6`` selected-material payload inside ``F401 > F701 > 30D4``."""
+    start = 16 if len(model_dat) >= 16 and struct.unpack_from("<H", model_dat, 6)[0] == 0x0063 else 6
+    top_kids = _children(model_dat[start:])
+    assert top_kids is not None
+    f7_payload = next(payload for tag, payload in top_kids if tag == 0x01F7)
+    return _material_30d6_tags(f7_payload)
+
+
 def test_purge_removes_what_nothing_uses(tmp_path):
     src = _build(tmp_path / "bloated.skp")
     assert _names(src) == (
@@ -276,7 +294,8 @@ def test_purge_keeps_selected_material_30d6_and_omits_dangling_30d6(tmp_path):
     assert defs == USED_DEFINITIONS
     assert mats == USED_MATERIALS | {"Never used"}
     assert "materials/Never used/material.xml" in _entry_names(out_sel)
-    assert b"\xd6\x30" in _model_data(out_sel)
+    sel_tags = _model_30d6_tags(_model_data(out_sel))
+    assert len(sel_tags) == 1 and int.from_bytes(sel_tags[0], "little") == never_id
 
     # 2. If 30D6 points to a material that is not kept (dangling in input, or
     #    explicitly removed via keep_selected=False), 30D6 must be omitted.
@@ -296,7 +315,7 @@ def test_purge_keeps_selected_material_30d6_and_omits_dangling_30d6(tmp_path):
     out_fixed = tmp_path / "purged_dangling_30d6.skp"
     res2 = purge(with_dangling, out_fixed)
     assert res2.materials_removed == 3
-    assert b"\xd6\x30" not in _model_data(out_fixed)
+    assert _model_30d6_tags(_model_data(out_fixed)) == []
     assert health_report(out_fixed).damage.has_damage is False
 
     # Direct unit test of _filter_materials(..., keep_selected=False): removes material AND omits 30D6.
@@ -308,7 +327,7 @@ def test_purge_keeps_selected_material_30d6_and_omits_dangling_30d6(tmp_path):
     assert total == 8
     assert "Never used" in removed_drop
     assert "Never used" not in kept_drop
-    assert b"\xd6\x30" not in rebuilt_drop
+    assert _material_30d6_tags(rebuilt_drop) == []
 
 
 def test_purge_removes_only_unused_definition_thumbnails(tmp_path):
