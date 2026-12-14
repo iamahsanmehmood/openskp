@@ -3,7 +3,7 @@
 //! immutability across `to_glb` / `export_glb` and `to_instanced_glb` /
 //! `export_instanced_glb` (#285).
 
-mod common;
+#[path = "../../tests/gltf_helper/mod.rs"]
 mod gltf_helper;
 
 use std::borrow::Cow;
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use common::fixture;
+use super::common::fixture;
 use gltf_helper::{contains_bytes, int, load_glb, numbers, string, Glb};
 use openskp::deflate::zlib_compress;
 use openskp::glb_textures::{

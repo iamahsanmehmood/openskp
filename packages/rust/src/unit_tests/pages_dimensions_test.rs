@@ -2,11 +2,9 @@
 // Untitled.skp (13 linear dimensions); scenes on a synthetic 0702 record
 // shaped like the real ones.
 
-mod common;
-
 use std::collections::{BTreeMap, HashMap};
 
-use common::{concat, f64s};
+use super::common::{concat, f64s};
 use openskp::internal::{
     assign_vff_annotations_with_limit, compose_instance_world, hex_upper, parse_dimensions,
     parse_pages, scan_pages_for_layers, transform_point, LegacySlotEntry, LegacySlotTable,
@@ -14,7 +12,7 @@ use openskp::internal::{
 };
 use openskp::{Definition, ParseOptions, SkpFile, Vec3};
 
-// Deliberately NOT common::tlv(): these sub-records use Python's INTEGER tag
+// Deliberately NOT super::common::tlv(): these sub-records use Python's INTEGER tag
 // convention (a true little-endian u16), so the numeric tag is packed
 // little-endian.
 fn tlv(tag: u16, payload: &[u8]) -> Vec<u8> {
@@ -32,7 +30,7 @@ fn vec3(x: f64, y: f64, z: f64) -> Vec<u8> {
 
 #[test]
 fn untitled_fixture_has_13_dimensions() {
-    let model = SkpFile::open(common::fixture("Untitled.skp"))
+    let model = SkpFile::open(super::common::fixture("Untitled.skp"))
         .unwrap()
         .parse(&ParseOptions::default())
         .unwrap();
@@ -270,7 +268,7 @@ fn pages_absent_is_empty() {
 
 #[test]
 fn file_with_no_pages_parses_with_empty_pages_list() {
-    let model = SkpFile::open(common::fixture("SU_File.skp"))
+    let model = SkpFile::open(super::common::fixture("SU_File.skp"))
         .unwrap()
         .parse(&ParseOptions::default())
         .unwrap();
@@ -380,7 +378,7 @@ fn scan_pages_legacy_ignores_unrelated_noise() {
 
 #[test]
 fn classic_narrow_scan_fallback_fixture() {
-    let model = SkpFile::open(common::fixture("classic_narrow_scan_pages_2017.skp"))
+    let model = SkpFile::open(super::common::fixture("classic_narrow_scan_pages_2017.skp"))
         .unwrap()
         .parse(&ParseOptions::default())
         .unwrap();
@@ -625,7 +623,7 @@ fn sdk_annotation_tags_retain_owner_and_visibility() {
     }
 
     for name in ["annotation_layers_legacy.skp", "annotation_layers_vff.skp"] {
-        let model = SkpFile::open(common::fixture(name))
+        let model = SkpFile::open(super::common::fixture(name))
             .unwrap()
             .parse(&ParseOptions::default())
             .unwrap();
@@ -677,7 +675,7 @@ fn drawing_properties_come_from_dimension_not_its_connections() {
 
 #[test]
 fn vff_doubling_chain_composes_only_referenced_path_and_caps_visits() {
-    let chain_model = SkpFile::open(common::fixture("vff_doubling_chain.skp"))
+    let chain_model = SkpFile::open(super::common::fixture("vff_doubling_chain.skp"))
         .unwrap()
         .parse(&ParseOptions::default())
         .unwrap();

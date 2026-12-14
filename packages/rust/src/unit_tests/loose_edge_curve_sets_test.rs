@@ -8,11 +8,9 @@
 //   caller then emits the chords the file stores. Every test expecting an arc
 //   is paired with one expecting `None` for a similar-looking case.
 
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::{fixture, read_fixture};
+use super::common::{fixture, read_fixture};
 use openskp::curves::{chain_loose_edges, solve_run_arc, LooseRun, INCHES_TO_M};
 use openskp::internal::{full_parse, GeometryBuilder, RawArcFrame, RawFace};
 use openskp::{CoEdge, CurveArc, EntityId, ParseOptions, SkpFile, Vec3};
@@ -468,7 +466,7 @@ fn a_vff_closed_circle_becomes_two_half_turns() {
 
 #[test]
 fn include_curve_sets_false_omits_curve_sets_and_curve_resources() {
-    let skp = openskp::SkpFile::open(common::fixture("Untitled.skp")).expect("open");
+    let skp = openskp::SkpFile::open(super::common::fixture("Untitled.skp")).expect("open");
     let opts = openskp::ParseOptions::default().with_include_curve_sets(false);
     let baked = skp.build_scene(&opts).expect("baked");
     let instanced = skp.build_instanced_scene(&opts).expect("instanced");

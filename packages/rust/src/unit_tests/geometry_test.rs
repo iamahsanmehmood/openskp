@@ -1,8 +1,6 @@
-mod common;
-
 use std::collections::BTreeMap;
 
-use common::{bytes, concat, f64s, tlv};
+use super::common::{bytes, concat, f64s, tlv};
 use openskp::internal::{
     build_model, collect_definitions, collect_geometry, parse_tlv_recursive, GeometryBuilder,
     RawDefinition, RawParsed,

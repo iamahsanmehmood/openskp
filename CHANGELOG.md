@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Rust: hide internal modules and move white-box tests into the crate (#285)
+
+- `packages/rust/src/lib.rs` now declares the eight implementation modules (`curves`, `earcut`, `face_groups`, `glb_textures`, `instanced_scene_build`, `internal`, `legacy`, `scene_build`) as `pub(crate) mod` instead of `#[doc(hidden)] pub mod`, so none of them leaks into `openskp::*`.
+- Moved 23 white-box test files from `packages/rust/tests/` into `packages/rust/src/unit_tests/` (`#[cfg(test)] mod unit_tests;`), keeping `tests/` for public-API integration tests only and linking those unit tests once instead of as separate test binaries. `tests/public_api_surface_test.rs` verifies all eight module names stay private.
+- `Cargo.toml` excludes `src/unit_tests/` from the published crate; `cargo package --allow-dirty` verified the 143-file package builds without them. Internal re-exports needed only by tests are `#[cfg(test)]`-gated, and dead test-only helpers were removed.
+
 ### Added — Python: face adjacency graph and seeded labelled point clouds (`openskp.build_face_graph`, `openskp.sample_point_cloud`) (#731)
 
 - Added `openskp.build_face_graph(src, *, include_hidden=False, units="m", max_faces=500_000)` (`FaceGraph`, `FaceNode`, `FaceEdge`): builds a deterministic face-adjacency graph with placed faces as nodes (world-space centroid, unit normal, area, hole count, and definition/material/tag labels) and shared edges as links (dihedral angle in radians/degrees, edge length, and SketchUp's `soft`/`smooth`/`hidden` flags), plus GNN-ready `edge_index()`, `node_features()`, `edge_features()`, `to_arrays()`, and `to_dict()`.
