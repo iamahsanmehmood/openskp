@@ -229,7 +229,7 @@ bool _plausibleListTag(Archive ar, Uint8List data, int at) {
 /// (0x8000|slot) and, for slots past 0x7FFF, the big-tag escape (0x7FFF
 /// followed by a u32 of 0x80000000|slot).
 bool isClassRef(Uint8List data, int p, int slot) {
-  if (slot <= 0x7FFF) {
+  if (slot < 0x7FFF) {
     return p + 2 <= data.length && Tlv.readU16(data, p) == (0x8000 | slot);
   }
   return p + 6 <= data.length &&
@@ -371,6 +371,7 @@ class Archive {
   int? currentLoop;
   bool inEntityList = false;
   bool seenLineStyle = false;
+  final Set<int> layerSlots = {};
 
   // Burned store-map indices (see readEdgeUse): the writer maps an
   // annotation's connection points into the store map WITHOUT writing
@@ -505,7 +506,13 @@ class Archive {
     }
     final layCs = classSlot['CLayer'];
     if (layCs != null && isClassRef(data, at, layCs)) return true;
-    return unmatchedClassRef && (tag & 0x8000) != 0 && tag != 0xFFFF;
+    if (unmatchedClassRef) {
+      if ((tag & 0x8000) != 0 && tag != 0xFFFF) return true;
+      if (tag == 0x7FFF && at + 6 <= data.length) {
+        return (Tlv.readU32(data, at + 2) & 0x80000000) != 0;
+      }
+    }
+    return false;
   }
 
   // A tag may point at a line style right after its 21-byte tail: nothing
@@ -524,6 +531,28 @@ class Archive {
     final tag = r.peekU16();
     const cls = 'CCustomLineStyle';
     final probing = walkBase >= (1 << 20);
+    bool matchesClsSlot(int refSlot) {
+      var cs = classSlot[cls];
+      if (cs == null) return false;
+      if (probing) {
+        final cs0 = firstClassSlot[cls];
+        final lay = classSlot['CLayer'];
+        final lay0 = firstClassSlot['CLayer'];
+        if (cs0 != null && cs == cs0 && lay != null && lay0 != null) {
+          cs += lay - lay0;
+        }
+      }
+      return cs == refSlot;
+    }
+    bool matchesObjSlot(int objSlot) {
+      if (probing) return seenLineStyle;
+      final slot = burns.isNotEmpty && objSlot >= burns.first.$1
+          ? _translateRef(objSlot)
+          : objSlot;
+      if (slot == null) return false;
+      final ent = slots[slot];
+      return ent != null && ent.kind == 'obj' && ent.name == cls;
+    }
     if (tag == 0xFFFF) {
       final at = r.pos + 4;
       if (at + 2 + cls.length > data.length ||
@@ -531,21 +560,20 @@ class Archive {
           !_matchesAscii(data, at + 2, cls)) {
         return '';
       }
-    } else if ((tag & 0x8000) != 0) {
-      var cs = classSlot[cls];
-      final lay = classSlot['CLayer'];
-      final lay0 = firstClassSlot['CLayer'];
-      if (cs != null && lay != null && lay0 != null) {
-        cs += lay - lay0;
-      }
-      if (cs != (tag & 0x7FFF)) return '';
-    } else if (tag == 0 || tag == 0x7FFF) {
+    } else if (tag == 0) {
       return '';
-    } else if (probing) {
-      if (!seenLineStyle) return '';
-    } else {
-      final ent = slots[tag];
-      if (ent == null || ent.kind != 'obj' || ent.name != cls) return '';
+    } else if (tag == 0x7FFF) {
+      if (r.pos + 6 > data.length) return '';
+      final big = Tlv.readU32(data, r.pos + 2);
+      if ((big & 0x80000000) != 0) {
+        if (!matchesClsSlot(big & 0x7FFFFFFF)) return '';
+      } else if (!matchesObjSlot(big)) {
+        return '';
+      }
+    } else if ((tag & 0x8000) != 0) {
+      if (!matchesClsSlot(tag & 0x7FFF)) return '';
+    } else if (!matchesObjSlot(tag)) {
+      return '';
     }
     final (_, _, val) = readObject(r, cls);
     return val is LineStyleRec ? val.name : '';
@@ -1060,7 +1088,7 @@ class LegacyReaders {
     final layCls = ar.classSlot['CLayer'];
     final tag = r.peekU16();
     int layer;
-    if (layCls != null && tag == (0x8000 | layCls)) {
+    if (layCls != null && isClassRef(r.data, r.pos, layCls)) {
       ar.readObject(r, 'CLayer');
       layer = 0; // by-object layer: keep the default id
     } else if (tag == 0x7FFF) {
@@ -1069,7 +1097,10 @@ class LegacyReaders {
       if ((big & 0x80000000) != 0) {
         throw LegacyParseError('drawbase layer: unexpected class ${r.ctx()}');
       }
-      layer = 0; // by-object layer (back-ref)
+      final slot = ar.burns.isNotEmpty && big >= ar.burns.first.$1
+          ? ar._translateRef(big)
+          : big;
+      layer = slot != null && ar.layerSlots.contains(slot) ? slot : 0;
     } else {
       layer = r.u16();
     }
@@ -2538,6 +2569,14 @@ class Legacy {
     boot.r.pos = matHdr;
     boot.readObject(boot.r, 'CMaterial');
     final tag = boot.r.peekU16();
+    if (tag == 0x7FFF) {
+      boot.r.u16();
+      final big = boot.r.u32();
+      if ((big & 0x80000000) == 0) {
+        throw LegacyParseError('cannot bootstrap the slot base');
+      }
+      return big & 0x7FFFFFFF;
+    }
     if (tag == 0xFFFF || (tag & 0x8000) == 0) {
       throw LegacyParseError('cannot bootstrap the slot base');
     }
@@ -2720,7 +2759,11 @@ class Legacy {
         continue;
       }
       if (tag != 0xFFFF && (tag & 0x8000) == 0) {
-        break;
+        if (!(tag == 0x7FFF &&
+            r.pos + 6 <= data.length &&
+            (Tlv.readU32(data, r.pos + 2) & 0x80000000) != 0)) {
+          break;
+        }
       }
       final (s, _, v) = ar.readObject(r, 'CLayer');
       if (v == null) continue;
@@ -2728,6 +2771,9 @@ class Legacy {
     }
     // trailing separators (and any layer records past the declared count)
     ar.collectTrailingLayers(layersOut: layers);
+    ar.layerSlots
+      ..clear()
+      ..addAll(layers.map((e) => e.$1));
 
     final (_, dn, __) = ar.readObject(r);
     if (dn != 'CLayer') {

@@ -58,6 +58,11 @@ namespace OpenSkp.Tests
                 new[] { "Tag 0 Tex Dash", "Tag 1 Tex ", "Tag 2 Tex Dot", "Tag 3 Tex Dash", "Tag 4 Plain Dot" },
                 new[] { "", "Dash", "", "Dot", "Dash", "Dot" },
                 Array.Empty<(string, (int, int, int, int))>()),
+            ["sdk_saved_tag_line_styles_over32k_2020.skp"] = new ExpectedModel(
+                true,
+                new[] { "Tag 0 Dash", "Tag 1 Dot", "Tag 2 Dash dot", "Tag 3 Dash", "Tag 4 Plain" },
+                new[] { "", "Dash", "Dot", "Dash dot", "Dash", "" },
+                new[] { ("Paint 0", (10, 20, 30, 255)) }),
         };
 
         private static string ResolveFixturePath(string name)

@@ -52,6 +52,10 @@ const std::vector<ExpectedModel>& models() {
        {"Tag 0 Tex Dash", "Tag 1 Tex ", "Tag 2 Tex Dot", "Tag 3 Tex Dash", "Tag 4 Plain Dot"},
        {"", "Dash", "", "Dot", "Dash", "Dot"},
        {}},
+      {"sdk_saved_tag_line_styles_over32k_2020.skp",
+       {"Tag 0 Dash", "Tag 1 Dot", "Tag 2 Dash dot", "Tag 3 Dash", "Tag 4 Plain"},
+       {"", "Dash", "Dot", "Dash dot", "Dash", ""},
+       {{"Paint 0", {10, 20, 30, 255}}}},
   };
   return kModels;
 }

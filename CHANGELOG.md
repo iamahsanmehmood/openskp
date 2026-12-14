@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Legacy 2019/2020: 32-bit escaped (`0x7FFF`) `CCustomLineStyle`, `CLayer`, and drawbase layer refs past slot 32,766 in all six languages (#514)
+
+- Fixed `read_clayer_line_style` across Python, TypeScript, C++, Rust, .NET, and Dart to decode 32-bit escaped (`0x7FFF` + `u32`) `CCustomLineStyle` class-refs and object back-refs in large (>32,766-slot) SketchUp 2019/2020 classic files instead of treating `0x7FFF` as absent (which failed with `definition-list anchor is CCustomLineStyle, not a layer`).
+- Fixed the single-/no-material slot-base probe (`probe_layer_anchor_bases`) so 3rd+ distinct line styles no longer double-shift `class_slot["CCustomLineStyle"]` after the 2nd style learns the real class slot, and recognized `0x7FFF` escaped class-refs in `clayer_record_at`, the `walk_model` layer loop, `bootstrap_two_materials`, and `is_class_ref` (`slot < 0x7FFF`).
+- Fixed `drawbase` across all six languages to preserve escaped `0x7FFF` layer-table back-refs (keeping every face/edge/instance on its own tag when layer slots exceed `0x7FFE`) and accept escaped `CLayer` class-refs while keeping inline by-object layers on the default layer.
+- Added an SDK-saved neutral SketchUp 2020 fixture (`packages/cpp/tests/fixtures/sdk_saved_tag_line_styles_over32k_2020.skp`, 1 material with >32,766 store-map slots and 3 distinct + 1 shared tag line styles) and regression tests in all six languages.
+
 ### Fixed — Python: pure-Python Mapbox Earcut fallback when `mapbox_earcut` is absent (#285)
 
 - Added a dependency-free pure-Python port of Mapbox Earcut (`packages/python/src/openskp/_earcut.py`, ISC License), mirroring the C++ (`earcut.cpp`) and Rust (`earcut.rs`) ports, and wired `openskp._core.triangulate_face_3d` to use it whenever the compiled `mapbox_earcut` extension is not installed.
