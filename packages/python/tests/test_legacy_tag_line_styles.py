@@ -64,6 +64,12 @@ MODELS = {
         ["", "Dash", "", "Dot", "Dash", "Dot"],
         [],
     ),
+    "sdk_saved_tag_line_styles_over32k_2020.skp": (
+        CPP_FIXTURES,
+        ["Tag 0 Dash", "Tag 1 Dot", "Tag 2 Dash dot", "Tag 3 Dash", "Tag 4 Plain"],
+        ["", "Dash", "Dot", "Dash dot", "Dash", ""],
+        [("Paint 0", (10, 20, 30, 255))],
+    ),
 }
 
 

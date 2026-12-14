@@ -97,6 +97,19 @@ const MODELS: &[ExpectedModel] = &[
         line_styles: &["", "Dash", "", "Dot", "Dash", "Dot"],
         materials: &[],
     },
+    ExpectedModel {
+        name: "sdk_saved_tag_line_styles_over32k_2020.skp",
+        from_cpp_fixtures: true,
+        tags: &[
+            "Tag 0 Dash",
+            "Tag 1 Dot",
+            "Tag 2 Dash dot",
+            "Tag 3 Dash",
+            "Tag 4 Plain",
+        ],
+        line_styles: &["", "Dash", "Dot", "Dash dot", "Dash", ""],
+        materials: &[("Paint 0", [10, 20, 30, 255])],
+    },
 ];
 
 fn resolve_fixture(m: &ExpectedModel) -> PathBuf {

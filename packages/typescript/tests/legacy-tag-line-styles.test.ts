@@ -60,6 +60,12 @@ const MODELS: Record<string, ExpectedModel> = {
     lineStyles: ['', 'Dash', '', 'Dot', 'Dash', 'Dot'],
     materials: [],
   },
+  'sdk_saved_tag_line_styles_over32k_2020.skp': {
+    dir: CPP_FIXTURES,
+    tags: ['Tag 0 Dash', 'Tag 1 Dot', 'Tag 2 Dash dot', 'Tag 3 Dash', 'Tag 4 Plain'],
+    lineStyles: ['', 'Dash', 'Dot', 'Dash dot', 'Dash', ''],
+    materials: [['Paint 0', [10, 20, 30, 255]]],
+  },
 };
 
 function readFixture(dir: string, name: string): Uint8Array {

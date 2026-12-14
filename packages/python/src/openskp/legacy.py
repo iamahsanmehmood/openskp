@@ -156,6 +156,7 @@ class _Archive:
         self.in_entity_list = False
         self._as_item = False
         self.seen_line_style = False  # a CCustomLineStyle has been read
+        self.layer_slots: set = set()  # slots of CLayer records in the layer table
         # Burned store-map indices (see _read_edgeuse): the writer maps an
         # annotation's connection points into the store map WITHOUT writing
         # bytes, so file back-references beyond each burn run ahead of the
@@ -318,7 +319,12 @@ class _Archive:
         lay_cs = self.class_slot.get('CLayer')
         if lay_cs is not None and _is_class_ref(self.data, at, lay_cs):
             return True
-        return unmatched_class_ref and (tag & 0x8000) != 0 and tag != 0xFFFF
+        if unmatched_class_ref:
+            if (tag & 0x8000) != 0 and tag != 0xFFFF:
+                return True
+            if tag == 0x7FFF and at + 6 <= len(self.data):
+                return (struct.unpack_from('<I', self.data, at + 2)[0] & 0x80000000) != 0
+        return False
 
     # A tag may point at a line style right after its 21-byte tail: nothing
     # (u16 0) for a plain tag, the style written in full on first use (a new
@@ -337,27 +343,51 @@ class _Archive:
         tag = r.peek_u16()
         cls = 'CCustomLineStyle'
         probing = self.walk_base >= (1 << 20)
+
+        def _matches_cls_slot(ref_slot: int) -> bool:
+            cs = self.class_slot.get(cls)
+            if cs is None:
+                return False
+            if probing:
+                cs0 = self.first_class_slot.get(cls)
+                lay = self.class_slot.get('CLayer')
+                lay0 = self.first_class_slot.get('CLayer')
+                if cs0 is not None and cs == cs0 and lay is not None and lay0 is not None:
+                    cs += lay - lay0
+            return cs == ref_slot
+
+        def _matches_obj_slot(obj_slot: int) -> bool:
+            if probing:
+                return self.seen_line_style
+            slot = (self._translate_ref(obj_slot)
+                    if self.burns and obj_slot >= self.burns[0][0]
+                    else obj_slot)
+            if slot is None:
+                return False
+            ent = self.slots.get(slot)
+            return ent is not None and ent[0] == 'obj' and ent[1] == cls
+
         if tag == 0xFFFF:
             at = r.pos + 4
             if (self.data[at:at + 2] != struct.pack('<H', len(cls))
                     or self.data[at + 2:at + 2 + len(cls)] != cls.encode('ascii')):
                 return ''
-        elif tag & 0x8000:
-            cs = self.class_slot.get(cls)
-            lay, lay0 = self.class_slot.get('CLayer'), self.first_class_slot.get('CLayer')
-            if cs is not None and lay is not None and lay0 is not None:
-                cs += lay - lay0
-            if cs != (tag & 0x7FFF):
-                return ''
-        elif tag == 0 or tag == 0x7FFF:
+        elif tag == 0:
             return ''
-        elif probing:
-            if not self.seen_line_style:
+        elif tag == 0x7FFF:
+            if r.pos + 6 > len(self.data):
                 return ''
-        else:
-            ent = self.slots.get(tag)
-            if ent is None or ent[0] != 'obj' or ent[1] != cls:
+            big = struct.unpack_from('<I', self.data, r.pos + 2)[0]
+            if big & 0x80000000:
+                if not _matches_cls_slot(big & 0x7FFFFFFF):
+                    return ''
+            elif not _matches_obj_slot(big):
                 return ''
+        elif tag & 0x8000:
+            if not _matches_cls_slot(tag & 0x7FFF):
+                return ''
+        elif not _matches_obj_slot(tag):
+            return ''
         _, _, val = self.read_object(r, expect=cls)
         return val['name'] if isinstance(val, dict) and val.get('name') else ''
 
@@ -614,7 +644,7 @@ def _drawbase(ar, r):
     # refs escape anyway.)
     lay_cls = ar.class_slot.get('CLayer')
     tag = r.peek_u16()
-    if lay_cls is not None and tag == (0x8000 | lay_cls):
+    if lay_cls is not None and _is_class_ref(r.data, r.pos, lay_cls):
         ar.read_object(r, expect='CLayer')
         layer = 0                    # by-object layer: keep the default id
     elif tag == 0x7FFF:
@@ -622,7 +652,13 @@ def _drawbase(ar, r):
         big = r.u32()
         if big & 0x80000000:
             raise LegacyParseError(f"drawbase layer: unexpected class {r.ctx()}")
-        layer = 0                    # by-object layer (back-ref)
+        slot = (ar._translate_ref(big)
+                if ar.burns and big >= ar.burns[0][0]
+                else big)
+        # Escaped back-ref to a layer-table CLayer (slots >= 0x7FFF) keeps its
+        # slot id so entities stay on their tag; a back-ref to an inline
+        # by-object CLayer stays 0 (default layer).
+        layer = slot if (slot is not None and slot in ar.layer_slots) else 0
     else:
         layer = r.u16()
     if ar.ver < _FIRST_V4:
@@ -2344,6 +2380,12 @@ def _bootstrap_two_materials(data: bytes, ver: int, mat_hdr: int) -> int:
     boot.r.pos = mat_hdr
     boot.read_object(boot.r, expect='CMaterial')
     tag = boot.r.peek_u16()
+    if tag == 0x7FFF:
+        boot.r.u16()
+        big = boot.r.u32()
+        if not (big & 0x80000000):
+            raise LegacyParseError("cannot bootstrap the slot base")
+        return big & 0x7FFFFFFF
     if tag == 0xFFFF or not (tag & 0x8000):
         raise LegacyParseError("cannot bootstrap the slot base")
     return tag & 0x7FFF
@@ -2450,13 +2492,16 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
             r.pos += 2
             continue
         if tag != 0xFFFF and not (tag & 0x8000):
-            break
+            if not (tag == 0x7FFF and r.pos + 6 <= len(data)
+                    and (struct.unpack_from('<I', data, r.pos + 2)[0] & 0x80000000)):
+                break
         s, _, v = ar.read_object(r, expect='CLayer')
         if v is None:
             continue
         layers.append((s, v))
     # trailing separators (and any layer records past the declared count)
     ar._collect_trailing_layers(r, layers_out=layers)
+    ar.layer_slots = {s for s, _ in layers}
 
     # definition list: object pointer to the ACTIVE layer, then count
     _, dn, _ = ar.read_object(r)
