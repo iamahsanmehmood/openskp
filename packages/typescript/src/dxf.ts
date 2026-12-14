@@ -1,4 +1,4 @@
-import { SkpScene, getSurfacePrimitives } from './model';
+import { SkpScene, getSurfacePrimitives, worldPositions } from './model';
 import { nodeFs, nodePath } from './node-builtins';
 
 declare const process: any;
@@ -535,19 +535,20 @@ export function toDXF(
   const layerNames = new Map<string | Uint8Array, string>();
   const usedNames = new Set<string>(['0', 'defpoints']);
   for (const prim of prims) {
+    const positions = worldPositions(prim);
     if (prim.indices.length === 0) continue;
-    if (prim.positions.length % 3 !== 0 || prim.indices.length % 3 !== 0) {
+    if (positions.length % 3 !== 0 || prim.indices.length % 3 !== 0) {
       throw new Error('DXF mesh has incomplete coordinates or triangles');
     }
-    const vertCount = prim.positions.length / 3;
+    const vertCount = positions.length / 3;
     for (let i = 0; i < prim.indices.length; i++) {
       const idx = prim.indices[i];
       if (idx < 0 || idx >= vertCount) {
         throw new Error('DXF mesh index is outside the vertex array');
       }
     }
-    for (let i = 0; i < prim.positions.length; i++) {
-      if (!Number.isFinite(prim.positions[i] * scale)) {
+    for (let i = 0; i < positions.length; i++) {
+      if (!Number.isFinite(positions[i] * scale)) {
         throw new Error('DXF mesh coordinates must be finite');
       }
     }
@@ -608,6 +609,7 @@ export function toDXF(
   const fmt6 = (v: number): string => (Object.is(v, -0) ? '-0.000000' : v.toFixed(6));
 
   for (const prim of prims) {
+    const positions = worldPositions(prim);
     const triCount = Math.floor(prim.indices.length / 3);
     if (triCount === 0) continue;
     const rawName: string | Uint8Array =
@@ -619,7 +621,7 @@ export function toDXF(
 
     // Polyface counts (71/72) and vertex indices (71-74) are signed
     // 16-bit fields. Larger meshes use independent 3DFACE triangles.
-    const vCount = Math.floor(prim.positions.length / 3);
+    const vCount = Math.floor(positions.length / 3);
     if (mode === 'polyface' && vCount <= 32767 && triCount <= 32767) {
       // Structure verified against real ezdxf's own render_polyface() output
       // byte-for-byte, not guessed: face-record VERTEX entries carry a
@@ -637,9 +639,9 @@ export function toDXF(
         ' 70', '64', ' 71', vCount.toString(), ' 72', triCount.toString()
       );
       for (let i = 0; i < vCount; i++) {
-        const vx = fmt6(prim.positions[i * 3] * scale);
-        const vy = fmt6(prim.positions[i * 3 + 1] * scale);
-        const vz = fmt6(prim.positions[i * 3 + 2] * scale);
+        const vx = fmt6(positions[i * 3] * scale);
+        const vy = fmt6(positions[i * 3 + 1] * scale);
+        const vz = fmt6(positions[i * 3 + 2] * scale);
         lines.push(
           '  0', 'VERTEX', '  5', nextHandle(), '330', '17', '100', 'AcDbEntity', '  8', layerName,
           '100', 'AcDbVertex', '100', 'AcDbPolyFaceMeshVertex',
@@ -664,17 +666,17 @@ export function toDXF(
         const idx1 = prim.indices[i * 3 + 1];
         const idx2 = prim.indices[i * 3 + 2];
 
-        const v0x = fmt6(prim.positions[idx0 * 3] * scale);
-        const v0y = fmt6(prim.positions[idx0 * 3 + 1] * scale);
-        const v0z = fmt6(prim.positions[idx0 * 3 + 2] * scale);
+        const v0x = fmt6(positions[idx0 * 3] * scale);
+        const v0y = fmt6(positions[idx0 * 3 + 1] * scale);
+        const v0z = fmt6(positions[idx0 * 3 + 2] * scale);
 
-        const v1x = fmt6(prim.positions[idx1 * 3] * scale);
-        const v1y = fmt6(prim.positions[idx1 * 3 + 1] * scale);
-        const v1z = fmt6(prim.positions[idx1 * 3 + 2] * scale);
+        const v1x = fmt6(positions[idx1 * 3] * scale);
+        const v1y = fmt6(positions[idx1 * 3 + 1] * scale);
+        const v1z = fmt6(positions[idx1 * 3 + 2] * scale);
 
-        const v2x = fmt6(prim.positions[idx2 * 3] * scale);
-        const v2y = fmt6(prim.positions[idx2 * 3 + 1] * scale);
-        const v2z = fmt6(prim.positions[idx2 * 3 + 2] * scale);
+        const v2x = fmt6(positions[idx2 * 3] * scale);
+        const v2y = fmt6(positions[idx2 * 3 + 1] * scale);
+        const v2z = fmt6(positions[idx2 * 3 + 2] * scale);
 
         lines.push(
           '  0', '3DFACE', '  5', nextHandle(), '330', '17', '100', 'AcDbEntity', '  8', layerName,

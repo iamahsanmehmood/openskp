@@ -635,6 +635,9 @@ export interface MeshMetadata {
   definitionName: string;
   layer: string;
   positionMm: [number, number, number];
+  /** Metres, Y-up, float64: the offset this mesh's stored positions are
+   * relative to. Add it back to get world space. See {@link GlbPrimitive.origin}. */
+  origin?: [number, number, number];
   properties: Record<string, string>;
   /** See InstanceNode.attributeDictionaries. */
   attributeDictionaries: Record<string, Record<string, string>>;
@@ -675,6 +678,67 @@ export interface GlbPrimitive {
    * front copies sit in another primitive). They exist only to show the
    * model's back face colour from behind; see {@link SkpScene.surfacePrimitives}. */
   unpaintedBack?: boolean;
+  /** Metres, Y-up, float64: the offset {@link positions} is stored relative to.
+   * Non-zero only for meshes whose bounds centre sits further than
+   * {@link MESH_ORIGIN_THRESHOLD_M} from the world origin (openskp#834). */
+  origin?: [number, number, number];
+}
+
+/** Threshold (metres) beyond which meshes are stored relative to a per-mesh
+ * float64 origin so float32 vertex buffers keep millimetre precision (openskp#834). */
+export const MESH_ORIGIN_THRESHOLD_M = 100.0;
+
+/** Round to nearest integer with ties-to-even (matching Python's `round()`), normalizing -0 to 0. */
+export function roundHalfEven(v: number): number {
+  const f = Math.floor(v);
+  const diff = v - f;
+  let r: number;
+  if (diff < 0.5) r = f;
+  else if (diff > 0.5) r = f + 1;
+  else r = f % 2 === 0 ? f : f + 1;
+  return r === 0 ? 0 : r;
+}
+
+/** Compute the float64 per-mesh origin (Y-up metres) from float64 Y-up metre vertices. */
+export function computeMeshOrigin(
+  worldVerts: readonly [number, number, number][]
+): [number, number, number] {
+  if (worldVerts.length === 0) return [0, 0, 0];
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < worldVerts.length; i++) {
+    const v = worldVerts[i];
+    if (v[0] < minX) minX = v[0];
+    if (v[0] > maxX) maxX = v[0];
+    if (v[1] < minY) minY = v[1];
+    if (v[1] > maxY) maxY = v[1];
+    if (v[2] < minZ) minZ = v[2];
+    if (v[2] > maxZ) maxZ = v[2];
+  }
+  const cx = (minX + maxX) / 2.0;
+  const cy = (minY + maxY) / 2.0;
+  const cz = (minZ + maxZ) / 2.0;
+  if (Math.max(Math.abs(cx), Math.abs(cy), Math.abs(cz)) <= MESH_ORIGIN_THRESHOLD_M) {
+    return [0, 0, 0];
+  }
+  return [roundHalfEven(cx), roundHalfEven(cy), roundHalfEven(cz)];
+}
+
+/** Return *prim*'s vertex positions with its per-mesh origin added back (float64
+ * when non-zero; returns `prim.positions` unchanged when the origin is zero). */
+export function worldPositions(prim: GlbPrimitive): Float32Array | Float64Array {
+  const origin = prim.origin;
+  if (!origin || (origin[0] === 0 && origin[1] === 0 && origin[2] === 0)) {
+    return prim.positions;
+  }
+  const [ox, oy, oz] = origin;
+  const world = new Float64Array(prim.positions.length);
+  for (let i = 0; i < prim.positions.length; i += 3) {
+    world[i] = prim.positions[i] + ox;
+    world[i + 1] = prim.positions[i + 1] + oy;
+    world[i + 2] = prim.positions[i + 2] + oz;
+  }
+  return world;
 }
 
 /**
@@ -1509,25 +1573,32 @@ export function buildSceneFromParsed(
         };
 
         const scale = 0.0254;
+        const worldVerts: [number, number, number][] = new Array(group.localVerts.length);
+        for (let i = 0; i < group.localVerts.length; i++) {
+          const pt = transformPoint(currentMatrix, group.localVerts[i]);
+          worldVerts[i] = [pt[0] * scale, pt[2] * scale, -pt[1] * scale];
+        }
+        const origin = computeMeshOrigin(worldVerts);
+        meshIndex[geomName].origin = origin;
+        const [ox, oy, oz] = origin;
+
         const positions = new Float32Array(group.localVerts.length * 3);
         const normals = new Float32Array(group.localVerts.length * 3);
         const uvs = new Float32Array(group.localVerts.length * 2);
         const vertexNormalsAccum = group.normalsAccum;
 
         for (let i = 0; i < group.localVerts.length; i++) {
-          const v = group.localVerts[i];
-          const pt = transformPoint(currentMatrix, v);
-          positions[i * 3] = pt[0] * scale;
-          positions[i * 3 + 1] = pt[2] * scale;
-          positions[i * 3 + 2] = -pt[1] * scale;
+          const w = worldVerts[i];
+          positions[i * 3] = w[0] - ox;
+          positions[i * 3 + 1] = w[1] - oy;
+          positions[i * 3 + 2] = w[2] - oz;
 
-          // Read back out of the Float32Array rather than using the float64
-          // values above: bounds must describe the vertex data as STORED, so
-          // that a consumer sweeping `positions` itself gets the identical
-          // answer rather than one off by a float32 ulp.
-          const wx = positions[i * 3];
-          const wy = positions[i * 3 + 1];
-          const wz = positions[i * 3 + 2];
+          // Read back out of the Float32Array and add the float64 origin back:
+          // when origin is zero this is the exact Float32Array value; when
+          // non-zero it yields accurate world-space bounds.
+          const wx = positions[i * 3] + ox;
+          const wy = positions[i * 3 + 1] + oy;
+          const wz = positions[i * 3 + 2] + oz;
 
           if (wx < boundsMin[0]) boundsMin[0] = wx;
           if (wy < boundsMin[1]) boundsMin[1] = wy;
@@ -1586,6 +1657,7 @@ export function buildSceneFromParsed(
           materialIndex,
           geomName,
           unpaintedBack: group.unpaintedBack,
+          origin,
         });
       }
     }

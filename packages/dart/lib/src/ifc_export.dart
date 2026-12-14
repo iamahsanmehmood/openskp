@@ -142,8 +142,8 @@ double _weldCoord(double v) {
   return r == 0.0 ? 0.0 : r;
 }
 
-bool _meshIsClosed(GlbPrimitive prim) {
-  final vCount = prim.positions.length ~/ 3;
+bool _meshIsClosed(GlbPrimitive prim, List<double> positions) {
+  final vCount = positions.length ~/ 3;
   final triCount = prim.indices.length ~/ 3;
   if (vCount == 0 || triCount == 0) return false;
 
@@ -151,9 +151,9 @@ bool _meshIsClosed(GlbPrimitive prim) {
   final remap = List<int>.filled(vCount, 0);
   for (var i = 0; i < vCount; i++) {
     final key = (
-      _weldCoord(prim.positions[i * 3]),
-      _weldCoord(prim.positions[i * 3 + 1]),
-      _weldCoord(prim.positions[i * 3 + 2]),
+      _weldCoord(positions[i * 3]),
+      _weldCoord(positions[i * 3 + 1]),
+      _weldCoord(positions[i * 3 + 2]),
     );
     remap[i] = weld.putIfAbsent(key, () => weld.length);
   }
@@ -575,8 +575,9 @@ String toIfc(
   }
 
   for (final prim in scene.surfacePrimitives) {
+    final positions = worldPositions(prim);
     final triCount = prim.indices.length ~/ 3;
-    final vCount = prim.positions.length ~/ 3;
+    final vCount = positions.length ~/ 3;
     if (triCount == 0 || vCount == 0) continue;
 
     final meta = scene.meshIndex[prim.geomName];
@@ -595,9 +596,9 @@ String toIfc(
     final ptCoords = <String>[];
     for (var i = 0; i < vCount; i++) {
       ptCoords.add(_ifcCoord(
-        prim.positions[i * 3],
-        prim.positions[i * 3 + 1],
-        prim.positions[i * 3 + 2],
+        positions[i * 3],
+        positions[i * 3 + 1],
+        positions[i * 3 + 2],
         scale,
       ));
     }
@@ -616,7 +617,7 @@ String toIfc(
         faceIndices.add('($idx0,$idx1,$idx2)');
       }
 
-      final closed = _meshIsClosed(prim) ? '.T.' : '.F.';
+      final closed = _meshIsClosed(prim, positions) ? '.T.' : '.F.';
       faceSetId = nextId();
       lines.add(
           '#$faceSetId=IFCTRIANGULATEDFACESET(#$ptListId,\$,$closed,(${faceIndices.join(',')}),\$);');

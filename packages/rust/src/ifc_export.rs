@@ -513,8 +513,8 @@ fn write_pset(
 
 /// Python's `round(v, 6)` as a hashable key: the double nearest the
 /// correctly rounded 6-dp decimal, with -0.0 folded into 0.0.
-fn weld_key(v: f32) -> u64 {
-    let rounded = crate::curves::round6(f64::from(v));
+fn weld_key(v: f64) -> u64 {
+    let rounded = crate::curves::round6(v);
     (rounded + 0.0).to_bits()
 }
 
@@ -524,10 +524,9 @@ fn weld_key(v: f32) -> u64 {
 /// edge has to be used by exactly two triangles. A boundary edge, or an edge
 /// shared by three or more triangles, makes it open. An index out of range
 /// makes it open too.
-fn mesh_is_closed(prim: &GlbPrimitive) -> bool {
+fn mesh_is_closed(prim: &GlbPrimitive, positions: &[f64]) -> bool {
     let mut weld: HashMap<[u64; 3], u32> = HashMap::new();
-    let remap: Vec<u32> = prim
-        .positions
+    let remap: Vec<u32> = positions
         .as_chunks::<3>()
         .0
         .iter()
@@ -970,8 +969,9 @@ pub fn to_ifc(
     }
 
     for prim in scene.surface_primitives() {
+        let positions = crate::scene::world_positions(prim);
         let tri_count = prim.indices.len() / 3;
-        let v_count = prim.positions.len() / 3;
+        let v_count = positions.len() / 3;
         if tri_count == 0 || v_count == 0 {
             continue;
         }
@@ -1008,16 +1008,11 @@ pub fn to_ifc(
 
         let (face_set_id, body_rep_type) = if !is_ifc2x3 {
             let mut pt_list = String::new();
-            for (i, p) in prim.positions.as_chunks::<3>().0.iter().enumerate() {
+            for (i, p) in positions.as_chunks::<3>().0.iter().enumerate() {
                 if i > 0 {
                     pt_list.push(',');
                 }
-                pt_list.push_str(&ifc_coord(
-                    f64::from(p[0]),
-                    f64::from(p[1]),
-                    f64::from(p[2]),
-                    scale,
-                )?);
+                pt_list.push_str(&ifc_coord(p[0], p[1], p[2], scale)?);
             }
             let pt_list_id = w.id();
             w.line(format_args!(
@@ -1040,7 +1035,11 @@ pub fn to_ifc(
 
             // `Closed` is an IfcBoolean (`.T.`/`.F.` in IFC4, not IFC2x's
             // `.TRUE.`), and it is computed rather than claimed.
-            let closed = if mesh_is_closed(prim) { ".T." } else { ".F." };
+            let closed = if mesh_is_closed(prim, &positions) {
+                ".T."
+            } else {
+                ".F."
+            };
             let face_set_id = w.id();
             w.line(format_args!(
                 "#{face_set_id}=IFCTRIANGULATEDFACESET(#{pt_list_id},$,{closed},({faces}),$);"
@@ -1050,8 +1049,8 @@ pub fn to_ifc(
             let mut coord_to_uid: HashMap<String, usize> = HashMap::with_capacity(v_count);
             let mut unique_coords: Vec<String> = Vec::with_capacity(v_count);
             let mut v_to_uid: Vec<usize> = Vec::with_capacity(v_count);
-            for p in prim.positions.as_chunks::<3>().0 {
-                let c_str = ifc_coord(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]), scale)?;
+            for p in positions.as_chunks::<3>().0 {
+                let c_str = ifc_coord(p[0], p[1], p[2], scale)?;
                 let uid = match coord_to_uid.get(&c_str) {
                     Some(&u) => u,
                     None => {

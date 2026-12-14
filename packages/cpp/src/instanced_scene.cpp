@@ -81,6 +81,10 @@ std::array<double, 16> mul4(const std::array<double, 16>& a, const std::array<do
   return out;
 }
 
+std::array<double, 16> translation4(const std::array<double, 3>& t) {
+  return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t[0], t[1], t[2], 1};
+}
+
 struct ByteContentKeyer {
   std::unordered_map<const ByteBuffer*, std::size_t> by_ptr;
   std::unordered_map<std::uint64_t, std::vector<std::size_t>> buckets;
@@ -307,6 +311,30 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
                                 FaceGroupContext{texture_index_for, fallback, fallback_back,
                                                  inherited_material, use_face_tag_colors, o});
 
+    double r_min_x = std::numeric_limits<double>::infinity();
+    double r_min_y = std::numeric_limits<double>::infinity();
+    double r_min_z = std::numeric_limits<double>::infinity();
+    double r_max_x = -std::numeric_limits<double>::infinity();
+    double r_max_y = -std::numeric_limits<double>::infinity();
+    double r_max_z = -std::numeric_limits<double>::infinity();
+    for (auto& kv : groups) {
+      auto& g = kv.second;
+      if (g.tris.empty()) continue;
+      for (const auto& v : g.verts) {
+        const double lx = v[0] * kInchesToM;
+        const double ly = v[2] * kInchesToM;
+        const double lz = -v[1] * kInchesToM;
+        if (lx < r_min_x) r_min_x = lx;
+        if (lx > r_max_x) r_max_x = lx;
+        if (ly < r_min_y) r_min_y = ly;
+        if (ly > r_max_y) r_max_y = ly;
+        if (lz < r_min_z) r_min_z = lz;
+        if (lz > r_max_z) r_max_z = lz;
+      }
+    }
+    const auto resource_origin =
+        compute_mesh_origin_from_bounds(r_min_x, r_max_x, r_min_y, r_max_y, r_min_z, r_max_z);
+
     std::vector<LocalPrimitive> primitives;
     for (auto& kv : groups) {
       auto& g = kv.second;
@@ -321,11 +349,11 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
         const auto i = m.second;
         const auto& v = g.verts[i];
         // Local space, so no instance matrix is applied - only the
-        // inches->metres scale and SketchUp Z-up -> glTF Y-up axis swap,
-        // the same fixed conventions the baked path applies.
-        prim.positions[i * 3] = float(v[0] * kInchesToM);
-        prim.positions[i * 3 + 1] = float(v[2] * kInchesToM);
-        prim.positions[i * 3 + 2] = float(-v[1] * kInchesToM);
+        // inches->metres scale, SketchUp Z-up -> glTF Y-up axis swap, and the
+        // definition's per-mesh origin shift when far from the local origin.
+        prim.positions[i * 3] = static_cast<float>(v[0] * kInchesToM - resource_origin[0]);
+        prim.positions[i * 3 + 1] = static_cast<float>(v[2] * kInchesToM - resource_origin[1]);
+        prim.positions[i * 3 + 2] = static_cast<float>(-v[1] * kInchesToM - resource_origin[2]);
         prim.uvs[i * 2] = g.uvs[i][0];
         prim.uvs[i * 2 + 1] = g.uvs[i][1];
 
@@ -366,6 +394,7 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
     resource.definition_name = defname;
     resource.variant_key = key;
     resource.primitives = std::move(primitives);
+    resource.origin = resource_origin;
     const auto index = scene.mesh_resources.size();
     resource_index_by_key.emplace(key, index);
     const auto id = resource.id;
@@ -483,6 +512,29 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
         }
       }
 
+      if (node.mesh_resource_id) {
+        for (const auto& res : scene.mesh_resources) {
+          if (res.id == *node.mesh_resource_id) {
+            node.mesh_origin = res.origin;
+            break;
+          }
+        }
+        if (is_non_zero_origin(node.mesh_origin)) {
+          // The resource's positions are relative to mesh_origin, so the node
+          // translates by it before its own placement transform. Children
+          // inherit node.matrix, so undo that shift on each direct child first
+          // so nested components stay in place (openskp#903).
+          node.matrix = mul4(node.matrix, translation4(node.mesh_origin));
+          if (!node.children.empty()) {
+            const auto undo =
+                translation4({-node.mesh_origin[0], -node.mesh_origin[1], -node.mesh_origin[2]});
+            for (auto& child : node.children) {
+              child.matrix = mul4(undo, child.matrix);
+            }
+          }
+        }
+      }
+
       nodes.push_back(std::move(node));
       if (++instance_counter % progress_interval == 0)
         emit_progress(o, ParseStage::build_scene, instance_counter, instance_counter);
@@ -505,14 +557,36 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
   scene.unread_root_entities = p.unread_root_entities;
   scene.pages = build_pages(p);
 
+  std::array<double, 3> root_mesh_origin{0.0, 0.0, 0.0};
+  if (root_mesh_resource_id) {
+    for (const auto& res : scene.mesh_resources) {
+      if (res.id == *root_mesh_resource_id) {
+        root_mesh_origin = res.origin;
+        break;
+      }
+    }
+  }
+  auto root_matrix = kIdentityGltf;
+  if (is_non_zero_origin(root_mesh_origin)) {
+    root_matrix = translation4(root_mesh_origin);
+    if (!root_children.empty()) {
+      const auto undo =
+          translation4({-root_mesh_origin[0], -root_mesh_origin[1], -root_mesh_origin[2]});
+      for (auto& child : root_children) {
+        child.matrix = mul4(undo, child.matrix);
+      }
+    }
+  }
+
   scene.scene_hierarchy = InstancedNode{};
   scene.scene_hierarchy.name = "ROOT";
   scene.scene_hierarchy.definition_name = "ROOT_MODEL";
   scene.scene_hierarchy.layer = "Layer0";
-  scene.scene_hierarchy.matrix = kIdentityGltf;
+  scene.scene_hierarchy.matrix = root_matrix;
   scene.scene_hierarchy.hidden = false;
   scene.scene_hierarchy.mesh_resource_id = root_mesh_resource_id;
   scene.scene_hierarchy.curve_resource_id = root_curve_resource_id;
+  scene.scene_hierarchy.mesh_origin = root_mesh_origin;
   scene.scene_hierarchy.children = std::move(root_children);
 
   // Bounds of the scene AS PLACED: walk the tree, transform each

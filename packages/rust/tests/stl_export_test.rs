@@ -19,6 +19,7 @@ fn box_scene() -> Scene {
         indices: vec![0, 1, 2],
         back_triangles: Vec::new(),
         unpainted_back: false,
+        origin: [0.0; 3],
     });
     scene
 }
@@ -334,6 +335,7 @@ fn stl_handles_duplicate_and_out_of_range_back_triangles() {
         indices: vec![0, 1, 2, 0, 2, 1],
         back_triangles: vec![1, 1, 99],
         unpainted_back: false,
+        origin: [0.0; 3],
     });
     let bin = to_stl_binary(&scene, 1.0);
     let tris = parse_binary_stl_triangles(&bin);

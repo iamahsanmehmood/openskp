@@ -103,8 +103,8 @@ pub use observability::{
 pub use parser::{build_instanced_scene, build_scene, parse_skp, SkpFile};
 pub use ply_export::{export_ply, to_ply_ascii, to_ply_binary};
 pub use scene::{
-    CurveArc, CurveSetMetadata, GlbPrimitive, GltfMaterial, InstanceNode, MeshMetadata,
-    PbrMetallicRoughness, Scene, SceneTexture,
+    world_positions, CurveArc, CurveSetMetadata, GlbPrimitive, GltfMaterial, InstanceNode,
+    MeshMetadata, PbrMetallicRoughness, Scene, SceneTexture, MESH_ORIGIN_THRESHOLD_M,
 };
 pub use stl_export::{export_stl, to_stl_ascii, to_stl_binary};
 pub use triangulator::{compute_face_normal, triangulate_face_3d};

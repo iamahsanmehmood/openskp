@@ -36,6 +36,7 @@ fn make_box_resource(id: &str) -> InstancedMeshResource {
         definition_name: "Box".to_string(),
         variant_key: "1|255,255,255".to_string(),
         primitives: vec![prim],
+        origin: [0.0; 3],
     }
 }
 
@@ -227,6 +228,7 @@ fn scene_with_one_primitive(prim: LocalPrimitive, mesh_id: &str) -> InstancedSce
             definition_name: "BigMesh".to_string(),
             variant_key: "1|255,255,255".to_string(),
             primitives: vec![prim],
+            origin: [0.0; 3],
         }],
         gltf_materials: vec![GltfMaterial::default()],
         scene_hierarchy: root(vec![leaf("Big", mesh_id)]),
@@ -383,6 +385,7 @@ fn an_odd_material_count_round_trips_colors_exactly() {
                 back_triangles: Vec::new(),
                 unpainted_back: false,
             }],
+            origin: [0.0; 3],
         });
         let mut gm = GltfMaterial::default();
         gm.pbr_metallic_roughness.base_color_factor = *color;
@@ -788,6 +791,7 @@ fn follows_representation_id_not_its_vector_position_for_shell_lookup() {
             back_triangles: Vec::new(),
             unpainted_back: false,
         }],
+        origin: [0.0; 3],
     };
     let mut scene = box_scene(vec![
         leaf("Item_Box", "mesh_0"),

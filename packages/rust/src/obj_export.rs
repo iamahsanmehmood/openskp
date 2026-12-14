@@ -114,8 +114,9 @@ pub fn to_obj(scene: &Scene, mtl_filename: &str) -> String {
 
     for prim in surface {
         let _ = writeln!(s, "o {}", prim.geom_name);
-        let vert_count = prim.positions.len() / 3;
-        for p in prim.positions.as_chunks::<3>().0 {
+        let positions = crate::scene::world_positions(prim);
+        let vert_count = positions.len() / 3;
+        for p in positions.as_chunks::<3>().0 {
             let _ = writeln!(s, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
         }
         let uv_count = prim.uvs.len() / 2;

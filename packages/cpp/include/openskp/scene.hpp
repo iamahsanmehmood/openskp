@@ -42,6 +42,10 @@ struct MeshMetadata {
   // the instance that placed this mesh's definition, matching `name`
   // and `properties` above (see build_scene_raw's deferred backfill).
   std::map<std::string, std::map<std::string, std::string>> attribute_dictionaries;
+  // Per-mesh origin in world-space metres (Y-up, float64) that the
+  // corresponding GlbPrimitive::positions are stored relative to; {0, 0, 0}
+  // for meshes within kMeshOriginThresholdM of the origin.
+  std::array<double, 3> origin{0.0, 0.0, 0.0};
 };
 
 struct GlbPrimitive {
@@ -65,7 +69,20 @@ struct GlbPrimitive {
   // Triangle offsets for separately emitted back sides. Kept at the end so
   // existing positional aggregate initializers remain valid.
   std::vector<std::uint32_t> back_triangles;
+  // Per-mesh origin in world-space metres (Y-up, float64) that `positions`
+  // are stored relative to; {0, 0, 0} for meshes near the origin. Kept at
+  // the end so existing positional aggregate initializers remain valid.
+  std::array<double, 3> origin{0.0, 0.0, 0.0};
 };
+
+/// Distance (metres along any axis) past which a mesh's float32 positions are
+/// stored relative to a float64 per-mesh origin so far-from-origin coordinates
+/// keep millimetre precision.
+inline constexpr double kMeshOriginThresholdM = 100.0;
+
+/// Returns `prim`'s vertex positions in float64 world metres (Y-up), adding
+/// `prim.origin` back to `prim.positions`.
+OPENSKP_EXPORT std::vector<double> world_positions(const GlbPrimitive& prim);
 
 struct PbrMetallicRoughness {
   /// The SketchUp colour divided by 255: sRGB, 0 to 1, not glTF's linear values, although the

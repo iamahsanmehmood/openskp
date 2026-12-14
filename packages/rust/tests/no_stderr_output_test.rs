@@ -30,6 +30,7 @@ fn make_circle_extrusion_frag() -> Vec<u8> {
         definition_name: "Box".to_string(),
         variant_key: "1|255,255,255".to_string(),
         primitives: vec![prim],
+        origin: [0.0; 3],
     };
     let leaf = InstancedNode {
         name: "Box1".to_string(),

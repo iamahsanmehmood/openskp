@@ -153,12 +153,13 @@ namespace OpenSkp
             {
                 sb.Append($"o {prim.GeomName}").Append('\n');
 
-                int vertCount = prim.Positions.Length / 3;
+                double[] positions = Scene.WorldPositions(prim);
+                int vertCount = positions.Length / 3;
                 for (int i = 0; i < vertCount; i++)
                 {
-                    string x = prim.Positions[i * 3].ToString("F6", CultureInfo.InvariantCulture);
-                    string y = prim.Positions[i * 3 + 1].ToString("F6", CultureInfo.InvariantCulture);
-                    string z = prim.Positions[i * 3 + 2].ToString("F6", CultureInfo.InvariantCulture);
+                    string x = positions[i * 3].ToString("F6", CultureInfo.InvariantCulture);
+                    string y = positions[i * 3 + 1].ToString("F6", CultureInfo.InvariantCulture);
+                    string z = positions[i * 3 + 2].ToString("F6", CultureInfo.InvariantCulture);
                     sb.Append($"v {x} {y} {z}").Append('\n');
                 }
 

@@ -49,6 +49,7 @@ fn flat_triangle() -> GlbPrimitive {
         geom_name: "triangle".into(),
         back_triangles: Vec::new(),
         unpainted_back: false,
+        origin: [0.0; 3],
     }
 }
 
@@ -70,6 +71,7 @@ fn triangle_scene() -> Scene {
         geom_name: "triangle".into(),
         back_triangles: Vec::new(),
         unpainted_back: false,
+        origin: [0.0; 3],
     });
     scene
 }
@@ -395,6 +397,7 @@ fn converts_srgb_base_color_factor_to_linear_in_baked_and_instanced_exports() {
         definition_name: "Def".into(),
         variant_key: "1".into(),
         primitives: Vec::new(),
+        origin: [0.0; 3],
     };
     for i in 0..mats.len() {
         res.primitives.push(LocalPrimitive {

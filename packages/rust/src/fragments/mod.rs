@@ -894,6 +894,7 @@ impl<'a> FragReader<'a, '_> {
             },
             variant_key: "default".to_string(),
             primitives,
+            origin: [0.0; 3],
         });
         if !sig_key.is_empty() {
             self.resource_by_signature

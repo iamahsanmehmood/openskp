@@ -220,10 +220,11 @@ DaeDocument toDae(
     final hasNor = nor.length == pos.length;
     final hasUv = uv.length == 2 * count;
 
+    final (ox, oy, oz) = prim.origin;
     for (var i = 0; i < count; i++) {
-      final x = _f32(pos[3 * i]);
-      final y = _f32(pos[3 * i + 1]);
-      final z = _f32(pos[3 * i + 2]);
+      final x = _f32(pos[3 * i]) + ox;
+      final y = _f32(pos[3 * i + 1]) + oy;
+      final z = _f32(pos[3 * i + 2]) + oz;
       group.pos
         ..add(x)
         ..add(-z)

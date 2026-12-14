@@ -1,4 +1,4 @@
-import { SkpScene, getSurfacePrimitives } from './model';
+import { SkpScene, getSurfacePrimitives, worldPositions } from './model';
 import { nodeFs, nodePath } from './node-builtins';
 
 declare const process: any;
@@ -108,11 +108,12 @@ export function toOBJ(scene: SkpScene, mtlFilename?: string): string {
   for (const prim of prims) {
     lines.push(`o ${prim.geomName}`);
 
-    const vertCount = Math.floor(prim.positions.length / 3);
+    const positions = worldPositions(prim);
+    const vertCount = Math.floor(positions.length / 3);
     for (let i = 0; i < vertCount; i++) {
-      const x = prim.positions[i * 3].toFixed(6);
-      const y = prim.positions[i * 3 + 1].toFixed(6);
-      const z = prim.positions[i * 3 + 2].toFixed(6);
+      const x = positions[i * 3].toFixed(6);
+      const y = positions[i * 3 + 1].toFixed(6);
+      const z = positions[i * 3 + 2].toFixed(6);
       lines.push(`v ${x} ${y} ${z}`);
     }
 

@@ -139,8 +139,8 @@ std::tuple<double, double, double, double> get_prim_rgb(const Scene& scene, size
   return {r, g, b, a};
 }
 
-std::uint64_t weld_key(float v) {
-  double r = round6(static_cast<double>(v));
+std::uint64_t weld_key(double v) {
+  double r = round6(v);
   if (r == 0.0) r = 0.0;
   std::uint64_t bits = 0;
   std::memcpy(&bits, &r, sizeof(bits));
@@ -162,8 +162,8 @@ struct WeldPosHash {
   }
 };
 
-bool mesh_is_closed(const GlbPrimitive& prim) {
-  const std::size_t v_count = prim.positions.size() / 3;
+bool mesh_is_closed(const GlbPrimitive& prim, const std::vector<double>& positions) {
+  const std::size_t v_count = positions.size() / 3;
   const std::size_t tri_count = prim.indices.size() / 3;
   if (v_count == 0 || tri_count == 0) return false;
 
@@ -172,9 +172,9 @@ bool mesh_is_closed(const GlbPrimitive& prim) {
   std::vector<std::uint32_t> remap(v_count);
   for (std::size_t i = 0; i < v_count; ++i) {
     const std::array<std::uint64_t, 3> key{
-        weld_key(prim.positions[i * 3]),
-        weld_key(prim.positions[i * 3 + 1]),
-        weld_key(prim.positions[i * 3 + 2]),
+        weld_key(positions[i * 3]),
+        weld_key(positions[i * 3 + 1]),
+        weld_key(positions[i * 3 + 2]),
     };
     auto [it, inserted] = weld.emplace(key, static_cast<std::uint32_t>(weld.size()));
     remap[i] = it->second;
@@ -745,8 +745,9 @@ std::string to_ifc(const Scene& scene, double scale, const std::string& schema,
 
   for (const auto& prim : scene.glb_primitives) {
     if (prim.unpainted_back) continue;
+    const auto positions = world_positions(prim);
     size_t tri_count = prim.indices.size() / 3;
-    size_t v_count = prim.positions.size() / 3;
+    size_t v_count = positions.size() / 3;
     if (tri_count == 0 || v_count == 0) continue;
 
     auto meta_it = scene.mesh_index.find(prim.geom_name);
@@ -788,8 +789,8 @@ std::string to_ifc(const Scene& scene, double scale, const std::string& schema,
       pt_coords.reserve(v_count * 36);
       for (size_t i = 0; i < v_count; ++i) {
         if (i > 0) pt_coords.push_back(',');
-        append_ifc_coord(pt_coords, prim.positions[i * 3], prim.positions[i * 3 + 1],
-                         prim.positions[i * 3 + 2], scale);
+        append_ifc_coord(pt_coords, positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2],
+                         scale);
       }
 
       int pt_list_id = next_id();
@@ -802,7 +803,7 @@ std::string to_ifc(const Scene& scene, double scale, const std::string& schema,
                 << (prim.indices[i * 3 + 2] + 1) << ")";
       }
 
-      const char* closed = mesh_is_closed(prim) ? ".T." : ".F.";
+      const char* closed = mesh_is_closed(prim, positions) ? ".T." : ".F.";
       face_set_id = next_id();
       ss << "#" << face_set_id << "=IFCTRIANGULATEDFACESET(#" << pt_list_id << ",$," << closed
          << ",(" << face_ss.str() << "),$);\r\n";
@@ -813,8 +814,8 @@ std::string to_ifc(const Scene& scene, double scale, const std::string& schema,
       unique_coords.reserve(v_count);
       std::vector<std::uint32_t> v_to_uid(v_count, 0);
       for (size_t i = 0; i < v_count; ++i) {
-        std::string c_str = ifc_coord(prim.positions[i * 3], prim.positions[i * 3 + 1],
-                                      prim.positions[i * 3 + 2], scale);
+        std::string c_str =
+            ifc_coord(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2], scale);
         auto [it, inserted] =
             coord_to_uid.emplace(c_str, static_cast<std::uint32_t>(unique_coords.size()));
         if (inserted) {

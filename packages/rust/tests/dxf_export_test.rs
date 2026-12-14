@@ -16,6 +16,7 @@ fn prim(name: &str, material_index: usize, positions: &[f32], indices: &[u32]) -
         geom_name: name.to_string(),
         back_triangles: Vec::new(),
         unpainted_back: false,
+        origin: [0.0; 3],
     }
 }
 

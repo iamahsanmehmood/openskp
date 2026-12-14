@@ -34,6 +34,7 @@ String toStlAscii(Scene scene, {double scale = 1.0}) {
   buffer.writeln('solid OpenSKP_Model');
 
   for (final prim in scene.surfacePrimitives) {
+    final positions = worldPositions(prim);
     final triCount = prim.indices.length ~/ 3;
     final backSet =
         prim.backTriangles.isEmpty ? null : prim.backTriangles.toSet();
@@ -44,19 +45,19 @@ String toStlAscii(Scene scene, {double scale = 1.0}) {
       final i2 = prim.indices[i * 3 + 2];
 
       final v0 = (
-        prim.positions[i0 * 3] * scale,
-        prim.positions[i0 * 3 + 1] * scale,
-        prim.positions[i0 * 3 + 2] * scale,
+        positions[i0 * 3] * scale,
+        positions[i0 * 3 + 1] * scale,
+        positions[i0 * 3 + 2] * scale,
       );
       final v1 = (
-        prim.positions[i1 * 3] * scale,
-        prim.positions[i1 * 3 + 1] * scale,
-        prim.positions[i1 * 3 + 2] * scale,
+        positions[i1 * 3] * scale,
+        positions[i1 * 3 + 1] * scale,
+        positions[i1 * 3 + 2] * scale,
       );
       final v2 = (
-        prim.positions[i2 * 3] * scale,
-        prim.positions[i2 * 3 + 1] * scale,
-        prim.positions[i2 * 3 + 2] * scale,
+        positions[i2 * 3] * scale,
+        positions[i2 * 3 + 1] * scale,
+        positions[i2 * 3 + 2] * scale,
       );
 
       final normal = _calculateNormal(v0, v1, v2);
@@ -111,6 +112,7 @@ Uint8List toStlBinary(Scene scene, {double scale = 1.0}) {
   var offset = 84;
   for (var pIdx = 0; pIdx < prims.length; pIdx++) {
     final prim = prims[pIdx];
+    final positions = worldPositions(prim);
     final backSet = backSets[pIdx];
     final triCount = prim.indices.length ~/ 3;
     for (var i = 0; i < triCount; i++) {
@@ -120,19 +122,19 @@ Uint8List toStlBinary(Scene scene, {double scale = 1.0}) {
       final i2 = prim.indices[i * 3 + 2];
 
       final v0 = (
-        prim.positions[i0 * 3] * scale,
-        prim.positions[i0 * 3 + 1] * scale,
-        prim.positions[i0 * 3 + 2] * scale,
+        positions[i0 * 3] * scale,
+        positions[i0 * 3 + 1] * scale,
+        positions[i0 * 3 + 2] * scale,
       );
       final v1 = (
-        prim.positions[i1 * 3] * scale,
-        prim.positions[i1 * 3 + 1] * scale,
-        prim.positions[i1 * 3 + 2] * scale,
+        positions[i1 * 3] * scale,
+        positions[i1 * 3 + 1] * scale,
+        positions[i1 * 3 + 2] * scale,
       );
       final v2 = (
-        prim.positions[i2 * 3] * scale,
-        prim.positions[i2 * 3 + 1] * scale,
-        prim.positions[i2 * 3 + 2] * scale,
+        positions[i2 * 3] * scale,
+        positions[i2 * 3 + 1] * scale,
+        positions[i2 * 3 + 2] * scale,
       );
 
       final normal = _calculateNormal(v0, v1, v2);

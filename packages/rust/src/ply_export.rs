@@ -51,13 +51,13 @@ fn header(format: &str, scene: &Scene) -> String {
 }
 
 /// One vertex's eight float attributes; missing normals/UVs read as 0.
-fn vertex_attrs(prim: &GlbPrimitive, i: usize) -> [f32; 8] {
-    let n = |k: usize| prim.normals.get(k).copied().unwrap_or(0.0);
-    let t = |k: usize| prim.uvs.get(k).copied().unwrap_or(0.0);
+fn vertex_attrs(prim: &GlbPrimitive, positions: &[f64], i: usize) -> [f64; 8] {
+    let n = |k: usize| f64::from(prim.normals.get(k).copied().unwrap_or(0.0));
+    let t = |k: usize| f64::from(prim.uvs.get(k).copied().unwrap_or(0.0));
     [
-        prim.positions[i * 3],
-        prim.positions[i * 3 + 1],
-        prim.positions[i * 3 + 2],
+        positions[i * 3],
+        positions[i * 3 + 1],
+        positions[i * 3 + 2],
         n(i * 3),
         n(i * 3 + 1),
         n(i * 3 + 2),
@@ -89,9 +89,10 @@ fn faces(scene: &Scene) -> impl Iterator<Item = [u32; 3]> + '_ {
 pub fn to_ply_ascii(scene: &Scene) -> String {
     let mut s = header("ascii", scene);
     for prim in scene.surface_primitives() {
+        let positions = crate::scene::world_positions(prim);
         let c = material_rgba(scene, prim.material_index);
-        for i in 0..prim.positions.len() / 3 {
-            let a = vertex_attrs(prim, i);
+        for i in 0..positions.len() / 3 {
+            let a = vertex_attrs(prim, &positions, i);
             let _ = writeln!(
                 s,
                 "{:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {} {} {} {}",
@@ -109,10 +110,11 @@ pub fn to_ply_ascii(scene: &Scene) -> String {
 pub fn to_ply_binary(scene: &Scene) -> Vec<u8> {
     let mut data = header("binary_little_endian", scene).into_bytes();
     for prim in scene.surface_primitives() {
+        let positions = crate::scene::world_positions(prim);
         let c = material_rgba(scene, prim.material_index);
-        for i in 0..prim.positions.len() / 3 {
-            for v in vertex_attrs(prim, i) {
-                data.extend_from_slice(&v.to_le_bytes());
+        for i in 0..positions.len() / 3 {
+            for v in vertex_attrs(prim, &positions, i) {
+                data.extend_from_slice(&(v as f32).to_le_bytes());
             }
             data.extend_from_slice(&c);
         }

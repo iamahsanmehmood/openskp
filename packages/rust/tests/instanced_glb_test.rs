@@ -36,6 +36,7 @@ fn make_box_resource(id: &str) -> InstancedMeshResource {
         definition_name: "Box".into(),
         variant_key: "1|255,255,255".into(),
         primitives: vec![prim],
+        origin: [0.0; 3],
     }
 }
 
