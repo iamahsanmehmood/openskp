@@ -4,14 +4,29 @@ using System.Collections.Generic;
 namespace OpenSkp
 {
     /// <summary>Ear-clipping polygon triangulation with hole support, ported
-    /// from Mapbox's "earcut" (https://github.com/mapbox/earcut,
-    /// ISC License, Copyright (c) 2024 Mapbox) - the same library the
-    /// TypeScript port already depends on for TriangulateFace3D. Ported here
-    /// (rather than referenced as a package) to keep the .NET build
+    /// from Mapbox's "earcut" (https://github.com/mapbox/earcut) - the same
+    /// library the TypeScript port already depends on for TriangulateFace3D.
+    /// Ported here (rather than referenced as a package) to keep the .NET build
     /// dependency-free, matching the rest of this port's design.
     ///
     /// Correctly handles concave polygons and polygons with holes, unlike
-    /// the plane-fan fallback this class replaces in Triangulator.cs.</summary>
+    /// the plane-fan fallback this class replaces in Triangulator.cs.
+    ///
+    /// ISC License
+    ///
+    /// Copyright (c) 2026, Mapbox
+    ///
+    /// Permission to use, copy, modify, and/or distribute this software for any purpose
+    /// with or without fee is hereby granted, provided that the above copyright notice
+    /// and this permission notice appear in all copies.
+    ///
+    /// THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+    /// REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+    /// FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+    /// INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+    /// OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+    /// TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+    /// THIS SOFTWARE.</summary>
     internal static class Earcut
     {
         private sealed class Node
