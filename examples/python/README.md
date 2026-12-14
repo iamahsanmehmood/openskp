@@ -32,7 +32,11 @@ Run it from a clone of the repository, since it reads the sample files there.
 categories (`box`, `stairs`, `frame`, and `room`) in classic and 2021+ VFF
 formats using OpenSKP's writer, along with `labels.csv` and `manifest.jsonl`
 containing categories, deterministic train/val/test splits, generative
-parameters, and analytical closed-solid volumes.
+parameters, and analytical closed-solid volumes. The
+`expected_solid_volume_cu_in` label is the sum of each solid instance's volume
+(matching `openskp.quantities()`), not the volume of their geometric union: in
+`frame` models the diagonal braces end inside the columns and beams, so that
+overlap is counted twice.
 
 ```bash
 python examples/python/synthetic_dataset.py --out /tmp/openskp-synthetic --count 200 --seed 42
@@ -43,8 +47,12 @@ folder). `synthetic_dataset.ipynb` generates the dataset into a temporary
 directory by default and loads it with `openskp.quantities`,
 `openskp.build_face_graph`, and `openskp.sample_point_cloud`.
 
+`build_face_graph` and `sample_point_cloud` require the release after `1.9.0`.
+Until that release is published, install from a clone of this repository by
+running the following from the repository root:
+
 ```bash
-pip install openskp jupyter
+pip install ./packages/python jupyter
 cd examples/python
 jupyter notebook synthetic_dataset.ipynb
 ```

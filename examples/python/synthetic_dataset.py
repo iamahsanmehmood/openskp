@@ -4,7 +4,10 @@
 Writes varied parametric models across four categories — boxes, stairs, frames,
 and rooms — together with ``labels.csv`` and ``manifest.jsonl`` describing each
 model's category, split, format, generative parameters, and analytical solid
-volume.
+volume. The ``expected_solid_volume_cu_in`` label is the sum of each closed
+solid instance's volume (matching ``openskp.quantities()``), not the volume of
+the geometric union; in ``frame`` models the diagonal braces end inside the
+columns and beams, so that overlap is counted twice.
 
 Usage:
     python examples/python/synthetic_dataset.py --out ./synthetic_data

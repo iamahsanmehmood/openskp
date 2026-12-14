@@ -181,3 +181,18 @@ def test_notebook_structure_and_execution(tmp_path, monkeypatch):
     assert (nb_dir / "sample_cloud.npz").is_file()
     # Non-owned OPENSKP_SYNTHETIC_DIR must be preserved by the cleanup cell
     assert (nb_dir / "labels.csv").is_file()
+
+
+def test_notebook_setup_cell_stops_clearly_on_older_openskp(monkeypatch):
+    import types
+
+    nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+    first_code_cell = next(c for c in nb["cells"] if c.get("cell_type") == "code")
+    source = "".join(first_code_cell["source"])
+
+    fake_old_openskp = types.ModuleType("openskp")
+    monkeypatch.setitem(sys.modules, "openskp", fake_old_openskp)
+    monkeypatch.chdir(SCRIPT_PATH.parent)
+
+    with pytest.raises(RuntimeError, match=r"pip install \./packages/python jupyter"):
+        exec(compile(source, f"{NOTEBOOK_PATH.name}#setup", "exec"), {})
