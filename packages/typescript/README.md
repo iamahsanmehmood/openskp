@@ -143,6 +143,11 @@ npx openskp purge model.skp --dry-run
 npx openskp purge model.skp model_purged.skp
 npx openskp purge model.skp model_purged.skp --json
 
+# Repair damaged 2021+ .skp files (never modifies the input)
+npx openskp repair broken.skp --dry-run
+npx openskp repair broken.skp fixed.skp
+npx openskp repair broken.skp fixed.skp --json
+
 npx openskp --version
 ```
 
@@ -535,6 +540,20 @@ const { data } = purge(skpBytes);
 
 For models whose uncompressed `model.dat` is 4 GiB or larger, use the streaming Python CLI (`openskp purge`). See [docs/PURGE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PURGE.md).
 
+### Repairing damaged files (SketchUp 2021+)
+
+`repair(bytes, { dryRun })` inspects and repairs damaged SketchUp 2021+ (VFF) buffers in both browsers and Node.js without mutating the input: rebuilding missing or cut ZIP archive directories from verified intact local entries (omitting damaged non-essential entries with explicit reporting), recomputing wrong `F401`/`F901`/`7017`/`7117` container sizes and optional `0063` upper-32-bit size words (preserving SketchUp 2021.0/2021.1 files that omit `0063` without inventing them) after walking actual top-level TLV records, and recomputing the VFF header integrity word. Unrepairable damage (cut/corrupt `model.dat` or `meta/meta.dat`, inner definition TLV overruns, missing styles, dangling references) is reported in `unrepaired` instead of guessed over. Node.js callers can also use `repairFile(srcPath, dstPath, { dryRun })` or `npx openskp repair`:
+
+```typescript
+import { repair } from 'openskp';
+
+const preview = repair(damagedBytes, { dryRun: true });
+console.log(preview.fixes, preview.unrepaired);
+
+const { data, written } = repair(damagedBytes);
+```
+
+See [docs/REPAIR.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/REPAIR.md).
 ## Observability
 
 `parse()`/`buildScene()` accept an optional options object for progress

@@ -24,6 +24,8 @@ import {
   exportKMZ,
   purgeFile,
   formatPurgeResult,
+  repairFile,
+  formatRepairResult,
 } from './index';
 import { nodeFs, nodePath } from './node-builtins';
 
@@ -54,14 +56,15 @@ commands:
   convert FILE OUTPUT  Convert a .skp file to a target format (${SUPPORTED_FORMATS.join(', ')})
   purge FILE [OUTPUT]  Write a copy of a 2021+ .skp file without unused definitions,
                        materials, tags, empty tag folders, styles, or thumbnails
+  repair FILE [OUTPUT] Write a repaired copy of a damaged 2021+ .skp file
 
 .glb options (a .glb file is written in metres, glTF's own unit):
   --textures           Embed the texture images (off by default: they can make the file much larger)
   --instanced          Store each component's mesh once and place it with transforms,
                        instead of a copy for every placement
 
-purge options:
-  --dry-run            Report what would be removed without writing a file
+purge / repair options:
+  --dry-run            Report what would be changed without writing a file
   --json               Format output as JSON
 
 options:
@@ -283,7 +286,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
   }
 
   let [command, ...rest] = positionals;
-  if (rest.length === 0 && command !== 'info' && command !== 'convert' && command !== 'purge') {
+  if (rest.length === 0 && command !== 'info' && command !== 'convert' && command !== 'purge' && command !== 'repair') {
     rest = [command];
     command = 'info';
   }
@@ -310,6 +313,34 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
         );
       }
       return 0;
+    } catch (err) {
+      console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      return 1;
+    }
+  }
+
+  if (command === 'repair') {
+    if (rest.length < 1 || rest.length > 2) {
+      console.error(`usage: openskp repair FILE [OUTPUT] [--dry-run] [--json]\n\nError: 'repair' takes 1 or 2 arguments, got ${rest.length}`);
+      return 2;
+    }
+    if (rest.length === 1 && !dryRun) {
+      console.error('Error: an output path is required unless --dry-run is given');
+      return 1;
+    }
+    try {
+      const result = repairFile(rest[0], rest[1] ?? null, { dryRun });
+      if (asJson) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        console.log(
+          formatRepairResult(result, {
+            inputPath: result.inputPath,
+            outputPath: result.outputPath,
+          })
+        );
+      }
+      return !dryRun && !result.written ? 1 : 0;
     } catch (err) {
       console.error(`Error: ${err instanceof Error ? err.message : String(err)}`);
       return 1;

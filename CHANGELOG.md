@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — TypeScript: repair damaged 2021+ `.skp` files (`repair`, `repairFile`, `npx openskp repair`) (#827, #731)
+
+- Ported `openskp.repair` for SketchUp 2021+ (VFF) `.skp` files to TypeScript (`packages/typescript/src/repair.ts`, `docs/REPAIR.md`), working directly on `Uint8Array` / `ArrayBuffer` in both browsers and Node.js without native dependencies or mutating the input:
+  - Rebuilds missing, cut, or damaged ZIP archive directories from verified intact local `PK\x03\x04` entries (supporting 32-bit and ZIP64 local headers), omitting damaged non-essential entries with explicit reporting.
+  - Walks actual top-level TLV records inside `F401` and `7C15` definitions inside `F901 > 7017 > 7117` without trusting stored sizes, recomputing wrong 32-bit length words and optional `0063` upper-32-bit size words on `F401`, `F901`, `7017`, and `7117` without inventing `0063` records on SketchUp 2021.0/2021.1 files that omit them.
+  - Recomputes the SketchUp 2021–2026 VFF header integrity word (`vffIntegrityWordFromCrcs`).
+  - Explicitly reports unrepairable damage (cut/corrupt `model.dat` or `meta/meta.dat`, inner definition TLV overrun, missing styles, dangling definition/material references, missing `material.xml`) in `RepairResult.unrepaired` and refuses to emit broken output instead of guessing.
+  - Added `repair()`, `repairFile()` (Node.js atomic `.repair-tmp` write with same-file overwrite refusal), `formatRepairResult()`, and `npx openskp repair FILE [OUTPUT] [--dry-run] [--json]` in `packages/typescript/src/cli.ts`.
+- Verified 55/55 exact dry-run parity with Python `openskp.repair` and 165/165 repaired outputs across 55 repository 2021+ VFF fixtures damaged three ways (cut directory, half-cut directory, flipped integrity word), plus 59/59 clean dry-run and damaged-copy repairs on SketchUp 2021.0/2021.1 models (`{21.0.339}`: 52, `{21.0.0}`: 6, `{21.1.332}`: 1) opening cleanly in SketchUp 2025's `SketchUpAPI.dll` with matching counts.
+
 ### Fixed — Python: meshes far from the origin keep their millimetres (#834)
 
 - `build_scene()` stored every vertex as a float32 in metres, so a mesh far from the world origin lost its size: at 3,000 km the spacing between representable float32 values is about 0.25 m, and a 254 mm edge came back as 250 mm. Each mesh is now stored relative to a per-mesh origin once its bounds centre is further than 100 m from the world origin: the origin is that centre rounded to whole metres, carried as float64 metres on `GlbPrimitive.origin` and `MeshMetadata.origin`, with the stored positions being world space minus the origin.
@@ -14,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `build_instanced_scene()` does the same for a definition whose own geometry sits far from its origin: `InstancedMeshResource.origin` and `InstancedNode.mesh_origin` carry it, and the placing node's matrix already includes it, so placement is unchanged.
 - Added `packages/python/tests/test_per_mesh_origin.py`, covering the 3,000 km box in the baked scene, in the GLB and in the instanced scene, plus the zero-origin case that keeps near-origin files byte-identical.
 - **Changed results:** for a model whose meshes sit further than 100 m from the world origin, `GlbPrimitive.positions` are now relative to `GlbPrimitive.origin` and the GLB node carries that origin as its translation; the world-space geometry a viewer shows is unchanged apart from the millimetres it used to lose. `MeshMetadata.position_mm` is unchanged, and models nearer than 100 m write exactly the same vertex data and GLB bytes as before.
+
 ### Added — Python: quantity takeoff to CSV and JSON (`openskp.quantities` and `openskp quantities`) (#731)
 
 - Added `openskp.quantities(src, *, by="component", include_hidden=False)` (`QuantitiesReport`, `QuantityRow`, `SkippedNonSolid`, `GROUP_BY_CHOICES`) and the `openskp quantities file.skp --by tag|component|material [--json] [-o PATH] [--include-hidden]` CLI command (documented in `docs/QUANTITIES.md`):
