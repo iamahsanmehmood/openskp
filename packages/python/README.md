@@ -22,7 +22,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/iamahsanmehm
 OpenSKP is an open-source, cross-platform parser for SketchUp
 binary files — reverse-engineered from both the modern **VFF container**
 (SketchUp 2021+) and the classic **MFC `CArchive`** container (SketchUp
-4–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry, materials,
+3–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry, materials,
 components, layers, and metadata, with no SketchUp installation and no
 proprietary SDK required. The same parser and export API also ship as
 first-class packages for TypeScript, .NET, Dart, and C++ — see the
@@ -353,8 +353,8 @@ This version covers the container/template and integrity word, faces (holes,
 edge flags, `auto_triangulate`, `front_uv`/`back_uv`), solid and image-textured
 materials, tags, component definitions and instances, (nested) groups,
 attribute dictionaries on faces/definitions/instances/groups (plus the
-VFF-only `set_model_attributes`), and polyline/circle/arc curves. Texts,
-dimensions, guides, section planes and scenes are follow-up work;
+VFF-only `set_model_attributes`), polyline/circle/arc curves, texts,
+dimensions, guides, section planes, scenes and the start camera.
 `open_existing()` does not yet extend VFF sources, and `add_image` is not
 implemented. `set_guid` and the default `set_document_options` are supported;
 non-default document display settings are not encoded yet.

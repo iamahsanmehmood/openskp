@@ -31,7 +31,7 @@ Both containers are read: VFF (SketchUp 2021+) and the classic MFC `CArchive` (S
 ## Writing, editing and code generation
 
 - `openskp::create()` returns an `SkpBuilder` for a new SketchUp 2017 (`{17.0.1}`) classic-format file from scratch.
-- `openskp::create_vff::create_vff(VffCreateOptions::default())` returns a `VffBuilder` for a new SketchUp 2021+ file: faces, materials and
+- `openskp::create_vff::create_vff(VffCreateOptions::default())` returns `Result<VffBuilder, SkpWriteError>` for a new SketchUp 2021+ file: faces, materials and
   textures, tags, components, groups, curves, attribute dictionaries, texts, dimensions, guides,
   section planes and scenes. Its empty document is built in code, and CI checks its output byte for
   byte against Python's `create_vff()`.

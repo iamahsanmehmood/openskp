@@ -659,7 +659,7 @@ z_m = -y_inches × 0.0254
 > 📖 ここまではモダンな VFF（2021 以降）コンテナの話です。2021 より前のファイルは
 > まったく別のコンテナ（クラシックな MFC `CArchive` のオブジェクトグラフのストリームで、
 > ZIP は使われません）を使いますが、OpenSKP は同じ `parse()` 呼び出しの裏で
-> SketchUp 4〜2020 を透過的に検出して扱います。バージョンごとの対応は
+> SketchUp 3〜2020 を透過的に検出して扱います。バージョンごとの対応は
 > [docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)、
 > 詳細は[開発者ガイドのレガシー形式の節](docs/DEVELOPER_GUIDE.md#legacy-format-support-sketchup-32020)、
 > VFF/TLV 仕様の全体は [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) を参照してください。
@@ -670,7 +670,7 @@ z_m = -y_inches × 0.0254
 
 ### 変換
 
-`parse()` と `buildScene()` は、リーダーであるだけでなくコンバーターの前半分でもあります。`buildScene()` の出力（三角形分割済み、ワールド座標、マテリアルごとにまとめられた形）は、あらゆる形式のエクスポーターが必要とする形そのものなので、`.skp` → GLB/OBJ/STL/PLY/DXF/IFC4/JSON の変換は、どの言語でも同じデータの上に形式ごとのゼロからのシリアライザーを載せるだけです。中間の CAD/BIM SDK もなく、他のツールを呼び出すこともありません。逆方向（glTF/IFC/OBJ → `.skp`）の変換も、上のライターを同じように再利用します。まっさらなスケッチからではなく、他の形式のジオメトリから `SkpBuilder` を組み立てる形になる予定で、これはまだ着手していない今後の方向性です。言語ごとの API の全体は、開発者ガイドの[エクスポート機能](docs/DEVELOPER_GUIDE.md#export-capabilities)を参照してください。
+`parse()` と `buildScene()` は、リーダーであるだけでなくコンバーターの前半分でもあります。`buildScene()` の出力（三角形分割済み、ワールド座標、マテリアルごとにまとめられた形）は、あらゆる形式のエクスポーターが必要とする形そのものなので、`.skp` → GLB/OBJ/STL/PLY/DXF/IFC4/COLLADA/KMZ/JSON の変換は、どの言語でも同じデータの上に形式ごとのゼロからのシリアライザーを載せるだけです。中間の CAD/BIM SDK もなく、他のツールを呼び出すこともありません。OpenSKP は逆方向（glTF/IFC/OBJ → `.skp`）のコンバーターを同梱していませんが、上のライターを使えば簡単に作れます。まっさらなスケッチからではなく、他の形式のジオメトリから `SkpBuilder` を組み立てます。言語ごとの API の全体は、開発者ガイドの[エクスポート機能](docs/DEVELOPER_GUIDE.md#export-capabilities)を参照してください。
 
 ### ファイルの来歴（Python）
 
@@ -721,7 +721,7 @@ openskp info --health --json my_model.skp
 
 ### 未使用データのパージ（Python と TypeScript）
 
-Python には `openskp.purge(src, dst=None, *, dry_run=False)` と `openskp purge` があり（TypeScript では `purge`、`purgeFile`、`npx openskp purge`。ブラウザーと Node.js で動きます）、SketchUp 2021 以降（VFF）の `.skp` ファイルから、未使用のコンポーネント/グループ定義（ほかの未使用定義の中にだけ配置されている入れ子の定義を含む）、未使用の塗装マテリアルとその埋め込み画像ファイル、削除された定義からだけ参照されているサムネイルを除いた、より小さなコピーを書き出します。`model.dat` を定義 1 つずつストリーミングするので、4 GiB を超えるファイルでもメモリを抑えてパージでき、残すレコードはすべてそのままコピーし、入力ファイルは決して変更しません:
+Python には `openskp.purge(src, dst=None, *, dry_run=False)` と `openskp purge` があり（TypeScript では `purge`、`purgeFile`、`npx openskp purge`。ブラウザーと Node.js で動きます）、SketchUp 2021 以降（VFF）の `.skp` ファイルから、未使用のコンポーネント/グループ定義（ほかの未使用定義の中にだけ配置されている入れ子の定義を含む）、未使用の塗装マテリアルとその埋め込み画像ファイル、未使用のタグ、空のタグフォルダー、未使用のスタイル、削除された定義からだけ参照されているサムネイルを除いた、より小さなコピーを書き出します。`model.dat` を定義 1 つずつストリーミングするので、4 GiB を超えるファイルでもメモリを抑えてパージでき、残すレコードはすべてそのままコピーし、入力ファイルは決して変更しません:
 
 ```bash
 openskp purge my_model.skp --dry-run
@@ -773,7 +773,7 @@ openskp quantities model.skp --by tag --output quantities.csv
 | [ファイルの来歴](docs/PROVENANCE.md) | `.skp` の来歴の痕跡を検査し、痕跡のないコピーを書き出す（`provenance_report`、`scrub`、`openskp info --provenance`、`openskp scrub`） |
 | [データセットビルダー](docs/DATASET.md) | `.skp` ファイルのフォルダーを、ML パイプライン向けの決定的な JSONL、NumPy `.npz` 配列、任意の Parquet に変換する（`openskp.dataset.build`、`openskp dataset build`） |
 | [モデルの健全性](docs/HEALTH.md) | 定義ごと・モデル全体のソリッド、開いた/迷子の/非多様体のエッジ、未使用の定義、重複/未使用のマテリアル、未使用のタグ、サイズの内訳とパージの見積もり、コンテナ/TLV の破損チェック、壊れた参照、判定（`health_report`、`openskp info --health`） |
-| [未使用データのパージ](docs/PURGE.md) | モデルを組み立て直さずに、2021 以降の `.skp` ファイルから未使用の定義、マテリアル、サムネイルをストリーミングで削除する（`purge`、`PurgeResult`、`openskp purge`） |
+| [未使用データのパージ](docs/PURGE.md) | モデルを組み立て直さずに、2021 以降の `.skp` ファイルから未使用の定義、マテリアル、タグ、空のタグフォルダー、スタイル、サムネイルをストリーミングで削除する（`purge`、`PurgeResult`、`openskp purge`） |
 | [壊れたファイルの修復](docs/REPAIR.md) | 壊れた 2021 以降の `.skp` ファイルの ZIP ディレクトリ、コンテナサイズ、整合性ワードを、入力を変更せずに直す（`repair`、`RepairResult`、`openskp repair`） |
 | [差分](docs/DIFF.md) | 2 つの `.skp` ファイルの違いを内部 ID ではなく内容で突き合わせる（`diff`、`DiffReport`、`openskp diff`） |
 | [数量の拾い出し](docs/QUANTITIES.md) | タグ、コンポーネント、マテリアルごとの面の面積、ソリッドの体積、インスタンス数、エッジの長さを CSV または JSON で（`quantities`、`QuantitiesReport`、`openskp quantities`） |
