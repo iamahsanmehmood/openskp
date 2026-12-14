@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: pure-Python Mapbox Earcut fallback when `mapbox_earcut` is absent (#285)
+
+- Added a dependency-free pure-Python port of Mapbox Earcut (`packages/python/src/openskp/_earcut.py`, ISC License), mirroring the C++ (`earcut.cpp`) and Rust (`earcut.rs`) ports, and wired `openskp._core.triangulate_face_3d` to use it whenever the compiled `mapbox_earcut` extension is not installed.
+- Previously, hosts without `mapbox_earcut` silently fell back to naive fan triangulation of the outer loop alone (dropping inner holes and folding concave outlines over themselves), causing the Python scene to over-cover `gondola_v20.skp` by +23.3% (+23.1% deduplicated), `capilla_quiroz_v17.skp` by +11.6% (+10.2% deduplicated), and `Untitled.skp` by +4.4%. With the pure-Python fallback, all 121 comparable repository fixtures match compiled `mapbox_earcut` in triangle count (0 diffs) and front-face area (max relative diff `4.68e-9`), and agree with `openskp.quantities()` / SketchUp face areas within 0.005%.
+- Updated `packages/python/tests/test_optional_earcut.py` and `packages/python/tests/test_concave_holed_triangulation.py` to verify concave outlines, multi-hole faces, Z-order spatial hashing (>80 vertices), and the three real fixtures without `mapbox_earcut`.
+- **Changed results:** environments without `mapbox_earcut` now triangulate concave and holed faces accurately instead of degrading to a convex-only triangle fan; environments with `mapbox_earcut` installed are unchanged.
+
 ### Fixed — Python: nested components stay in place under a far definition (#903)
 
 - Fixed a 1.9.0 regression from #897 in `openskp.instanced_scene.build_instanced_scene()`: when a definition's own geometry (or root loose geometry) sits more than 100 m from its origin, its placing node carries the per-mesh origin on `node.matrix`, and every direct child inherited that translation, shifting nested components by the parent's origin (for example by 1 km instead of staying at 0).
