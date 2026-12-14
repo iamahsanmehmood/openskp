@@ -955,14 +955,16 @@ def test_broken_references_vff_classic_and_in_memory(tmp_path: pathlib.Path) -> 
     assert "broken style reference" in r_no_style.verdict_text
     assert r_no_style.format_text().isascii()
 
-    # 2. VFF scene 4C71 referencing unknown style ID
+    # 2. VFF scene 4C71 (0x714C) referencing unknown style ID
     def _bad_scene_style(name: str, data: bytes):
         if name != "model.dat":
             return name, data
+        pos, end = 6, len(data)
+        for want in ("0702", "606D", "616D", "4871", "4C71"):
+            hdr = next(h for h in _core._flat_headers(data, pos, end) if h[0] == want)
+            pos, end = hdr[1] + 6, hdr[1] + 6 + hdr[2]
         ba = bytearray(data)
-        idx = ba.index(b"\x4c\x71")
-        sz = struct.unpack_from("<I", ba, idx + 2)[0]
-        ba[idx + 6 : idx + 6 + sz] = bytes([0xFE] * sz)
+        ba[pos:end] = bytes([0xFE] * (end - pos))
         return name, bytes(ba)
 
     p_scene_style = tmp_path / "vff_scene_bad_style.skp"

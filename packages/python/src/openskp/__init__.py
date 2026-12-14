@@ -41,6 +41,7 @@ from .diff import (
 )
 from .edit import open_existing
 from .errors import SkpParseError
+from .face_graph import FaceEdge, FaceGraph, FaceNode, build_face_graph
 from .health import (
     AttributeDictionarySizeItem,
     BadCrcEntry,
@@ -68,6 +69,7 @@ from .instanced_scene import (
     SceneBounds,
 )
 from .model import ArcCurve, Page, SkpFile, SkpModel, Style, StyleItem, ViewCamera, loose_edge_runs
+from .point_cloud import LabelledPointCloud, sample_point_cloud
 from .provenance import (
     DerivedPathSummary,
     ProvenanceItem,
@@ -169,6 +171,12 @@ __all__: list[str] = [
     "MaterialChange",
     "TagSummary",
     "TagChange",
+    "build_face_graph",
+    "FaceGraph",
+    "FaceNode",
+    "FaceEdge",
+    "sample_point_cloud",
+    "LabelledPointCloud",
     "health_report",
     "ModelHealthReport",
     "DefinitionHealth",
