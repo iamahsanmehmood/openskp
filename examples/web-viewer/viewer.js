@@ -14,7 +14,17 @@ import {
   toDXF,
   toIFC,
   toJSON,
+  purge,
+  repair,
 } from './dist/index.mjs';
+import {
+  CHECK_CLEAN_MAX_BYTES,
+  analyzeSkpForClean,
+  formatBytes,
+  isVff2021Plus,
+  runClientPurge,
+  runClientRepair,
+} from './check-clean.js';
 
 // Application state variables
 let scene, camera, renderer, controls;
@@ -25,6 +35,9 @@ let selectedBoxHelper = null;
 let currentModel = null;
 let currentScene = null;
 let currentLoadedFilename = '';
+let currentRawBytes = null;
+let checkCleanBytes = null;
+let checkCleanFilename = '';
 let layerVisibility = {};
 
 // SketchUp-style edge lines drawn over every face. One shared material so the
@@ -73,6 +86,19 @@ const sizeWarningMessage = document.getElementById('size-warning-message');
 const btnSizeCancel = document.getElementById('btn-size-cancel');
 const btnSizeProceed = document.getElementById('btn-size-proceed');
 const btnSizeWasm = document.getElementById('btn-size-wasm');
+const btnCheckClean = document.getElementById('btn-check-clean');
+const checkCleanOverlay = document.getElementById('check-clean-overlay');
+const ccModal = document.getElementById('cc-modal');
+const ccDropbar = document.getElementById('cc-dropbar');
+const ccFileLabel = document.getElementById('cc-file-label');
+const ccFileInput = document.getElementById('cc-file-input');
+const btnCcPick = document.getElementById('btn-cc-pick');
+const btnCcClose = document.getElementById('btn-cc-close');
+const btnCcDone = document.getElementById('btn-cc-done');
+const btnCcRepair = document.getElementById('btn-cc-repair');
+const btnCcPurge = document.getElementById('btn-cc-purge');
+const ccReport = document.getElementById('cc-report');
+const ccFeedback = document.getElementById('cc-feedback');
 
 // Lazily-initialized native (Emscripten/WASM) OpenSkp module, used only for
 // the large-file fast-preview path below - loading it eagerly would cost
@@ -580,6 +606,9 @@ function loadSkpBuffer(arrayBuffer, filename) {
     try {
       clearScene();
       currentLoadedFilename = filename || 'model.skp';
+      currentRawBytes = arrayBuffer.byteLength <= CHECK_CLEAN_MAX_BYTES
+        ? new Uint8Array(arrayBuffer)
+        : null;
       
       const startTime = performance.now();
       // parseSkp() is the light, per-definition raw parse (version, layers,
@@ -718,9 +747,17 @@ function loadSkpBuffer(arrayBuffer, filename) {
     } catch (err) {
       console.error(err);
       statusText.textContent = `Error parsing ${filename}: ${err.message}`;
-      alert(`Failed to load file: ${err.message}`);
       btnExport.disabled = true;
       modelStats.style.visibility = 'hidden';
+      const rawBytes = new Uint8Array(arrayBuffer);
+      if (rawBytes.byteLength <= CHECK_CLEAN_MAX_BYTES && isVff2021Plus(rawBytes)) {
+        openCheckCleanWithBytes(rawBytes, filename || 'model.skp', {
+          banner: `Could not open "${filename}" directly (${err.message}). Inspecting for repair below.`,
+          isError: true,
+        });
+      } else {
+        alert(`Failed to load file: ${err.message}`);
+      }
     } finally {
       setLoader(false);
     }
@@ -1014,10 +1051,231 @@ const btnEdges = document.getElementById('btn-edges');
 if (btnFit) btnFit.addEventListener('click', () => zoomToFit());
 if (btnEdges) btnEdges.addEventListener('click', () => setEdgesVisible(!showEdges));
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && checkCleanOverlay && !checkCleanOverlay.classList.contains('hidden')) {
+    checkCleanOverlay.classList.add('hidden');
+    return;
+  }
   if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   if (e.key === 'f' || e.key === 'F') zoomToFit();
   if (e.key === 'e' || e.key === 'E') setEdgesVisible(!showEdges);
 });
+
+// ── Check & Clean modal (100% in-browser, #828) ────────────────────────
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function setCcFeedback(message, isError = false) {
+  if (!ccFeedback) return;
+  if (!message) {
+    ccFeedback.classList.add('hidden');
+    ccFeedback.classList.remove('error');
+    ccFeedback.textContent = '';
+    return;
+  }
+  ccFeedback.textContent = message;
+  ccFeedback.classList.toggle('error', isError);
+  ccFeedback.classList.remove('hidden');
+}
+
+function renderCheckCleanReport(analysis) {
+  if (!ccReport) return;
+  if (btnCcRepair) btnCcRepair.disabled = !analysis || !analysis.canRepair;
+  if (btnCcPurge) btnCcPurge.disabled = !analysis || !analysis.canPurge;
+
+  if (!analysis) {
+    ccFileLabel.textContent = 'No file selected yet — drop a .skp here or choose a file.';
+    ccReport.innerHTML =
+      '<div class="cc-empty">Drop a SketchUp 2021+ (.skp) file to inspect archive health, repair damage, or purge unused definitions, materials, tags, folders, and styles.</div>';
+    return;
+  }
+
+  ccFileLabel.textContent = `${analysis.filename} (${formatBytes(analysis.inputBytes)})`;
+  const parts = [];
+  parts.push(
+    `<div class="cc-verdict-row">` +
+      `<span class="cc-pill ${escapeHtml(analysis.verdictKind)}">${escapeHtml(analysis.verdict)}</span>` +
+      `<span style="font-size:0.78rem;color:var(--text-2);font-family:var(--font-mono)">${escapeHtml(formatBytes(analysis.inputBytes))}</span>` +
+    `</div>`
+  );
+  parts.push(`<p class="cc-message">${escapeHtml(analysis.message)}</p>`);
+
+  if (analysis.cliHint) {
+    parts.push(`<div class="cc-cli-box">${escapeHtml(analysis.cliHint)}</div>`);
+  }
+
+  if (analysis.repairPreview) {
+    const rp = analysis.repairPreview;
+    const stats = [
+      ['Archive entries', `${rp.entriesRecovered} intact, ${rp.entriesLost} lost`],
+      ['Repair fixes', `${rp.fixes.length} fix(es), ${rp.unrepaired.length} unrepaired`],
+    ];
+    if (analysis.purgePreview) {
+      const pp = analysis.purgePreview;
+      stats.push(
+        ['Model data', `${formatBytes(pp.modelDataBytesBefore)} → ${formatBytes(pp.modelDataBytesAfter)}`],
+        ['Definitions', `${pp.definitionsBefore} total, ${pp.definitionsRemoved} unused (${formatBytes(pp.definitionBytesRemoved)})`],
+        ['Materials / Tags', `${pp.materialsRemoved}/${pp.materialsBefore} mats, ${pp.tagsRemoved}/${pp.tagsBefore} tags`],
+        ['Folders / Styles', `${pp.tagFoldersRemoved}/${pp.tagFoldersBefore} folders, ${pp.stylesRemoved}/${pp.stylesBefore} styles`]
+      );
+    }
+    parts.push(
+      '<div class="cc-grid">' +
+        stats
+          .map(
+            ([label, val]) =>
+              `<div class="cc-stat"><div class="cc-stat-label">${escapeHtml(label)}</div><div class="cc-stat-val">${escapeHtml(val)}</div></div>`
+          )
+          .join('') +
+      '</div>'
+    );
+
+    if (rp.fixes.length > 0) {
+      parts.push(
+        '<div class="cc-list-block"><h4>Repairs ready</h4><ul class="cc-list">' +
+          rp.fixes.map((f) => `<li class="fix">+ ${escapeHtml(f)}</li>`).join('') +
+        '</ul></div>'
+      );
+    }
+    if (rp.unrepaired.length > 0) {
+      parts.push(
+        '<div class="cc-list-block"><h4>Could not be repaired automatically</h4><ul class="cc-list">' +
+          rp.unrepaired.map((u) => `<li class="unrep">! ${escapeHtml(u)}</li>`).join('') +
+        '</ul></div>'
+      );
+    }
+    if (analysis.purgeError && !analysis.canRepair) {
+      parts.push(
+        `<div class="cc-list-block"><h4>Purge check skipped</h4><ul class="cc-list"><li class="note">${escapeHtml(analysis.purgeError)}</li></ul></div>`
+      );
+    }
+  }
+
+  ccReport.innerHTML = parts.join('');
+}
+
+function openCheckCleanWithBytes(bytes, filename, feedbackOpts = null) {
+  checkCleanBytes = bytes;
+  checkCleanFilename = filename || 'model.skp';
+  setCcFeedback(feedbackOpts ? feedbackOpts.banner : '', Boolean(feedbackOpts && feedbackOpts.isError));
+  if (checkCleanOverlay) checkCleanOverlay.classList.remove('hidden');
+  if (bytes) {
+    const analysis = analyzeSkpForClean(bytes, checkCleanFilename, { purge, repair });
+    renderCheckCleanReport(analysis);
+  } else {
+    renderCheckCleanReport(null);
+  }
+}
+
+function inspectFileInCheckClean(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.skp')) {
+    setCcFeedback('Please choose a .skp file.', true);
+    return;
+  }
+  if (file.size > CHECK_CLEAN_MAX_BYTES) {
+    checkCleanBytes = null;
+    checkCleanFilename = file.name;
+    setCcFeedback('', false);
+    renderCheckCleanReport({
+      filename: file.name,
+      inputBytes: file.size,
+      status: 'too-large',
+      verdict: 'Too large for browser',
+      verdictKind: 'warn',
+      message:
+        `This file is ${formatBytes(file.size)}, above the ${formatBytes(CHECK_CLEAN_MAX_BYTES)} browser limit. ` +
+        'For larger files (including models over 4 GiB), run openskp purge or openskp repair from the command line.',
+      cliHint: `openskp purge "${file.name}" "${file.name.replace(/\.skp$/i, '')}_purged.skp"`,
+      canRepair: false,
+      canPurge: false,
+      repairPreview: null,
+      purgePreview: null,
+      purgeError: null,
+    });
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    openCheckCleanWithBytes(new Uint8Array(ev.target.result), file.name);
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+if (btnCheckClean) {
+  btnCheckClean.addEventListener('click', () => {
+    openCheckCleanWithBytes(currentRawBytes, currentLoadedFilename);
+  });
+}
+if (btnCcClose) btnCcClose.addEventListener('click', () => checkCleanOverlay.classList.add('hidden'));
+if (btnCcDone) btnCcDone.addEventListener('click', () => checkCleanOverlay.classList.add('hidden'));
+if (checkCleanOverlay) {
+  checkCleanOverlay.addEventListener('click', (e) => {
+    if (e.target === checkCleanOverlay) checkCleanOverlay.classList.add('hidden');
+  });
+}
+if (btnCcPick && ccFileInput) {
+  btnCcPick.addEventListener('click', () => ccFileInput.click());
+  ccFileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) inspectFileInCheckClean(file);
+    ccFileInput.value = '';
+  });
+}
+if (ccModal && ccDropbar) {
+  ['dragenter', 'dragover'].forEach((evName) => {
+    ccModal.addEventListener(evName, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      ccDropbar.classList.add('dragover');
+    });
+  });
+  ccModal.addEventListener('dragleave', () => ccDropbar.classList.remove('dragover'));
+  ccModal.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    ccDropbar.classList.remove('dragover');
+    const file = e.dataTransfer && e.dataTransfer.files[0];
+    if (file) inspectFileInCheckClean(file);
+  });
+}
+if (btnCcRepair) {
+  btnCcRepair.addEventListener('click', () => {
+    if (!checkCleanBytes) return;
+    try {
+      const { data, downloadName, result } = runClientRepair(checkCleanBytes, checkCleanFilename, { repair });
+      downloadFile(downloadName, data, 'application/octet-stream');
+      openCheckCleanWithBytes(data, downloadName, {
+        banner: `Repaired (${result.fixes.length} fix(es)) and downloaded ${downloadName}. Loaded into the viewer.`,
+        isError: false,
+      });
+      loadSkpBuffer(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), downloadName);
+    } catch (err) {
+      setCcFeedback(`Repair failed: ${err instanceof Error ? err.message : String(err)}`, true);
+    }
+  });
+}
+if (btnCcPurge) {
+  btnCcPurge.addEventListener('click', () => {
+    if (!checkCleanBytes) return;
+    try {
+      const { data, downloadName, result } = runClientPurge(checkCleanBytes, checkCleanFilename, { purge });
+      const saved = Math.max(0, result.inputBytes - (result.outputBytes || data.length));
+      downloadFile(downloadName, data, 'application/octet-stream');
+      openCheckCleanWithBytes(data, downloadName, {
+        banner: `Purged (${result.definitionsRemoved} def(s), ${result.materialsRemoved} mat(s), ${result.tagsRemoved} tag(s), saved ${formatBytes(saved)} on disk) and downloaded ${downloadName}.`,
+        isError: false,
+      });
+      loadSkpBuffer(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), downloadName);
+    } catch (err) {
+      setCcFeedback(`Purge failed: ${err instanceof Error ? err.message : String(err)}`, true);
+    }
+  });
+}
 
 // Kickstart
 initViewport();

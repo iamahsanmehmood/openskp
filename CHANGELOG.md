@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Web viewer: "Check & Clean" for small damaged or bloated 2021+ `.skp` files (#828, #731)
+
+- Added a **Check & Clean** modal (`examples/web-viewer/index.html`, `style.css`, `viewer.js`, `check-clean.js`) to the browser web viewer running 100% client-side with zero uploads:
+  - Inspects any loaded or dropped SketchUp 2021+ (VFF) `.skp` file up to **50 MiB** (clearly stating the browser limit in the UI and directing larger files — including >4 GiB models — to the `openskp purge` / `openskp repair` CLI).
+  - Shows a plain verdict (`Fine`, `Purge saves ...`, `Needs repair`, or `Needs repair (not automatic)`), archive entry health, repairable fixes, unrepaired issues, and unused definition/material/tag/folder/style counts and model data savings.
+  - Lets users click **Repair & Download** or **Purge & Download** to save the cleaned copy and immediately view the result in the 3D viewport; automatically offers Check & Clean when a dropped 2021+ file fails to parse directly.
+  - Added automated Vitest coverage (`packages/typescript/tests/web-viewer-check-clean.test.ts`) using writer-built models and damaged copies of them.
+
 ## [1.9.0] — 2026-12-14 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.8.0):
