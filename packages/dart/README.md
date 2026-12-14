@@ -23,7 +23,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/iamahsanmehm
 OpenSKP is an open-source, cross-platform parser for
 SketchUp binary files — reverse-engineered from both the modern **VFF
 container** (SketchUp 2021+) and the classic **MFC `CArchive`** container
-(SketchUp 4–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives Dart and Flutter developers full
+(SketchUp 3–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives Dart and Flutter developers full
 programmatic access to geometry, materials, components, layers, and
 metadata, with no SketchUp installation and no proprietary SDK required.
 The same parser and export API also ship as first-class packages for
@@ -58,14 +58,15 @@ Enable mobile (iOS/Android), desktop, and web developers to parse and build 3D S
   coordinates, nested component hierarchies, layers/tags, materials,
   textures, styles, and dynamic-component attributes.
 - **Both SketchUp file generations**: modern VFF (2021+) and classic MFC
-  (SketchUp 4–2020) containers, transparently, behind one `parse()` call.
+  (SketchUp 3–2020) containers, transparently, behind one `parse()` call.
 - **Scene baking**: an opt-in `buildScene()` pass resolves the full placed
   scene graph to world-space, triangulated, export-ready geometry.
 - **Native multi-format conversion**: glTF (GLB), Wavefront OBJ/MTL, STL,
   PLY, AutoCAD DXF (3DFACE and Polyface Mesh), IFC4 (BIM/ISO 10303-21
   STEP), and JSON — all written from scratch, no third-party CAD/BIM SDK involved.
   The DXF writer is verified against real desktop AutoCAD, not just
-  lenient DXF readers.
+  lenient DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ,
+  placed on the globe from the model's own SketchUp geo-location.
 - **Write support**: build new legacy-format `.skp` files from scratch:
   geometry (including true, editable circular/arc curves, freeform
   polylines, faces with holes cut out, and non-planar auto-triangulation),
@@ -180,6 +181,13 @@ void main() async {
   // Export to IFC4 / BIM (ISO 10303-21 STEP format)
   final ifcText = toIfc(scene);
   exportIfc(scene, 'my_model.ifc');
+
+  // Export to COLLADA 1.4.1, with textures written beside the .dae
+  exportDae(scene, 'my_model.dae');
+
+  // Export to a Google Earth KMZ - takes the SkpFile. A model geo-located in
+  // SketchUp is placed from its own location; otherwise pass one.
+  exportKmz(skpFile, 'my_model.kmz', location: GeoLocation(48.8584, 2.2945));
 }
 ```
 

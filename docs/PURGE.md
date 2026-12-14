@@ -117,4 +117,4 @@ Every rule follows **"when unsure, keep"**:
 
 ## Current Scope & Limitations
 
-- **2021+ VFF files only**: pre-2021 classic MFC `.skp` files raise `ValueError` (`not a SketchUp 2021+ file`); pre-2021 reporting/purging and other language ports are tracked separately under `#825`.
+- **2021+ VFF files only**: pre-2021 classic MFC `.skp` files raise `ValueError` (`not a SketchUp 2021+ file`); pre-2021 reporting/purging and ports to .NET, Dart, C++ and Rust are tracked separately under `#825`.

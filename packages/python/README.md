@@ -40,7 +40,7 @@ and C++ (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob
   coordinates, nested component hierarchies, layers/tags, materials,
   textures, styles, and dynamic-component attributes.
 - **Both SketchUp file generations** — modern VFF (2021+) and classic MFC
-  (SketchUp 4–2020) containers, transparently, behind one `parse()` call.
+  (SketchUp 3–2020) containers, transparently, behind one `parse()` call.
 - **Scene baking** — an opt-in `build_scene()` pass resolves the full placed
   scene graph to world-space, triangulated, export-ready geometry.
 - **Native multi-format conversion** — glTF (GLB), Wavefront OBJ/MTL, STL,
@@ -195,6 +195,14 @@ openskp repair broken.skp --dry-run
 openskp repair broken.skp fixed.skp
 openskp repair broken.skp fixed.skp --json
 
+# List what changed between two files, matched by content rather than internal IDs
+openskp diff before.skp after.skp
+openskp diff before.skp after.skp --json
+
+# Quantity takeoff: areas, volumes, lengths and counts per tag, component or material
+openskp quantities model.skp --by tag --output quantities.csv
+openskp quantities model.skp --by material --json
+
 # Build deterministic JSONL + per-model .npz arrays (+ models.parquet if openskp[parquet] is installed)
 openskp dataset build ./skp_models ./out_dataset
 openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
@@ -217,6 +225,10 @@ For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_data
 `openskp.purge("model.skp", "model_purged.skp", dry_run=False)` returns a `PurgeResult` and writes a copy of a SketchUp 2021+ (VFF) `.skp` file without unreachable component/group definitions (including nested definitions placed only inside unused definitions), unused paint materials and their embedded image files (keeping the selected `30D6` material, omitting dangling `30D6` tags, and preserving kept layer/image materials and shared texture folders), unused tags/layers (keeping `Layer0` and every tag on hidden, nested, edge, or instance entities, resetting an unused active tag `3A9A` to `Layer0`, cleaning scene `7150` hidden-tag lists, and dropping unreferenced `materials/Layer_*` folders), empty tag folders (including folders emptied by removing unused tags or subfolders, cleaning scene `7159` hidden-folder lists), unused styles and their `styles/<folder>/...` archive entries (keeping the active `697A` style, its `697B` working copy, every scene `714C` style, and any shared style asset folder), or thumbnails referenced only by removed definitions. `model.dat` is streamed one definition at a time (reading 64-bit `0063` container sizes so files over 4 GiB can be purged in bounded memory), every kept record and archive entry is copied verbatim, and the input file is never modified — see [docs/PURGE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PURGE.md).
 
 `openskp.repair("broken.skp", "fixed.skp", dry_run=False)` returns a `RepairResult` and writes a repaired copy of a damaged SketchUp 2021+ (VFF) `.skp` file without modifying the input: rebuilding a missing or cut ZIP archive directory from verified intact local entries (omitting damaged non-essential entries and reporting them), recomputing wrong `F401`, `F901`, `7017`, and `7117` container sizes and `0063` upper-32-bit size words in `model.dat` after walking exact top-level record boundaries, and recomputing the VFF header integrity word. Unrepairable damage (cut or corrupt `model.dat`/`meta/meta.dat`, child TLV records overrunning their definition, missing styles, dangling definition/material references, or missing `material.xml`) is reported in `unrepaired` instead of guessed over — see [docs/REPAIR.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/REPAIR.md).
+
+`openskp.diff("before.skp", "after.skp")` returns a `DiffReport` listing added, removed and changed definitions, placements, materials and tags. It matches them by content, not by internal IDs, so two saves of the same model compare cleanly even after a resave to another SketchUp version — see [docs/DIFF.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DIFF.md).
+
+`openskp.quantities("model.skp", by="tag")` returns a `QuantitiesReport` with world-space face areas (matching SketchUp's own), volumes of closed solids, instance counts and edge lengths per tag, component or material, written as CSV or JSON; every placement it could not treat as a solid is listed with the reason — see [docs/QUANTITIES.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/QUANTITIES.md).
 
 ## Writing
 
@@ -412,6 +424,10 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.scrub` | Write a copy of a `.skp` file with selected provenance traces edited in place (`scrub`) |
 | `openskp.dataset` | Build deterministic JSONL, NumPy `.npz` arrays, and optional Parquet datasets (`dataset.build`) |
 | `openskp.health` | Inspect geometry health, size breakdown, damage, broken references, and verdict (`health_report`) |
+| `openskp.purge` | Write a copy of a 2021+ file without unused definitions, materials, tags, tag folders, styles and thumbnails (`purge`) |
+| `openskp.repair` | Write a repaired copy of a damaged 2021+ file and report what could not be fixed (`repair`) |
+| `openskp.diff` | Compare two models by content (`diff`, `DiffReport`) |
+| `openskp.quantities` | Areas, volumes, lengths and counts per tag, component or material (`quantities`, `QuantitiesReport`) |
 
 ## Requirements
 

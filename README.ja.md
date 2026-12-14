@@ -64,8 +64,9 @@ glb.export(skp, "house.glb")         # ... or OBJ, STL, PLY, DXF, IFC4 and JSON
 OpenSKP は、SketchUp（`.skp`）ファイルのためのオープンソースツールキットで、すべてリバースエンジニアリングによって作られています。各言語がそれぞれネイティブの実装を持ち、共通コアを包むバインディングではありません。
 
 - **読み込み**: SketchUp 2021 以降のファイルと、SketchUp 3〜2020 のクラシックなファイル（[既知の例外](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)）から、ジオメトリ、マテリアルとテクスチャ、コンポーネント、タグ、シーン、寸法、属性を読み取ります。
-- **書き込み**: 実物の編集可能なモデルをゼロから作ることも、`open_existing()` で既存ファイルを拡張することもできます。`create()` と `open_existing()` はどの言語でも SketchUp 2017 のクラシック形式で保存し、Python（`create_vff()`）と TypeScript（`createVff()`）は SketchUp 2021 以降のファイルも書き出します。どのライターも SketchUp で作ったファイルを必要としません。空のドキュメントはコード内で組み立てられます。[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)と[各ライターの検証方法](docs/LANGUAGE_PARITY.md#writer-validation)を参照してください。
-- **変換**: CAD や BIM の SDK なしで GLB、OBJ、STL、PLY、DXF、IFC4、JSON に変換できます。Fragments（`.frag`）への変換と読み込みも可能です。[エクスポート機能](docs/DEVELOPER_GUIDE.md#export-capabilities)を参照してください。
+- **書き込み**: 実物の編集可能なモデルをゼロから作ることも、`open_existing()` で既存ファイルを拡張することもできます。`create()` と `open_existing()` はどの言語でも SketchUp 2017 のクラシック形式で保存し、Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出します（`create_vff()`、`createVff()`、`SkpCreate.NewVffFile()`）。どのライターも SketchUp で作ったファイルを必要としません。空のドキュメントはコード内で組み立てられます。[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)と[各ライターの検証方法](docs/LANGUAGE_PARITY.md#writer-validation)を参照してください。
+- **変換**: CAD や BIM の SDK なしで GLB、OBJ、STL、PLY、DXF、IFC4、COLLADA（`.dae`）、Google Earth KMZ、JSON に変換できます。Fragments（`.frag`）への変換と読み込みも可能です。[エクスポート機能](docs/DEVELOPER_GUIDE.md#export-capabilities)を参照してください。
+- **整理と点検**: `purge` で未使用のコンポーネント、マテリアル、タグを取り除き、`repair` で壊れた 2021 以降のファイルを直せます（Python と TypeScript）。モデルの健全性レポート、2 つのファイルの比較、数量の拾い出しもできます（Python）。[パージ](docs/PURGE.md)、[修復](docs/REPAIR.md)、[健全性](docs/HEALTH.md)、[差分](docs/DIFF.md)、[数量](docs/QUANTITIES.md)を参照してください。
 - **コード生成**: モデルを再構築するコードを生成できます。AI コーディングエージェントの出発点にしたり、2 つのモデルをテキストとして比較したりするのに使えます。[ファイルからのコード生成](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file)を参照してください。
 
 Python、TypeScript、.NET、Dart、C++ は公開済みのパッケージです。Rust はこのリポジトリ内にあり（git タグで利用）、まだ crates.io には公開されていません。すべての機能がすべての言語にあるわけではありません。[言語別の機能表](#-言語別の機能サポート)を参照してください。
@@ -82,15 +83,15 @@ Python、TypeScript、.NET、Dart、C++ は公開済みのパッケージです�
 - **モデルデータを扱う人** — モデルのフォルダから[機械学習データセット](docs/DATASET.md)を作ったり、共有する前にファイルがどこを経由してきたかを[検査してきれいに](docs/PROVENANCE.md)したりしたい人。
 - **AI コーディングエージェント** — [ライター API だけで](#-ai-でも作られている)本物の SketchUp モデルを組み立てられます。
 
-### 1.8.0 の新機能
+### 1.9.0 の新機能
 
-- **SketchUp 2021 以降のファイルを書き出せる**: Python の `create_vff()` と TypeScript の `createVff()`。
-- **SketchUp で作ったファイルを同梱するパッケージはもうありません**: どのライターも空のドキュメントをコード内で組み立てます。
-- **コマンドライン**: Python パッケージでは `openskp info` と `openskp convert`、npm パッケージでは `npx openskp`。
-- **データとプライバシーのために**（Python）: `openskp dataset build`、`openskp info --provenance`、`openskp scrub`。COLLADA と Google Earth KMZ のエクスポートも追加。
-- **SketchUp の表示にさらに近づきました**: 色を変えたテクスチャには色が付き、非表示のジオメトリは出なくなり、SketchUp 3 のファイルも開けます。
+- **ファイルの整理と修復**: `openskp purge` は未使用のコンポーネント、マテリアル、タグ、スタイル、サムネイルを取り除き、`openskp repair` は壊れた 2021 以降のファイルを直し、直せない箇所ははっきりそう報告します。どちらも Python と TypeScript（`npx openskp purge|repair`）にあり、同じバイト列を出力します。
+- **モデルを理解する**（Python）: `openskp info --health`、2 つのファイルを比べる `openskp diff`、`openskp quantities`（タグ、コンポーネント、マテリアルごとの面積、体積、長さ、個数。面の面積は SketchUp 自身の値と一致します）。
+- **SketchUp 2021 以降のファイルを 4 言語で書き出せる**: .NET（`SkpCreate.NewVffFile()`）と Rust（`create_vff()`）が Python と TypeScript に加わりました。
+- **COLLADA（`.dae`）と Google Earth KMZ のエクスポート**が 6 言語すべてに。
+- **開けるファイルが増え、見た目も正しく**: コンポーネントのサムネイルを持つ SketchUp 3〜5 のファイル、2014 年より前のクラシックな画像、SketchUp 2025 で保存されたクラシックファイルのシーン。ハードエッジはどの言語でも鋭い法線を保ち、原点から遠いメッシュもミリ単位の精度を保ちます（Python）。
 
-アップグレード時の注意を含む全詳細: [CHANGELOG.md](CHANGELOG.md#180--2026-12-04--all-5-languages) · [リリースノート](https://openskp.com/release-notes.html#v1-8-0)
+アップグレード時の注意を含む全詳細: [CHANGELOG.md](CHANGELOG.md#190--2026-12-14--all-5-languages) · [リリースノート](https://openskp.com/release-notes.html#v1-9-0)
 
 ---
 
@@ -240,13 +241,13 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ 公開中 | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ ソースパッケージ | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-公開済みの 5 言語はすべて、2026-12-04 の同時リリースで **1.8.0** になり、このリポジトリ内の Rust パッケージも同じバージョンです。バージョン番号は同じで、機能もほぼ同じです。Python と TypeScript は SketchUp 2021 以降のファイルも書き出せ（`create_vff` / `createVff`）、コマンドラインもあります（`openskp info` / `convert`）。データセットビルダー、来歴レポート、`openskp scrub`、COLLADA/KMZ エクスポートは Python だけにあります。細かな違いを以下に挙げます。5 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
+公開済みの 5 言語はすべて、2026-12-14 の同時リリースで **1.9.0** になり、このリポジトリ内の Rust パッケージも同じバージョンです。バージョン番号は同じで、機能もほぼ同じです。Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出せます。Python と TypeScript にはコマンドライン（`openskp info` / `convert`）と `purge` / `repair` があります。健全性レポート、`diff`、`quantities`、データセットビルダー、来歴レポート、`openskp scrub` は Python だけにあります。細かな違いを以下に挙げます。5 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
 
 ---
 
 ## 🔀 言語別の機能サポート
 
-公開済みの 5 言語と Rust における主要機能 — 1.8.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。Rust はこのリポジトリに同じバージョンであり、git タグで使います。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
+公開済みの 5 言語と Rust における主要機能 — 1.9.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。Rust はこのリポジトリに同じバージョンであり、git タグで使います。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
 
 | 機能 | Python | TypeScript | .NET | Dart | C++ | Rust *（git）* |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -256,25 +257,28 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | インスタンス、面、定義、モデルの属性辞書（ダイナミックコンポーネント）、すべての値型 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | JSON エクスポートの属性辞書（Python は GLB のサイドカーにも出力） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | シーン、テキスト、寸法、作図線と作図点 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 2021 以降のファイルの断面平面 | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| 2021 以降のファイルの断面平面 | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
 | シーンベイク、インスタンシングを保ったシーン、色を変えたテクスチャへの色付け | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 独立したエッジの曲線（木造の軸組など） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | ライター（`create()`）: マテリアル、タグ、定義、グループ、面、曲線、画像 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | ライター: テキスト、寸法、断面平面、作図ジオメトリ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 2021 以降のファイル用ライター（`create_vff()` / `createVff()`）、シーンを含む | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| 2021 以降のファイル用ライター（`create_vff()` / `createVff()` / `NewVffFile()`）、シーンを含む | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
 | ライター: クラシックファイルのシーン（`add_scene` — カメラ + 非表示タグ） | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | エディター（`open_existing()`）、コード生成 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | エクスポート: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: 単位、タグの可視性、プロパティセット、分類。曲線と円弧は注記として | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| エクスポート: COLLADA（`.dae`）と Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| エクスポート: COLLADA（`.dae`）と Google Earth KMZ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Fragments（`.frag`）のエクスポートとインポート**（[詳細](docs/LANGUAGE_PARITY.md#fragments-frag-support)） | ✅ | ✅ | ✅ | 🔶 `main` 上のみ、pub.dev 未公開 | ✅ | ✅ |
 | コマンドライン（`openskp info` / `openskp convert`） | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
-| データセットビルダー、来歴レポート、`openskp scrub`、`openskp info --health`、`openskp purge` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 健全性レポート（`openskp info --health`）、`openskp diff`、`openskp quantities` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| データセットビルダー、来歴レポート、`openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 未使用の定義、マテリアル、タグ、タグフォルダー、スタイル、サムネイルのパージ（`purge` / `openskp purge`） | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| 壊れた 2021 以降の `.skp` ファイルの修復（`repair` / `openskp repair`） | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | コンポーネントのスケールグリップマスク（`Definition.no_scale_mask`） | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### 実際の SketchUp ファイルのバージョン対応
 
-**SketchUp 3〜2020** のクラシック MFC ファイルと、**SketchUp 2021 以降** のモダンな VFF ファイルを、5 言語すべてで読み込めます。既知の例外が 1 つあります（実在する SketchUp 5 のファイルが TypeScript で失敗する）。本物の SketchUp 3 のファイルは、1.8.0 以降どのリーダーでも読めます。書き込みでは、`create()` と `open_existing()` がすべての言語で **SketchUp 2017**（`{17.0.1}`）のクラシック MFC ファイルを出力し、SketchUp 2017 以降でそのまま開けます。Python の `create_vff()` と TypeScript の `createVff()` は、SketchUp 2021 以降の VFF ファイル（SketchUp 2025 形式）も書き出します。どのライターも空のドキュメントをコード内で組み立てており、SketchUp で作ったファイルを同梱しているパッケージはありません。
+**SketchUp 3〜2020** のクラシック MFC ファイルと、**SketchUp 2021 以降** のモダンな VFF ファイルを、5 言語すべてで読み込めます。既知の例外が 1 つあります（実在する SketchUp 5 のファイルが TypeScript で失敗する）。本物の SketchUp 3 のファイルは、1.8.0 以降どのリーダーでも読めます。書き込みでは、`create()` と `open_existing()` がすべての言語で **SketchUp 2017**（`{17.0.1}`）のクラシック MFC ファイルを出力し、SketchUp 2017 以降でそのまま開けます。Python の `create_vff()`、TypeScript の `createVff()`、.NET の `SkpCreate.NewVffFile()`、Rust の `create_vff()` は、SketchUp 2021 以降の VFF ファイル（SketchUp 2025 形式）も書き出します。どのライターも空のドキュメントをコード内で組み立てており、SketchUp で作ったファイルを同梱しているパッケージはありません。
 
 バージョン別・言語別の状態表とその根拠（合成フィクスチャ、SDK で書き出したファイル、実在する複数バージョンの一括テスト）: **[docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)**。
 
@@ -517,7 +521,7 @@ builder->save("output.skp");
 graph TB
     subgraph read[" Reading and converting "]
         direction LR
-        SKP1[".skp file<br/>VFF 2021+ or<br/>classic MFC 4-2020"] --> WALK["Streaming TLV walk<br/>one top-level record<br/>at a time"]
+        SKP1[".skp file<br/>VFF 2021+ or<br/>classic MFC 3-2020"] --> WALK["Streaming TLV walk<br/>one top-level record<br/>at a time"]
         WALK --> RAW["Raw parsed data<br/>defs · layers ·<br/>materials · styles"]
         RAW --> PARSE["parse()<br/>-> SkpModel<br/>no scene resolution"]
         RAW --> SCENE["buildScene()<br/>-> Scene<br/>triangulated, world-space"]
@@ -657,12 +661,12 @@ z_m = -y_inches × 0.0254
 > ZIP は使われません）を使いますが、OpenSKP は同じ `parse()` 呼び出しの裏で
 > SketchUp 4〜2020 を透過的に検出して扱います。バージョンごとの対応は
 > [docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)、
-> 詳細は[開発者ガイドのレガシー形式の節](docs/DEVELOPER_GUIDE.md#legacy-format-support-sketchup-42020)、
+> 詳細は[開発者ガイドのレガシー形式の節](docs/DEVELOPER_GUIDE.md#legacy-format-support-sketchup-32020)、
 > VFF/TLV 仕様の全体は [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) を参照してください。
 
 ### 書き込み
 
-`create()` と `open_existing()` は、どの言語でも **SketchUp 2017（`{17.0.1}`）のクラシック MFC** コンテナを出力します。SketchUp 2017 以降でそのまま開けますし、このプロジェクトのクラシックライターとエディターがリバースエンジニアリングの対象とした形式でもあります。各言語のクラシックライターは、空の SketchUp 2017 ドキュメントを[コード内でフィールドごとに組み立て](packages/python/src/openskp/_blank_document.py)、そこに新しい class-ref/back-ref のオブジェクトグラフのエンティティを追加していきます。読み込みについて [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) が説明しているのと同じエンコーディングを、裏返して使う形です。SketchUp やその SDK で作ったファイルを同梱しているパッケージはありません。Python の [`create_vff()`](packages/python/src/openskp/create_vff.py) と TypeScript の `createVff()` は、同じ方法でコード内で組み立てた空の SketchUp 2025 ドキュメントから、モダンな **SketchUp 2021 以降の VFF** ファイルを書き出します。API と挙動の全体は、開発者ガイドの[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)を参照してください。
+`create()` と `open_existing()` は、どの言語でも **SketchUp 2017（`{17.0.1}`）のクラシック MFC** コンテナを出力します。SketchUp 2017 以降でそのまま開けますし、このプロジェクトのクラシックライターとエディターがリバースエンジニアリングの対象とした形式でもあります。各言語のクラシックライターは、空の SketchUp 2017 ドキュメントを[コード内でフィールドごとに組み立て](packages/python/src/openskp/_blank_document.py)、そこに新しい class-ref/back-ref のオブジェクトグラフのエンティティを追加していきます。読み込みについて [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) が説明しているのと同じエンコーディングを、裏返して使う形です。SketchUp やその SDK で作ったファイルを同梱しているパッケージはありません。Python の [`create_vff()`](packages/python/src/openskp/create_vff.py)、TypeScript の `createVff()`、.NET の `SkpCreate.NewVffFile()`、Rust の `create_vff()` は、同じ方法でコード内で組み立てた空の SketchUp 2025 ドキュメントから、モダンな **SketchUp 2021 以降の VFF** ファイルを書き出します。API と挙動の全体は、開発者ガイドの[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)を参照してください。
 
 ### 変換
 
@@ -715,9 +719,9 @@ openskp info --health --json my_model.skp
 
 報告されるすべてのフィールド、ソース、SketchUp C SDK の対応物は **[docs/HEALTH.md](docs/HEALTH.md)** を参照してください。
 
-### 未使用データのパージ（Python）
+### 未使用データのパージ（Python と TypeScript）
 
-Python には `openskp.purge(src, dst=None, *, dry_run=False)` と `openskp purge` があり、SketchUp 2021 以降（VFF）の `.skp` ファイルから、未使用のコンポーネント/グループ定義（ほかの未使用定義の中にだけ配置されている入れ子の定義を含む）、未使用の塗装マテリアルとその埋め込み画像ファイル、削除された定義からだけ参照されているサムネイルを除いた、より小さなコピーを書き出します。`model.dat` を定義 1 つずつストリーミングするので、4 GiB を超えるファイルでもメモリを抑えてパージでき、残すレコードはすべてそのままコピーし、入力ファイルは決して変更しません:
+Python には `openskp.purge(src, dst=None, *, dry_run=False)` と `openskp purge` があり（TypeScript では `purge`、`purgeFile`、`npx openskp purge`。ブラウザーと Node.js で動きます）、SketchUp 2021 以降（VFF）の `.skp` ファイルから、未使用のコンポーネント/グループ定義（ほかの未使用定義の中にだけ配置されている入れ子の定義を含む）、未使用の塗装マテリアルとその埋め込み画像ファイル、削除された定義からだけ参照されているサムネイルを除いた、より小さなコピーを書き出します。`model.dat` を定義 1 つずつストリーミングするので、4 GiB を超えるファイルでもメモリを抑えてパージでき、残すレコードはすべてそのままコピーし、入力ファイルは決して変更しません:
 
 ```bash
 openskp purge my_model.skp --dry-run
@@ -726,6 +730,28 @@ openskp purge my_model.skp my_model_purged.skp --json
 ```
 
 何が削除され何が残るか（選択中マテリアルの `30D6` の扱いや共有テクスチャの保護を含む）、Python API のフィールド、現在の制限は **[docs/PURGE.md](docs/PURGE.md)** を参照してください。
+
+### 壊れたファイルの修復（Python と TypeScript）
+
+Python（`openskp.repair`、`openskp repair`）と TypeScript（`repair`、`repairFile`、`npx openskp repair`）は、壊れた SketchUp 2021 以降（VFF）の `.skp` ファイルの修復済みコピーを、入力を変更せずに書き出します。失われた ZIP のディレクトリを無傷のエントリから組み立て直し、`model.dat` のコンテナサイズと VFF ヘッダーの整合性ワードを計算し直します。安全に直せない破損は推測で埋めず、そのまま報告します。
+
+```bash
+openskp repair broken.skp --dry-run
+openskp repair broken.skp fixed.skp
+```
+
+詳細は **[docs/REPAIR.md](docs/REPAIR.md)** を参照してください。
+
+### 2 つのファイルの比較と数量の拾い出し（Python）
+
+`openskp diff` は、定義、配置、マテリアル、タグを内部 ID ではなく内容で突き合わせ、2 つのモデルの違いを一覧にします。`openskp quantities` は、タグ、コンポーネント、マテリアルごとに、ワールド空間での面の面積（SketchUp 自身の値と一致）、閉じたソリッドの体積、インスタンス数、エッジの長さを CSV または JSON で出力します。
+
+```bash
+openskp diff before.skp after.skp
+openskp quantities model.skp --by tag --output quantities.csv
+```
+
+詳細は **[docs/DIFF.md](docs/DIFF.md)** と **[docs/QUANTITIES.md](docs/QUANTITIES.md)** を参照してください。
 
 ---
 
@@ -748,6 +774,9 @@ openskp purge my_model.skp my_model_purged.skp --json
 | [データセットビルダー](docs/DATASET.md) | `.skp` ファイルのフォルダーを、ML パイプライン向けの決定的な JSONL、NumPy `.npz` 配列、任意の Parquet に変換する（`openskp.dataset.build`、`openskp dataset build`） |
 | [モデルの健全性](docs/HEALTH.md) | 定義ごと・モデル全体のソリッド、開いた/迷子の/非多様体のエッジ、未使用の定義、重複/未使用のマテリアル、未使用のタグ、サイズの内訳とパージの見積もり、コンテナ/TLV の破損チェック、壊れた参照、判定（`health_report`、`openskp info --health`） |
 | [未使用データのパージ](docs/PURGE.md) | モデルを組み立て直さずに、2021 以降の `.skp` ファイルから未使用の定義、マテリアル、サムネイルをストリーミングで削除する（`purge`、`PurgeResult`、`openskp purge`） |
+| [壊れたファイルの修復](docs/REPAIR.md) | 壊れた 2021 以降の `.skp` ファイルの ZIP ディレクトリ、コンテナサイズ、整合性ワードを、入力を変更せずに直す（`repair`、`RepairResult`、`openskp repair`） |
+| [差分](docs/DIFF.md) | 2 つの `.skp` ファイルの違いを内部 ID ではなく内容で突き合わせる（`diff`、`DiffReport`、`openskp diff`） |
+| [数量の拾い出し](docs/QUANTITIES.md) | タグ、コンポーネント、マテリアルごとの面の面積、ソリッドの体積、インスタンス数、エッジの長さを CSV または JSON で（`quantities`、`QuantitiesReport`、`openskp quantities`） |
 | [バイナリ形式の仕様](docs/BINARY_FORMAT.md) | リバースエンジニアリングした VFF / TLV 形式のドキュメント |
 | [アーキテクチャ](docs/ARCHITECTURE.md) | ライブラリの設計、メモリモデル、モジュール構成 |
 | [API 設計](docs/API_DESIGN.md) | クロスプラットフォーム API のクイックリファレンス |
