@@ -18,6 +18,8 @@ import math
 import pathlib
 from typing import TYPE_CHECKING, Literal, Union
 
+from ..scene import world_positions
+
 if TYPE_CHECKING:
     from ..scene import Scene
 
@@ -517,15 +519,16 @@ def to_dxf(
     layer_names: dict[Union[str, bytes], str] = {}
     used_names: set[str] = {"0", "defpoints"}
     for prim in surface_prims:
+        positions = world_positions(prim)
         if len(prim.indices) == 0:
             continue
-        if len(prim.positions) % 3 != 0 or len(prim.indices) % 3 != 0:
+        if len(positions) % 3 != 0 or len(prim.indices) % 3 != 0:
             raise ValueError("DXF mesh has incomplete coordinates or triangles")
-        vert_count = len(prim.positions) // 3
+        vert_count = len(positions) // 3
         for index in prim.indices:
             if index < 0 or index >= vert_count:
                 raise ValueError("DXF mesh index is outside the vertex array")
-        for coord in prim.positions:
+        for coord in positions:
             if not math.isfinite(coord * scale):
                 raise ValueError("DXF mesh coordinates must be finite")
         raw_name: Union[str, bytes] = "" if prim.geom_name is None else prim.geom_name
@@ -581,6 +584,7 @@ def to_dxf(
     lines.extend(["  0", "SECTION", "  2", "ENTITIES"])
 
     for prim in surface_prims:
+        positions = world_positions(prim)
         tri_count = len(prim.indices) // 3
         if tri_count == 0:
             continue
@@ -592,7 +596,7 @@ def to_dxf(
 
         # Polyface counts (71/72) and vertex indices (71-74) are signed
         # 16-bit fields. Larger meshes use independent 3DFACE triangles.
-        v_count = len(prim.positions) // 3
+        v_count = len(positions) // 3
         if mode == "polyface" and v_count <= 32767 and tri_count <= 32767:
             # Structure verified against real ezdxf's own render_polyface()
             # output byte-for-byte, not guessed: face-record VERTEX entries
@@ -610,9 +614,9 @@ def to_dxf(
                 " 70", "64", " 71", str(v_count), " 72", str(tri_count),
             ])
             for i in range(v_count):
-                vx = f"{prim.positions[i * 3] * scale:.6f}"
-                vy = f"{prim.positions[i * 3 + 1] * scale:.6f}"
-                vz = f"{prim.positions[i * 3 + 2] * scale:.6f}"
+                vx = f"{positions[i * 3] * scale:.6f}"
+                vy = f"{positions[i * 3 + 1] * scale:.6f}"
+                vz = f"{positions[i * 3 + 2] * scale:.6f}"
                 lines.extend([
                     "  0", "VERTEX", "  5", next_handle(), "330", "17", "100", "AcDbEntity", "  8", layer_name,
                     "100", "AcDbVertex", "100", "AcDbPolyFaceMeshVertex",
@@ -637,17 +641,17 @@ def to_dxf(
                 i1 = prim.indices[i * 3 + 1]
                 i2 = prim.indices[i * 3 + 2]
 
-                v0x = f"{prim.positions[i0 * 3] * scale:.6f}"
-                v0y = f"{prim.positions[i0 * 3 + 1] * scale:.6f}"
-                v0z = f"{prim.positions[i0 * 3 + 2] * scale:.6f}"
+                v0x = f"{positions[i0 * 3] * scale:.6f}"
+                v0y = f"{positions[i0 * 3 + 1] * scale:.6f}"
+                v0z = f"{positions[i0 * 3 + 2] * scale:.6f}"
 
-                v1x = f"{prim.positions[i1 * 3] * scale:.6f}"
-                v1y = f"{prim.positions[i1 * 3 + 1] * scale:.6f}"
-                v1z = f"{prim.positions[i1 * 3 + 2] * scale:.6f}"
+                v1x = f"{positions[i1 * 3] * scale:.6f}"
+                v1y = f"{positions[i1 * 3 + 1] * scale:.6f}"
+                v1z = f"{positions[i1 * 3 + 2] * scale:.6f}"
 
-                v2x = f"{prim.positions[i2 * 3] * scale:.6f}"
-                v2y = f"{prim.positions[i2 * 3 + 1] * scale:.6f}"
-                v2z = f"{prim.positions[i2 * 3 + 2] * scale:.6f}"
+                v2x = f"{positions[i2 * 3] * scale:.6f}"
+                v2y = f"{positions[i2 * 3 + 1] * scale:.6f}"
+                v2z = f"{positions[i2 * 3 + 2] * scale:.6f}"
 
                 lines.extend([
                     "  0", "3DFACE", "  5", next_handle(), "330", "17", "100", "AcDbEntity", "  8", layer_name,
