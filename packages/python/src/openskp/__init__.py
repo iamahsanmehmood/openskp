@@ -76,6 +76,13 @@ from .provenance import (
     provenance_report,
 )
 from .purge import PurgeResult, purge
+from .quantities import (
+    GROUP_BY_CHOICES,
+    QuantitiesReport,
+    QuantityRow,
+    SkippedNonSolid,
+    quantities,
+)
 from .repair import RepairResult, repair
 from .scene import Scene, InstanceNode, MeshMetadata, GlbPrimitive, SceneTexture
 from .scrub import (
@@ -133,6 +140,11 @@ __all__: list[str] = [
     "DerivedPathSummary",
     "purge",
     "PurgeResult",
+    "quantities",
+    "QuantitiesReport",
+    "QuantityRow",
+    "SkippedNonSolid",
+    "GROUP_BY_CHOICES",
     "repair",
     "RepairResult",
     "scrub",

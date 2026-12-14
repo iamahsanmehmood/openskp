@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: quantity takeoff to CSV and JSON (`openskp.quantities` and `openskp quantities`) (#731)
+
+- Added `openskp.quantities(src, *, by="component", include_hidden=False)` (`QuantitiesReport`, `QuantityRow`, `SkippedNonSolid`, `GROUP_BY_CHOICES`) and the `openskp quantities file.skp --by tag|component|material [--json] [-o PATH] [--include-hidden]` CLI command (documented in `docs/QUANTITIES.md`):
+  - Caches each definition's local totals once and walks the definition DAG by merging equal transforms and placement multiplicities (scaling uniform transforms by `s`/`s²`/`s³`, scaling solid volumes by `|det|`, and evaluating non-uniform shapes once per distinct transform), computing exact world-space face areas (including concave polygons, holes, and non-uniform/mirrored placements), closed manifold solid volumes via the divergence theorem, instance counts, and edge lengths in both native inches and SI metres.
+  - Explicitly reports every skipped non-solid placement and its exact reason (`open edges`, `stray edges`, `non-manifold edges`, `contains nested instances`, `no faces`, or `non-orientable surface`) in `skipped_non_solids` and the CSV `skipped_non_solid_reasons` column.
+  - Verified against SketchUp 2025's C API (`SUFaceGetAreaWithTransform`, `SUEdgeGetLengthWithTransform`, `SUComponentInstanceComputeVolume`, and entity counts) on writer-made classic/VFF files and repository fixtures (`chair_and_table.skp`, `SU_File.skp`, `capilla_quiroz_v17.skp`, `gondola_v20.skp`, `Untitled.skp`) with identical entity counts and relative differences `<= 3.4e-10`, and verified `vff_doubling_chain.skp` completes in milliseconds with exact instance counts (`8,388,606`).
+
 ### Fixed — C++ and Rust: full Mapbox Earcut triangulation for multi-hole faces, plus 6-language concave/holed area checks (#285)
 
 - Replaced the hand-rolled ear-clipper in C++ (`packages/cpp/src/earcut.cpp`) and Rust (`packages/rust/src/earcut.rs`) with arena-indexed, dependency-free ports of Mapbox Earcut matching `.NET`'s `Earcut.cs` and Dart's `earcut.dart` (retaining the overlapping-hole filter path): holes are now sorted monotonically in X, bridge vertices are selected with ray-cast visibility checks, and Earcut's Z-order spatial indexing plus cure/split fallback passes are included.
