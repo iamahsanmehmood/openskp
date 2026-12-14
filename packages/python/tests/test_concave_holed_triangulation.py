@@ -8,7 +8,7 @@ import math
 
 import pytest
 
-from openskp import SkpFile, create
+from openskp import SkpFile, _core, create
 
 INCH_TO_M = 0.0254
 SQ_IN_PER_SQ_M = 1.0 / (INCH_TO_M * INCH_TO_M)
@@ -160,13 +160,24 @@ def _surface_tris_and_area_sq_in(scene) -> tuple[int, float]:
     return tris, area_m2 * SQ_IN_PER_SQ_M
 
 
+@pytest.mark.parametrize("use_compiled_earcut", [True, False], ids=["compiled", "pure_python"])
 @pytest.mark.parametrize(
     "name,outer,holes,expected_tris,expected_area", CASES, ids=[c[0] for c in CASES]
 )
 def test_concave_and_multi_hole_face_area(
-    name, outer, holes, expected_tris, expected_area, tmp_path
+    monkeypatch,
+    use_compiled_earcut,
+    name,
+    outer,
+    holes,
+    expected_tris,
+    expected_area,
+    tmp_path,
 ):
-    pytest.importorskip("mapbox_earcut")
+    if use_compiled_earcut:
+        pytest.importorskip("mapbox_earcut")
+    else:
+        monkeypatch.setattr(_core, "mapbox_earcut", None)
     builder = create()
     builder.add_face(outer, holes=holes)
     out = tmp_path / f"{name}.skp"
