@@ -603,7 +603,7 @@ with builder.add_component_definition("Chair", attributes={"sku": "CH-100", "pri
           <tr><td>Custom attributes on definitions/instances/faces</td><td><span class="yes">✓</span></td></tr>
           <tr><td>Attributes on groups</td><td><span class="yes">✓</span></td></tr>
           <tr><td>Texts, dimensions, section planes, construction lines and points</td><td><span class="yes">✓</span></td></tr>
-          <tr><td>SketchUp 2021+ format output</td><td><span class="yes">✓</span> <code>create_vff()</code> in Python, <code>createVff()</code> in TypeScript; <code>create()</code> writes the classic format in every language</td></tr>
+          <tr><td>SketchUp 2021+ format output</td><td><span class="yes">✓</span> <code>create_vff()</code> in Python and Rust, <code>createVff()</code> in TypeScript, <code>SkpCreate.NewVffFile()</code> in .NET; <code>create()</code> writes the classic format in every language</td></tr>
         </tbody>
       </table>
       </div>
@@ -1006,6 +1006,8 @@ except SkpParseError as e:
           <tr><td>DXF 3D (AutoCAD Polyface Mesh / 3DFACE)</td><td><code>.dxf</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
           <tr><td>IFC4 (BIM / ISO 10303-21 STEP)</td><td><code>.ifc</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
           <tr><td>Full metadata JSON</td><td><code>.json</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>COLLADA 1.4.1</td><td><code>.dae</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
+          <tr><td>Google Earth KMZ (placed from the model's geo-location)</td><td><code>.kmz</code></td><td><span class="yes">✓ all 6 languages</span></td></tr>
         </tbody>
       </table>
       </div>
@@ -1135,12 +1137,12 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
       <table class="doc-table">
         <thead><tr><th>Language</th><th>Registry</th><th>Version</th></tr></thead>
         <tbody>
-          <tr><td>🐍 Python</td><td><a href="https://pypi.org/project/openskp/" target="_blank" rel="noopener">PyPI</a></td><td>1.8.0</td></tr>
-          <tr><td>📘 TypeScript</td><td><a href="https://www.npmjs.com/package/openskp" target="_blank" rel="noopener">npm</a></td><td>1.8.0</td></tr>
-          <tr><td>🚀 .NET</td><td><a href="https://www.nuget.org/packages/OpenSkp" target="_blank" rel="noopener">NuGet</a></td><td>1.8.0</td></tr>
-          <tr><td>🎯 Dart</td><td><a href="https://pub.dev/packages/openskp" target="_blank" rel="noopener">pub.dev</a></td><td>1.8.0</td></tr>
-          <tr><td>⚙️ C++</td><td><a href="https://github.com/iamahsanmehmood/openskp/releases?q=cpp-" target="_blank" rel="noopener">GitHub Releases</a></td><td>1.8.0</td></tr>
-          <tr><td>🦀 Rust</td><td><a href="https://github.com/iamahsanmehmood/openskp/tree/main/packages/rust" target="_blank" rel="noopener">git tag <code>v1.8.0</code></a> (not on crates.io yet)</td><td>1.8.0</td></tr>
+          <tr><td>🐍 Python</td><td><a href="https://pypi.org/project/openskp/" target="_blank" rel="noopener">PyPI</a></td><td>1.9.0</td></tr>
+          <tr><td>📘 TypeScript</td><td><a href="https://www.npmjs.com/package/openskp" target="_blank" rel="noopener">npm</a></td><td>1.9.0</td></tr>
+          <tr><td>🚀 .NET</td><td><a href="https://www.nuget.org/packages/OpenSkp" target="_blank" rel="noopener">NuGet</a></td><td>1.9.0</td></tr>
+          <tr><td>🎯 Dart</td><td><a href="https://pub.dev/packages/openskp" target="_blank" rel="noopener">pub.dev</a></td><td>1.9.0</td></tr>
+          <tr><td>⚙️ C++</td><td><a href="https://github.com/iamahsanmehmood/openskp/releases?q=cpp-" target="_blank" rel="noopener">GitHub Releases</a></td><td>1.9.0</td></tr>
+          <tr><td>🦀 Rust</td><td><a href="https://github.com/iamahsanmehmood/openskp/tree/main/packages/rust" target="_blank" rel="noopener">git tag <code>v1.9.0</code></a> (not on crates.io yet)</td><td>1.9.0</td></tr>
         </tbody>
       </table>
       </div>
@@ -1151,7 +1153,7 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
   <div class="fn-block">
     <div class="fn-head"><div><div class="fn-name">Full feature matrix</div></div></div>
     <div class="fn-body">
-      <div class="fn-desc">✅ in 1.8.0 &middot; 🔶 partial, see the cell &middot; ❌ not yet ported. Rust is in the repository at the same version and is used by git tag.</div>
+      <div class="fn-desc">✅ in 1.9.0 &middot; 🔶 partial, see the cell &middot; ❌ not yet ported. Rust is in the repository at the same version and is used by git tag.</div>
       <div class="tblwrap">
       <table class="doc-table">
         <thead><tr><th>Feature</th><th>Python</th><th>TypeScript</th><th>.NET</th><th>Dart</th><th>C++</th><th>Rust</th></tr></thead>
@@ -1162,20 +1164,23 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
           <tr><td>Attribute dictionaries on instances, faces, definitions and the model (Dynamic Components), every value type</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Attribute dictionaries in the JSON export (Python also in a GLB sidecar)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Scenes, texts, dimensions, construction lines and points</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Section planes of 2021+ files</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>✅</td><td>❌</td></tr>
+          <tr><td>Section planes of 2021+ files</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>✅</td><td>❌</td></tr>
           <tr><td>Scene baking, instancing-preserving scenes, recoloured textures tinted</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Loose-edge curves (structural framing)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Writer (<code>create()</code>): materials, tags, definitions, groups, faces, curves, images</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Writer: texts, dimensions, section planes, construction geometry</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Writer for 2021+ files (<code>create_vff()</code> / <code>createVff()</code>), scenes included</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Writer for 2021+ files (<code>create_vff()</code> / <code>createVff()</code> / <code>NewVffFile()</code>), scenes included</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>✅</td></tr>
           <tr><td>Writer: scenes in classic files (<code>add_scene</code>: camera + hidden tags)</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>❌</td></tr>
           <tr><td>Editor (<code>open_existing()</code>), code generator</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>IFC: units, tag visibility, property sets, classification; curves and arcs as annotations</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Export: COLLADA (<code>.dae</code>) and Google Earth KMZ</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Export: COLLADA (<code>.dae</code>) and Google Earth KMZ</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td><strong>Fragments (<code>.frag</code>) export and import</strong></td><td>✅</td><td>✅</td><td>✅</td><td>🔶 on <code>main</code>, not on pub.dev</td><td>✅</td><td>✅</td></tr>
           <tr><td>Command line (<code>openskp info</code> / <code>openskp convert</code>)</td><td>✅</td><td>✅ <code>npx openskp</code></td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Health report (<code>openskp info --health</code>), <code>openskp diff</code> and <code>openskp quantities</code></td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
           <tr><td>Dataset builder, provenance report and <code>openskp scrub</code></td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Purge unused definitions, materials, tags, tag folders, styles and thumbnails (<code>purge</code> / <code>openskp purge</code>)</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
+          <tr><td>Repair damaged 2021+ files (<code>repair</code> / <code>openskp repair</code>)</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td></tr>
           <tr><td>Component scale-grip mask (<code>Definition.no_scale_mask</code>)</td><td>❌</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>✅</td></tr>
         </tbody>
       </table>
@@ -1200,7 +1205,7 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
         </tbody>
       </table>
       </div>
-      <div class="callout callout-info">Writing: <code>create()</code> and <code>open_existing()</code> save a SketchUp 2017 file, which SketchUp 2017 and every later version opens. <code>create_vff()</code> in Python and <code>createVff()</code> in TypeScript save the 2021+ format. The per-version table with the test files behind it is in <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support" target="_blank" rel="noopener">LANGUAGE_PARITY.md</a>. If a file of yours does not open, please <a href="https://github.com/iamahsanmehmood/openskp/issues" target="_blank" rel="noopener">report it</a>.</div>
+      <div class="callout callout-info">Writing: <code>create()</code> and <code>open_existing()</code> save a SketchUp 2017 file, which SketchUp 2017 and every later version opens. <code>create_vff()</code> in Python and Rust, <code>createVff()</code> in TypeScript and <code>SkpCreate.NewVffFile()</code> in .NET save the 2021+ format. The per-version table with the test files behind it is in <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support" target="_blank" rel="noopener">LANGUAGE_PARITY.md</a>. If a file of yours does not open, please <a href="https://github.com/iamahsanmehmood/openskp/issues" target="_blank" rel="noopener">report it</a>.</div>
     </div>
   </div>
 </section>

@@ -62,8 +62,9 @@ The same in [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 OpenSKP is an open-source toolkit for SketchUp (`.skp`) files, built entirely through reverse engineering. Each language has its own native implementation, not a binding around a shared core.
 
 - **Read** SketchUp 2021+ files and the classic ones from SketchUp 3 to 2020 ([known exceptions](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometry, materials and textures, components, tags, scenes, dimensions and attributes.
-- **Write** real, editable models from scratch, or extend an existing file with `open_existing()`: `create()` and `open_existing()` save files in the SketchUp 2017 classic format in every language, and Python (`create_vff()`) and TypeScript (`createVff()`) also write SketchUp 2021+ files. No writer needs a file made by SketchUp: the empty document is built in code. See [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) and [how each writer is checked](docs/LANGUAGE_PARITY.md#writer-validation).
-- **Convert** to GLB, OBJ, STL, PLY, DXF, IFC4 and JSON without a CAD or BIM SDK; also to and from Fragments (`.frag`). See [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities).
+- **Write** real, editable models from scratch, or extend an existing file with `open_existing()`: `create()` and `open_existing()` save files in the SketchUp 2017 classic format in every language, and Python, TypeScript, .NET and Rust also write SketchUp 2021+ files (`create_vff()`, `createVff()`, `SkpCreate.NewVffFile()`). No writer needs a file made by SketchUp: the empty document is built in code. See [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) and [how each writer is checked](docs/LANGUAGE_PARITY.md#writer-validation).
+- **Convert** to GLB, OBJ, STL, PLY, DXF, IFC4, COLLADA (`.dae`), Google Earth KMZ and JSON without a CAD or BIM SDK; also to and from Fragments (`.frag`). See [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities).
+- **Clean up and check** files: remove unused components, materials and tags with `purge`, fix damaged 2021+ files with `repair` (Python and TypeScript); report a model's health, compare two files, and take off quantities (Python). See [Purge](docs/PURGE.md), [Repair](docs/REPAIR.md), [Health](docs/HEALTH.md), [Diff](docs/DIFF.md) and [Quantities](docs/QUANTITIES.md).
 - **Generate code** that rebuilds a model, for example as a start for an AI coding agent or to compare two models as text. See [Generating code from a file](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
 
 Python, TypeScript, .NET, Dart and C++ are published packages; Rust is in this repository (use it by git tag) and not on crates.io yet. Not every feature is in every language: see the [feature table](#-feature-support-by-language).
@@ -80,15 +81,15 @@ Python, TypeScript, .NET, Dart and C++ are published packages; Rust is in this r
 - **People who work with model data**: build [machine-learning datasets](docs/DATASET.md) from folders of models, or [check and clean](docs/PROVENANCE.md) what a file says about where it has been before sharing it.
 - **AI coding agents**, which can build real SketchUp models [with nothing but the writer API](#-built-by-ai-too).
 
-### New in 1.8.0
+### New in 1.9.0
 
-- **Write SketchUp 2021+ files** with `create_vff()` in Python and `createVff()` in TypeScript.
-- **No package holds a file made by SketchUp any more**: every writer builds its empty document in code.
-- **A command line**: `openskp info` and `openskp convert` with the Python package, `npx openskp` with the npm package.
-- **For data and privacy** (Python): `openskp dataset build`, `openskp info --provenance` and `openskp scrub`; also COLLADA and Google Earth KMZ export.
-- **Closer to what SketchUp shows**: recoloured textures are tinted, hidden geometry is left out, and SketchUp 3 files open.
+- **Clean up and fix files**: `openskp purge` removes unused components, materials, tags, styles and thumbnails, and `openskp repair` fixes damaged 2021+ files and says plainly what it cannot fix. Both are in Python and TypeScript (`npx openskp purge|repair`) and give the same bytes.
+- **Understand a model** (Python): `openskp info --health`, `openskp diff` between two files, and `openskp quantities` (areas, volumes, lengths and counts per tag, component or material, with face areas that match SketchUp's own).
+- **Write SketchUp 2021+ files in four languages**: .NET (`SkpCreate.NewVffFile()`) and Rust (`create_vff()`) join Python and TypeScript.
+- **COLLADA (`.dae`) and Google Earth KMZ export** in all six languages.
+- **More files open and look right**: SketchUp 3 to 5 files with component thumbnails, classic images from before 2014, classic scenes saved by SketchUp 2025; hard edges keep sharp normals everywhere, and meshes far from the origin keep their millimetres (Python).
 
-Everything, with the upgrade notes: [CHANGELOG.md](CHANGELOG.md#180--2026-12-04--all-5-languages) · [release notes](https://openskp.com/release-notes.html#v1-8-0).
+Everything, with the upgrade notes: [CHANGELOG.md](CHANGELOG.md#190--2026-12-14--all-5-languages) · [release notes](https://openskp.com/release-notes.html#v1-9-0).
 
 ---
 
@@ -238,13 +239,13 @@ Each add-on has its own guide, changelog and issue tracker in its repository; pl
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ Available | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ Source package | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-All five published languages are on **1.8.0** as of the 2026-12-04 synchronized
+All five published languages are on **1.9.0** as of the 2026-12-14 synchronized
 release, and the Rust package in this repository carries the same version. The
-version number is the same, the capability nearly so: Python and TypeScript also
-write SketchUp 2021+ files (`create_vff` / `createVff`) and have a command line
-(`openskp info` / `convert`); Python alone has the dataset builder, the
-provenance report and `openskp scrub`, and COLLADA/KMZ export. A few smaller
-differences are listed below. All five parse both the modern VFF (2021+)
+version number is the same, the capability nearly so: Python, TypeScript, .NET
+and Rust also write SketchUp 2021+ files; Python and TypeScript have a command
+line (`openskp info` / `convert`) and `purge` / `repair`; Python alone has the
+health report, `diff`, `quantities`, the dataset builder, the provenance report
+and `openskp scrub`. A few smaller differences are listed below. All five parse both the modern VFF (2021+)
 and classic MFC (SketchUp 3–2020) `.skp` containers, and support the same
 opt-in scene-baking (`buildScene()`) and observability APIs. Full detail
 on what differs between languages, and which real SketchUp file versions
@@ -254,7 +255,7 @@ actually parse today, is in the section right below.
 
 ## 🔀 Feature Support by Language
 
-The main features across the five published languages and Rust — ✅ in 1.8.0,
+The main features across the five published languages and Rust — ✅ in 1.9.0,
 🔶 partial (see the cell), ❌ not yet ported. Rust is in this repository at the
 same version and is used by git tag. Full detail in
 **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — this is the condensed
@@ -268,27 +269,28 @@ version.
 | Attribute dictionaries on instances, faces, definitions and the model (Dynamic Components), every value type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Attribute dictionaries in the JSON export (Python also in a GLB sidecar) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes, texts, dimensions, construction lines and points | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Section planes of 2021+ files | ✅ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Section planes of 2021+ files | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
 | Scene baking, instancing-preserving scenes, recoloured textures tinted | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Loose-edge curves (structural framing) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer (`create()`): materials, tags, definitions, groups, faces, curves, images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: texts, dimensions, section planes, construction geometry | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer for 2021+ files (`create_vff()` / `createVff()`), scenes included | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`), scenes included | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
 | Writer: scenes in classic files (`add_scene`: camera + hidden tags) | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | Editor (`open_existing()`), code generator | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: units, tag visibility, property sets, classification; curves and arcs as annotations | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
-| Dataset builder, provenance report, `openskp scrub`, and `openskp info --health` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Health report (`openskp info --health`), `openskp diff`, and `openskp quantities` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Dataset builder, provenance report, and `openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge` / `openskp purge`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Repair damaged 2021+ `.skp` files (`repair` / `openskp repair`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
 ### Real SketchUp file version support
 
-Classic MFC files from **SketchUp 3 through 2020** and modern VFF files from **SketchUp 2021+** are read across all five languages, with one known exception (a real SketchUp 5 file in the wild fails in TypeScript); real SketchUp 3 files read in every reader since 1.8.0. For writing, `create()` and `open_existing()` emit a **SketchUp 2017** (`{17.0.1}`) classic MFC file in every language that SketchUp 2017 and newer open natively; Python's `create_vff()` and TypeScript's `createVff()` also write SketchUp 2021+ VFF files (SketchUp 2025 format). Every writer builds its empty document in code; no package holds a file made by SketchUp.
+Classic MFC files from **SketchUp 3 through 2020** and modern VFF files from **SketchUp 2021+** are read across all five languages, with one known exception (a real SketchUp 5 file in the wild fails in TypeScript); real SketchUp 3 files read in every reader since 1.8.0. For writing, `create()` and `open_existing()` emit a **SketchUp 2017** (`{17.0.1}`) classic MFC file in every language that SketchUp 2017 and newer open natively; Python's `create_vff()`, TypeScript's `createVff()`, .NET's `SkpCreate.NewVffFile()` and Rust's `create_vff()` also write SketchUp 2021+ VFF files (SketchUp 2025 format). Every writer builds its empty document in code; no package holds a file made by SketchUp.
 
 Full per-version, per-language status table and evidence (synthetic fixtures, SDK-written files, and the real-world multi-version sweep): **[docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)**.
 
@@ -552,7 +554,7 @@ editing an existing one) from nothing but the same public API.
 graph TB
     subgraph read[" Reading and converting "]
         direction LR
-        SKP1[".skp file<br/>VFF 2021+ or<br/>classic MFC 4-2020"] --> WALK["Streaming TLV walk<br/>one top-level record<br/>at a time"]
+        SKP1[".skp file<br/>VFF 2021+ or<br/>classic MFC 3-2020"] --> WALK["Streaming TLV walk<br/>one top-level record<br/>at a time"]
         WALK --> RAW["Raw parsed data<br/>defs · layers ·<br/>materials · styles"]
         RAW --> PARSE["parse()<br/>-> SkpModel<br/>no scene resolution"]
         RAW --> SCENE["buildScene()<br/>-> Scene<br/>triangulated, world-space"]
@@ -709,10 +711,10 @@ metadata for placement/inspection rather than renderer-facing vertex data.
 
 > 📖 The above covers the modern VFF (2021+) container. Pre-2021 files use a
 > completely different container (a classic MFC `CArchive` object-graph
-> stream, no ZIP involved) — OpenSKP detects and handles SketchUp 4–2020
+> stream, no ZIP involved) — OpenSKP detects and handles SketchUp 3–2020
 > transparently behind the same `parse()` call. See
 > [docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)
-> for per-version support, [the Developer Guide's legacy-format section](docs/DEVELOPER_GUIDE.md#legacy-format-support-sketchup-42020)
+> for per-version support, [the Developer Guide's legacy-format section](docs/DEVELOPER_GUIDE.md#legacy-format-support-sketchup-32020)
 > for details, and [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) for the
 > full VFF/TLV specification.
 
@@ -726,8 +728,9 @@ against. Each language's classic writer
 field by field, and adds new class-ref/back-ref object-graph entities to it — the
 same encoding [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) documents for
 reading, just inverted. No file made by SketchUp or its SDK is bundled. Python's
-[`create_vff()`](packages/python/src/openskp/create_vff.py) and TypeScript's
-`createVff()` write modern **SketchUp 2021+ VFF** files the same way, from an
+[`create_vff()`](packages/python/src/openskp/create_vff.py), TypeScript's
+`createVff()`, .NET's `SkpCreate.NewVffFile()` and Rust's `create_vff()` write
+modern **SketchUp 2021+ VFF** files the same way, from an
 empty SketchUp 2025 document built in code. See
 [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) in the
 Developer Guide for the full API and behavior.
@@ -737,12 +740,12 @@ Developer Guide for the full API and behavior.
 `parse()` and `buildScene()` are also the front half of a converter, not
 just a reader: `buildScene()`'s output (triangulated, world-space,
 grouped by material) is exactly the shape every format's exporter needs,
-so converting `.skp` → GLB/OBJ/STL/PLY/DXF/IFC4/JSON is a from-scratch
+so converting `.skp` → GLB/OBJ/STL/PLY/DXF/IFC4/COLLADA/KMZ/JSON is a from-scratch
 serializer per format on top of that same data, in every language — no
-intermediate CAD/BIM SDK, no shelling out to another tool. Converting the
-other direction (glTF/IFC/OBJ → `.skp`) reuses the writer above the same
-way: build a `SkpBuilder` from the other format's geometry instead of
-from a fresh sketch, a planned future direction not yet under way. See
+intermediate CAD/BIM SDK, no shelling out to another tool. OpenSKP does not
+ship converters in the other direction (glTF/IFC/OBJ → `.skp`), but the writer
+above makes one straightforward to build: fill a `SkpBuilder` from the other
+format's geometry instead of from a fresh sketch. See
 [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities) in the
 Developer Guide for the full per-language API.
 
@@ -881,6 +884,24 @@ openskp repair broken.skp fixed.skp --json
 See **[docs/REPAIR.md](docs/REPAIR.md)** for supported repairs, unrepairable
 damage reporting, and safety guarantees.
 
+### Compare Two Files and Take Off Quantities (Python)
+
+`openskp diff` lists what changed between two models, matching definitions,
+placements, materials and tags by content rather than internal IDs, so two saves
+of the same model compare cleanly even after a resave to another SketchUp
+version. `openskp quantities` gives world-space face areas (matching SketchUp's
+own), volumes of closed solids, instance counts and edge lengths per tag,
+component or material, as CSV or JSON, and lists every placement it could not
+treat as a solid with the reason.
+
+```bash
+openskp diff before.skp after.skp
+openskp quantities model.skp --by tag --output quantities.csv
+openskp quantities model.skp --by material --json
+```
+
+See **[docs/DIFF.md](docs/DIFF.md)** and **[docs/QUANTITIES.md](docs/QUANTITIES.md)**.
+
 ---
 
 ## 📖 Documentation
@@ -903,6 +924,8 @@ The full source for each topic also lives here as plain Markdown:
 | [Model Health](docs/HEALTH.md) | Per-definition and model-wide solids, open/stray/non-manifold edges, unused definitions, duplicate/unused materials, unused tags, size breakdown and purge estimate, container/TLV damage checks, broken references, and verdict (`health_report`, `openskp info --health`) |
 | [Purge Unused Data](docs/PURGE.md) | Streaming removal of unused definitions, materials, tags, empty tag folders, styles, and thumbnails from 2021+ `.skp` files without rebuilding the model (`purge`, `PurgeResult`, `openskp purge`) |
 | [Repair Damaged Files](docs/REPAIR.md) | Rebuild cut ZIP archive directories, recompute `model.dat` container sizes and `0063` high words, and recompute the VFF header integrity word on damaged 2021+ `.skp` files without modifying the input (`repair`, `RepairResult`, `openskp repair`) |
+| [Semantic Diff](docs/DIFF.md) | What changed between two `.skp` files, matched by content rather than internal IDs (`diff`, `DiffReport`, `openskp diff`) |
+| [Quantity Takeoff](docs/QUANTITIES.md) | Face areas, solid volumes, instance counts and edge lengths per tag, component or material, as CSV or JSON (`quantities`, `QuantitiesReport`, `openskp quantities`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

@@ -5,117 +5,26 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
-- **Concave and multi-hole triangulation area tests:** verified `earcut.dart`
-  against exact face areas across 7 writer-built concave and multi-hole shapes
-  (`L`, `U`, 5-tooth comb, rectangle/`L`/`U` with 3 holes, and a tilted 3D `U`
-  with a hole) in `test/triangulator_test.dart` (**Changed results:** none;
-  Dart already covered 100% of every shape) (#285).
+## 1.9.0
 
-- **Writer non-finite coordinate, placement, and opacity checks:** `create()`
-  now throws `SkpWriteError` before writing anything when `NaN`, `+infinity`,
-  or `-infinity` is passed to `addFace` (including `holes` and
-  `autoTriangulate`), `addPolyline`, `addCircle` (`center`, `normal`,
-  `radius`), `addArc` (`center`, `normal`, `radius`, `startAngle`,
-  `endAngle`), `addInstance` / `addGroupInstance` / `addGroup` / `addImage`
-  (`translation`, `matrix3x3`, `rotation`), or `addMaterial` /
-  `addTextureMaterial` / `addTextureMaterialBytes` (`opacity`), matching
-  Python (#844, #857) while leaving the builder usable on rejected calls
-  (**Changed results:** none for finite inputs) (#285).
-
-- **Classic `CMaterial` colour alpha without the opacity flag:** `Legacy` now
-  ignores the unused 4th RGBA byte of a solid classic `CMaterial` (`color.a`
-  stays `255`, matching textured `CMaterial`, 2021+ VFF `material.xml`, and
-  SketchUp's own C API) and reads opacity solely from the `opacity` double
-  gated by `use_opacity` (**Changed results:** classic files from external
-  writers with `color.a < 255` and `use_opacity == 0` now read opaque instead
-  of translucent, and `use_opacity == 1` materials with `color.a < 255` are no
-  longer double-multiplied; SketchUp-saved and 2021+ VFF files are unchanged)
-  (#837).
-
-- **2021+ and classic face attribute dictionaries parity tests:** verified
-  `Face.attributeDictionaries` against SketchUp's C library across 2021+ VFF
-  and classic MFC models (multiple dictionaries, all VFF value types, empty
-  dictionaries, UV-positioned faces, and component-definition faces) and added
-  matching cross-language tests in `test/face_attribute_dictionaries_test.dart`
-  (#285).
-
-- **SketchUp 3, 4, and 5 definition thumbnails and unreadable root error:**
-  fixed `LegacyReaders.readCamera` (`8`-byte tail instead of `10` for `ver < 6`),
-  `LegacyReaders.readThumbnail` (no entity preamble in SketchUp 3; always read
-  the trailing `CDib` pointer in SketchUp 3, 4, and 5), and bidirectional
-  definition GUID string-marker re-anchoring (`[-1, 1, -2, 2, -3, 3, -4, 4]`)
-  so SketchUp 3, 4, and 5 files with rendered definition thumbnails read all
-  trailing root geometry; also throws `SkpParseException` (`root entity list
-  unreadable`) when a classic file declares `root_count > 0` and zero root
-  entities can be read instead of silently returning an empty model (**Changed
-  results:** previously empty/failing SketchUp 3/4/5 models with rendered
-  definition thumbnails now read cleanly, and unreadable first root entities
-  raise instead of returning empty; existing valid files are unchanged) (#831).
-
-- **Writer RGBA alpha as opacity and positive curve radius check:** `addMaterial`
-  now writes an RGBA colour with alpha below 255 and no `opacity` as the
-  material's opacity (`a / 255`, `use_opacity` on) and stores colour alpha `255`
-  (an explicit `opacity` wins while still storing colour alpha `255`), matching
-  Python (#841, #837) and verified with SketchUp 2025's C API; `addCircle` and
-  `addArc` (at root and on component definitions) now throw `SkpWriteError` for
-  a zero or negative radius (`<= 0`) while leaving the builder usable (#856,
-  #845) (**Changed results:** RGBA materials with `a < 255` now round-trip with
-  `color.a == 255` and `transparency == a / 255`, and non-positive circle/arc
-  radii are rejected) (#285).
-
-- **COLLADA 1.4.1 (`.dae`) and Google Earth KMZ export:** added `toDae`,
-  `exportDae`, `DaeDocument`, `GeoLocation`, `locationFromAttributes`,
-  `locationFromModel`, `defaultKmzInclude`, `toKml`, `toKmzBytes`, and
-  `exportKmz` matching Python's COLLADA 1.4.1 (Z-up metres, normals, UVs,
-  textures, `GOOGLEEARTH/double_sided`) and geo-located KMZ output (#285).
-
-- **Pre-2014 classic `CImage` records and overstated definition counts:**
-  `LegacyReaders.readImage` now gates the 16-byte GUID on `ar.ver >= 14`
-  (SketchUp 2014+, matching `CComponentInstance` and `CGroup`) and the
-  source-path string on `ar.ver >= 5` (or an inline string marker), and the
-  classic definition loop stops when `definitionStartsAt` is false so files
-  whose declared definition count exceeds the following definitions do not
-  misread the root entity count (**Changed results:** previously refused or
-  truncated SketchUp 4/7/8 files with images or overstated definition counts
-  now parse cleanly; existing files are unchanged) (#853).
-
-- **Hard-edge vertex normals:** `buildLocalFaceGroups` now includes the
-  face side's normal (quantized to 6 decimal places, ties-to-even) in the
-  vertex deduplication key, so faces meeting at a hard edge whose UVs
-  coincide (such as corners at the origin) split into separate output
-  vertices carrying each face's own normal instead of averaging across
-  the crease (**Changed results:** scene and export vertex counts increase
-  at previously merged hard-edge corners, e.g. a plain box at the origin
-  now emits 24 vertices instead of 19; triangle counts are unchanged)
-  (#850).
-
-- **Classic linear dimensions attached inside components/groups and on edges,
-  faces, and guides:** `Dimension.a` and `Dimension.b` in classic (SketchUp 3 to
-  2020) files now follow instance paths (`CComponentInstance` / `CGroup`,
-  including nested, mirrored, scaled, uniform-scale, and component-owned child
-  paths) into the dimension owner's coordinate space and resolve `CVertex`,
-  `CConstructionPoint`, `CEdge` midpoint/parametric, `CConstructionLine`
-  parametric, and `CFace` anchor connections (**Changed results:** previously
-  `null` endpoints on classic component-attached or edge/face/guide dimensions
-  now populate, e.g. `capilla_quiroz_v17.skp` goes from 2/28 unresolved to 0/28;
-  2021+ VFF files are unchanged) (#840).
-
-- **Classic scenes saved by SketchUp 2025:** `legacy_pages.dart` now accepts
-  capture-flag bit `0x200` (`SUSceneSetUseEnvironment`, mask `0x3FF`), so
-  classic `.skp` files saved down from SketchUp 2025 return all saved scenes,
-  cameras, hidden layers, and hidden entities instead of `0` scenes
-  (**Changed results** for SketchUp 2025 saves in classic format) (#836).
-
-- **2021+ VFF texture image lookup order and PBR map exclusion:**
-  `Geometry._extractTexture` now checks `textureFilename` first, then
-  `<mat:images><mat:image path>` (with or without leading `./`, in the same
-  folder or another material's folder), and only then the `materials/<folder>/`
-  sibling fallback, while excluding `thumbnail.*` and any map listed by
-  `<mat:pbrMR>` (`normal_texture`, `roughness_texture`, `metallic_texture`,
-  `occlusion_texture`), matching `SUTextureGetImageRep` (**Changed results**
-  for 2025 PBR materials sharing colour textures across folders) (#285).
-- Added `Edge.castsShadows` (default `true`) for both 2021+ VFF (`D307` bit `0x02`, `true` when absent) and classic MFC (`CDrawBase` byte 3; SketchUp 3 files read `true`) files (#835).
-- Classes that **implement** `Edge` need the new `castsShadows` getter.
+- **COLLADA and Google Earth export:** `toDae`, `toKmzBytes` and `exportKmz` write `.dae` (COLLADA
+  1.4.1) and `.kmz` files.
+- **More files open:** SketchUp 3, 4 and 5 files with component thumbnails;
+  classic files with images from before 2014 and an overstated definition count;
+  scenes of classic files saved by SketchUp 2025; classic dimensions attached
+  inside components and groups and on edges, faces and guides; the right colour
+  image for 2021+ PBR materials.
+- `Edge.castsShadows`.
+- **Writer:** an RGBA colour with alpha below 255 sets the material's opacity;
+  `create()` throws `SkpWriteError` before writing anything for NaN or infinite
+  coordinates, placements, curve parameters and opacity, and for a curve radius
+  that is not positive.
+- **Changed results:** scenes and exports split vertices at hard edges (a plain
+  box gives 24 vertices instead of 19); the unused fourth colour byte of a
+  classic material is ignored, as SketchUp does, so files from other tools that
+  set it read opaque unless their opacity flag is on; classic dimension end
+  points that were `null` are resolved.
+- Classes that **implement** the model interfaces need the new members.
 
 ## 1.8.0
 

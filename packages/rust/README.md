@@ -12,7 +12,7 @@ Not on crates.io yet; depend on it by path or by git:
 
 ```toml
 [dependencies]
-openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.8.0" }
+openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.9.0" }
 ```
 
 Requires **Rust 1.88 or newer** (2021 edition; tested on `1.88` and `stable` in CI).
@@ -31,14 +31,19 @@ Both containers are read: VFF (SketchUp 2021+) and the classic MFC `CArchive` (S
 ## Writing, editing and code generation
 
 - `openskp::create()` returns an `SkpBuilder` for a new SketchUp 2017 (`{17.0.1}`) classic-format file from scratch.
+- `openskp::create_vff::create_vff(VffCreateOptions::default())` returns `Result<VffBuilder, SkpWriteError>` for a new SketchUp 2021+ file: faces, materials and
+  textures, tags, components, groups, curves, attribute dictionaries, texts, dimensions, guides,
+  section planes and scenes. Its empty document is built in code, and CI checks its output byte for
+  byte against Python's `create_vff()`.
 - `openskp::open_existing()` loads a classic-format file to extend it.
 - `openskp::to_rust_code()` turns a parsed model into Rust source that rebuilds it.
 
 ## Converting
 
 `to_glb` / `export_glb`, `to_instanced_glb`, `to_obj` + `to_mtl`, `to_stl_ascii` / `to_stl_binary`,
-`to_ply_ascii` / `to_ply_binary`, `to_dxf`, `to_ifc`, `to_json`, and `to_fragments`. `read_fragments`
-reads a `.frag` file back.
+`to_ply_ascii` / `to_ply_binary`, `to_dxf`, `to_ifc`, `to_json`, `to_dae` / `export_dae` (COLLADA 1.4.1),
+`to_kmz_bytes` / `export_kmz` (Google Earth KMZ, placed from the model's geo-location or a
+`GeoLocation` you pass), and `to_fragments`. `read_fragments` reads a `.frag` file back.
 
 STL contains only the front winding of each SketchUp face, including faces painted differently on
 each side; STL does not carry colour. GLB and the colour-capable OBJ, PLY, DXF, IFC and Fragments

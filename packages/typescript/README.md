@@ -25,7 +25,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/iamahsanmehm
 OpenSKP is an open-source, cross-platform parser for
 SketchUp binary files — reverse-engineered from both the modern **VFF
 container** (SketchUp 2021+) and the classic **MFC `CArchive`** container
-(SketchUp 4–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry,
+(SketchUp 3–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry,
 materials, components, layers, and metadata, with no SketchUp installation
 and no proprietary SDK required. The same parser and export API also ship
 as first-class packages for Python, .NET, Dart, and C++ — see the
@@ -43,7 +43,7 @@ Python writer (see [Writing](#writing) below and
   coordinates, nested component hierarchies, layers/tags, materials,
   textures, styles, and dynamic-component attributes.
 - **Both SketchUp file generations** — modern VFF (2021+) and classic MFC
-  (SketchUp 4–2020) containers, transparently, behind one `parseSkp()`/`.parse()`
+  (SketchUp 3–2020) containers, transparently, behind one `parseSkp()`/`.parse()`
   call.
 - **Scene baking** — an opt-in `buildScene()` pass resolves the full placed
   scene graph to world-space, triangulated, export-ready geometry.
@@ -57,7 +57,8 @@ Python writer (see [Writing](#writing) below and
   ThatOpen Fragments (.frag binary for high-speed Web BIM streaming), and
   JSON — all written from scratch, no third-party CAD/BIM SDK involved.
   The DXF writer is verified against real desktop AutoCAD, not just lenient
-  DXF readers.
+  DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ, placed on
+  the globe from the model's own SketchUp geo-location.
 - **Runs anywhere JavaScript does** — zero native dependencies, works in
   Node.js and directly in the browser from a `File`/`Blob`.
 - **Structured observability** — opt-in progress reporting and
@@ -133,10 +134,11 @@ commands and output as the Python package's:
 # Inspect version, units, counts, tags, and materials
 npx openskp info model.skp
 
-# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, or .json (inferred from extension)
+# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, or .kmz (inferred from extension)
 npx openskp convert model.skp output.glb
 npx openskp convert model.skp output.glb --textures --instanced  # embed textures, share component meshes
 npx openskp convert model.skp output.obj
+npx openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
 
 # Purge unused definitions, materials, tags, empty tag folders, styles, and thumbnails (2021+ .skp)
 npx openskp purge model.skp --dry-run
@@ -349,7 +351,7 @@ what they always have.
 ## Exporting
 
 ```typescript
-import { toGLB, toInstancedGLB, toOBJ, toMTL, exportOBJ, toSTLAscii, toSTLBinary, exportSTL, toPLYAscii, toPLYBinary, exportPLY, toDXF, exportDXF, toIFC, exportIFC, toFragments, toJSON } from 'openskp';
+import { toGLB, toInstancedGLB, toOBJ, toMTL, exportOBJ, toSTLAscii, toSTLBinary, exportSTL, toPLYAscii, toPLYBinary, exportPLY, toDXF, exportDXF, toIFC, exportIFC, toDAE, exportDAE, toKMZBytes, exportKMZ, GeoLocation, toFragments, toJSON } from 'openskp';
 
 // Serialize a built scene straight to .glb bytes (in-memory, no disk I/O).
 // Index buffers are written as UNSIGNED_SHORT when every index fits, which
@@ -383,6 +385,16 @@ exportDXF(scene, 'output.dxf');
 // Export to IFC4 / BIM (ISO 10303-21 STEP format string / file)
 const ifcText = toIFC(scene);
 exportIFC(scene, 'output.ifc');
+
+// Export to COLLADA 1.4.1: { xml, textures, triangleCount, bounds } in memory,
+// or (Node.js only) a .dae file with its textures written beside it
+const dae = toDAE(scene);
+exportDAE(scene, 'output.dae');
+
+// Export to a Google Earth KMZ - takes the SkpFile. A model geo-located in
+// SketchUp is placed from its own location; otherwise pass one.
+const kmzBytes = toKMZBytes(skp);
+exportKMZ(skp, 'output.kmz', { location: new GeoLocation(48.8584, 2.2945) });
 
 // Export to ThatOpen Fragments (.frag binary format for Web BIM 3D streaming)
 const fragBytes = toFragments(instanced);
@@ -588,7 +600,7 @@ verified numbers before parsing very large files in this package.
 |---|---|
 | `parser.ts` | TLV binary parser for SketchUp's internal format |
 | `model.ts` | Interfaces for geometry, layers, materials, scenes |
-| `legacy.ts` | Classic MFC container support (SketchUp 4–2020) |
+| `legacy.ts` | Classic MFC container support (SketchUp 3–2020) |
 | `vff.ts` | VFF/ZIP container handling (`fflate`-based) |
 | `triangulator.ts` | Planar polygon triangulation (`earcut`) |
 | `transforms.ts` | 3D matrix transforms and coordinate conversions |

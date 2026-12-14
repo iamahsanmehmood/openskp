@@ -21,7 +21,7 @@ others, that's stated plainly rather than smoothed over.
 - [Installation](#installation)
 - [Two entry points: parse() and buildScene()](#two-entry-points-parse-and-buildscene)
 - [The data model](#the-data-model)
-- [Legacy format support (SketchUp 4–2020)](#legacy-format-support-sketchup-42020)
+- [Legacy format support (SketchUp 3–2020)](#legacy-format-support-sketchup-32020)
 - [Memory and performance](#performance)
 - [Observability: progress and errors](#observability)
 - [Error handling](#error-handling)
@@ -163,11 +163,11 @@ below for the full, honest breakdown; don't assume the shape from one
 language's docs applies to another's.
 
 <a id="legacy-format-support-sketchup-20132020"></a>
-## Legacy format support (SketchUp 4–2020)
+## Legacy format support (SketchUp 3–2020)
 
 SketchUp 2021 switched `.skp`'s container from a classic MFC `CArchive`
 object-graph serialization (SketchUp 3 through 2020; OpenSKP supports SketchUp
-4–2020 across all ports — see [LANGUAGE_PARITY.md § 4](LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)
+3–2020 across all ports — see [LANGUAGE_PARITY.md § 4](LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)
 for per-version status and open gaps) to the VFF/ZIP container the rest of this
 guide describes. OpenSKP
 reads **both**, transparently — `SkpFile.open()`/`.parse()` auto-detects
@@ -348,6 +348,8 @@ differs is only naming, per each language's own convention:
 | .NET | ✅ | ✅ `GlbExport.ExportGlb` | ✅ `ObjExport.ExportObj` | ✅ `StlExport.ExportStl` | ✅ `PlyExport.ExportPly` | ✅ `DxfExport.ToDxf` / `ExportDxf` | ✅ `IfcExport.ToIfc` / `ExportIfc` | ✅ `JsonExport.ToDict` (in-memory only) |
 | Dart | ✅ | ✅ `exportGlb` | ✅ `exportObj` | ✅ `exportStl` | ✅ `exportPly` | ✅ `toDxf` / `exportDxf` | ✅ `toIfc` / `exportIfc` | ✅ `toJson` (in-memory only) |
 | C++ | ✅ | ✅ `export_glb` | ✅ `export_obj` | ✅ `export_stl` | ✅ `export_ply` | ✅ `to_dxf` / `export_dxf` | ✅ `to_ifc` / `export_ifc` | ✅ `export_json` |
+
+Every language, Rust included, also writes COLLADA 1.4.1 (`.dae`, textures written beside it) and Google Earth KMZ (placed from the model's own geo-location, or one you pass): Python `openskp.export.dae` / `openskp.export.kmz`, TypeScript `toDAE` / `exportDAE` and `toKMZBytes` / `exportKMZ`, .NET `DaeExport.ExportDae` and `KmzExport.ExportKmz`, Dart `toDae` / `exportDae` and `toKmzBytes` / `exportKmz`, C++ and Rust `to_dae` / `export_dae` and `to_kmz_bytes` / `export_kmz`.
 
 All five languages provide built-in converters for GLB, OBJ, STL, PLY, DXF 3D, IFC4 (BIM), and JSON metadata; file-writing (not just in-memory bytes/objects) is included for every format in every language, with two exceptions: TypeScript's GLB export and TypeScript/.NET/Dart's JSON export are in-memory only (see below for both). Below is the Python conversion example:
 
@@ -641,15 +643,17 @@ Python's output in CI, C++ is checked against SketchUp via
 MSVC in CI, and the unpublished Rust port is checked byte-for-byte against
 C++. See [LANGUAGE_PARITY.md § Writer validation](LANGUAGE_PARITY.md#writer-validation)
 for exact per-language verification and feature differences (for example,
-writing scenes is Python-only today).
+scenes in new classic files are written only by Python and C++; every 2021+
+writer writes scenes).
 
-| Language | Write new `.skp` files | Start building | Edit an existing file |
-|---|---|---|---|
-| Python | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp.create()` | `openskp.open_existing()` |
-| TypeScript | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` |
-| .NET | ✅ SketchUp 2017 classic (`{17.0.1}`) | `SkpCreate.NewFile()` | `SkpEdit.OpenExisting()` |
-| Dart | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` |
-| C++ | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` |
+| Language | Write new `.skp` files | Start building | Edit an existing file | Write SketchUp 2021+ files |
+|---|---|---|---|---|
+| Python | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp.create()` | `openskp.open_existing()` | ✅ `openskp.create_vff()` |
+| TypeScript | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` | ✅ `createVff()` |
+| .NET | ✅ SketchUp 2017 classic (`{17.0.1}`) | `SkpCreate.NewFile()` | `SkpEdit.OpenExisting()` | ✅ `SkpCreate.NewVffFile()` |
+| Dart | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` | ❌ |
+| C++ | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` | ❌ |
+| Rust *(git)* | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` | ✅ `openskp::create_vff::create_vff()` |
 
 Every language's entry point returns an `SkpBuilder` that assembles a
 classic MFC `CArchive`-format `.skp` file byte-for-byte — geometry,

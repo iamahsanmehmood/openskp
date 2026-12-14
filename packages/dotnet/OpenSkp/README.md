@@ -23,7 +23,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/iamahsanmehm
 OpenSKP is an open-source, cross-platform parser for
 SketchUp binary files — reverse-engineered from both the modern **VFF
 container** (SketchUp 2021+) and the classic **MFC `CArchive`** container
-(SketchUp 4–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives .NET developers (desktop, cloud, and
+(SketchUp 3–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives .NET developers (desktop, cloud, and
 mobile) full programmatic access to geometry, materials, components,
 layers, and metadata, with no SketchUp installation and no proprietary SDK
 required. The same parser and export API also ship as first-class packages
@@ -42,7 +42,7 @@ Python writer (see [Writing](#-writing) below and
   coordinates, nested component hierarchies, layers/tags, materials,
   textures, styles, and dynamic-component attributes.
 - **Both SketchUp file generations** — modern VFF (2021+) and classic MFC
-  (SketchUp 4–2020) containers, transparently, behind one `SkpFile.Open()` call.
+  (SketchUp 3–2020) containers, transparently, behind one `SkpFile.Open()` call.
 - **Scene baking** — an opt-in `SkpFile.BuildScene()` pass resolves the
   full placed scene graph to world-space, triangulated, export-ready
   geometry.
@@ -50,7 +50,8 @@ Python writer (see [Writing](#-writing) below and
   PLY, AutoCAD DXF (3DFACE and Polyface Mesh), IFC4 (BIM/ISO 10303-21
   STEP), and JSON — all written from scratch, no third-party CAD/BIM SDK
   involved. The DXF writer is verified against real desktop AutoCAD, not
-  just lenient DXF readers.
+  just lenient DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth
+  KMZ, placed on the globe from the model's own SketchUp geo-location.
 - **No practical file-size ceiling** — unlike the CLR's ~2.1 GB array/
   `MemoryStream` cap, OpenSKP's `ChunkedBuffer` and 64-bit TLV offsets
   remove that limit entirely: verified against a real 620 MB `.skp` file
@@ -141,6 +142,11 @@ class Program
         ObjExport.ExportObj(scene, "house.obj");
         StlExport.ExportStl(scene, "house.stl");
         PlyExport.ExportPly(scene, "house.ply");
+
+        // COLLADA 1.4.1, with textures written beside the .dae
+        DaeExport.ExportDae(scene, "house.dae");
+        // Google Earth KMZ: placed from the model's own geo-location, or pass one
+        KmzExport.ExportKmz("house.skp", "house.kmz", new GeoLocation(48.8584, 2.2945));
     }
 }
 ```
