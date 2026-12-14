@@ -34,6 +34,7 @@ from defusedxml.common import DefusedXmlException
 import numpy as np
 
 from .errors import SkpParseError
+from ._earcut import earcut as _pure_earcut
 from ._vff_records import decode_record as _decode_geometry_record
 from ._packed_geometry import PackedVertices, PackedEdges, PackedFaces, _PackedTable
 
@@ -43,11 +44,9 @@ except ImportError:
     # A declared dependency, but a compiled one: hosts that embed their own
     # Python (FreeCAD's bundled interpreter, for one) often can't install
     # it, and a hard top-level import made `import openskp` itself fail
-    # there - even for callers that never triangulate a face. Only
-    # triangulate_face_3d (the scene/mesh path) needs it; parsing, the
-    # loop/edge data, the writer and editor all work without. That path
-    # degrades to fan triangulation and says so once (see
-    # _warn_earcut_missing).
+    # there - even for callers that never triangulate a face. When missing,
+    # triangulate_face_3d uses the bundled pure-Python Mapbox Earcut port
+    # (openskp._earcut), keeping concave and multi-hole faces accurate.
     mapbox_earcut = None
 
 # Silent by default (standard library convention: a library never installs
@@ -1504,23 +1503,6 @@ def _merge_overlapping_hole_loops(loops, v_id_to_2d, vertices_3d, normal, u_axis
     return [loops[0]] + new_hole_loops
 
 
-_earcut_warned = False
-
-
-def _warn_earcut_missing() -> None:
-    """Say, once, that concave and holed faces are being fan-triangulated
-    because mapbox_earcut isn't importable - a fan is only correct for a
-    convex outline, so the mesh path's output quietly degrades otherwise."""
-    global _earcut_warned
-    if not _earcut_warned:
-        _earcut_warned = True
-        logger.warning(
-            "mapbox_earcut is not installed: concave and holed faces fall back to fan "
-            "triangulation, which is only correct for convex outlines. "
-            "Install it (pip install mapbox_earcut) for correct meshes."
-        )
-
-
 def _split_quad_along_02(vertices_3d, quad) -> bool:
     """Whether to split the quad along its 0-2 diagonal. A concave quad whose
     reflex corner is 1 or 3 has that diagonal outside it: triangles (0,1,2)
@@ -1640,18 +1622,25 @@ def triangulate_face_3d(vertices_3d, loops, normal):
         ring_ends = []
         for loop in loops:
             ring = loop[:-1] if len(loop) >= 2 and loop[0] == loop[-1] else loop
+            if not ring:
+                continue
             flat_v_ids.extend(ring)
             ring_ends.append(len(flat_v_ids))
 
         if len(flat_v_ids) < 3:
             return []
 
-        if mapbox_earcut is None:
-            _warn_earcut_missing()
-            raise ImportError("mapbox_earcut is not installed")
-
-        flat_coords = np.array([v_id_to_2d[v_id] for v_id in flat_v_ids], dtype=np.float64)
-        tri_indices = mapbox_earcut.triangulate_float64(flat_coords, np.array(ring_ends, dtype=np.uint32))
+        if mapbox_earcut is not None:
+            flat_coords = np.array([v_id_to_2d[v_id] for v_id in flat_v_ids], dtype=np.float64)
+            tri_indices = mapbox_earcut.triangulate_float64(
+                flat_coords, np.array(ring_ends, dtype=np.uint32)
+            )
+        else:
+            coords_2d = [
+                (float(v_id_to_2d[v_id][0]), float(v_id_to_2d[v_id][1]))
+                for v_id in flat_v_ids
+            ]
+            tri_indices = _pure_earcut(coords_2d, ring_ends[:-1])
 
         earcut_triangles = [
             [flat_v_ids[tri_indices[i]], flat_v_ids[tri_indices[i + 1]], flat_v_ids[tri_indices[i + 2]]]
@@ -1659,8 +1648,6 @@ def triangulate_face_3d(vertices_3d, loops, normal):
         ]
         if earcut_triangles:
             return earcut_triangles
-    except ImportError:
-        pass  # mapbox_earcut missing; already warned once - fan fallback below
     except Exception:
         logger.debug("earcut triangulation failed for face, falling back to fan triangulation", exc_info=True)
 
