@@ -200,7 +200,7 @@ def test_double_sided_for_unpainted_vs_distinct_front_back_and_texture_dir(
         FIXTURES / "capilla_quiroz_v17.skp", texture_dir=r"assets\tex"
     )
     assert "@./assets/tex/tex_" in doc_win_dir.usda
-    assert 'token inputs:varname = "st"' in doc_win_dir.usda
+    assert 'string inputs:varname = "st"' in doc_win_dir.usda
 
     with pytest.raises(ValueError, match="texture_dir"):
         usd.to_usda(FIXTURES / "capilla_quiroz_v17.skp", texture_dir="bad@dir")

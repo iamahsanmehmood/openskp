@@ -254,7 +254,7 @@ def _emit_materials(
             lines.append(
                 '                uniform token info:id = "UsdPrimvarReader_float2"'
             )
-            lines.append('                token inputs:varname = "st"')
+            lines.append('                string inputs:varname = "st"')
             lines.append("                float2 outputs:result")
             lines.append("            }")
             lines.append('            def Shader "DiffuseTexture"')

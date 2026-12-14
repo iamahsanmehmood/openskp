@@ -33,7 +33,7 @@ baked_doc = usd.to_usda(skp.build_scene())
 
 - **Stage metadata**: `defaultPrim = "World"`, `metersPerUnit = 1`, `upAxis = "Y"` (standard OpenUSD metres/Y-up convention; Blender and `usdview` convert automatically).
 - **Meshes**: triangulated `Mesh` prims (`subdivisionScheme = "none"`) with `points`, vertex `normals`, `primvars:st` UVs (V flipped to OpenUSD bottom-left origin), `doubleSided` (single-sided for distinct front/back painted faces, double-sided for matching or unpainted faces), tight `extent` bounds, `double3 xformOp:translate` for baked meshes with non-zero per-mesh origin, and `MaterialBindingAPI` material bindings.
-- **Materials**: `UsdPreviewSurface` shaders under `/World/Materials` with linear-space `diffuseColor`, `metallic`, `roughness`, and `opacity` (for translucent materials), plus `UsdUVTexture` + `UsdPrimvarReader_float2` (`token inputs:varname = "st"`) networks for textured materials (`sourceColorSpace = "sRGB"`).
+- **Materials**: `UsdPreviewSurface` shaders under `/World/Materials` with linear-space `diffuseColor`, `metallic`, `roughness`, and `opacity` (for translucent materials), plus `UsdUVTexture` + `UsdPrimvarReader_float2` (`string inputs:varname = "st"`) networks for textured materials (`sourceColorSpace = "sRGB"`).
 - **Instancing via USD references**: when exporting a path, `SkpFile`, or `InstancedScene`, each deduplicated `InstancedMeshResource` is emitted once under non-rendered `class "_Prototypes"` and referenced by every placement via `instanceable = true` + `prepend references = </World/_Prototypes/...>` with float64 row-vector `matrix4d xformOp:transform` (preserving sub-millimetre precision for far-from-origin definitions and root loose geometry).
 
 ## Verification in Blender
