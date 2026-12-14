@@ -12,7 +12,7 @@ Not on crates.io yet; depend on it by path or by git:
 
 ```toml
 [dependencies]
-openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.8.0" }
+openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.9.0" }
 ```
 
 Requires **Rust 1.88 or newer** (2021 edition; tested on `1.88` and `stable` in CI).

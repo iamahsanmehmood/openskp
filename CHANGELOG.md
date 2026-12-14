@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] — 2026-12-14 — all 5 languages
+
+> What most readers will notice, from the entries below (everything since 1.8.0):
+>
+> - **Clean up and fix files (#731).** `openskp purge` removes unused components, materials, tags,
+>   tag folders, styles and thumbnails without loading the model whole, and writes ZIP64 output
+>   past 4 GiB (#825). `openskp repair` rebuilds a damaged archive directory, wrong container sizes
+>   and the integrity word, and says plainly what it cannot fix (#827). Both are in Python and in
+>   TypeScript (`purge()`, `repair()`, `npx openskp purge|repair`), give the same bytes, and work on
+>   files saved by SketchUp 2021.0 and 2021.1.
+> - **Understand a model (Python, #731):** `openskp info --health` reports what takes the space, damage
+>   and broken references, with a verdict (#826); `openskp diff` lists what changed between two files;
+>   `openskp quantities` gives areas, volumes, lengths and counts per tag, component or material as
+>   CSV or JSON, with face areas that match SketchUp's own.
+> - **Write SketchUp 2021+ files in four languages.** .NET (`SkpCreate.NewVffFile()`) and Rust
+>   (`create_vff()`, @vantruong-dang in #877 and #880) join Python and TypeScript.
+> - **COLLADA (`.dae`) and Google Earth KMZ export** in all six languages (#285).
+> - **More files open.** SketchUp 3, 4 and 5 files with component thumbnails (#831), classic files with
+>   images from before 2014 (#853), scenes of classic files saved by SketchUp 2025 (#836), classic
+>   dimensions attached inside components (#840), and the right colour image for 2021+ PBR materials.
+> - **Models look as they do in SketchUp.** Hard edges keep sharp normals in every language
+>   (@jay23606 in #859); C++ and Rust fill faces with several holes completely (#893); meshes far from
+>   the origin keep their millimetres in Python (@Mohith-Kumar28 in #897, closes #834).
+> - **Python reads more:** face attribute dictionaries in 2021+ files, `Face.layer_name` and
+>   `Edge.layer_name` (@jseiden12 in #818), `Edge.casts_shadows` (@0M-46 in #814; all six since
+>   #835), a definition's attribute dictionaries in the instanced scene (@moominot in #874).
+> - **Writers:** an RGBA alpha becomes the material's opacity, a hole wound opposite to its face is
+>   saved, and NaN, infinite coordinates and non-positive radii are refused before anything is written
+>   (@aksbhaskar in #841, #846, #856 and #857; carried to all six writers).
+> - `openskp info` escapes control characters in names (@Mohith-Kumar28 in #889).
+> - New examples by @rudraparmar76 (#809), @andretorresdg (#810), @s1reyash (#812), @jseiden12 (#813,
+>   #819, #822, #823, #829, #830) and @aksbhaskar (#847), and a Japanese README (@Ryuto-dev in #869).
+>   Thank you all!
+>
+> **Upgrade notes.** Code that only reads a model rarely has to change, but results differ:
+>
+> - *Normals:* scenes and every export split vertices at hard edges, so a plain box gives 24 vertices
+>   instead of 19.
+> - *C++ and Rust scenes:* faces with several holes get all their triangles, faces the triangulator
+>   could not handle get a fan instead of disappearing, and instanced scenes list meshes, materials and
+>   nodes in Python's order.
+> - *Classic material alpha:* all six readers ignore the unused fourth colour byte of a classic
+>   material, as SketchUp does. Files from other tools that set it read opaque unless their opacity
+>   flag is on.
+> - *Writers:* an RGBA colour with alpha below 255 now sets the material's opacity. Non-finite values,
+>   and in Python a zero or negative `add_circle`/`add_arc` radius, raise an error instead of writing a
+>   broken file.
+> - *Far from the origin (Python):* meshes more than 100 m away store positions relative to
+>   `GlbPrimitive.origin` / `MeshMetadata.origin`, and GLB nodes carry it as their translation.
+> - *More fields are filled:* face and material attribute dictionaries of 2021+ files (Python), classic
+>   dimension end points that were `None`, scenes of SketchUp 2025 classic files.
+> - *Python `.dae`:* the asset carries created and modified dates, empty libraries are left out, and
+>   names are made valid, so files validate against the COLLADA schema.
+> - *Dart:* classes that **implement** the model interfaces need the new members (`Edge.castsShadows`).
+>   *.NET:* recompile. *C++:* recompile, public structs have new fields. *Rust:* structs built field by
+>   field have new fields.
+
 ### Added — TypeScript: repair damaged 2021+ `.skp` files (`repair`, `repairFile`, `npx openskp repair`) (#827, #731)
 
 - Ported `openskp.repair` for SketchUp 2021+ (VFF) `.skp` files to TypeScript (`packages/typescript/src/repair.ts`, `docs/REPAIR.md`), working directly on `Uint8Array` / `ArrayBuffer` in both browsers and Node.js without native dependencies or mutating the input:
