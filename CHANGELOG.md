@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `packages/python/tests/test_optional_earcut.py` and `packages/python/tests/test_concave_holed_triangulation.py` to verify concave outlines, multi-hole faces, Z-order spatial hashing (>80 vertices), and the three real fixtures without `mapbox_earcut`.
 - **Changed results:** environments without `mapbox_earcut` now triangulate concave and holed faces accurately instead of degrading to a convex-only triangle fan; environments with `mapbox_earcut` installed are unchanged.
 
+### Fixed — Python: nested components stay in place under a far definition (#903)
+
+- Fixed a 1.9.0 regression from #897 in `openskp.instanced_scene.build_instanced_scene()`: when a definition's own geometry (or root loose geometry) sits more than 100 m from its origin, its placing node carries the per-mesh origin on `node.matrix`, and every direct child inherited that translation, shifting nested components by the parent's origin (for example by 1 km instead of staying at 0).
+- Direct children of any node with a non-zero `mesh_origin` (including the root node) now have `T(-mesh_origin)` pre-multiplied onto `child.matrix`, cancelling the parent's mesh-origin shift before the child's own transform so every consumer walking `node.matrix` (instanced GLB, Fragments, and downstream importers) places nested components accurately without changes. Also stopped `build_instanced_scene()`'s `bounds` calculation from adding `res.origin` a second time on top of `node.matrix`.
+- Added regression tests in `packages/python/tests/test_per_mesh_origin.py` covering the #903 repro across `build_instanced_scene()`, instanced GLB export, and Fragments export, plus root far loose geometry with top-level children, two-level nested far definitions, rotated and scaled far definitions, and byte-identical near-origin GLB output.
+- **Changed results:** affects models opened via `build_instanced_scene()`, `instanced_glb.export()`, or `fragments.to_fragments()` that contain geometry drawn further than 100 m from a definition's (or root's) origin with nested child instances, which now land at their true world positions and bounds; near-origin models write identical matrices and GLB bytes.
+
 ### Added — Web viewer: "Check & Clean" for small damaged or bloated 2021+ `.skp` files (#828, #731)
 
 - Added a **Check & Clean** modal (`examples/web-viewer/index.html`, `style.css`, `viewer.js`, `check-clean.js`) to the browser web viewer running 100% client-side with zero uploads:
