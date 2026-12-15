@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: generated-model evaluation kit (`openskp.evaluate_model` and `openskp evaluate`) (#731)
+
+- Added `openskp.evaluate_model(candidate, reference=None, *, num_points=2048, seed=0, include_hidden=False, units="m", f_score_threshold=None)` (`EvaluationReport`, `ModelMetrics`, `ComponentReuseSummary`, `ReferenceComparison`) and CLI `openskp evaluate <file> [--reference <ref>] [--json] [--units m|in] [--points N] [--seed S] [--f-threshold FLOAT] [--include-hidden]`.
+- Reports whether OpenSKP can open the candidate (returning `opens=False` and `error` on corrupt/missing files instead of raising), `unread_root_entities` on both candidate and reference to flag partial reads of classic files, closed solid vs. non-solid instance counts and reasons, surface area, solid volume (sum of closed solid instance volumes, matching `openskp.quantities()`), world bounding box, and component reuse (`reused_definition_count`, `reused_instance_share`, `dedup_savings_ratio`, `top_reused_definitions`, and `loose_root_face_count`), scaling over the definition DAG so deeply nested repeating assemblies stay fast.
+- When a reference model is given, reports 3-D bounding-box IoU, center distance, size delta, max corner error, area/volume absolute and relative errors, and deterministic point-to-surface distances (sampled via `openskp.sample_point_cloud` and measured to the other model's triangulated surface with AABB leaf pruning for symmetric L1/L2 Chamfer, Hausdorff, and precision/recall/F-score, falling back to a dense target point cloud with reported `distance_method` and `distance_noise_floor` above 200,000 triangles).
+- Added unit tests reusing `examples/python/synthetic_dataset.py` (`packages/python/tests/test_evaluate.py`) and documentation (`docs/EVALUATION.md`).
+
 ### Added — Python: OpenUSD ASCII (`.usda`) export (`openskp.export.usd` and `openskp convert ... .usda`) (#731)
 
 - Added `openskp.export.usd` (`to_usda`, `export`, `UsdDocument`) and `.usda` support in `openskp convert` (documented in `docs/USD.md`), writing standard `#usda 1.0` directly with no external `pxr` dependency required:

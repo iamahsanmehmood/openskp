@@ -41,6 +41,13 @@ from .diff import (
 )
 from .edit import open_existing
 from .errors import SkpParseError
+from .evaluate import (
+    ComponentReuseSummary,
+    EvaluationReport,
+    ModelMetrics,
+    ReferenceComparison,
+    evaluate_model,
+)
 from .face_graph import FaceEdge, FaceGraph, FaceNode, build_face_graph
 from .health import (
     AttributeDictionarySizeItem,
@@ -177,6 +184,11 @@ __all__: list[str] = [
     "FaceEdge",
     "sample_point_cloud",
     "LabelledPointCloud",
+    "evaluate_model",
+    "EvaluationReport",
+    "ModelMetrics",
+    "ComponentReuseSummary",
+    "ReferenceComparison",
     "health_report",
     "ModelHealthReport",
     "DefinitionHealth",

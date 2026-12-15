@@ -1,4 +1,4 @@
-"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp quantities``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
+"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp quantities``, ``openskp evaluate``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from . import (
     __version__,
     dataset,
     diff,
+    evaluate_model,
     health_report,
     provenance_report,
     purge,
@@ -22,6 +23,7 @@ from . import (
     scrub,
 )
 from .diff import _fmt_name
+from .face_graph import UNIT_CHOICES
 from .quantities import GROUP_BY_CHOICES
 from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
@@ -264,6 +266,29 @@ def _cmd_quantities(args: argparse.Namespace) -> int:
             return 1
     else:
         sys.stdout.write(text)
+    return 0
+
+
+def _cmd_evaluate(args: argparse.Namespace) -> int:
+    """Evaluate a generated ``.skp`` model against quality checks and an optional reference."""
+    try:
+        report = evaluate_model(
+            args.file,
+            reference=getattr(args, "reference", None),
+            num_points=int(getattr(args, "points", 2048)),
+            seed=int(getattr(args, "seed", 0)),
+            include_hidden=bool(getattr(args, "include_hidden", False)),
+            units=str(getattr(args, "units", "m")),
+            f_score_threshold=getattr(args, "f_threshold", None),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(report.format_text())
     return 0
 
 
@@ -636,6 +661,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ds_build_parser.set_defaults(func=_cmd_dataset_build)
 
+    eval_parser = subparsers.add_parser(
+        "evaluate",
+        help=(
+            "Evaluate a generated .skp model (openability, solid counts, "
+            "component reuse, and optional reference geometry/point-cloud closeness)"
+        ),
+    )
+    eval_parser.add_argument("file", help="Path to the candidate .skp file to evaluate")
+    eval_parser.add_argument(
+        "--reference",
+        "-r",
+        default=None,
+        help="Optional path to a reference .skp file for geometry and point-cloud comparison",
+    )
+    eval_parser.add_argument(
+        "--units",
+        choices=UNIT_CHOICES,
+        default="m",
+        help="Output length unit: m (default) or in",
+    )
+    eval_parser.add_argument(
+        "--points",
+        type=int,
+        default=2048,
+        help="Point-cloud samples per model when --reference is given (default: 2048; 0 disables)",
+    )
+    eval_parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="Deterministic random seed for point-cloud sampling (default: 0)",
+    )
+    eval_parser.add_argument(
+        "--f-threshold",
+        type=float,
+        default=None,
+        help="Point-cloud F-score distance threshold in --units (default: 2%% of reference diagonal)",
+    )
+    eval_parser.add_argument(
+        "--include-hidden",
+        action="store_true",
+        help="Include faces and component/group placements marked hidden",
+    )
+    eval_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON",
+    )
+    eval_parser.set_defaults(func=_cmd_evaluate)
+
     return parser
 
 
@@ -648,7 +723,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         len(args_list) == 1
         and not args_list[0].startswith("-")
-        and args_list[0] not in ("info", "convert", "diff", "quantities", "scrub", "purge", "repair", "dataset")
+        and args_list[0]
+        not in ("info", "convert", "diff", "quantities", "evaluate", "scrub", "purge", "repair", "dataset")
     ):
         args_list = ["info", args_list[0]]
 
