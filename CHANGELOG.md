@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Aligned C++'s `CViewPage` placeholder thumbnail PNG (64×32 RGB PNG), 255-UTF-16-unit scene name check, and zero layer-handle rejection with Python and the four ports so all six classic writers achieve 0-byte-diff parity on scenes.
 - Added the 6-language classic `scenes` scenario to Writer Parity CI (`.github/workflows/ci-writer-parity.yml`), verified with 0 non-GUID/timestamp byte differences across all six classic writers and read back with SketchUp 2025's C API (`SketchUpAPI.dll`: scene names, cameras, and hidden layers).
 
+### Added — Dart: SketchUp 2021+ (VFF) writer core (`createVff`, `buildBlankVff`) (#285)
+
+- Added the core native SketchUp 2021+ (VFF) writer in Dart (`createVff`, `VffBuilder`, `VffComponentDefinitionBuilder`, `VffGroupBuilder`, `buildBlankVff`, `BlankDocumentVff`, `computeIntegrityWord`, `readStoredIntegrityWord`, `checkIntegrity`), ported from `openskp.create_vff` / `_blank_document_vff` / `_vff_writer`:
+  - Constructs the empty 2021+ VFF container completely in code (`packages/dart/lib/src/blank_document_vff.dart`, `packages/dart/lib/src/vff_writer/tlv.dart`, `packages/dart/lib/src/vff_writer/archive.dart`) with no bundled `.skp` blob or rendered SketchUp thumbnail, computing the SketchUp 2025/2026 header integrity word and deterministic ZIP layout.
+  - Supports planar faces (with vertex/edge deduplication, holes with opposite-winding normalization, front/back materials, layers, hidden faces, soft/smooth/hidden edges, and `autoTriangulate`), solid materials (including RGBA alpha-to-opacity conversion, explicit opacity override, and SketchUp folder sanitization/truncation/collision rules), tags/layers (case-insensitive deduplication and `Layer_<name>/material.xml`), reusable component definitions (`alwaysFacesCamera`, `shadowsFaceSun`, explicit/seeded GUIDs, `#N` rename-on-collision), instances, root and nested groups, `setGuid`, `setDocumentOptions`, and extending existing 2021+ VFF templates (with untrusted ZIP size, ratio, and bounded raw-inflate guards).
+  - Verified byte-for-byte parity on uncompressed ZIP entries and 69-byte headers against Python's `build_blank_vff()` and `create_vff()` across blank, basic box/components, holes/nested groups, and real SketchUp 2026 template-extension scenarios, and verified all generated files plus 27 extended 2021–2027 repository fixtures open cleanly via SketchUp 2025's C API (`SUModelCreateFromFile`). Textures, curves, attribute dictionaries, texts, dimensions, guides, section planes, scenes, and CI writer parity follow in part 2.
+
 ## [1.10.0] — 2026-12-16 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.9.0):

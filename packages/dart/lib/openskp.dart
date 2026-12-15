@@ -68,5 +68,15 @@ export 'src/create.dart'
         Rotation,
         CurveParams,
         rotationMatrix3x3;
+export 'src/blank_document_vff.dart' show BlankDocumentVff, buildBlankVff;
+export 'src/create_vff.dart'
+    show
+        createVff,
+        VffBuilder,
+        VffComponentDefinitionBuilder,
+        VffGroupBuilder,
+        computeIntegrityWord,
+        readStoredIntegrityWord,
+        checkIntegrity;
 export 'src/edit.dart' show openExisting, OpenExistingResult;
 export 'src/codegen.dart' show toDartCode;
