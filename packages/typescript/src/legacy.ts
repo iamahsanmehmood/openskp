@@ -3700,6 +3700,9 @@ function fillBuilder(
             face.uvTransformBack = [...cv.back];
             face.uvProjected = cv.front_projected;
             face.uvProjectedBack = cv.back_projected;
+            // SketchUp (and our 2021+ reader) uses the first
+            // CFaceTextureCoords record when a face carries more than one.
+            break;
           }
         }
       }

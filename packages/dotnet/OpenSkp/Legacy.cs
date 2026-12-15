@@ -3358,6 +3358,9 @@ namespace OpenSkp
                                 face.UvTransformBack = (double[])ftc.Back.Clone();
                                 face.UvProjected = ftc.FrontProjected;
                                 face.UvProjectedBack = ftc.BackProjected;
+                                // SketchUp (and our 2021+ reader) uses the first
+                                // CFaceTextureCoords record when a face carries more than one.
+                                break;
                             }
                         }
                         face.AttributeDicts = LegacyReaders.ExtractLegacyAttributeDictionaries(attrs);

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — All six languages: use the first `CFaceTextureCoords` record on classic faces
+
+- Stopped after the first `CFaceTextureCoords` child in a classic (pre-2021) face's attribute container across Python, TypeScript, .NET, Dart, C++, and Rust (`legacy.*`), matching SketchUp's C library and our 2021+ VFF reader instead of overwriting with trailing duplicate texture coordinate records.
+- **Changed results:** texture positions (`uv_transform`, `uv_transform_back`, `uv_projected`, `uv_projected_back`, and in Python `uv_projection`/`uv_projection_back`) change for pre-2021 faces that carry more than one `CFaceTextureCoords` record.
+
 ### Added — Python: public UV, projection vector, tag-by-id, dimension axis/unresolved, and 4x4 instance-matrix APIs (#896)
 
 - Exported `face_uv_basis`, `compute_face_uv`, and `instance_matrix_to_4x4` from `openskp` and `openskp.transforms` (alongside `UV_VERTICAL_TOLERANCE`), plus `Instance.matrix4x4` to convert SketchUp's 13-element instance matrix into a 16-element column-major 4×4 matrix compatible with `openskp.transforms.{transform_point, multiply_matrices}`.

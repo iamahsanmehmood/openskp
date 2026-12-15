@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <gtest/gtest.h>
 #include <limits>
 #include <set>
@@ -613,6 +614,73 @@ TEST(Parser, LegacySectionPlaneTextDimension) {
   EXPECT_FALSE(model.root().texts[0].hidden);
 
   EXPECT_EQ(model.root().dimensions.size(), 1u);
+}
+
+TEST(Parser, LegacyDualFaceTextureCoordsUsesFirstRecord) {
+  const auto dual_path = std::filesystem::path(OPENSKP_FIXTURES) /
+                         "../../../python/tests/fixtures/legacy_attribute_dictionaries_2017.skp";
+  const auto model = SkpFile::open(dual_path).parse();
+
+  const Definition* sree = nullptr;
+  for (const auto& [id, def] : model.definitions) {
+    (void)id;
+    if (def.name == "Sree") {
+      sree = &def;
+      break;
+    }
+  }
+  ASSERT_NE(sree, nullptr);
+
+  const Face* face12 = nullptr;
+  const Face* face4 = nullptr;
+  for (const auto& [fid, face] : sree->faces) {
+    (void)fid;
+    if (face.persistent_id == 44886u) face12 = &face;
+    if (face.persistent_id == 45773u) face4 = &face;
+  }
+  ASSERT_NE(face12, nullptr);
+  ASSERT_NE(face4, nullptr);
+
+  ASSERT_EQ(face12->loops.size(), 1u);
+  EXPECT_EQ(face12->loops[0].size(), 12u);
+  ASSERT_EQ(face4->loops.size(), 1u);
+  EXPECT_EQ(face4->loops[0].size(), 4u);
+  for (const Face* face : {face12, face4}) {
+    ASSERT_TRUE(face->normal.has_value());
+    EXPECT_NEAR((*face->normal)[0], 0.0, 1e-6);
+    EXPECT_NEAR((*face->normal)[1], -1.0, 1e-6);
+    EXPECT_NEAR((*face->normal)[2], 0.0, 1e-6);
+  }
+
+  // 12-corner face: first record starts ~(0, -0.834765), not ~(0, -0.95).
+  ASSERT_TRUE(face12->uv_transform.has_value());
+  ASSERT_TRUE(face12->uv_transform_back.has_value());
+  EXPECT_NEAR((*face12->uv_transform)[0], 0.0, 1e-6);
+  EXPECT_NEAR((*face12->uv_transform)[1], -0.834765, 1e-5);
+  EXPECT_NEAR((*face12->uv_transform_back)[0], 0.0, 1e-6);
+  EXPECT_NEAR((*face12->uv_transform_back)[1], -0.834765, 1e-5);
+  EXPECT_TRUE(face12->uv_projected);
+  EXPECT_TRUE(face12->uv_projected_back);
+
+  // 4-corner face: first record has identity front (unprojected) and ~(0, -0.834765) back.
+  ASSERT_TRUE(face4->uv_transform.has_value());
+  ASSERT_TRUE(face4->uv_transform_back.has_value());
+  EXPECT_NEAR((*face4->uv_transform)[0], 1.0, 1e-6);
+  EXPECT_NEAR((*face4->uv_transform)[1], 0.0, 1e-6);
+  EXPECT_NEAR((*face4->uv_transform)[4], 1.0, 1e-6);
+  EXPECT_NEAR((*face4->uv_transform_back)[0], 0.0, 1e-6);
+  EXPECT_NEAR((*face4->uv_transform_back)[1], -0.834765, 1e-5);
+  EXPECT_FALSE(face4->uv_projected);
+  EXPECT_TRUE(face4->uv_projected_back);
+
+  for (const auto& [fid, face] : sree->faces) {
+    (void)fid;
+    for (const auto& mat : {face.uv_transform, face.uv_transform_back}) {
+      if (mat.has_value()) {
+        EXPECT_FALSE(std::abs((*mat)[0]) < 1e-3 && std::abs((*mat)[1] + 0.95) < 0.02);
+      }
+    }
+  }
 }
 
 }  // namespace
