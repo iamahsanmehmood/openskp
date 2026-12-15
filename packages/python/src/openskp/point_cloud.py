@@ -484,6 +484,7 @@ def _sample_point_cloud_impl(
     include_hidden: bool = False,
     units: str = "m",
     points_dtype: Any = np.float32,
+    points_only: bool = False,
 ) -> LabelledPointCloud:
     if num_points < 0:
         raise ValueError(f"num_points must be non-negative, got {num_points!r}")
@@ -610,23 +611,31 @@ def _sample_point_cloud_impl(
     if total_area_sq_in <= 0.0 or not math.isfinite(total_area_world):
         return _empty_cloud(units, int(seed), points_dtype=points_dtype)
 
-    defs_vocab, mats_vocab, tags_vocab = _collect_reachable_vocabularies(
-        model, local_cache, include_hidden=include_hidden
-    )
-    def_to_i = {d: i for i, d in enumerate(defs_vocab)}
-    mat_to_i = {m: i for i, m in enumerate(mats_vocab)}
-    tag_to_i = {t: i for i, t in enumerate(tags_vocab)}
+    if points_only:
+        defs_vocab: Tuple[str, ...] = ()
+        mats_vocab: Tuple[str, ...] = ()
+        tags_vocab: Tuple[str, ...] = ()
+        def_to_i: Dict[str, int] = {}
+        mat_to_i: Dict[str, int] = {}
+        tag_to_i: Dict[str, int] = {}
+    else:
+        defs_vocab, mats_vocab, tags_vocab = _collect_reachable_vocabularies(
+            model, local_cache, include_hidden=include_hidden
+        )
+        def_to_i = {d: i for i, d in enumerate(defs_vocab)}
+        mat_to_i = {m: i for i, m in enumerate(mats_vocab)}
+        tag_to_i = {t: i for i, t in enumerate(tags_vocab)}
 
-    for local in local_cache.values():
-        if local.face_count > 0:
-            local.face_own_mat_ids = np.array(
-                [mat_to_i[m] if m is not None else -2 for m in local.face_own_mat],
-                dtype=np.int32,
-            )
-            local.face_own_tag_ids = np.array(
-                [tag_to_i[t] if t else -1 for t in local.face_own_tag],
-                dtype=np.int32,
-            )
+        for local in local_cache.values():
+            if local.face_count > 0:
+                local.face_own_mat_ids = np.array(
+                    [mat_to_i[m] if m is not None else -2 for m in local.face_own_mat],
+                    dtype=np.int32,
+                )
+                local.face_own_tag_ids = np.array(
+                    [tag_to_i[t] if t else -1 for t in local.face_own_tag],
+                    dtype=np.int32,
+                )
 
     rng = np.random.default_rng(int(seed))
     u_global = rng.random(num_points) * total_area_sq_in
@@ -638,11 +647,18 @@ def _sample_point_cloud_impl(
 
     face_idx_dtype = np.int32 if root_node.total_faces <= _INT32_MAX else np.int64
     out_points = np.zeros((num_points, 3), dtype=points_dtype)
-    out_normals = np.zeros((num_points, 3), dtype=np.float32)
-    out_face_indices = np.zeros((num_points,), dtype=face_idx_dtype)
-    out_def_ids = np.zeros((num_points,), dtype=np.int32)
-    out_mat_ids = np.zeros((num_points,), dtype=np.int32)
-    out_tag_ids = np.zeros((num_points,), dtype=np.int32)
+    if points_only:
+        out_normals = np.zeros((0, 3), dtype=np.float32)
+        out_face_indices = np.zeros((0,), dtype=face_idx_dtype)
+        out_def_ids = np.zeros((0,), dtype=np.int32)
+        out_mat_ids = np.zeros((0,), dtype=np.int32)
+        out_tag_ids = np.zeros((0,), dtype=np.int32)
+    else:
+        out_normals = np.zeros((num_points, 3), dtype=np.float32)
+        out_face_indices = np.zeros((num_points,), dtype=face_idx_dtype)
+        out_def_ids = np.zeros((num_points,), dtype=np.int32)
+        out_mat_ids = np.zeros((num_points,), dtype=np.int32)
+        out_tag_ids = np.zeros((num_points,), dtype=np.int32)
 
     def _sample_subtree(
         def_key: Any,
@@ -693,24 +709,27 @@ def _sample_point_cloud_impl(
                 p_world = (p_loc @ world_m[:3, :3].T + world_m[:3, 3]) * scale
                 out_points[sub_orig] = p_world.astype(points_dtype, copy=False)
 
-                local_f = local.tri_face_idx[tri_idx]
-                normal_mat, _ = _normal_transform(world_m)
-                n_w = local.face_normals[local_f] @ normal_mat.T
-                n_len = np.linalg.norm(n_w, axis=1, keepdims=True)
-                safe = n_len > 1e-12
-                n_w = np.where(safe, n_w / np.where(safe, n_len, 1.0), np.array([0.0, 0.0, 1.0]))
-                out_normals[sub_orig] = n_w.astype(np.float32)
+                if not points_only:
+                    local_f = local.tri_face_idx[tri_idx]
+                    normal_mat, _ = _normal_transform(world_m)
+                    n_w = local.face_normals[local_f] @ normal_mat.T
+                    n_len = np.linalg.norm(n_w, axis=1, keepdims=True)
+                    safe = n_len > 1e-12
+                    n_w = np.where(
+                        safe, n_w / np.where(safe, n_len, 1.0), np.array([0.0, 0.0, 1.0])
+                    )
+                    out_normals[sub_orig] = n_w.astype(np.float32)
 
-                out_face_indices[sub_orig] = face_offset + local_f.astype(face_idx_dtype)
-                out_def_ids[sub_orig] = def_to_i[_def_label(model, defn, def_key)]
+                    out_face_indices[sub_orig] = face_offset + local_f.astype(face_idx_dtype)
+                    out_def_ids[sub_orig] = def_to_i[_def_label(model, defn, def_key)]
 
-                inh_mat_id = mat_to_i[inherited_mat] if inherited_mat else -1
-                raw_m = local.face_own_mat_ids[local_f]
-                out_mat_ids[sub_orig] = np.where(raw_m == -2, inh_mat_id, raw_m)
+                    inh_mat_id = mat_to_i[inherited_mat] if inherited_mat else -1
+                    raw_m = local.face_own_mat_ids[local_f]
+                    out_mat_ids[sub_orig] = np.where(raw_m == -2, inh_mat_id, raw_m)
 
-                inh_tag_id = tag_to_i.get(inherited_tag, -1)
-                raw_t = local.face_own_tag_ids[local_f]
-                out_tag_ids[sub_orig] = np.where(raw_t == -1, inh_tag_id, raw_t)
+                    inh_tag_id = tag_to_i.get(inherited_tag, -1)
+                    raw_t = local.face_own_tag_ids[local_f]
+                    out_tag_ids[sub_orig] = np.where(raw_t == -1, inh_tag_id, raw_t)
             else:
                 assert branch.child_ref is not None
                 assert branch.child_node is not None

@@ -814,6 +814,7 @@ def _distances_to_model_surface(
         include_hidden=include_hidden,
         units=units,
         points_dtype=np.float64,
+        points_only=True,
     )
     dists = _min_euclidean_distances(src_points, dense_cloud.points)
     noise_floor = 0.5 * math.sqrt(max(0.0, float(dst_surface_area)) / float(dense_n))
@@ -1242,6 +1243,7 @@ def _compare_to_reference(
             include_hidden=include_hidden,
             units=units,
             points_dtype=np.float64,
+            points_only=True,
         )
         ref_cloud = _sample_point_cloud_impl(
             ref_model,
@@ -1250,6 +1252,7 @@ def _compare_to_reference(
             include_hidden=include_hidden,
             units=units,
             points_dtype=np.float64,
+            points_only=True,
         )
         if cand_cloud.num_points > 0 and ref_cloud.num_points > 0:
             d_c2r, meth_c2r, nf_c2r = _distances_to_model_surface(
