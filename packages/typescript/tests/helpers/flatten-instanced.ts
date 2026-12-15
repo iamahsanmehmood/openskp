@@ -60,6 +60,13 @@ export function flattenInstancedScene(scene: InstancedScene): FlatTriangle[] {
     if (node.meshResourceId !== undefined) {
       const res = byId.get(node.meshResourceId);
       if (res) {
+        // Column-major upper-left 3x3 determinant: a mirrored world transform
+        // reverses triangle winding in glTF, matching buildScene()'s baked flip.
+        const worldDet =
+          world[0] * (world[5] * world[10] - world[6] * world[9]) -
+          world[4] * (world[1] * world[10] - world[2] * world[9]) +
+          world[8] * (world[1] * world[6] - world[2] * world[5]);
+        const mirrored = worldDet < 0;
         for (const prim of res.primitives) {
           for (let i = 0; i < prim.indices.length; i += 3) {
             const tri: [number, number, number][] = [];
@@ -75,8 +82,8 @@ export function flattenInstancedScene(scene: InstancedScene): FlatTriangle[] {
             }
             out.push({
               a: tri[0],
-              b: tri[1],
-              c: tri[2],
+              b: mirrored ? tri[2] : tri[1],
+              c: mirrored ? tri[1] : tri[2],
               materialIndex: prim.materialIndex,
             });
           }

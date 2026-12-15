@@ -651,6 +651,7 @@ function loadSkpBuffer(arrayBuffer, filename) {
         let colorFactor = [0.6, 0.6, 0.6, 1.0];
         let baseColorTextureIndex = null;
         let isColorized = false;
+        let doubleSided = true;
 
         if (currentScene.gltfMaterials && currentScene.gltfMaterials[matIdx]) {
           const gltfMat = currentScene.gltfMaterials[matIdx];
@@ -658,6 +659,7 @@ function loadSkpBuffer(arrayBuffer, filename) {
           colorFactor = pbr.baseColorFactor;
           if (pbr.baseColorTexture) baseColorTextureIndex = pbr.baseColorTexture.index;
           isColorized = Boolean(gltfMat.extras?.sketchup?.colorized);
+          doubleSided = Boolean(gltfMat.doubleSided);
         } else {
           // Attempt to find layer color
           const lay = currentModel.layers.find((l) => l.name === metadata.layer);
@@ -678,7 +680,7 @@ function loadSkpBuffer(arrayBuffer, filename) {
           color: new THREE.Color().setRGB(colorFactor[0], colorFactor[1], colorFactor[2], THREE.SRGBColorSpace),
           roughness: 0.6,
           metalness: 0.1,
-          side: THREE.DoubleSide
+          side: doubleSided ? THREE.DoubleSide : THREE.FrontSide
         };
 
         // A textured material may be a cutout (leaf clusters, chain-link,
