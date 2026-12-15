@@ -9,6 +9,7 @@ import pathlib
 import random
 import sys
 import time
+from typing import Any
 
 import pytest
 
@@ -467,3 +468,576 @@ def test_cli_evaluate_text_and_json(tmp_path: pathlib.Path, capsys) -> None:
     rc_err = openskp.main(["evaluate", str(p_stairs), "--reference", str(tmp_path / "nope.skp")])
     assert rc_err == 1
     assert "Error:" in capsys.readouterr().err
+
+
+def _make_in_memory_box_def(
+    did: int,
+    name: str,
+    *,
+    hidden_face: bool = False,
+    edges_visible: bool = False,
+):
+    from openskp.model import Definition, Edge, Face, Vertex
+
+    d = Definition(id=did, name=name)
+    coords = [
+        (0.0, 0.0, 0.0),
+        (10.0, 0.0, 0.0),
+        (10.0, 10.0, 0.0),
+        (0.0, 10.0, 0.0),
+        (0.0, 0.0, 10.0),
+        (10.0, 0.0, 10.0),
+        (10.0, 10.0, 10.0),
+        (0.0, 10.0, 10.0),
+    ]
+    for i, (x, y, z) in enumerate(coords, 1):
+        d.vertices[i] = Vertex(i, x, y, z)
+    if hidden_face:
+        for i, (u, v) in enumerate([(1, 2), (2, 3), (3, 4), (4, 1)], 1):
+            d.edges[i] = Edge(i, u, v, hidden=not edges_visible)
+        d.faces[1] = Face(1, loops=[[(1, 1), (2, 1), (3, 1), (4, 1)]], hidden=True)
+    else:
+        quads = [
+            (1, 4, 3, 2),
+            (5, 6, 7, 8),
+            (1, 2, 6, 5),
+            (2, 3, 7, 6),
+            (3, 4, 8, 7),
+            (4, 1, 5, 8),
+        ]
+        emap: dict[tuple[int, int], int] = {}
+        eid = 1
+        for fid, q in enumerate(quads, 1):
+            loop = []
+            for k in range(4):
+                u, v = q[k], q[(k + 1) % 4]
+                if (u, v) in emap:
+                    loop.append((emap[(u, v)], 1))
+                elif (v, u) in emap:
+                    loop.append((emap[(v, u)], -1))
+                else:
+                    emap[(u, v)] = eid
+                    d.edges[eid] = Edge(eid, u, v)
+                    loop.append((eid, 1))
+                    eid += 1
+            d.faces[fid] = Face(fid, loops=[loop])
+    return d
+
+
+def _build_doubling_chain_model(
+    levels: int,
+    *,
+    hidden_leaf: bool = True,
+    edges_visible: bool = False,
+    back_cycle: bool = False,
+    diamond: bool = False,
+    with_cube: bool = True,
+) -> SkpModel:
+    from openskp.model import Definition, Instance
+
+    m = SkpModel(version="{25.0.0}")
+    ident = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    shift = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 10.0, 0.0, 0.0, 1.0]
+    if with_cube:
+        m.definitions[1000] = _make_in_memory_box_def(1000, "VisibleCube", hidden_face=False)
+
+    leaf = _make_in_memory_box_def(
+        1, "Leaf", hidden_face=hidden_leaf, edges_visible=edges_visible
+    )
+    m.definitions[1] = leaf
+    nid = 100
+    for lvl in range(2, levels + 1):
+        d = Definition(id=lvl, name=f"Lvl_{lvl}")
+        if diamond:
+            a = Definition(id=nid, name=f"A_{lvl}")
+            nid += 1
+            b = Definition(id=nid, name=f"B_{lvl}")
+            nid += 1
+            a.instances.append(Instance(name="x", ref_idx=lvl - 1, matrix=ident))
+            b.instances.append(Instance(name="y", ref_idx=lvl - 1, matrix=shift))
+            m.definitions[a.id] = a
+            m.definitions[b.id] = b
+            d.instances.append(Instance(name="a", ref_idx=a.id, matrix=ident))
+            d.instances.append(Instance(name="b", ref_idx=b.id, matrix=shift))
+        else:
+            d.instances.append(Instance(name="a", ref_idx=lvl - 1, matrix=ident))
+            d.instances.append(Instance(name="b", ref_idx=lvl - 1, matrix=shift))
+        m.definitions[lvl] = d
+    if back_cycle:
+        leaf.instances.append(Instance(name="back", ref_idx=levels, matrix=ident))
+    m.root.instances.append(Instance(name="chain", ref_idx=levels, matrix=ident))
+    if with_cube:
+        m.root.instances.append(Instance(name="cube", ref_idx=1000, matrix=ident))
+    return m
+
+
+def test_evaluate_skips_30_level_empty_and_hidden_doubling_subtrees() -> None:
+    # 30-level doubling chain of hidden-face components (2^30 - 1 empty placements) + 1 visible cube
+    m_hidden = _build_doubling_chain_model(30, hidden_leaf=True, edges_visible=False)
+    t0 = time.perf_counter()
+    rep = evaluate_model(m_hidden, reference=m_hidden, num_points=256, seed=0, units="in")
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 2.0
+    assert rep.opens is True
+    assert rep.metrics is not None
+    assert rep.metrics.face_count == 6
+    assert rep.metrics.bounds_min == pytest.approx((0.0, 0.0, 0.0))
+    assert rep.metrics.bounds_max == pytest.approx((10.0, 10.0, 10.0))
+    assert rep.comparison is not None
+    assert rep.comparison.distance_method == "surface"
+    assert rep.comparison.f_score == pytest.approx(1.0)
+    assert rep.comparison.chamfer_l1 is not None and rep.comparison.chamfer_l1 < 1e-6
+    assert rep.comparison.hausdorff is not None and rep.comparison.hausdorff < 1e-6
+
+    # 30-level doubling chain with visible loose edges (0 faces/triangles) + 1 visible cube
+    m_edges = _build_doubling_chain_model(30, hidden_leaf=True, edges_visible=True)
+    t1 = time.perf_counter()
+    rep_edges = evaluate_model(m_edges, reference=m_edges, num_points=256, seed=0, units="in")
+    assert (time.perf_counter() - t1) < 2.0
+    assert rep_edges.comparison is not None
+    assert rep_edges.comparison.distance_method == "surface"
+    assert rep_edges.comparison.f_score == pytest.approx(1.0)
+
+
+def test_evaluate_30_level_cyclic_doubling_and_diamond_chains_stay_fast() -> None:
+    # Cycle looping back to top of a 30-level empty doubling chain + visible cube
+    m_cyc_empty = _build_doubling_chain_model(30, hidden_leaf=True, back_cycle=True)
+    t0 = time.perf_counter()
+    rep_e = evaluate_model(m_cyc_empty, reference=m_cyc_empty, num_points=256, seed=0, units="m")
+    assert (time.perf_counter() - t0) < 2.0
+    assert rep_e.comparison is not None
+    assert rep_e.comparison.distance_method == "surface"
+    assert rep_e.comparison.f_score == pytest.approx(1.0)
+
+    # Diamond 30-level doubling DAG with cycle back to top (empty leaf + visible cube)
+    m_dia_empty = _build_doubling_chain_model(
+        30, hidden_leaf=True, diamond=True, back_cycle=True
+    )
+    t1 = time.perf_counter()
+    rep_de = evaluate_model(m_dia_empty, reference=m_dia_empty, num_points=256, seed=0, units="m")
+    assert (time.perf_counter() - t1) < 2.0
+    assert rep_de.comparison is not None
+    assert rep_de.comparison.distance_method == "surface"
+    assert rep_de.comparison.f_score == pytest.approx(1.0)
+
+    # Diamond 30-level doubling DAG with visible leaf and cycle back to top:
+    # verify O(|D|+|I|) bounds, reuse, quantities, and triangle-count preflight stay sub-second
+    from openskp.evaluate import _extract_world_triangles
+
+    m_dia_vis = _build_doubling_chain_model(
+        30, hidden_leaf=False, diamond=True, back_cycle=True, with_cube=False
+    )
+    t2 = time.perf_counter()
+    rep_dv = evaluate_model(m_dia_vis, reference=m_dia_vis, num_points=0, seed=0, units="m")
+    n_tris, tris = _extract_world_triangles(m_dia_vis, include_hidden=False, scale=0.0254)
+    assert (time.perf_counter() - t2) < 2.0
+    assert rep_dv.opens is True
+    assert tris is None and n_tris > 200_000
+
+    # 30-level diamond chain above an internal 2-node bottom cycle (Lvl_2 <-> Leaf):
+    # exercises cyclic-cache reuse when external blocked set is empty but any_blocked is True
+    m_dia_bot = _build_doubling_chain_model(
+        30, hidden_leaf=False, diamond=True, back_cycle=False, with_cube=False
+    )
+    from openskp.model import Instance
+
+    ident = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    m_dia_bot.definitions[1].instances.append(Instance(name="bot_loop", ref_idx=2, matrix=ident))
+    t3 = time.perf_counter()
+    rep_db = evaluate_model(m_dia_bot, reference=m_dia_bot, num_points=0, seed=0, units="m")
+    n_tris_db, tris_db = _extract_world_triangles(m_dia_bot, include_hidden=False, scale=0.0254)
+    assert (time.perf_counter() - t3) < 2.0
+    assert rep_db.opens is True
+    assert tris_db is None and n_tris_db > 200_000
+
+
+def _make_unit_quad_def(def_id: int, name: str, *, hidden: bool = False) -> Any:
+    from openskp.model import Definition, Edge, Face, Vertex
+
+    d = Definition(id=def_id, name=name)
+    coords = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+    for i, (x, y, z) in enumerate(coords, 1):
+        d.vertices[i] = Vertex(i, x, y, z)
+    for i, (u, v) in enumerate([(1, 2), (2, 3), (3, 4), (4, 1)], 1):
+        d.edges[i] = Edge(i, u, v, hidden=hidden)
+    d.faces[1] = Face(1, loops=[[(1, 1), (2, 1), (3, 1), (4, 1)]], hidden=hidden)
+    return d
+
+
+def _trans_mat(tx: float, ty: float = 0.0, tz: float = 0.0, s: float = 1.0) -> list[float]:
+    return [s, 0.0, 0.0, 0.0, s, 0.0, 0.0, 0.0, s, tx, ty, tz, 1.0]
+
+
+def _plain_walk_reference(model: SkpModel, *, include_hidden: bool = False) -> dict[str, Any]:
+    """Uncached ancestor-guarded DFS oracle for looped component graphs."""
+    import numpy as np
+
+    from openskp.evaluate import _aabb_corners, _local_active_vertices
+    from openskp.face_graph import _IDENTITY_4X4, _normalize_matrix_4x4
+    from openskp.point_cloud import _triangulate_definition_local
+
+    # 1. Placement counts per definition
+    def_counts: dict[int, int] = {}
+
+    def _walk_counts(defn: Any, ancestors: set[int]) -> None:
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            ref = inst.ref_idx
+            if ref is None or ref not in model.definitions or ref in ancestors:
+                continue
+            def_counts[ref] = def_counts.get(ref, 0) + 1
+            ancestors.add(ref)
+            _walk_counts(model.definitions[ref], ancestors)
+            ancestors.discard(ref)
+
+    _walk_counts(model.root, set())
+
+    # 2. Exact world bounds & uncached 8-corner AABB bounds
+    exact_min: Any = None
+    exact_max: Any = None
+
+    def _walk_exact_bounds(defn: Any, world_m: Any, ancestors: set[int]) -> None:
+        nonlocal exact_min, exact_max
+        verts = _local_active_vertices(defn, include_hidden=include_hidden)
+        if verts.shape[0] > 0:
+            w = verts @ world_m[:3, :3].T + world_m[:3, 3]
+            mn = np.min(w, axis=0)
+            mx = np.max(w, axis=0)
+            if exact_min is None:
+                exact_min, exact_max = mn, mx
+            else:
+                exact_min = np.minimum(exact_min, mn)
+                exact_max = np.maximum(exact_max, mx)
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            ref = inst.ref_idx
+            if ref is None or ref not in model.definitions or ref in ancestors:
+                continue
+            ancestors.add(ref)
+            _walk_exact_bounds(
+                model.definitions[ref], world_m @ _normalize_matrix_4x4(inst.matrix), ancestors
+            )
+            ancestors.discard(ref)
+
+    _walk_exact_bounds(model.root, _IDENTITY_4X4, set())
+
+    def _walk_aabb_bounds(defn: Any, ancestors: set[int]) -> tuple[Any, Any]:
+        verts = _local_active_vertices(defn, include_hidden=include_hidden)
+        bmin = np.min(verts, axis=0) if verts.shape[0] > 0 else None
+        bmax = np.max(verts, axis=0) if verts.shape[0] > 0 else None
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            ref = inst.ref_idx
+            if ref is None or ref not in model.definitions or ref in ancestors:
+                continue
+            ancestors.add(ref)
+            cmin, cmax = _walk_aabb_bounds(model.definitions[ref], ancestors)
+            ancestors.discard(ref)
+            if cmin is not None and cmax is not None:
+                m4 = _normalize_matrix_4x4(inst.matrix)
+                corners = _aabb_corners(cmin, cmax) @ m4[:3, :3].T + m4[:3, 3]
+                tmn = np.min(corners, axis=0)
+                tmx = np.max(corners, axis=0)
+                if bmin is None:
+                    bmin, bmax = tmn, tmx
+                else:
+                    bmin = np.minimum(bmin, tmn)
+                    bmax = np.maximum(bmax, tmx)
+        return bmin, bmax
+
+    aabb_min, aabb_max = _walk_aabb_bounds(model.root, set())
+
+    # 3. Triangle count & world triangles + exact total area & per-placement face offsets
+    local_tris: dict[Any, Any] = {}
+
+    def _get_lt(dkey: Any, defn: Any) -> Any:
+        if dkey not in local_tris:
+            local_tris[dkey] = _triangulate_definition_local(
+                defn, model, include_hidden=include_hidden
+            )
+        return local_tris[dkey]
+
+    tri_chunks: list[tuple[Any, Any, Any, Any]] = []
+    face_cursor = 0
+
+    def _walk_tris(dkey: Any, defn: Any, world_m: Any, ancestors: set[int]) -> None:
+        nonlocal face_cursor
+        lt = _get_lt(dkey, defn)
+        if lt.v0.shape[0] > 0:
+            rot_t = world_m[:3, :3].T
+            trans = world_m[:3, 3]
+            w0 = lt.v0 @ rot_t + trans
+            w1 = lt.v1 @ rot_t + trans
+            w2 = lt.v2 @ rot_t + trans
+            fids = face_cursor + lt.tri_face_idx.astype(np.int64)
+            tri_chunks.append((w0, w1, w2, fids))
+        face_cursor += lt.face_count
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            ref = inst.ref_idx
+            if ref is None or ref not in model.definitions or ref in ancestors:
+                continue
+            ancestors.add(ref)
+            _walk_tris(
+                ref, model.definitions[ref], world_m @ _normalize_matrix_4x4(inst.matrix), ancestors
+            )
+            ancestors.discard(ref)
+
+    _walk_tris("ROOT", model.root, _IDENTITY_4X4, set())
+    if tri_chunks:
+        wv0 = np.concatenate([c[0] for c in tri_chunks], axis=0)
+        wv1 = np.concatenate([c[1] for c in tri_chunks], axis=0)
+        wv2 = np.concatenate([c[2] for c in tri_chunks], axis=0)
+        wfids = np.concatenate([c[3] for c in tri_chunks], axis=0)
+        tri_areas = 0.5 * np.linalg.norm(np.cross(wv1 - wv0, wv2 - wv0), axis=1)
+        total_area = float(np.sum(tri_areas))
+        total_tris = int(wv0.shape[0])
+    else:
+        wv0 = wv1 = wv2 = np.zeros((0, 3), dtype=np.float64)
+        wfids = np.zeros((0,), dtype=np.int64)
+        tri_areas = np.zeros((0,), dtype=np.float64)
+        total_area = 0.0
+        total_tris = 0
+
+    return {
+        "def_counts": def_counts,
+        "total_instances": sum(def_counts.values()),
+        "exact_bounds": (
+            tuple(float(v) for v in exact_min) if exact_min is not None else None,
+            tuple(float(v) for v in exact_max) if exact_max is not None else None,
+        ),
+        "aabb_bounds": (
+            tuple(float(v) for v in aabb_min) if aabb_min is not None else None,
+            tuple(float(v) for v in aabb_max) if aabb_max is not None else None,
+        ),
+        "total_tris": total_tris,
+        "total_area": total_area,
+        "wv0": wv0,
+        "wv1": wv1,
+        "wv2": wv2,
+        "wfids": wfids,
+        "tri_areas": tri_areas,
+    }
+
+
+def _plain_sample_points(
+    ref_data: dict[str, Any], *, num_points: int, seed: int
+) -> tuple[Any, Any]:
+    """Deterministic Osada point sampling over the plain uncached world triangles."""
+    import numpy as np
+
+    total_area = ref_data["total_area"]
+    if num_points == 0 or total_area <= 0.0:
+        return np.zeros((0, 3), dtype=np.float32), np.zeros((0,), dtype=np.int64)
+    tri_areas = ref_data["tri_areas"]
+    pos = tri_areas > 1e-18
+    v0 = ref_data["wv0"][pos]
+    v1 = ref_data["wv1"][pos]
+    v2 = ref_data["wv2"][pos]
+    fids = ref_data["wfids"][pos]
+    cdf = np.cumsum(tri_areas[pos])
+    rng = np.random.default_rng(int(seed))
+    u = rng.random(num_points) * float(cdf[-1])
+    r1 = np.sqrt(rng.random(num_points))
+    r2 = rng.random(num_points)
+    idx = np.clip(np.searchsorted(cdf, u, side="right"), 0, cdf.size - 1)
+    w0 = (1.0 - r1)[:, None]
+    w1 = (r1 * (1.0 - r2))[:, None]
+    w2 = (r1 * r2)[:, None]
+    pts = (w0 * v0[idx] + w1 * v1[idx] + w2 * v2[idx]).astype(np.float32)
+    return pts, fids[idx]
+
+
+def test_evaluate_looped_ab_and_parent_of_loop_match_plain_walk() -> None:
+    import numpy as np
+
+    from openskp import sample_point_cloud
+    from openskp.evaluate import (
+        _compute_world_bounds,
+        _count_placed_instances_and_reuse,
+        _extract_world_triangles,
+    )
+    from openskp.model import Definition, Instance
+
+    # Minimal 2-node mutual loop: A places B@x=10, B places A@x=100; root places A@0 and B@0.
+    # Valid placements are A@0, A->B@10, B@0, B->A@100 -> bounds 0..101, never 0..111 (B->A->B).
+    m = SkpModel(version="{25.0.0}")
+    def_a = _make_unit_quad_def(1, "A")
+    def_b = _make_unit_quad_def(2, "B")
+    def_a.instances.append(Instance(name="b_in_a", ref_idx=2, matrix=_trans_mat(10.0)))
+    def_b.instances.append(Instance(name="a_in_b", ref_idx=1, matrix=_trans_mat(100.0)))
+    m.definitions[1] = def_a
+    m.definitions[2] = def_b
+    m.root.instances.append(Instance(name="root_a", ref_idx=1, matrix=_trans_mat(0.0)))
+    m.root.instances.append(Instance(name="root_b", ref_idx=2, matrix=_trans_mat(0.0)))
+
+    total_inst, reuse = _count_placed_instances_and_reuse(m, include_hidden=False)
+    assert total_inst == 4
+    assert dict(reuse.top_reused_definitions) == {"A": 2, "B": 2}
+
+    rep = evaluate_model(m, reference=m, num_points=512, seed=0, units="in")
+    assert rep.metrics is not None
+    assert rep.metrics.bounds_min == pytest.approx((0.0, 0.0, 0.0))
+    assert rep.metrics.bounds_max == pytest.approx((101.0, 1.0, 0.0))
+    assert rep.metrics.total_surface_area == pytest.approx(4.0)
+
+    # Also exercise _subtree_bounds directly via the large-instance AABB fallback path
+    aabb_min, aabb_max = _compute_world_bounds(
+        m, include_hidden=False, scale=1.0, total_instances=100_000
+    )
+    assert aabb_min == pytest.approx((0.0, 0.0, 0.0))
+    assert aabb_max == pytest.approx((101.0, 1.0, 0.0))
+
+    n_tris, tris = _extract_world_triangles(m, include_hidden=False, scale=1.0)
+    assert n_tris == 8 and tris is not None
+    assert float(np.max(tris[0][:, 0])) <= 101.0 + 1e-12
+    assert float(np.max(tris[1][:, 0])) <= 101.0 + 1e-12
+    assert float(np.max(tris[2][:, 0])) <= 101.0 + 1e-12
+
+    cloud = sample_point_cloud(m, num_points=2048, seed=0, units="in")
+    assert cloud.total_surface_area == pytest.approx(4.0)
+    xs = cloud.points[:, 0]
+    in_valid_bands = (
+        ((xs >= -1e-5) & (xs <= 1.0 + 1e-5))
+        | ((xs >= 10.0 - 1e-5) & (xs <= 11.0 + 1e-5))
+        | ((xs >= 100.0 - 1e-5) & (xs <= 101.0 + 1e-5))
+    )
+    assert bool(np.all(in_valid_bands))
+    assert not bool(np.any(xs > 101.0 + 1e-5))
+
+    # Parent P of looped definition A (P -> A <-> B, B -> P), with root placing A, P, B in order
+    # so A is cached first with empty external blocked set and P must inherit A's desc_visited={B}.
+    m2 = SkpModel(version="{25.0.0}")
+    p_def = Definition(id=3, name="P")
+    a2 = _make_unit_quad_def(1, "A")
+    b2 = _make_unit_quad_def(2, "B")
+    a2.instances.append(Instance(name="ab", ref_idx=2, matrix=_trans_mat(10.0)))
+    b2.instances.append(Instance(name="ba", ref_idx=1, matrix=_trans_mat(100.0)))
+    b2.instances.append(Instance(name="bp", ref_idx=3, matrix=_trans_mat(1000.0)))
+    p_def.instances.append(Instance(name="pa", ref_idx=1, matrix=_trans_mat(10000.0)))
+    m2.definitions[1] = a2
+    m2.definitions[2] = b2
+    m2.definitions[3] = p_def
+    m2.root.instances.append(Instance(name="r_a", ref_idx=1, matrix=_trans_mat(0.0)))
+    m2.root.instances.append(Instance(name="r_p", ref_idx=3, matrix=_trans_mat(0.0)))
+    m2.root.instances.append(Instance(name="r_b", ref_idx=2, matrix=_trans_mat(0.0)))
+
+    oracle = _plain_walk_reference(m2)
+    t_inst, _ = _count_placed_instances_and_reuse(m2, include_hidden=False)
+    assert t_inst == oracle["total_instances"]
+    bmin_e, bmax_e = _compute_world_bounds(m2, include_hidden=False, scale=1.0, total_instances=t_inst)
+    assert bmin_e == pytest.approx(oracle["exact_bounds"][0])
+    assert bmax_e == pytest.approx(oracle["exact_bounds"][1])
+    bmin_a, bmax_a = _compute_world_bounds(
+        m2, include_hidden=False, scale=1.0, total_instances=100_000
+    )
+    assert bmin_a == pytest.approx(oracle["aabb_bounds"][0])
+    assert bmax_a == pytest.approx(oracle["aabb_bounds"][1])
+    n_t2, _ = _extract_world_triangles(m2, include_hidden=False, scale=1.0)
+    assert n_t2 == oracle["total_tris"]
+    c2 = sample_point_cloud(m2, num_points=256, seed=7, units="in")
+    p2, f2 = _plain_sample_points(oracle, num_points=256, seed=7)
+    assert c2.total_surface_area == pytest.approx(oracle["total_area"])
+    assert np.allclose(c2.points, p2, atol=1e-4)
+    assert np.array_equal(c2.face_indices, f2)
+
+
+def test_evaluate_random_looped_graphs_match_plain_walk() -> None:
+    import numpy as np
+
+    from openskp import sample_point_cloud
+    from openskp.evaluate import (
+        _compute_world_bounds,
+        _count_placed_instances_and_reuse,
+        _extract_world_triangles,
+    )
+    from openskp.model import Definition, Instance
+
+    rng = random.Random(20261215)
+    for trial in range(60):
+        n_defs = rng.randint(3, 6)
+        m = SkpModel(version="{25.0.0}")
+        for did in range(1, n_defs + 1):
+            has_face = rng.random() < 0.75
+            if has_face:
+                d = _make_unit_quad_def(did, f"D{did}", hidden=(rng.random() < 0.15))
+            else:
+                d = Definition(id=did, name=f"D{did}")
+            m.definitions[did] = d
+
+        # Add directed edges with guaranteed cycles and occasional parallel/hidden placements
+        for did in range(1, n_defs + 1):
+            n_out = rng.randint(1, 3)
+            for j in range(n_out):
+                target = rng.randint(1, n_defs)
+                tx = rng.uniform(-50.0, 50.0)
+                ty = rng.uniform(-50.0, 50.0)
+                tz = rng.uniform(-50.0, 50.0)
+                s = rng.choice([0.5, 1.0, 1.5, 2.0])
+                m.definitions[did].instances.append(
+                    Instance(
+                        name=f"e_{did}_{j}",
+                        ref_idx=target,
+                        matrix=_trans_mat(tx, ty, tz, s=s),
+                        hidden=(rng.random() < 0.1),
+                    )
+                )
+
+        # Ensure at least one 2-cycle so every graph exercises cyclic memoisation
+        if not any(inst.ref_idx == 2 for inst in m.definitions[1].instances):
+            m.definitions[1].instances.append(
+                Instance(name="cyc12", ref_idx=2, matrix=_trans_mat(7.0))
+            )
+        if not any(inst.ref_idx == 1 for inst in m.definitions[2].instances):
+            m.definitions[2].instances.append(
+                Instance(name="cyc21", ref_idx=1, matrix=_trans_mat(13.0))
+            )
+
+        n_root = rng.randint(2, n_defs + 1)
+        for j in range(n_root):
+            target = rng.randint(1, n_defs)
+            m.root.instances.append(
+                Instance(
+                    name=f"r_{j}",
+                    ref_idx=target,
+                    matrix=_trans_mat(
+                        rng.uniform(-20.0, 20.0),
+                        rng.uniform(-20.0, 20.0),
+                        rng.uniform(-20.0, 20.0),
+                    ),
+                )
+            )
+
+        oracle = _plain_walk_reference(m)
+
+        # 1. Placement counts
+        total_inst, _ = _count_placed_instances_and_reuse(m, include_hidden=False)
+        assert total_inst == oracle["total_instances"], f"trial {trial}: placement count mismatch"
+
+        # 2. Exact bounds & bottom-up AABB bounds (_subtree_bounds)
+        bmin_e, bmax_e = _compute_world_bounds(
+            m, include_hidden=False, scale=1.0, total_instances=total_inst
+        )
+        assert bmin_e == pytest.approx(oracle["exact_bounds"][0], abs=1e-6), f"trial {trial}"
+        assert bmax_e == pytest.approx(oracle["exact_bounds"][1], abs=1e-6), f"trial {trial}"
+
+        bmin_a, bmax_a = _compute_world_bounds(
+            m, include_hidden=False, scale=1.0, total_instances=100_000
+        )
+        assert bmin_a == pytest.approx(oracle["aabb_bounds"][0], abs=1e-6), f"trial {trial}"
+        assert bmax_a == pytest.approx(oracle["aabb_bounds"][1], abs=1e-6), f"trial {trial}"
+
+        # 3. Triangle count
+        n_tris, _ = _extract_world_triangles(m, include_hidden=False, scale=1.0)
+        assert n_tris == oracle["total_tris"], f"trial {trial}: tri count mismatch"
+
+        # 4. Sampled points & face indices
+        cloud = sample_point_cloud(m, num_points=64, seed=trial, units="in")
+        ref_pts, ref_fids = _plain_sample_points(oracle, num_points=64, seed=trial)
+        assert cloud.total_surface_area == pytest.approx(oracle["total_area"], rel=1e-6, abs=1e-9)
+        assert np.allclose(cloud.points, ref_pts, atol=1e-4, rtol=1e-5), f"trial {trial}: points"
+        assert np.array_equal(cloud.face_indices, ref_fids), f"trial {trial}: face_indices"

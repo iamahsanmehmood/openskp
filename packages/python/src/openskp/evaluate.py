@@ -31,9 +31,9 @@ import struct
 import unicodedata
 import zipfile
 import zlib
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -65,6 +65,8 @@ _DENSE_FALLBACK_MIN_POINTS: int = 8_192
 _DENSE_FALLBACK_MULTIPLIER: int = 8
 _DENSE_FALLBACK_MAX_POINTS: int = 32_768
 _DENSE_SEED_OFFSET: int = 1_000_003
+_MAX_CYCLE_VISITS: int = 200_000
+_EMPTY_FROZEN: FrozenSet[int] = frozenset()
 
 
 # ── Formatting & numeric helpers ──────────────────────────────────────────
@@ -140,76 +142,163 @@ def _local_active_vertices(defn: Definition, *, include_hidden: bool) -> np.ndar
     return np.asarray(pts, dtype=np.float64)
 
 
+def _reachable_nonempty_defs(
+    model: SkpModel,
+    *,
+    include_hidden: bool,
+    is_nonempty: Callable[[Any, Definition], bool],
+) -> set[Any]:
+    """Return the exact set of reachable definitions whose subgraph has any non-empty node.
+
+    Runs in ``O(|defs| + |insts|)`` via forward reachability + reverse-graph BFS,
+    valid for both acyclic DAGs and arbitrary cyclic definition graphs.
+    """
+    parents: Dict[Any, List[Any]] = defaultdict(list)
+    reachable: set[Any] = {"ROOT"}
+    queue: deque[Any] = deque(["ROOT"])
+    while queue:
+        dkey = queue.popleft()
+        defn = model.root if dkey == "ROOT" else model.definitions[dkey]
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            ref = inst.ref_idx
+            if ref is None or ref not in model.definitions:
+                continue
+            parents[ref].append(dkey)
+            if ref not in reachable:
+                reachable.add(ref)
+                queue.append(ref)
+
+    nonempty: set[Any] = set()
+    back_q: deque[Any] = deque()
+    for dkey in reachable:
+        defn = model.root if dkey == "ROOT" else model.definitions[dkey]
+        if is_nonempty(dkey, defn):
+            nonempty.add(dkey)
+            back_q.append(dkey)
+
+    while back_q:
+        child = back_q.popleft()
+        for parent in parents.get(child, ()):
+            if parent not in nonempty:
+                nonempty.add(parent)
+                back_q.append(parent)
+    return nonempty
+
+
 def _count_placed_instances_and_reuse(
     model: SkpModel,
     *,
     include_hidden: bool,
 ) -> Tuple[int, ComponentReuseSummary]:
-    """Count exact placement multiplicities per definition in ``O(|defs| + |insts|)``."""
-    # Compute direct instance counts along reachable acyclic paths via DAG propagation.
-    # First check reachability and detect any cycle edges so standard DAGs run in O(|D| + |I|).
-    adj: Dict[Any, List[int]] = {}
-
-    def _get_defn(dkey: Any) -> Definition:
-        return model.root if dkey == "ROOT" else model.definitions[dkey]
-
-    visiting: set[Any] = set()
-    visited: set[Any] = set()
-    has_cycle = False
-    topo_post: List[Any] = []
-
-    def _dfs_dag(dkey: Any) -> None:
-        nonlocal has_cycle
-        visiting.add(dkey)
-        defn = _get_defn(dkey)
-        children: List[int] = []
+    """Count placement multiplicities per definition in ``O(|defs| + |insts|)`` on DAGs."""
+    # Discover reachable subgraph and group parallel child placements per definition.
+    reachable: set[Any] = {"ROOT"}
+    grouped: Dict[Any, List[Tuple[int, int]]] = {}
+    in_degree: Dict[Any, int] = {"ROOT": 0}
+    bfs: deque[Any] = deque(["ROOT"])
+    while bfs:
+        u = bfs.popleft()
+        defn = model.root if u == "ROOT" else model.definitions[u]
+        edge_mults: Dict[int, int] = defaultdict(int)
         for inst in defn.instances:
             if not include_hidden and inst.hidden:
                 continue
-            if inst.ref_idx is None or inst.ref_idx not in model.definitions:
+            ref = inst.ref_idx
+            if ref is None or ref not in model.definitions:
                 continue
-            if inst.ref_idx in visiting:
-                has_cycle = True
-                continue
-            children.append(inst.ref_idx)
-            if inst.ref_idx not in visited:
-                _dfs_dag(inst.ref_idx)
-        adj[dkey] = children
-        visiting.discard(dkey)
-        visited.add(dkey)
-        topo_post.append(dkey)
+            edge_mults[ref] += 1
+            if ref not in reachable:
+                reachable.add(ref)
+                in_degree[ref] = 0
+                bfs.append(ref)
+        grouped[u] = list(edge_mults.items())
+        for ref in edge_mults:
+            in_degree[ref] = in_degree.get(ref, 0) + 1
 
-    _dfs_dag("ROOT")
-
+    # Propagate multiplicities over the acyclic portion in topological order (Kahn's).
     def_counts: Dict[int, int] = defaultdict(int)
-    if not has_cycle:
-        # Pure DAG: exact top-down multiplicity propagation in O(|D| + |I|)
-        node_mult: Dict[Any, int] = defaultdict(int)
-        node_mult["ROOT"] = 1
-        for dkey in reversed(topo_post):
-            mult = node_mult.get(dkey, 0)
-            if mult <= 0:
-                continue
-            for child_did in adj.get(dkey, ()):
-                def_counts[child_did] += mult
-                node_mult[child_did] += mult
-    else:
-        # Rare cyclic reference: walk simple paths guarding ancestors
-        def _walk_cyclic(defn: Definition, ancestors: set[int]) -> None:
-            for inst in defn.instances:
-                if not include_hidden and inst.hidden:
-                    continue
-                if inst.ref_idx is None or inst.ref_idx in ancestors:
-                    continue
-                child_def = model.definitions.get(inst.ref_idx)
-                if child_def is None:
-                    continue
-                def_counts[inst.ref_idx] += 1
-                ancestors.add(inst.ref_idx)
-                _walk_cyclic(child_def, ancestors)
-                ancestors.discard(inst.ref_idx)
+    node_mult: Dict[Any, int] = defaultdict(int)
+    node_mult["ROOT"] = 1
+    ready: deque[Any] = deque(u for u, deg in in_degree.items() if deg == 0)
+    visited_dag: set[Any] = set()
+    while ready:
+        u = ready.popleft()
+        visited_dag.add(u)
+        mult_u = node_mult.get(u, 0)
+        for child_did, edge_m in grouped.get(u, ()):
+            if mult_u > 0:
+                inc = mult_u * edge_m
+                def_counts[child_did] += inc
+                node_mult[child_did] += inc
+            in_degree[child_did] -= 1
+            if in_degree[child_did] == 0:
+                ready.append(child_did)
 
-        _walk_cyclic(model.root, set())
+    # Cycle-safe fallback for malformed files containing definition reference cycles:
+    # walk grouped edges with (blocked, visited) memoisation and a work budget so
+    # cycles inside or below a doubling chain never blow up exponentially.
+    if len(visited_dag) < len(reachable):
+        acyclic_sub: Dict[int, Dict[int, int]] = {}
+        cyclic_sub: Dict[int, List[Tuple[Dict[int, int], FrozenSet[int], FrozenSet[int]]]] = {}
+        cycle_visits = 0
+
+        def _subtree_counts(
+            u: int, ancestors: set[int]
+        ) -> Tuple[Dict[int, int], FrozenSet[int], FrozenSet[int], bool]:
+            nonlocal cycle_visits
+            cached_ac = acyclic_sub.get(u)
+            if cached_ac is not None:
+                return cached_ac, _EMPTY_FROZEN, _EMPTY_FROZEN, False
+            for c_counts, c_blocked, c_visited in cyclic_sub.get(u, ()):
+                if c_blocked <= ancestors and c_visited.isdisjoint(ancestors):
+                    return c_counts, c_blocked, c_visited, True
+            cycle_visits += 1
+            if cycle_visits > _MAX_CYCLE_VISITS:
+                return {}, frozenset(ancestors), _EMPTY_FROZEN, True
+
+            local_counts: Dict[int, int] = defaultdict(int)
+            blocked: set[int] = set()
+            desc_visited: set[int] = set()
+            any_blocked = False
+            for child_did, edge_m in grouped.get(u, ()):
+                if child_did in ancestors:
+                    blocked.add(child_did)
+                    any_blocked = True
+                    continue
+                local_counts[child_did] += edge_m
+                ancestors.add(child_did)
+                sub_c, sub_b, sub_v, sub_any = _subtree_counts(child_did, ancestors)
+                ancestors.discard(child_did)
+                for k, v in sub_c.items():
+                    local_counts[k] += v * edge_m
+                blocked.update(sub_b)
+                desc_visited.add(child_did)
+                desc_visited.update(sub_v)
+                if sub_any:
+                    any_blocked = True
+            blocked.discard(u)
+            res_dict = dict(local_counts)
+            if not any_blocked:
+                acyclic_sub[u] = res_dict
+                return res_dict, _EMPTY_FROZEN, _EMPTY_FROZEN, False
+            res_blocked = frozenset(blocked)
+            res_desc = frozenset(desc_visited)
+            bucket = cyclic_sub.setdefault(u, [])
+            if len(bucket) < 4:
+                bucket.append((res_dict, res_blocked, res_desc))
+            return res_dict, res_blocked, res_desc, True
+
+        entry_nodes = [
+            (u, mult_u)
+            for u, mult_u in node_mult.items()
+            if u != "ROOT" and u not in visited_dag and mult_u > 0
+        ]
+        for u, mult_u in entry_nodes:
+            sub_c, _, _, _ = _subtree_counts(u, {u})
+            for k, v in sub_c.items():
+                def_counts[k] += v * mult_u
 
     total_instances = sum(def_counts.values())
     total_defs_used = len(def_counts)
@@ -289,7 +378,56 @@ def _compute_world_bounds(
             local_verts_cache[dkey] = arr
         return arr
 
-    if total_instances <= _EXACT_BOUNDS_INSTANCE_LIMIT:
+    has_verts = _reachable_nonempty_defs(
+        model,
+        include_hidden=include_hidden,
+        is_nonempty=lambda k, d: _get_verts(k, d).shape[0] > 0,
+    )
+    if "ROOT" not in has_verts:
+        return None, None
+
+    # Count expanded placements restricted to non-empty subgraphs (in O(|D| + |I|))
+    # so models with huge empty/hidden doubling chains still get exact bounds for
+    # their visible geometry without walking any empty subtrees.
+    active_instances = 0
+    active_has_cycle = False
+    act_in_deg: Dict[Any, int] = {k: 0 for k in has_verts}
+    act_edges: Dict[Any, List[Tuple[int, int]]] = {}
+    for u in has_verts:
+        defn = model.root if u == "ROOT" else model.definitions[u]
+        em: Dict[int, int] = defaultdict(int)
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            ref = inst.ref_idx
+            if ref is None or ref not in has_verts:
+                continue
+            em[ref] += 1
+        act_edges[u] = list(em.items())
+        for ref in em:
+            act_in_deg[ref] += 1
+    act_mult: Dict[Any, int] = defaultdict(int)
+    act_mult["ROOT"] = 1
+    act_ready: deque[Any] = deque(u for u, deg in act_in_deg.items() if deg == 0)
+    act_visited = 0
+    while act_ready:
+        u = act_ready.popleft()
+        act_visited += 1
+        mu = act_mult.get(u, 0)
+        for ref, m_cnt in act_edges.get(u, ()):
+            if mu > 0:
+                inc = mu * m_cnt
+                active_instances += inc
+                act_mult[ref] += inc
+            act_in_deg[ref] -= 1
+            if act_in_deg[ref] == 0:
+                act_ready.append(ref)
+    if act_visited < len(has_verts):
+        active_has_cycle = True
+
+    if total_instances <= _EXACT_BOUNDS_INSTANCE_LIMIT or (
+        not active_has_cycle and active_instances <= _EXACT_BOUNDS_INSTANCE_LIMIT
+    ):
         g_min: Optional[np.ndarray] = None
         g_max: Optional[np.ndarray] = None
 
@@ -309,7 +447,7 @@ def _compute_world_bounds(
             for inst in defn.instances:
                 if not include_hidden and inst.hidden:
                     continue
-                if inst.ref_idx is None or inst.ref_idx in ancestors:
+                if inst.ref_idx is None or inst.ref_idx not in has_verts or inst.ref_idx in ancestors:
                     continue
                 child_def = model.definitions.get(inst.ref_idx)
                 if child_def is None:
@@ -327,35 +465,56 @@ def _compute_world_bounds(
             tuple(_clean_float(v * scale) for v in g_max),  # type: ignore[return-value]
         )
 
-    # Large DAG fallback: bottom-up 8-corner AABB propagation in O(|D| + |I|)
+    # Large DAG / cyclic fallback: bottom-up 8-corner AABB propagation with
+    # empty-subtree pruning and (blocked, visited) cycle-safe memoisation.
     dag_bounds_memo: Dict[Any, Tuple[Optional[np.ndarray], Optional[np.ndarray]]] = {}
+    cyc_bounds_memo: Dict[
+        Any,
+        List[Tuple[Optional[np.ndarray], Optional[np.ndarray], FrozenSet[int], FrozenSet[int]]],
+    ] = {}
+    bounds_visits = 0
 
     def _subtree_bounds(
         dkey: Any, defn: Definition, ancestors: set[int]
-    ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], bool]:
+    ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], FrozenSet[int], FrozenSet[int], bool]:
+        nonlocal bounds_visits
         cached = dag_bounds_memo.get(dkey)
         if cached is not None:
-            return cached[0], cached[1], False
+            return cached[0], cached[1], _EMPTY_FROZEN, _EMPTY_FROZEN, False
+        for cmin_c, cmax_c, c_blocked, c_visited in cyc_bounds_memo.get(dkey, ()):
+            if c_blocked <= ancestors and c_visited.isdisjoint(ancestors):
+                return cmin_c, cmax_c, c_blocked, c_visited, True
+        bounds_visits += 1
         verts = _get_verts(dkey, defn)
         bmin: Optional[np.ndarray] = np.min(verts, axis=0) if verts.shape[0] > 0 else None
         bmax: Optional[np.ndarray] = np.max(verts, axis=0) if verts.shape[0] > 0 else None
-        hit_cycle = False
+        if bounds_visits > _MAX_CYCLE_VISITS:
+            return bmin, bmax, frozenset(ancestors), _EMPTY_FROZEN, True
+
+        blocked: set[int] = set()
+        desc_visited: set[int] = set()
+        any_blocked = False
         for inst in defn.instances:
             if not include_hidden and inst.hidden:
                 continue
-            if inst.ref_idx is None:
+            ref = inst.ref_idx
+            if ref is None or ref not in has_verts:
                 continue
-            if inst.ref_idx in ancestors:
-                hit_cycle = True
+            if ref in ancestors:
+                blocked.add(ref)
+                any_blocked = True
                 continue
-            child_def = model.definitions.get(inst.ref_idx)
+            child_def = model.definitions.get(ref)
             if child_def is None:
                 continue
-            ancestors.add(inst.ref_idx)
-            cmin, cmax, sub_cycle = _subtree_bounds(inst.ref_idx, child_def, ancestors)
-            ancestors.discard(inst.ref_idx)
-            if sub_cycle:
-                hit_cycle = True
+            ancestors.add(ref)
+            cmin, cmax, sub_b, sub_v, sub_any = _subtree_bounds(ref, child_def, ancestors)
+            ancestors.discard(ref)
+            blocked.update(sub_b)
+            desc_visited.add(ref)
+            desc_visited.update(sub_v)
+            if sub_any:
+                any_blocked = True
             if cmin is not None and cmax is not None:
                 m4 = _normalize_matrix_4x4(inst.matrix)
                 corners = _aabb_corners(cmin, cmax) @ m4[:3, :3].T + m4[:3, 3]
@@ -367,11 +526,19 @@ def _compute_world_bounds(
                 else:
                     bmin = np.minimum(bmin, tmn)
                     bmax = np.maximum(bmax, tmx)
-        if not hit_cycle:
+        if isinstance(dkey, int):
+            blocked.discard(dkey)
+        if not any_blocked:
             dag_bounds_memo[dkey] = (bmin, bmax)
-        return bmin, bmax, hit_cycle
+            return bmin, bmax, _EMPTY_FROZEN, _EMPTY_FROZEN, False
+        res_blocked = frozenset(blocked)
+        res_desc = frozenset(desc_visited)
+        bucket = cyc_bounds_memo.setdefault(dkey, [])
+        if len(bucket) < 4:
+            bucket.append((bmin, bmax, res_blocked, res_desc))
+        return bmin, bmax, res_blocked, res_desc, True
 
-    rmin, rmax, _ = _subtree_bounds("ROOT", model.root, set())
+    rmin, rmax, _, _, _ = _subtree_bounds("ROOT", model.root, set())
     if rmin is None or rmax is None:
         return None, None
     return (
@@ -477,36 +644,82 @@ def _extract_world_triangles(
             local_cache[dkey] = cached
         return cached
 
-    count_memo: Dict[Any, int] = {}
+    has_tris = _reachable_nonempty_defs(
+        model,
+        include_hidden=include_hidden,
+        is_nonempty=lambda k, d: _get_local(k, d).v0.shape[0] > 0,
+    )
+    if "ROOT" not in has_tris:
+        return 0, None
 
-    def _count_subtree(dkey: Any, defn: Definition, ancestors: set[int]) -> Tuple[int, bool]:
+    limit_cap = max_triangles + 1
+    count_memo: Dict[Any, int] = {}
+    cyc_count_memo: Dict[Any, List[Tuple[int, FrozenSet[int], FrozenSet[int]]]] = {}
+    count_visits = 0
+
+    def _count_subtree(
+        dkey: Any, defn: Definition, ancestors: set[int]
+    ) -> Tuple[int, FrozenSet[int], FrozenSet[int], bool]:
+        nonlocal count_visits
         cached = count_memo.get(dkey)
         if cached is not None:
-            return cached, False
+            return cached, _EMPTY_FROZEN, _EMPTY_FROZEN, False
+        for c_total, c_blocked, c_visited in cyc_count_memo.get(dkey, ()):
+            if c_blocked <= ancestors and c_visited.isdisjoint(ancestors):
+                return c_total, c_blocked, c_visited, True
+        count_visits += 1
+        if count_visits > _MAX_CYCLE_VISITS:
+            return limit_cap, frozenset(ancestors), _EMPTY_FROZEN, True
+
         total = int(_get_local(dkey, defn).v0.shape[0])
-        hit_cycle = False
+        # Group parallel edges to the same non-empty child so a cyclic doubling
+        # chain (2 instances per level) evaluates each level once, not 2^depth times.
+        child_mults: Dict[int, int] = defaultdict(int)
         for inst in defn.instances:
             if not include_hidden and inst.hidden:
                 continue
-            if inst.ref_idx is None:
+            ref = inst.ref_idx
+            if ref is None or ref not in has_tris:
                 continue
-            if inst.ref_idx in ancestors:
-                hit_cycle = True
+            child_mults[ref] += 1
+
+        blocked: set[int] = set()
+        desc_visited: set[int] = set()
+        any_blocked = False
+        for ref, mult in child_mults.items():
+            if ref in ancestors:
+                blocked.add(ref)
+                any_blocked = True
                 continue
-            child_def = model.definitions.get(inst.ref_idx)
+            child_def = model.definitions.get(ref)
             if child_def is None:
                 continue
-            ancestors.add(inst.ref_idx)
-            sub_n, sub_cycle = _count_subtree(inst.ref_idx, child_def, ancestors)
-            ancestors.discard(inst.ref_idx)
-            if sub_cycle:
-                hit_cycle = True
-            total += sub_n
-        if not hit_cycle:
+            ancestors.add(ref)
+            sub_n, sub_b, sub_v, sub_any = _count_subtree(ref, child_def, ancestors)
+            ancestors.discard(ref)
+            blocked.update(sub_b)
+            desc_visited.add(ref)
+            desc_visited.update(sub_v)
+            if sub_any:
+                any_blocked = True
+            total += sub_n * mult
+            if total >= limit_cap:
+                total = limit_cap
+                any_blocked = True
+                break
+        if isinstance(dkey, int):
+            blocked.discard(dkey)
+        if not any_blocked:
             count_memo[dkey] = total
-        return total, hit_cycle
+            return total, _EMPTY_FROZEN, _EMPTY_FROZEN, False
+        res_blocked = frozenset(blocked)
+        res_desc = frozenset(desc_visited)
+        bucket = cyc_count_memo.setdefault(dkey, [])
+        if len(bucket) < 4:
+            bucket.append((total, res_blocked, res_desc))
+        return total, res_blocked, res_desc, True
 
-    total_tris, _ = _count_subtree("ROOT", model.root, set())
+    total_tris, _, _, _ = _count_subtree("ROOT", model.root, set())
     if total_tris == 0 or total_tris > max_triangles:
         return total_tris, None
 
@@ -529,15 +742,18 @@ def _extract_world_triangles(
         for inst in defn.instances:
             if not include_hidden and inst.hidden:
                 continue
-            if inst.ref_idx is None or inst.ref_idx in ancestors:
+            ref = inst.ref_idx
+            if ref is None or ref not in has_tris or ref in ancestors:
                 continue
-            child_def = model.definitions.get(inst.ref_idx)
+            if count_memo.get(ref) == 0:
+                continue
+            child_def = model.definitions.get(ref)
             if child_def is None:
                 continue
             child_m = world_m @ _normalize_matrix_4x4(inst.matrix)
-            ancestors.add(inst.ref_idx)
-            _emit_subtree(inst.ref_idx, child_def, child_m, ancestors)
-            ancestors.discard(inst.ref_idx)
+            ancestors.add(ref)
+            _emit_subtree(ref, child_def, child_m, ancestors)
+            ancestors.discard(ref)
 
     _emit_subtree("ROOT", model.root, _IDENTITY_4X4, set())
     if cursor < total_tris:
