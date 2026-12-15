@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: prune empty subtrees and cycle-memoise DAG walks in `openskp.evaluate_model` (#731)
+
+- `_extract_world_triangles`, `_compute_world_bounds`, `_count_placed_instances_and_reuse`, `openskp.sample_point_cloud`, and `openskp.quantities` now prune subtrees with zero visible faces/triangles/vertices via `O(|defs| + |insts|)` reverse-graph reachability and memoise cyclic/diamond subgraphs cleanly (retaining `desc_visited` ancestor guards whenever any loop was blocked below a definition), preventing exponential slowdowns on deeply nested empty/hidden doubling chains while preserving exact ancestor-guarded results on looped component graphs.
+
 ### Fixed — Web viewer & TypeScript: single-sided material culling and mirrored component winding
 
 - Updated `examples/web-viewer/viewer.js` to respect each glTF material's `doubleSided` flag (`doubleSided ? THREE.DoubleSide : THREE.FrontSide`) instead of forcing `THREE.DoubleSide` on every material, so the unpainted back-side primitive of a front-painted face no longer covers the front paint (matching `packages/rust/viewer`).
