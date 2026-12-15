@@ -1282,26 +1282,75 @@ def quantities(
                 ready.append(v)
 
     # 4. Cycle-safe fallback for malformed files containing definition reference cycles.
+    # For each cyclic entry node, run Kahn's topological propagation on its reachable
+    # subgraph with edges back to `ancestors` removed; this merges diamond DAG paths
+    # inside a cycle in O(|defs| + |insts|) instead of enumerating 2^depth paths.
     if len(visited_dag) < len(reachable):
+        max_cyclic_steps = 200_000
+        cyclic_steps = 0
 
-        def _walk_cyclic(
-            u: int,
-            u_states: Dict[_StateKey, _StateWeights],
+        def _propagate_cyclic_region(
+            start_node: int,
+            init_states: Dict[_StateKey, _StateWeights],
             ancestors: set[int],
         ) -> None:
-            _accumulate_node_geometry(u, u_states)
-            next_by_child: Dict[int, Dict[_StateKey, _StateWeights]] = defaultdict(dict)
-            for edge in grouped_edges[u]:
-                ref = edge[0]
-                if ref in ancestors:
-                    continue
-                _propagate_edge(u_states, edge, next_by_child[ref])
-            for ref, child_states in next_by_child.items():
-                if not child_states:
-                    continue
-                ancestors.add(ref)
-                _walk_cyclic(ref, child_states, ancestors)
-                ancestors.discard(ref)
+            nonlocal cyclic_steps
+            sub_reach: set[int] = {start_node}
+            sub_q: deque[int] = deque([start_node])
+            sub_in: Dict[int, int] = {start_node: 0}
+            while sub_q:
+                u = sub_q.popleft()
+                seen_ch: set[int] = set()
+                for edge in grouped_edges[u]:
+                    ref = edge[0]
+                    if ref in ancestors:
+                        continue
+                    if ref not in sub_reach:
+                        sub_reach.add(ref)
+                        sub_in[ref] = 0
+                        sub_q.append(ref)
+                    if ref not in seen_ch:
+                        seen_ch.add(ref)
+                        sub_in[ref] = sub_in.get(ref, 0) + 1
+
+            local_states: Dict[int, Dict[_StateKey, _StateWeights]] = defaultdict(dict)
+            local_states[start_node] = dict(init_states)
+            sub_ready: deque[int] = deque(n for n, deg in sub_in.items() if deg == 0)
+            sub_visited: set[int] = set()
+            while sub_ready:
+                u = sub_ready.popleft()
+                sub_visited.add(u)
+                u_st = local_states.pop(u, None)
+                if u_st:
+                    _accumulate_node_geometry(u, u_st)
+                    for edge in grouped_edges[u]:
+                        ref = edge[0]
+                        if ref in ancestors:
+                            continue
+                        _propagate_edge(u_st, edge, local_states[ref])
+                seen_ch = set()
+                for edge in grouped_edges[u]:
+                    ref = edge[0]
+                    if ref in ancestors or ref in seen_ch:
+                        continue
+                    seen_ch.add(ref)
+                    sub_in[ref] -= 1
+                    if sub_in[ref] == 0:
+                        sub_ready.append(ref)
+
+            if len(sub_visited) < len(sub_reach):
+                nested = [
+                    (n, dict(st))
+                    for n, st in local_states.items()
+                    if n not in sub_visited and st
+                ]
+                for n, n_st in nested:
+                    cyclic_steps += 1
+                    if cyclic_steps > max_cyclic_steps:
+                        return
+                    ancestors.add(n)
+                    _propagate_cyclic_region(n, n_st, ancestors)
+                    ancestors.discard(n)
 
         entry_cyclic = {
             node: dict(node_states)
@@ -1309,7 +1358,7 @@ def quantities(
             if node is not None and node not in visited_dag and node_states
         }
         for node, init_states in entry_cyclic.items():
-            _walk_cyclic(node, init_states, {node})
+            _propagate_cyclic_region(node, init_states, {node})
 
     rows: List[QuantityRow] = []
     for key in sorted(buckets):

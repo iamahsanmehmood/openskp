@@ -17,9 +17,9 @@ import io
 import math
 import pathlib
 import zipfile
-from collections import deque
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 import numpy as np
 
@@ -53,6 +53,7 @@ from .quantities import (
 _FIXED_ZIP_DATETIME: Tuple[int, int, int, int, int, int] = (2020, 1, 1, 0, 0, 0)
 _MAX_DAG_STATES: int = 500_000
 _INT32_MAX: int = (1 << 31) - 1
+_EMPTY_FROZEN: FrozenSet[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -496,6 +497,9 @@ def _sample_point_cloud_impl(
 
     local_cache: Dict[Any, _LocalDefTris] = {}
     dp_cache: Dict[Tuple[Any, _ShapeKey], _DagNode] = {}
+    cyc_dp_cache: Dict[
+        Tuple[Any, _ShapeKey], List[Tuple[_DagNode, FrozenSet[int], FrozenSet[int]]]
+    ] = {}
     inst_mats_cache: Dict[int, Tuple[Tuple[float, ...], np.ndarray]] = {}
 
     def _get_local(def_key: Any, defn: Definition) -> _LocalDefTris:
@@ -505,6 +509,42 @@ def _sample_point_cloud_impl(
             local_cache[def_key] = cached
         return cached
 
+    # Prune empty/hidden-only subtrees in O(|defs| + |insts|) before building the DP
+    # so neither acyclic nor cyclic empty doubling chains are walked.
+    parents_map: Dict[Any, List[Any]] = defaultdict(list)
+    reachable_defs: set[Any] = {"ROOT"}
+    fwd_q: deque[Any] = deque(["ROOT"])
+    while fwd_q:
+        u = fwd_q.popleft()
+        defn_u = model.root if u == "ROOT" else model.definitions[u]
+        for inst in defn_u.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            ref = inst.ref_idx
+            if ref is None or ref not in model.definitions:
+                continue
+            parents_map[ref].append(u)
+            if ref not in reachable_defs:
+                reachable_defs.add(ref)
+                fwd_q.append(ref)
+
+    has_faces: set[Any] = set()
+    back_q: deque[Any] = deque()
+    for u in reachable_defs:
+        defn_u = model.root if u == "ROOT" else model.definitions[u]
+        if _get_local(u, defn_u).face_count > 0:
+            has_faces.add(u)
+            back_q.append(u)
+    while back_q:
+        child_u = back_q.popleft()
+        for parent_u in parents_map.get(child_u, ()):
+            if parent_u not in has_faces:
+                has_faces.add(parent_u)
+                back_q.append(parent_u)
+
+    if "ROOT" not in has_faces:
+        return _empty_cloud(units, int(seed), points_dtype=points_dtype)
+
     def _get_inst_matrices(inst_obj_id: int, raw: Any) -> Tuple[Tuple[float, ...], np.ndarray]:
         cached = inst_mats_cache.get(inst_obj_id)
         if cached is None:
@@ -512,18 +552,25 @@ def _sample_point_cloud_impl(
             inst_mats_cache[inst_obj_id] = cached
         return cached
 
+    dp_visits = 0
+
     def _build_dp(
         def_key: Any,
         defn: Definition,
         shape_key: _ShapeKey,
         hat_g: Optional[_SymMat3],
         ancestors: set[int],
-    ) -> Tuple[_DagNode, bool]:
+    ) -> Tuple[_DagNode, FrozenSet[int], FrozenSet[int], bool]:
+        nonlocal dp_visits
         cache_key = (def_key, shape_key)
         cached = dp_cache.get(cache_key)
         if cached is not None:
-            return cached, False
-        if len(dp_cache) >= _MAX_DAG_STATES:
+            return cached, _EMPTY_FROZEN, _EMPTY_FROZEN, False
+        for c_node, c_blocked, c_visited in cyc_dp_cache.get(cache_key, ()):
+            if c_blocked <= ancestors and c_visited.isdisjoint(ancestors):
+                return c_node, c_blocked, c_visited, True
+        dp_visits += 1
+        if len(dp_cache) >= _MAX_DAG_STATES or dp_visits > _MAX_DAG_STATES:
             raise SkpParseError(
                 f"Point-cloud DAG transform state count exceeds {_MAX_DAG_STATES:,}",
                 stage="sample_point_cloud",
@@ -548,30 +595,37 @@ def _sample_point_cloud_impl(
             cum_list.append(running_area)
 
         running_faces = local.face_count
-        hit_cycle = False
+        blocked: set[int] = set()
+        desc_visited: set[int] = set()
+        any_blocked = False
 
         for inst in defn.instances:
             if not include_hidden and inst.hidden:
                 continue
-            if inst.ref_idx is None:
+            ref = inst.ref_idx
+            if ref is None or ref not in has_faces:
                 continue
-            if inst.ref_idx in ancestors:
-                hit_cycle = True
+            if ref in ancestors:
+                blocked.add(ref)
+                any_blocked = True
                 continue
-            child_def = model.definitions.get(inst.ref_idx)
+            child_def = model.definitions.get(ref)
             if child_def is None:
                 continue
 
             lin, mat4 = _get_inst_matrices(id(inst), inst.matrix)
             sigma, child_shape, child_hat_g = _compose_metric(shape_key, hat_g, lin)
 
-            ancestors.add(inst.ref_idx)
-            child_node, child_cycle = _build_dp(
-                inst.ref_idx, child_def, child_shape, child_hat_g, ancestors
+            ancestors.add(ref)
+            child_node, child_b, child_v, child_any = _build_dp(
+                ref, child_def, child_shape, child_hat_g, ancestors
             )
-            ancestors.discard(inst.ref_idx)
-            if child_cycle:
-                hit_cycle = True
+            ancestors.discard(ref)
+            blocked.update(child_b)
+            desc_visited.add(ref)
+            desc_visited.update(child_v)
+            if child_any:
+                any_blocked = True
 
             child_area = (sigma * sigma) * child_node.total_area
             if child_area > 0.0 and math.isfinite(child_area):
@@ -581,7 +635,7 @@ def _sample_point_cloud_impl(
                         area=child_area,
                         face_offset=running_faces,
                         is_own=False,
-                        child_ref=inst.ref_idx,
+                        child_ref=ref,
                         child_shape=child_shape,
                         child_hat_g=child_hat_g,
                         child_node=child_node,
@@ -601,11 +655,19 @@ def _sample_point_cloud_impl(
             branches=tuple(branches),
             branch_cum=np.asarray(cum_list, dtype=np.float64),
         )
-        if not hit_cycle:
+        if isinstance(def_key, int):
+            blocked.discard(def_key)
+        if not any_blocked:
             dp_cache[cache_key] = node
-        return node, hit_cycle
+            return node, _EMPTY_FROZEN, _EMPTY_FROZEN, False
+        res_blocked = frozenset(blocked)
+        res_desc = frozenset(desc_visited)
+        bucket = cyc_dp_cache.setdefault(cache_key, [])
+        if len(bucket) < 4:
+            bucket.append((node, res_blocked, res_desc))
+        return node, res_blocked, res_desc, True
 
-    root_node, _ = _build_dp("ROOT", model.root, None, None, set())
+    root_node, _, _, _ = _build_dp("ROOT", model.root, None, None, set())
     total_area_sq_in = root_node.total_area
     total_area_world = total_area_sq_in * (scale * scale)
     if total_area_sq_in <= 0.0 or not math.isfinite(total_area_world):
