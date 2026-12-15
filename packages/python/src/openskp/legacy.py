@@ -2948,6 +2948,10 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                         face['uv_projected_back'] = cv.get('back_projected', False)
                         face['uv_projection'] = cv.get('front_projection')
                         face['uv_projection_back'] = cv.get('back_projection')
+                        # SketchUp (and our 2021+ reader) uses the first
+                        # CFaceTextureCoords record when a face carries more
+                        # than one; ignore any trailing duplicates.
+                        break
             builder.faces[s] = face
         elif k == 'instance':
             attr_dicts = _extract_legacy_attribute_dictionaries(v.get('attrs'))

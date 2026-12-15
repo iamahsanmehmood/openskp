@@ -146,4 +146,59 @@ void main() {
     expect(withUvTransform, 32);
     expect(withUvProjected, 0);
   });
+
+  test('uses the first CFaceTextureCoords record when a classic face carries two',
+      () {
+    final dualPath =
+        '${Directory.current.path}/../python/tests/fixtures/legacy_attribute_dictionaries_2017.skp';
+    final model = SkpFile.open(dualPath).parse();
+    final sree =
+        model.definitions.values.singleWhere((d) => d.name == 'Sree');
+
+    final face12 =
+        sree.faces.values.singleWhere((f) => f.persistentId == 44886);
+    final face4 =
+        sree.faces.values.singleWhere((f) => f.persistentId == 45773);
+
+    expect(face12.loops.length, 1);
+    expect(face12.loops[0].length, 12);
+    expect(face4.loops.length, 1);
+    expect(face4.loops[0].length, 4);
+    for (final face in [face12, face4]) {
+      expect(face.normal, isNotNull);
+      final (nx, ny, nz) = face.normal!;
+      expect(nx, closeTo(0.0, 1e-6));
+      expect(ny, closeTo(-1.0, 1e-6));
+      expect(nz, closeTo(0.0, 1e-6));
+    }
+
+    // 12-corner face: first record starts ~(0, -0.834765), not ~(0, -0.95).
+    expect(face12.uvTransform, isNotNull);
+    expect(face12.uvTransformBack, isNotNull);
+    expect(face12.uvTransform![0], closeTo(0.0, 1e-6));
+    expect(face12.uvTransform![1], closeTo(-0.834765, 1e-5));
+    expect(face12.uvTransformBack![0], closeTo(0.0, 1e-6));
+    expect(face12.uvTransformBack![1], closeTo(-0.834765, 1e-5));
+    expect(face12.uvProjected, isTrue);
+    expect(face12.uvProjectedBack, isTrue);
+
+    // 4-corner face: first record has identity front (unprojected) and ~(0, -0.834765) back.
+    expect(face4.uvTransform, isNotNull);
+    expect(face4.uvTransformBack, isNotNull);
+    expect(face4.uvTransform![0], closeTo(1.0, 1e-6));
+    expect(face4.uvTransform![1], closeTo(0.0, 1e-6));
+    expect(face4.uvTransform![4], closeTo(1.0, 1e-6));
+    expect(face4.uvTransformBack![0], closeTo(0.0, 1e-6));
+    expect(face4.uvTransformBack![1], closeTo(-0.834765, 1e-5));
+    expect(face4.uvProjected, isFalse);
+    expect(face4.uvProjectedBack, isTrue);
+
+    for (final face in sree.faces.values) {
+      for (final mat in [face.uvTransform, face.uvTransformBack]) {
+        if (mat != null) {
+          expect(mat[0].abs() < 1e-3 && (mat[1] + 0.95).abs() < 0.02, isFalse);
+        }
+      }
+    }
+  });
 }

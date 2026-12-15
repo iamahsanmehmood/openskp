@@ -1054,6 +1054,9 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                         }
                         f.uv_projected = ev.front_projected;
                         f.uv_projected_back = ev.back_projected;
+                        // SketchUp (and our 2021+ reader) uses the first
+                        // CFaceTextureCoords record when a face carries more than one.
+                        break;
                     }
                 }
                 f.attribute_dicts = extract_legacy_attribute_dictionaries(v.attrs, slots);

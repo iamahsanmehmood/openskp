@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Verified every baked exporter (STL ASCII/binary, OBJ, PLY ASCII/binary, GLB, DAE, KMZ, IFC4/IFC2x3, DXF polyface/3dface, plus baked USD in Python) emits outward-wound faces and outward normals for mirrored components without double-flipping, while loose edges, UVs, and `build_instanced_scene()` stay unchanged.
 - Added regression tests covering plain, mirrored-X, mirrored-Z, stretched, mirrored-and-stretched (including sloped-wedge inverse-transpose checks), double-mirrored through a parent, and single-mirrored through a parent placements plus all baked exporters in Python (`test_mirrored_component_winding.py`), .NET (`MirroredComponentWindingTests.cs`), and Dart (`mirrored_component_winding_test.dart`), and updated the instanced-scene test flatten helpers (`test_instanced_scene.py`, `InstancedSceneTests.cs`, `instanced_scene_test.dart`) to match glTF's mirrored winding convention.
 - **Changed results:** `build_scene()` (and all baked exporters reading it) in Python, .NET, and Dart now emit outward-wound triangles (positive signed volume) and cofactor-transformed normals on mirrored (`det < 0`) and non-uniformly scaled instances, bringing all six languages into agreement; unmirrored uniform-scale meshes, loose edges, UVs, and `build_instanced_scene()` are unchanged.
+### Fixed — All six languages: use the first `CFaceTextureCoords` record on classic faces
+
+- Stopped after the first `CFaceTextureCoords` child in a classic (pre-2021) face's attribute container across Python, TypeScript, .NET, Dart, C++, and Rust (`legacy.*`), matching SketchUp's C library and our 2021+ VFF reader instead of overwriting with trailing duplicate texture coordinate records.
+- **Changed results:** texture positions (`uv_transform`, `uv_transform_back`, `uv_projected`, `uv_projected_back`, and in Python `uv_projection`/`uv_projection_back`) change for pre-2021 faces that carry more than one `CFaceTextureCoords` record.
 
 ### Added — Python: public UV, projection vector, tag-by-id, dimension axis/unresolved, and 4x4 instance-matrix APIs (#896)
 
