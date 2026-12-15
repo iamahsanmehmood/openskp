@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — All six languages: eliminate O(N²) edge-table copy in `add_polyline` / `add_curve_edges` (2021+ VFF and classic writers)
+
+- Removed the per-call full copy of the existing edge table (`simulated` / `sim_edges`) in VFF `add_curve_edges` (Python, TypeScript, .NET, Rust) and classic `write_edge_chain` (Python, TypeScript, .NET, Dart, C++, Rust), tracking only edges added within the current call while querying the existing edge map directly (plus a fast path for single-segment 2-point polylines, which cannot form a curve run).
+- Python VFF 44,700 2-point polylines dropped from ~346 s to 1.18 s (4,900 lines: 2.39 s → 0.11 s); TypeScript VFF 4,900 lines dropped from 0.72 s to 0.10 s, .NET VFF from 0.43 s to 0.038 s, Rust VFF from 0.21 s to 0.039 s, and classic multi-segment polylines sped up 5x–51x across all six languages, with byte-identical `.skp` output verified before and after.
+
 ### Fixed — All six languages: use the first `CFaceTextureCoords` record on classic faces
 
 - Stopped after the first `CFaceTextureCoords` child in a classic (pre-2021) face's attribute container across Python, TypeScript, .NET, Dart, C++, and Rust (`legacy.*`), matching SketchUp's C library and our 2021+ VFF reader instead of overwriting with trailing duplicate texture coordinate records.

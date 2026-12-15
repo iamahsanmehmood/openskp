@@ -2153,11 +2153,11 @@ namespace OpenSkp
             int n = points.Count;
             int pairCount = closed ? n : n - 1;
             var curveForSeg = new (bool IsArc, ArcCurveParams Arc, int PolyEdges, int RunId)?[pairCount];
-            if (curveParams != null || polylineNumEdges.HasValue)
+            if ((curveParams != null || polylineNumEdges.HasValue) && pairCount >= 2)
             {
                 var tempSlots = new Dictionary<(double, double, double), int>();
                 int nextTemp = -1;
-                var simEdges = new HashSet<(int, int)>(edgeRegistry.Keys);
+                var addedEdges = new HashSet<(int, int)>();
                 var segIsNew = new bool[pairCount];
                 for (int i = 0; i < pairCount; i++)
                 {
@@ -2175,7 +2175,7 @@ namespace OpenSkp
                         tempSlots[p2] = s2;
                     }
                     var ek = EdgeKeyOf(s1, s2);
-                    if (simEdges.Add(ek))
+                    if (!edgeRegistry.ContainsKey(ek) && addedEdges.Add(ek))
                     {
                         segIsNew[i] = true;
                     }

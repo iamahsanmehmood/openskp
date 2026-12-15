@@ -361,15 +361,19 @@ def _matrix13(
 
 def _points(points: Sequence[Sequence[float]], label: str) -> List[Point3]:
     out: List[Point3] = []
+    isfinite = math.isfinite
     for point in points:
         if len(point) != 3:
             raise SkpWriteError(f"{label} points must be (x, y, z) triples")
-        coordinates = (float(point[0]), float(point[1]), float(point[2]))
-        if not all(math.isfinite(value) for value in coordinates):
+        x = float(point[0])
+        y = float(point[1])
+        z = float(point[2])
+        if not (isfinite(x) and isfinite(y) and isfinite(z)):
+            coordinates = (x, y, z)
             raise SkpWriteError(
                 f"{label} point coordinate must be finite, got {coordinates!r}"
             )
-        out.append(coordinates)
+        out.append((x, y, z))
     return out
 
 

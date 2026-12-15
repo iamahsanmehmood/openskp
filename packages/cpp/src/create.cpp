@@ -1633,11 +1633,10 @@ class ArchiveWriter {
     };
 
     std::vector<std::optional<SegCurveSpec>> curve_for_seg(static_cast<std::size_t>(pair_count));
-    if (curve_params || polyline_num_edges) {
+    if ((curve_params || polyline_num_edges) && pair_count >= 2) {
       std::map<Point3, int> temp_slots;
       int next_temp = -1;
-      std::set<std::pair<int, int>> sim_edges;
-      for (const auto& kv : edge_registry) sim_edges.insert(kv.first);
+      std::set<std::pair<int, int>> added_edges;
       std::vector<bool> seg_is_new(static_cast<std::size_t>(pair_count), false);
       for (int i = 0; i < pair_count; ++i) {
         const auto& p1 = points[static_cast<std::size_t>(i)];
@@ -1654,7 +1653,8 @@ class ArchiveWriter {
         };
         int s1 = resolve_sim(p1);
         int s2 = resolve_sim(p2);
-        if (sim_edges.insert(std::minmax(s1, s2)).second) {
+        const auto ek = std::minmax(s1, s2);
+        if (edge_registry.find(ek) == edge_registry.end() && added_edges.insert(ek).second) {
           seg_is_new[static_cast<std::size_t>(i)] = true;
         }
       }

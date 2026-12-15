@@ -2723,6 +2723,17 @@ impl EntityEditor {
         } else {
             coordinates.len() - 1
         };
+        if count == 1 {
+            let start_pt = coordinates[0];
+            let end_pt = coordinates[1];
+            if start_pt == end_pt {
+                return Err(SkpWriteError::new("a curve has a repeated adjacent point"));
+            }
+            let start = self.add_vertex(template, start_pt)?;
+            let end = self.add_vertex(template, end_pt)?;
+            let (edge_id, _) = self.add_edge(template, start, end, layer, flags, None)?;
+            return Ok((0, vec![edge_id]));
+        }
         let mut temp_ids: BTreeMap<[u64; 3], i64> = BTreeMap::new();
         let mut next_temp: i64 = -1;
 
@@ -2746,12 +2757,7 @@ impl EntityEditor {
             next_temp -= 1;
             assigned
         };
-        let existing_edges: BTreeSet<(i64, i64)> = self
-            .edges
-            .keys()
-            .map(|(a, b)| (i64::from(*a), i64::from(*b)))
-            .collect();
-        let mut simulated = existing_edges.clone();
+        let mut added: BTreeSet<(i64, i64)> = BTreeSet::new();
         let mut seg_new = Vec::with_capacity(count);
         for index in 0..count {
             let start = coordinates[index % coordinates.len()];
@@ -2762,10 +2768,11 @@ impl EntityEditor {
             let a = vertex_id(start);
             let b = vertex_id(end);
             let key = if a <= b { (a, b) } else { (b, a) };
-            if simulated.contains(&key) {
+            let in_existing =
+                a >= 0 && b >= 0 && self.edges.contains_key(&(key.0 as u32, key.1 as u32));
+            if in_existing || !added.insert(key) {
                 seg_new.push(false);
             } else {
-                simulated.insert(key);
                 seg_new.push(true);
             }
         }

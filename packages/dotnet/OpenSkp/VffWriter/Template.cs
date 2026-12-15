@@ -2855,6 +2855,19 @@ namespace OpenSkp.VffWriter
                 throw new InvalidOperationException("a curve needs at least two points");
             }
             int count = closed ? coordinates.Count : coordinates.Count - 1;
+            if (count == 1)
+            {
+                var startPt = coordinates[0];
+                var endPt = coordinates[1];
+                if (startPt.X == endPt.X && startPt.Y == endPt.Y && startPt.Z == endPt.Z)
+                {
+                    throw new InvalidOperationException("a curve has a repeated adjacent point");
+                }
+                int start = AddVertex(startPt);
+                int end = AddVertex(endPt);
+                var (edgeId, _) = AddEdge(start, end, layer, flags: flags, curve: null);
+                return (0, new List<int> { edgeId });
+            }
             var tempIds = new Dictionary<(double, double, double), int>();
             int nextTemp = -1;
 
@@ -2871,7 +2884,7 @@ namespace OpenSkp.VffWriter
                 return tmp;
             }
 
-            var simulated = new HashSet<(int, int)>(_edges.Keys);
+            var added = new HashSet<(int, int)>();
             var segNew = new bool[count];
             for (int i = 0; i < count; i++)
             {
@@ -2882,13 +2895,12 @@ namespace OpenSkp.VffWriter
                     throw new InvalidOperationException("a curve has a repeated adjacent point");
                 }
                 var key = EdgeKey(VertexId(start), VertexId(end));
-                if (simulated.Contains(key))
+                if (_edges.ContainsKey(key) || !added.Add(key))
                 {
                     segNew[i] = false;
                 }
                 else
                 {
-                    simulated.Add(key);
                     segNew[i] = true;
                 }
             }
