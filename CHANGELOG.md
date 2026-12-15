@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Dart: complete SketchUp 2021+ (VFF) writer, VFF reader parity, and 5-way VFF parity CI (#285)
+
+- Completed the native SketchUp 2021+ (VFF) writer in Dart (`packages/dart/lib/src/create_vff.dart`, `packages/dart/lib/src/vff_writer/template.dart`, `uv.dart`, `jpeg_average.dart`):
+  - Added PNG and 8-bit baseline/extended/progressive JPEG textured materials (`addTextureMaterial`, `addTextureMaterialBytes`) with pure-Dart Pillow-compatible average RGB decoding (including 16-bit non-interlaced greyscale PNG `v >> 8` handling, libjpeg ISLOW integer IDCT, triangle chroma upsampling, and 178M-pixel cap) and per-face positioned UV pin matrices (`frontUv`, `backUv`, `VffUvPair`).
+  - Added true `CCurve` / `CArcCurve` curves (`addCircle`, `addCircleCurve`, `addArc`, `addPolyline`, `VffCurveHandle` holes, shared-edge run splitting, and O(1) edge-table lookup), typed attribute dictionaries across model, solid/textured materials (`material.xml` `<n0:AttributeDictionaries>` with CDATA `]]>` splitting), layers, faces, circles, definitions, instances, and groups (`setModelAttributes`, `attributes`, `attributeDicts`, `typedAttributeDicts` covering all 10 value types), leader and HUD texts (`addText`), linear dimensions (`addDimension` with scalar offset or 3D `offsetVector` and custom text override), construction lines and points (`addConstructionLine`, `addConstructionPoint`), section planes (`addSectionPlane`), scenes (`addScene`), and the model start camera (`setCamera`).
+  - Fixed Dart's 2021+ VFF reader (`packages/dart/lib/src/tlv.dart`, `geometry.dart`, `pages_dimensions.dart`) to read 2021+ section planes (`9313` -> `5C44`), 2021+ dimension text overrides (`59D8` -> `59D9`), and `material.xml` `<n0:AttributeDictionaries>`.
+  - Added Dart to the 2021+ VFF cross-writer byte parity check in `.github/workflows/ci-writer-parity.yml` (now 5-way: Python == TypeScript == .NET == Rust == Dart across all 5 scenarios, 0 masked bytes when seeded, 0 non-GUID/timestamp diffs when unseeded), added `packages/dart/test/create_vff_part2_test.dart`, and updated `docs/LANGUAGE_PARITY.md`, `ROADMAP.md`, and `packages/dart/README.md`.
+- Added root-level `VffBuilder.add_group_instance` in Python (`packages/python/src/openskp/create_vff.py`) and Rust (`packages/rust/src/create_vff/builder.rs`), matching Dart, .NET, and TypeScript (and classic `SkpBuilder.add_group_instance` in all six languages).
+- Fixed both Python writers (`packages/python/src/openskp/create.py`, `create_vff.py`, `_vff_writer/tlv.py`, `_vff_writer/template.py`, `_vff_writer/uv.py`) so huge or overflowing coordinates, normals, rotation axes, curve points, UV pins, and `AttrFloat` values (e.g. `1e300`) raise `SkpWriteError` instead of raw `OverflowError` or silently writing non-finite/zero normals (with matching finite-length guards in Dart's `create.dart` and `create_vff.dart`).
+
 ### Added — Rust: closer to the Python package
 
 Rust has outgrown the C++ package it was ported from, so Python is now its reference. Checked against

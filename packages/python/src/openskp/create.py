@@ -324,12 +324,14 @@ def _default_up(eye: Point3, target: Point3) -> Point3:
     vector for an unrolled camera. Looking straight down, +Y."""
     d = [t - e for t, e in zip(target, eye)]
     n = math.sqrt(sum(c * c for c in d))
+    if not math.isfinite(n):
+        raise SkpWriteError("scene camera values must be finite numbers")
     if n == 0:
         raise SkpWriteError("scene camera eye and target coincide")
     d = [c / n for c in d]
     up = [-d[2] * d[0], -d[2] * d[1], 1 - d[2] * d[2]]
     n = math.sqrt(sum(c * c for c in up))
-    if n < 1e-9:
+    if not math.isfinite(n) or n < 1e-9:
         return (0.0, 1.0, 0.0)
     return (up[0] / n, up[1] / n, up[2] / n)
 
@@ -411,7 +413,7 @@ def _det3(m: Sequence[Sequence[float]]) -> float:
 def _solve3x3(a: Sequence[Sequence[float]], b: Sequence[float]) -> Tuple[float, float, float]:
     """Solve the 3x3 linear system ``a @ x = b`` via Cramer's rule."""
     d = _det3(a)
-    if abs(d) < 1e-9:
+    if not math.isfinite(d) or abs(d) < 1e-9:
         raise SkpWriteError(
             "the 3 texture-positioning points map to collinear (u, v) coordinates - "
             "cannot determine a texture mapping from them"
@@ -421,7 +423,10 @@ def _solve3x3(a: Sequence[Sequence[float]], b: Sequence[float]) -> Tuple[float, 
         ai = [list(row) for row in a]
         for r in range(3):
             ai[r][col] = b[r]
-        cols.append(_det3(ai) / d)
+        val = _det3(ai) / d
+        if not math.isfinite(val):
+            raise SkpWriteError("texture-positioning points produce a non-finite texture mapping")
+        cols.append(val)
     return cols[0], cols[1], cols[2]
 
 
@@ -430,7 +435,9 @@ def _cross(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tupl
 
 
 def _normalize3(v: Tuple[float, float, float]) -> Tuple[float, float, float]:
-    length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) ** 0.5
+    length = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    if not math.isfinite(length):
+        raise SkpWriteError("vector must contain finite numbers that do not overflow")
     if length < 1e-9:
         raise SkpWriteError("cannot determine a texture-positioning basis: the face's first edge is degenerate")
     return (v[0] / length, v[1] / length, v[2] / length)
@@ -445,10 +452,11 @@ def _rotation_matrix3x3(
     own ``matrix3x3`` parameter already uses, so this is a drop-in way to
     get a rotation without hand-deriving the matrix.
     """
-    length = (axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2) ** 0.5
-    if length < 1e-9:
+    ax, ay, az = float(axis[0]), float(axis[1]), float(axis[2])
+    length = math.sqrt(ax * ax + ay * ay + az * az)
+    if not math.isfinite(length) or length < 1e-9:
         raise SkpWriteError("rotation axis must not be the zero vector")
-    x, y, z = (axis[0] / length, axis[1] / length, axis[2] / length)
+    x, y, z = (ax / length, ay / length, az / length)
     c = math.cos(angle)
     s = math.sin(angle)
     t = 1.0 - c
@@ -516,7 +524,10 @@ def _check_finite_curve(
 def _finite_points(points: Sequence[Sequence[float]], label: str) -> List[Point3]:
     out: List[Point3] = []
     for p in points:
-        pt = (float(p[0]), float(p[1]), float(p[2]))
+        try:
+            pt = (float(p[0]), float(p[1]), float(p[2]))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise SkpWriteError(f"{label} point coordinate must be a finite number, got {p!r}") from exc
         if not all(math.isfinite(c) for c in pt):
             raise SkpWriteError(f"{label} point coordinate must be finite, got {pt!r}")
         out.append(pt)
@@ -570,11 +581,16 @@ def _circle_points(
     for i in range(num_segments):
         angle = 2.0 * math.pi * i / num_segments
         c, s = math.cos(angle), math.sin(angle)
-        pts.append((
+        pt = (
             center[0] + radius * (c * u[0] + s * w[0]),
             center[1] + radius * (c * u[1] + s * w[1]),
             center[2] + radius * (c * u[2] + s * w[2]),
-        ))
+        )
+        if not all(math.isfinite(coord) for coord in pt):
+            raise SkpWriteError(
+                "curve points overflowed to a non-finite coordinate; use a smaller centre, radius or angle"
+            )
+        pts.append(pt)
     return pts
 
 
@@ -600,11 +616,16 @@ def _arc_points(
     for i in range(num_segments + 1):
         angle = start_angle + (end_angle - start_angle) * i / num_segments
         c, s = math.cos(angle), math.sin(angle)
-        pts.append((
+        pt = (
             center[0] + radius * (c * u[0] + s * w[0]),
             center[1] + radius * (c * u[1] + s * w[1]),
             center[2] + radius * (c * u[2] + s * w[2]),
-        ))
+        )
+        if not all(math.isfinite(coord) for coord in pt):
+            raise SkpWriteError(
+                "curve points overflowed to a non-finite coordinate; use a smaller centre, radius or angle"
+            )
+        pts.append(pt)
     return pts
 
 
@@ -940,7 +961,18 @@ class _ArchiveWriter:
             if not (0 <= int(value) < 2**32):
                 raise SkpWriteError(f"attribute {key!r}: Timestamp value {int(value)} out of unsigned 32-bit range")
             return
-        if isinstance(value, (Length, AttrFloat, str, float)):
+        if isinstance(value, AttrFloat):
+            fv = float(value)
+            if not math.isfinite(fv):
+                raise SkpWriteError(f"attribute {key!r}: AttrFloat value must be finite")
+            try:
+                struct.pack("<f", fv)
+            except OverflowError as exc:
+                raise SkpWriteError(
+                    f"attribute {key!r}: AttrFloat value {fv} out of 32-bit float range"
+                ) from exc
+            return
+        if isinstance(value, (Length, str, float)):
             return
         if isinstance(value, int):
             if not (-(2**31) <= value < 2**31):
@@ -1886,7 +1918,7 @@ class _ArchiveWriter:
                 raise SkpWriteError("a hole needs at least 3 points")
             for p in hole:
                 dist = nx * p[0] + ny * p[1] + nz * p[2] - d
-                if abs(dist) > tol:
+                if not math.isfinite(dist) or abs(dist) > tol:
                     raise SkpWriteError(
                         f"hole point {p} is {abs(dist):.6g} units off the face's own "
                         "plane - a hole must lie on the same plane as the outer boundary"
@@ -1964,8 +1996,8 @@ def _plane_from_polygon(points: Sequence[Point3]) -> Tuple[float, float, float, 
         nx += (y0 - y1) * (z0 + z1)
         ny += (z0 - z1) * (x0 + x1)
         nz += (x0 - x1) * (y0 + y1)
-    length = (nx * nx + ny * ny + nz * nz) ** 0.5
-    if length < 1e-9:
+    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if not math.isfinite(length) or length < 1e-9:
         raise SkpWriteError("face points are collinear or degenerate; cannot compute a plane")
     nx, ny, nz = nx / length, ny / length, nz / length
     cx = sum(p[0] for p in points) / n
@@ -1979,9 +2011,11 @@ def _plane_from_polygon(points: Sequence[Point3]) -> Tuple[float, float, float, 
     # means the same thing for a 1-inch face and a 1000-inch one.
     span = max(max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
     tol = max(span, 1.0) * 1e-6
+    if not (math.isfinite(d) and math.isfinite(span) and math.isfinite(tol)):
+        raise SkpWriteError("face points overflow plane calculation")
     for p in points:
         dist = nx * p[0] + ny * p[1] + nz * p[2] - d
-        if abs(dist) > tol:
+        if not math.isfinite(dist) or abs(dist) > tol:
             raise SkpWriteError(
                 f"face points are not coplanar (point {p} is {abs(dist):.6g} units "
                 "off the fitted plane) - openskp.create only supports planar faces"
@@ -2019,8 +2053,8 @@ def _is_coplanar(points: Sequence[Point3]) -> bool:
         nx += (y0 - y1) * (z0 + z1)
         ny += (z0 - z1) * (x0 + x1)
         nz += (x0 - x1) * (y0 + y1)
-    length = (nx * nx + ny * ny + nz * nz) ** 0.5
-    if length < 1e-9:
+    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if not math.isfinite(length) or length < 1e-9:
         raise SkpWriteError("face points are collinear or degenerate; cannot compute a plane")
     nx, ny, nz = nx / length, ny / length, nz / length
     cx = sum(p[0] for p in points) / n
@@ -2029,7 +2063,13 @@ def _is_coplanar(points: Sequence[Point3]) -> bool:
     d = nx * cx + ny * cy + nz * cz
     span = max(max(p[i] for p in points) - min(p[i] for p in points) for i in range(3))
     tol = max(span, 1.0) * 1e-6
-    return all(abs(nx * p[0] + ny * p[1] + nz * p[2] - d) <= tol for p in points)
+    if not (math.isfinite(d) and math.isfinite(span) and math.isfinite(tol)):
+        raise SkpWriteError("face points overflow plane calculation")
+    for p in points:
+        dist = nx * p[0] + ny * p[1] + nz * p[2] - d
+        if not math.isfinite(dist) or abs(dist) > tol:
+            return False
+    return True
 
 
 def _write_face_or_triangulate(
@@ -2179,7 +2219,7 @@ def _finite_point3(value: object, caller: str) -> Point3:
         raise SkpWriteError(f"{caller}: expected 3 coordinates, got {len(items)}")
     try:
         pt = (float(items[0]), float(items[1]), float(items[2]))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise SkpWriteError(f"{caller}: coordinates must be numeric") from exc
     if not all(math.isfinite(c) for c in pt):
         raise SkpWriteError(f"{caller}: coordinates must be finite")
@@ -3824,6 +3864,8 @@ class SkpBuilder:
         if not all(math.isfinite(float(v)) for v in numbers):
             raise SkpWriteError("scene camera values must be finite numbers")
         d = [t - e for t, e in zip(target, eye)]
+        if not all(math.isfinite(v) for v in d):
+            raise SkpWriteError("scene camera values must be finite numbers")
         if not any(d):
             raise SkpWriteError("scene camera eye and target coincide")
         up = _default_up(eye, target) if up is None else (float(up[0]), float(up[1]), float(up[2]))

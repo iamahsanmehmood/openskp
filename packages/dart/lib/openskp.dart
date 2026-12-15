@@ -75,6 +75,8 @@ export 'src/create_vff.dart'
         VffBuilder,
         VffComponentDefinitionBuilder,
         VffGroupBuilder,
+        VffCurveHandle,
+        VffUvPair,
         computeIntegrityWord,
         readStoredIntegrityWord,
         checkIntegrity;

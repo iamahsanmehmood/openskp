@@ -1953,7 +1953,7 @@ jobs:
               print("\nAll 6 writers passed cross-writer parity checks.")
           PY
 
-      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript vs .NET vs Rust)
+      - name: Run 2021+ VFF cross-writer byte parity check (Python vs TypeScript vs .NET vs Rust vs Dart)
         env:
           REPO_ROOT: ${{ github.workspace }}
         run: |
@@ -2354,7 +2354,9 @@ jobs:
               ts_seeded = work / "ts_seeded"
               net_unseeded = work / "net_unseeded"
               net_seeded = work / "net_seeded"
-              for d in (py_unseeded, py_seeded, ts_unseeded, ts_seeded, net_unseeded, net_seeded):
+              dart_unseeded = work / "dart_unseeded"
+              dart_seeded = work / "dart_seeded"
+              for d in (py_unseeded, py_seeded, ts_unseeded, ts_seeded, net_unseeded, net_seeded, dart_unseeded, dart_seeded):
                   d.mkdir()
 
               seed_opts = {
@@ -3048,6 +3050,344 @@ jobs:
               )
               rust_seeded = rust_vff_root / "seeded"
               rust_unseeded = rust_vff_root / "unseeded"
+
+              # Dart 2021+ VFF parity driver
+              dart_vff_driver = work / "vff_driver_dart.dart"
+              dart_vff_driver.write_text(r"""import 'dart:io';
+          import 'dart:math' as math;
+          import 'dart:typed_data';
+          import 'package:openskp/openskp.dart';
+
+          const _boxPoints = <(double, double, double)>[
+            (0, 0, 0), (24, 0, 0), (24, 18, 0), (0, 18, 0),
+            (0, 0, 12), (24, 0, 12), (24, 18, 12), (0, 18, 12),
+          ];
+          const _boxFaces = <List<int>>[
+            [0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4],
+            [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7],
+          ];
+          const _compGuid2 = '22222222-3333-4444-8555-666666666666';
+
+          bool _bytesEqual(Uint8List a, Uint8List b) {
+            if (a.length != b.length) return false;
+            for (var i = 0; i < a.length; i++) {
+              if (a[i] != b[i]) return false;
+            }
+            return true;
+          }
+
+          Uint8List build1({int? guidSeed, int? saveTime, int? definitionTime}) {
+            final b = createVff(guidSeed: guidSeed, saveTime: saveTime, definitionTime: definitionTime);
+            final brick = b.addMaterial('BrickRed', [210, 45, 35]);
+            final glass = b.addMaterial('ClearBlue', [90, 160, 230], opacity: 0.55);
+            final rgbaGlass = b.addMaterial('RgbaGlass', [170, 205, 225, 90]);
+            final explicitGlass = b.addMaterial('ExplicitGlass', [170, 205, 225, 90], opacity: 0.5);
+            final backPaint = b.addMaterial('WarmBack', [240, 210, 170]);
+            final walls = b.addLayer('Walls', color: [180, 60, 40]);
+            final hiddenTag = b.addLayer('HiddenHelpers', color: [90, 90, 120], hidden: true);
+            for (var idx = 0; idx < _boxFaces.length; idx++) {
+              final quad = _boxFaces[idx];
+              b.addFace(
+                [for (final i in quad) _boxPoints[i]],
+                material: idx == 1 ? glass : idx == 2 ? rgbaGlass : idx == 3 ? explicitGlass : brick,
+                backMaterial: idx == 0 ? backPaint : null,
+                layer: walls,
+                softEdges: idx == 4,
+                smoothEdges: idx == 4,
+                hiddenEdges: idx == 5,
+              );
+            }
+            b.addFace(const [(40, 0, 0), (50, 0, 0), (50, 10, 0), (40, 10, 0)], layer: hiddenTag, hidden: true);
+            final crate = b.addComponentDefinition('Crate', (def) {
+              for (var idx = 0; idx < _boxFaces.length; idx++) {
+                final quad = _boxFaces[idx];
+                def.addFace(
+                  [for (final i in quad) (_boxPoints[i].$1 * 0.5, _boxPoints[i].$2 * 0.5, _boxPoints[i].$3 * 0.5)],
+                  material: idx < 2 ? glass : brick,
+                  layer: walls,
+                );
+              }
+            });
+            b.addInstance(crate, name: 'Crate_A', translation: (40, 0, 0), layer: walls);
+            b.addInstance(
+              crate, name: 'Crate_B', translation: (40, 28, 0),
+              rotation: ((0, 0, 1), math.pi / 3), material: glass, layer: walls,
+            );
+            b.addInstance(crate, name: 'Crate_Hidden', translation: (70, 0, 0), layer: hiddenTag, hidden: true);
+            return b.toBytes();
+          }
+
+          Uint8List build2(String writerFixtures, {int? guidSeed, int? saveTime, int? definitionTime}) {
+            final pngPath = '$writerFixtures${Platform.pathSeparator}tex.png';
+            final jpgBytes = File('$writerFixtures${Platform.pathSeparator}tex.jpg').readAsBytesSync();
+            final b = createVff(guidSeed: guidSeed, saveTime: saveTime, definitionTime: definitionTime);
+            final pngMat = b.addTextureMaterial(
+              'PanelPNG', pngPath, appliedWidth: 12.0, appliedHeight: 8.0, opacity: 0.9,
+              filename: 'textures/panel.png',
+              typedAttributeDicts: const [
+                TypedAttributeDict('tex_meta', [('grade', 'A'), ('tile_in', AttrLength(12.0))]),
+                TypedAttributeDict('empty_meta', []),
+              ],
+            );
+            final jpgMat = b.addTextureMaterialBytes(
+              'StoneJPG', jpgBytes, appliedWidth: 16.0, appliedHeight: 10.0,
+              filename: 'textures/stone.jpg', imageName: 'stone_tile.jpg',
+            );
+            final tag = b.addLayer('Cladding', color: [40, 140, 110]);
+            b.addFace(
+              const [(0, 0, 0), (48, 0, 0), (48, 0, 36), (0, 0, 36)],
+              material: pngMat, backMaterial: jpgMat, layer: tag,
+              holes: const [[(14, 0, 10), (34, 0, 10), (34, 0, 26), (14, 0, 26)]],
+              frontUv: const [((0, 0, 0), (0, 0)), ((24, 0, 0), (2, 0)), ((0, 0, 16), (0, 2))],
+              backUv: const [((0, 0, 0), (0, 0)), ((16, 0, 0), (1, 0)), ((0, 0, 10), (0, 1))],
+            );
+            b.addFace(
+              const [(0, 20, 0), (30, 20, 0), (30, 50, 6), (0, 50, 0)],
+              material: jpgMat, layer: tag, autoTriangulate: true, softEdges: true, smoothEdges: true,
+            );
+            final cutout = b.addComponentDefinition(
+              'BillboardTree',
+              (def) {
+                def.addFace(
+                  const [(-6, 0, 0), (6, 0, 0), (6, 0, 24), (-6, 0, 24)],
+                  material: pngMat,
+                  frontUv: const [((-6, 0, 0), (0, 0)), ((6, 0, 0), (1, 0)), ((-6, 0, 24), (0, 1))],
+                );
+              },
+              alwaysFacesCamera: true, shadowsFaceSun: true, guid: _compGuid2,
+            );
+            final subPart = b.addComponentDefinition('SubShelf', (def) {
+              def.addFace(const [(0, 0, 0), (20, 0, 0), (20, 10, 0), (0, 10, 0)], material: jpgMat);
+            });
+            final bay = b.addComponentDefinition('BayAssembly', (def) {
+              def.addInstance(subPart, name: 'LowerShelf', translation: (0, 0, 4));
+              def.addGroupInstance(subPart, name: 'UpperShelfGroup', translation: (0, 0, 16));
+              def.addGroup((grp) {
+                grp.addFace(const [(0, 0, 0), (0, 10, 0), (0, 10, 20), (0, 0, 20)], material: pngMat);
+              }, name: 'SidePanelGroup', translation: (20, 0, 0), layer: tag);
+            });
+            b.addInstance(cutout, translation: (65, 15, 0), layer: tag);
+            b.addInstance(bay, translation: (65, 35, 0), layer: tag);
+            b.addGroup((grp) {
+              grp.addFace(const [(0, 0, 0), (30, 0, 0), (30, 20, 0), (0, 20, 0)], material: jpgMat);
+            }, name: 'RootPlinth', translation: (0, 65, 0), layer: tag);
+            return b.toBytes();
+          }
+
+          Uint8List build3({int? guidSeed, int? saveTime, int? definitionTime}) {
+            final b = createVff(
+              guidSeed: guidSeed, saveTime: saveTime, definitionTime: definitionTime,
+              typedAttributeDicts: const [
+                TypedAttributeDict('openskp_project', [
+                  ('title', AttrString('VFF Parity Suite')),
+                  ('revision', AttrInt32(7)),
+                  ('scale', AttrDouble(1.25)),
+                  ('metric', AttrBool(false)),
+                  ('notes', AttrNull()),
+                  ('moduleLen', AttrLength(48.0)),
+                  ('origin', AttrPoint3d(10.0, 20.0, 30.0)),
+                  ('upAxis', AttrVector3d(0.0, 0.0, 1.0)),
+                  ('exportedAt', AttrTimestamp(1700000500)),
+                  ('tags', AttrArray(['structural', 2, [true, null]])),
+                ]),
+              ],
+            );
+            b.setModelAttributes(attributes: const {'author': 'OpenSKP', 'verified': true}, attributeDictName: 'openskp_audit');
+            final mat = b.addMaterial(
+              'CurveGold', [230, 185, 45],
+              typedAttributeDicts: const [
+                TypedAttributeDict('attributes', [
+                  ('finish', 'satin ]]> <bright>'),
+                  ('reflectance', 0.75),
+                  ('coatCount', 2),
+                  ('metallic', true),
+                  ('notes', AttrNull()),
+                  ('thickness', AttrLength(0.125)),
+                  ('anchor', AttrPoint3d(1.0, 2.0, 3.0)),
+                  ('grain', AttrVector3d(0.0, 1.0, 0.0)),
+                  ('ratedAt', AttrTimestamp(1700000500)),
+                  ('layers', ['primer', 1, [false, null]]),
+                  ('emptyList', []),
+                ]),
+                TypedAttributeDict('extra_mat', [('sku', 'AU-230')]),
+              ],
+            );
+            final curveTag = b.addLayer(
+              'CurvesTag', color: [25, 120, 200],
+              typedAttributeDicts: const [
+                TypedAttributeDict('layer_z', [('discipline', 'A-DETL')]),
+                TypedAttributeDict('layer_a', [('level', 2)]),
+              ],
+            );
+            b.addCircle(
+              (20, 20, 0), (0, 0, 1), 14.0, numSegments: 7, material: mat, layer: curveTag,
+              holes: const [[(16, 16, 0), (24, 16, 0), (24, 24, 0), (16, 24, 0)]],
+              typedAttributeDicts: const [
+                TypedAttributeDict('circle_z', [('radiusIn', AttrLength(14.0))]),
+                TypedAttributeDict('circle_a', [('segments', 7)]),
+              ],
+            );
+            final holeCurve = b.addCircleCurve((60, 20, 0), (0, 0, 1), 5.0, numSegments: 7);
+            b.addFace(
+              const [(48, 8, 0), (72, 8, 0), (72, 32, 0), (48, 32, 0)],
+              material: mat, layer: curveTag, holes: [holeCurve],
+              typedAttributeDicts: const [
+                TypedAttributeDict('face_meta', [('cutout', true), ('count', 1)]),
+                TypedAttributeDict('face_extra', [('code', 'F-02')]),
+              ],
+            );
+            b.addArc((20, 55, 0), (0, 0, 1), 10.0, 0.0, math.pi / 2, numSegments: 5, smoothEdges: true);
+            b.addPolyline(const [(45, 50, 0), (55, 60, 4), (68, 52, 8), (78, 62, 12)], layer: curveTag);
+            b.addPolyline(const [(90, 45, 0), (104, 45, 0), (104, 59, 0), (90, 59, 0)], closed: true, layer: curveTag);
+            b.addPolyline(const [(48, 8, 0), (72, 8, 0), (84, 8, 0), (84, 20, 0)], layer: curveTag);
+            final comp = b.addComponentDefinition(
+              'ProfileUnit',
+              (def) {
+                def.addCircle((0, 0, 0), (1, 0, 0), 6.0, numSegments: 7, material: mat);
+                def.addArc((0, 18, 0), (1, 0, 0), 6.0, 0.0, math.pi / 3, numSegments: 6);
+                def.addPolyline(const [(0, 30, 0), (0, 38, 6), (0, 46, 0)], layer: curveTag);
+              },
+              typedAttributeDicts: const [
+                TypedAttributeDict('dynamic_attributes', [('lenx', AttrLength(12.0)), ('material_code', 'AU-1')]),
+                TypedAttributeDict('def_extra', [('profile', 'U-1')]),
+              ],
+            );
+            b.addInstance(
+              comp, name: 'Profile_1', translation: (120, 10, 0), layer: curveTag,
+              typedAttributeDicts: const [
+                TypedAttributeDict('dynamic_attributes', [('lenx', AttrLength(18.0)), ('copies', 3)]),
+                TypedAttributeDict('inst_extra', [('mark', 'P-1')]),
+              ],
+            );
+            b.addGroup(
+              (grp) {
+                grp.addFace(const [(0, 0, 0), (12, 0, 0), (12, 12, 0), (0, 12, 0)], material: mat);
+              },
+              name: 'AttributedGroup', translation: (120, 45, 0),
+              typedAttributeDicts: const [
+                TypedAttributeDict('attributes', [('bay', 2), ('locked_spec', false), ('vec', AttrVector3d(1, 0, 0))]),
+                TypedAttributeDict('group_extra', [('zone', 'A')]),
+              ],
+            );
+            return b.toBytes();
+          }
+
+          Uint8List build4({int? guidSeed, int? saveTime, int? definitionTime}) {
+            final b = createVff(guidSeed: guidSeed, saveTime: saveTime, definitionTime: definitionTime);
+            b.setGuid('ABCDEF01-2345-4678-9ABC-DEF012345678');
+            b.setDocumentOptions(const DocumentOptions(lengthUnit: 0, lengthPrecision: 3));
+            final mat = b.addMaterial('SlabGrey', [185, 190, 198]);
+            final dimTag = b.addLayer('Dimensions', color: [200, 40, 40]);
+            final secTag = b.addLayer('Sections', color: [40, 90, 200]);
+            final hideInPlan = b.addLayer('Furniture', color: [120, 170, 60]);
+            b.addFace(const [(0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0)], material: mat);
+            b.addText('North Corner', (0, 40, 0), leader: (8, 10, 12), layer: dimTag);
+            b.addText('HUD Note', (0, 0, 0), leader: (0, 0, 0), screenPosition: (0.15, 0.85), displayLeader: false, layer: dimTag);
+            b.addDimension((0, 0, 0), (60, 0, 0), offsetVector: (0, -10, 0), layer: dimTag, text: 'Wall A (60")');
+            b.addDimension((60, 0, 0), (60, 40, 0), offset: 8.0, layer: dimTag);
+            b.addConstructionLine((0, 20, 0), point2: (60, 20, 0), layer: dimTag);
+            b.addConstructionLine((30, 0, 0), direction: (0, 1, 0), layer: dimTag, hidden: true);
+            b.addConstructionPoint((30, 20, 6), layer: dimTag);
+            b.addSectionPlane((0, 0, 12), (0, 0, -1), name: 'Plan Cut', symbol: 'P1', layer: secTag);
+            b.addSectionPlane((30, 0, 0), (-1, 0, 0), name: 'Active Cross', symbol: 'S1', layer: secTag, active: true, locked: true);
+            final room = b.addComponentDefinition('RoomModule', (def) {
+              def.addFace(const [(0, 0, 0), (24, 0, 0), (24, 24, 0), (0, 24, 0)], material: mat);
+              def.addText('Room Origin', (0, 0, 0), leader: (4, 4, 8), layer: dimTag);
+              def.addDimension((0, 0, 0), (24, 0, 0), offsetVector: (0, -6, 0), layer: dimTag, text: 'Stud A');
+              def.addConstructionLine((0, 12, 0), point2: (24, 12, 0), layer: dimTag);
+              def.addConstructionPoint((12, 12, 4), layer: dimTag);
+              def.addSectionPlane((0, 12, 0), (0, 1, 0), name: 'Room Sec', symbol: 'R1', layer: secTag, hidden: true);
+            });
+            b.addInstance(room, translation: (80, 0, 0), layer: hideInPlan);
+            b.addGroup((grp) {
+              grp.addFace(const [(0, 0, 0), (16, 0, 0), (16, 16, 0), (0, 16, 0)], material: mat);
+              grp.addText('Core Tag', (8, 8, 0), leader: (4, 4, 6));
+              grp.addDimension((0, 0, 0), (16, 0, 0), offset: 5.0);
+              grp.addConstructionLine((0, 0, 0), point2: (16, 16, 0));
+              grp.addConstructionPoint((8, 8, 8));
+              grp.addSectionPlane((0, 0, 6), (0, 0, 1), name: 'Core Cut', symbol: 'C1');
+            }, name: 'ServiceCore', translation: (80, 32, 0));
+            b.setCamera((130, -100, 90), (40, 20, 10), perspective: true, fov: 38.0);
+            b.addScene('Iso Overview', (130, -150, 100), (40, 20, 10), perspective: true, fov: 40.0);
+            b.addScene('Top Plan', (40, 20, 200), (40, 20, 0), up: (0, 1, 0), perspective: false, orthoHeight: 140.0, hiddenLayers: [hideInPlan]);
+            return b.toBytes();
+          }
+
+          Uint8List build5(String pyFixtures, {int? guidSeed, int? saveTime, int? definitionTime}) {
+            final tmplPath = '$pyFixtures${Platform.pathSeparator}definition_attribute_dictionaries_2026.skp';
+            final b = createVff(template: tmplPath, guidSeed: guidSeed, saveTime: saveTime, definitionTime: definitionTime);
+            final accent = b.addMaterial('ExtensionTeal', [20, 155, 145]);
+            final extTag = b.addLayer('ExtensionLayer', color: [20, 155, 145]);
+            b.addFace(const [(60, 0, 0), (90, 0, 0), (90, 30, 0), (60, 30, 0)], material: accent, layer: extTag, attributes: const {'addedBy': 'OpenSKP'});
+            final post = b.addComponentDefinition('ExtensionPost', (def) {
+              def.addFace(const [(0, 0, 0), (6, 0, 0), (6, 6, 0), (0, 6, 0)], material: accent);
+            });
+            b.addInstance(post, translation: (95, 0, 0), layer: extTag);
+            b.addScene('Extended View', (135, -105, 90), (45, 15, 10), perspective: true, fov: 35.0);
+            return b.toBytes();
+          }
+
+          void main(List<String> args) {
+            final pyFixtures = args[0];
+            final writerFixtures = args[1];
+            final work = args[2];
+            final sep = Platform.pathSeparator;
+            final scenarios = <(String, Uint8List Function({int? guidSeed, int? saveTime, int? definitionTime}))>[
+              ('01_basic_box_and_components.skp', build1),
+              ('02_textures_uvs_holes_and_nesting.skp', ({guidSeed, saveTime, definitionTime}) => build2(writerFixtures, guidSeed: guidSeed, saveTime: saveTime, definitionTime: definitionTime)),
+              ('03_curves_and_attributes.skp', build3),
+              ('04_annotations_scenes_and_camera.skp', build4),
+              ('05_template_extension.skp', ({guidSeed, saveTime, definitionTime}) => build5(pyFixtures, guidSeed: guidSeed, saveTime: saveTime, definitionTime: definitionTime)),
+            ];
+            for (final (name, fn) in scenarios) {
+              final unseeded = fn();
+              final seeded = fn(guidSeed: 0x12345678, saveTime: 1700000123, definitionTime: 1700000456);
+              final seededAgain = fn(guidSeed: 0x12345678, saveTime: 1700000123, definitionTime: 1700000456);
+              if (!_bytesEqual(seeded, seededAgain)) {
+                throw StateError('Dart seeded createVff not deterministic on $name');
+              }
+              final pyU = File('$work${sep}py_unseeded$sep$name').readAsBytesSync();
+              final pyS = File('$work${sep}py_seeded$sep$name').readAsBytesSync();
+              for (final (label, buf) in <(String, Uint8List)>[('dart_unseeded', unseeded), ('dart_seeded', seeded), ('py_unseeded', pyU), ('py_seeded', pyS)]) {
+                if (!checkIntegrity(buf)) {
+                  throw StateError('Dart checkIntegrity failed on $label/$name');
+                }
+                final parsed = SkpFile.fromBuffer(buf).parse();
+                if (name == '02_textures_uvs_holes_and_nesting.skp') {
+                  final pm = parsed.materials.firstWhere((m) => m.name == 'PanelPNG');
+                  final tm = pm.attributeDictionaries['tex_meta'];
+                  if (tm == null || tm['grade'] != 'A' || tm['tile_in'] != 12.0) {
+                    throw StateError('Dart reader missed PanelPNG material attributes on $label');
+                  }
+                }
+                if (name == '03_curves_and_attributes.skp') {
+                  final gm = parsed.materials.firstWhere((m) => m.name == 'CurveGold');
+                  if (gm.attributeDictionaries['attributes']?['finish'] != 'satin ]]> <bright>' || gm.attributeDictionaries['extra_mat']?['sku'] != 'AU-230') {
+                    throw StateError('Dart reader missed CurveGold material attributes on $label');
+                  }
+                }
+                if (name == '04_annotations_scenes_and_camera.skp') {
+                  if (parsed.root.sectionPlanes.length != 2 || parsed.root.dimensions.isEmpty || parsed.root.dimensions.first.text != 'Wall A (60")') {
+                    throw StateError('Dart reader missed VFF section planes or dimension text on $label');
+                  }
+                }
+              }
+              File('$work${sep}dart_unseeded$sep$name').writeAsBytesSync(unseeded);
+              File('$work${sep}dart_seeded$sep$name').writeAsBytesSync(seeded);
+            }
+          }
+          """, encoding="utf-8")
+              subprocess.check_call(
+                  [
+                      "dart",
+                      f"--packages={repo / 'packages/dart/.dart_tool/package_config.json'}",
+                      str(dart_vff_driver),
+                      str(py_fixtures),
+                      str(writer_fixtures),
+                      str(work),
+                  ],
+                  cwd=str(work),
+              )
               failures = []
 
               # Verify unseeded builders without set_guid write fresh random UUIDv4 model GUIDs.
@@ -3057,8 +3397,9 @@ jobs:
                   "ts": (ts_seeded, ts_unseeded),
                   "net": (net_seeded, net_unseeded),
                   "rust": (rust_seeded, rust_unseeded),
+                  "dart": (dart_seeded, dart_unseeded),
               }
-              for prefix in ("py", "ts", "net", "rust"):
+              for prefix in ("py", "ts", "net", "rust", "dart"):
                   seen_guids = []
                   for name, _fn, mask_guid, *_ in SCENARIOS:
                       if not mask_guid:
@@ -3116,7 +3457,7 @@ jobs:
                               failures.append(f"[{name}] missing {dname!r} in model.dat")
 
                   scenario_ok = True
-                  for lang, lang_s_dir, lang_u_dir in (("ts", ts_seeded, ts_unseeded), ("net", net_seeded, net_unseeded), ("rust", rust_seeded, rust_unseeded)):
+                  for lang, lang_s_dir, lang_u_dir in (("ts", ts_seeded, ts_unseeded), ("net", net_seeded, net_unseeded), ("rust", rust_seeded, rust_unseeded), ("dart", dart_seeded, dart_unseeded)):
                       # 1. Seeded comparison: 0 masked bytes (69-byte header + all uncompressed ZIP entries)
                       other_s = (lang_s_dir / name).read_bytes()
                       if not check_integrity(other_s):
@@ -3180,7 +3521,7 @@ jobs:
                           failures.append(f"[{name}] {lang} parsed model summary mismatch: {summary_py} vs {summary_other}")
                           scenario_ok = False
                   if scenario_ok:
-                      peers = "py == ts == net == rust"
+                      peers = "py == ts == net == rust == dart"
                       print(f"  PASS [VFF]: {name} ({len(py_s_entries)} entries, {peers}, seeded 0 masked bytes, unseeded 0 non-GUID/timestamp diffs)")
 
               if failures:
@@ -3189,7 +3530,7 @@ jobs:
                       print(f"  - {f}", file=sys.stderr)
                   sys.exit(1)
 
-              print("\nPython, TypeScript, .NET and Rust 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
+              print("\nPython, TypeScript, .NET, Rust and Dart 2021+ VFF writers passed byte-parity checks across all 5 scenarios.")
           PY
 
       - name: Run cross-language scene parity check (instanced + baked, all 6 ports)
