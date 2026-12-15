@@ -181,6 +181,13 @@ class Face:
             terrain drape): its UVs run in the projection plane's frame,
             not the face frame.
         uv_projected_back: Same for the face's back side.
+        uv_projection: 3-D projection direction vector ``(px, py, pz)`` for
+            projected textures on the front side (VFF tag ``1627`` when
+            ``1427`` bit 1 is set; classic ``CFaceTextureCoords`` floats
+            ``[9:12]`` when ``uv_projected`` is ``True``), or ``None`` when
+            the face is not projected or carries a zero-length vector.
+        uv_projection_back: Same for the face's back side (VFF ``1227/1627``;
+            classic floats ``[21:24]``), or ``None``.
         hidden: Whether the face is hidden (SketchUp's "Hide" on this
             specific face, not a layer/tag visibility toggle).
         layer: This face's own layer id; ``None``, or ``0`` in classic
@@ -205,6 +212,8 @@ class Face:
     uv_transform_back: Optional[Tuple[float, ...]] = None
     uv_projected: bool = False
     uv_projected_back: bool = False
+    uv_projection: Optional[Tuple[float, float, float]] = None
+    uv_projection_back: Optional[Tuple[float, float, float]] = None
     hidden: bool = False
     layer: Optional[int] = None
     persistent_id: int = 0
@@ -224,6 +233,8 @@ class Layer:
         color_r: Red channel (0–255).
         color_g: Green channel (0–255).
         color_b: Blue channel (0–255).
+        id: Numeric layer (tag) ID as referenced by :attr:`Face.layer` and
+            :attr:`Edge.layer`, or ``None`` if not resolved.
         hidden: Whether the layer's visibility is switched off (SketchUp's
             Tags panel eye icon). Read from the layer manager's own
             visibility byte in ``model.dat`` (tag ``8E3C``, one of the
@@ -244,6 +255,7 @@ class Layer:
     hidden: bool = False
     line_style: str = ""
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    id: Optional[int] = None
 
 
 @dataclass
@@ -438,6 +450,19 @@ class Instance:
     is_group: bool = False
     id: Optional[int] = None
 
+    @property
+    def matrix4x4(self) -> List[float]:
+        """This instance's transform as a 16-element column-major 4×4 matrix.
+
+        Converts :attr:`matrix` (SketchUp's 13-element row-major + trailing
+        scale layout) via :func:`openskp.transforms.instance_matrix_to_4x4`,
+        directly usable with :func:`openskp.transforms.transform_point` and
+        :func:`openskp.transforms.multiply_matrices`.
+        """
+        from .transforms import instance_matrix_to_4x4
+
+        return instance_matrix_to_4x4(self.matrix)
+
 
 @dataclass
 class SectionPlane:
@@ -517,6 +542,10 @@ class Dimension:
         offset_vector: Explicit offset vector (inches) for legacy or VFF dimensions
             constrained to a plane axis, preserving the side of the line
             independently of endpoint ordering, or ``None``.
+        axis: Linear-dimension axis constraint code (VFF tag ``5BD1`` / classic
+            ``CDimensionLinear`` axis word): ``0`` when unconstrained (aligned
+            with ``b - a``), ``1`` when constrained to the plane X axis, or
+            ``2`` when constrained to the plane Y axis.
         layer: Explicit tag name, or ``""`` for the default tag (Layer0).
         material_id: ID of the material painted on the dimension
             (:attr:`Material.id`), which colors its text and lines, or
@@ -531,6 +560,7 @@ class Dimension:
     plane_x: Optional[Tuple[float, float, float]] = None
     normal: Optional[Tuple[float, float, float]] = None
     offset_vector: Optional[Tuple[float, float, float]] = None
+    axis: int = 0
     layer: str = ""
     material_id: Optional[int] = None
 
@@ -823,6 +853,7 @@ class Definition:
     section_planes: List[SectionPlane] = field(default_factory=list)
     texts: List[TextEntity] = field(default_factory=list)
     dimensions: List[Dimension] = field(default_factory=list)
+    unresolved_dimension_count: int = 0
     construction_lines: List[ConstructionLine] = field(default_factory=list)
     construction_points: List[ConstructionPoint] = field(default_factory=list)
     arcs: Dict[int, ArcCurve] = field(default_factory=dict)
@@ -956,6 +987,7 @@ class SkpModel:
     definitions: Dict[int, Definition] = field(default_factory=dict)
     root: Definition = field(default_factory=Definition)
     layers: List[Layer] = field(default_factory=list)
+    layers_by_id: Dict[int, Layer] = field(default_factory=dict)
     pages: List[Page] = field(default_factory=list)
     camera: Optional[ViewCamera] = None
     dimensions: List[Dimension] = field(default_factory=list)
@@ -970,6 +1002,13 @@ class SkpModel:
     attribute_dictionaries: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     name: str = ""
     description: str = ""
+
+    @property
+    def unresolved_dimension_count(self) -> int:
+        """Total count of linear dimensions with unresolved endpoints across root and all definitions."""
+        return self.root.unresolved_dimension_count + sum(
+            defn.unresolved_dimension_count for defn in self.definitions.values()
+        )
 
 
 # ── SkpFile entry-point ──────────────────────────────────────────────────
@@ -1155,6 +1194,16 @@ class SkpFile:
                         uv_transform_back=f_data.get("uv_transform_back"),
                         uv_projected=f_data.get("uv_projected", False),
                         uv_projected_back=f_data.get("uv_projected_back", False),
+                        uv_projection=(
+                            tuple(f_data["uv_projection"])
+                            if f_data.get("uv_projection") is not None
+                            else None
+                        ),
+                        uv_projection_back=(
+                            tuple(f_data["uv_projection_back"])
+                            if f_data.get("uv_projection_back") is not None
+                            else None
+                        ),
                         hidden=f_data.get("hidden", False),
                         persistent_id=f_id if is_vff else f_data.get("persistent_id", 0),
                         attribute_dictionaries=f_data.get("attribute_dictionaries") or {},
@@ -1204,6 +1253,9 @@ class SkpFile:
                     material_id=txt.get("material_id"),
                 ))
             # Populate dimensions
+            defn.unresolved_dimension_count = int(
+                getattr(builder, "unresolved_dimension_count", 0) or 0
+            )
             for dim in getattr(builder, "dimensions", []):
                 defn.dimensions.append(Dimension(
                     text=dim.get("text", ""),
@@ -1217,6 +1269,7 @@ class SkpFile:
                         tuple(dim["offset_vector"])
                         if dim.get("offset_vector") is not None else None
                     ),
+                    axis=int(dim.get("axis", 0) or 0),
                     layer=_resolve_annotation_layer(dim.get("layer"), dim.get("layer_id")),
                     material_id=dim.get("material_id"),
                 ))
@@ -1252,18 +1305,36 @@ class SkpFile:
         layer_hidden = parsed.get("layer_hidden", {})
         layer_line_styles = parsed.get("layer_line_styles", {})
         layer_attr_dicts = parsed.get("layer_attribute_dictionaries", {})
+        layer_by_name: Dict[str, Layer] = {}
         for name, (r, g, b) in parsed["layer_colors"].items():
-            model.layers.append(
-                Layer(
-                    name=name,
-                    color_r=r,
-                    color_g=g,
-                    color_b=b,
-                    hidden=layer_hidden.get(name, False),
-                    line_style=layer_line_styles.get(name, ""),
-                    attribute_dictionaries=layer_attr_dicts.get(name) or {},
-                )
+            layer_obj = Layer(
+                name=name,
+                color_r=r,
+                color_g=g,
+                color_b=b,
+                hidden=layer_hidden.get(name, False),
+                line_style=layer_line_styles.get(name, ""),
+                attribute_dictionaries=layer_attr_dicts.get(name) or {},
             )
+            model.layers.append(layer_obj)
+            layer_by_name[name] = layer_obj
+
+        # Join integer layer (tag) IDs (referenced by Face.layer / Edge.layer)
+        # onto the parsed Layer objects, mirroring materials_by_id.
+        for l_id, l_name in layer_id_to_name.items():
+            layer_obj = layer_by_name.get(l_name)
+            if layer_obj is None:
+                layer_obj = Layer(
+                    name=l_name,
+                    hidden=layer_hidden.get(l_name, False),
+                    line_style=layer_line_styles.get(l_name, ""),
+                    attribute_dictionaries=layer_attr_dicts.get(l_name) or {},
+                    id=l_id,
+                )
+                layer_by_name[l_name] = layer_obj
+            elif layer_obj.id is None:
+                layer_obj.id = l_id
+            model.layers_by_id[l_id] = layer_obj
 
         # Convert pages (saved scenes) — hidden layer ids resolve to names;
         # unknown ids (stale refs) are dropped.
@@ -1287,6 +1358,7 @@ class SkpFile:
                 offset=dm.get("offset", 0.0),
                 plane_x=dm.get("plane_x"), normal=dm.get("normal"),
                 offset_vector=dm.get("offset_vector"),
+                axis=int(dm.get("axis", 0) or 0),
                 text=dm.get("text", ""),
                 hidden=bool(dm.get("hidden", False)),
                 layer=_resolve_annotation_layer(dm.get("layer"), dm.get("layer_id")),

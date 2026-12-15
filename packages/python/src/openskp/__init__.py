@@ -103,6 +103,11 @@ from .scrub import (
     ScrubResult,
     scrub,
 )
+from .transforms import (
+    compute_face_uv,
+    face_uv_basis,
+    instance_matrix_to_4x4,
+)
 
 logging.getLogger("openskp").addHandler(logging.NullHandler())
 
@@ -204,6 +209,9 @@ __all__: list[str] = [
     "WrongSizeWord",
     "DamageReport",
     "BrokenReference",
+    "face_uv_basis",
+    "compute_face_uv",
+    "instance_matrix_to_4x4",
     "__version__",
 ]
 
