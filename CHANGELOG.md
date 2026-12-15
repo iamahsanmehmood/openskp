@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: public UV, projection vector, tag-by-id, dimension axis/unresolved, and 4x4 instance-matrix APIs (#896)
+
+- Exported `face_uv_basis`, `compute_face_uv`, and `instance_matrix_to_4x4` from `openskp` and `openskp.transforms` (alongside `UV_VERTICAL_TOLERANCE`), plus `Instance.matrix4x4` to convert SketchUp's 13-element instance matrix into a 16-element column-major 4×4 matrix compatible with `openskp.transforms.{transform_point, multiply_matrices}`.
+- Added `Face.uv_projection` and `Face.uv_projection_back` (3-D projection direction vectors for projected/draped textures) and populated `Face.uv_projected` / `Face.uv_projected_back` for both 2021+ VFF (`DC05 -> ... -> 1027 -> 1127/1227 -> 1327 -> 1427/1627`) and classic pre-2021 (`CFaceTextureCoords` floats `[9:12]` / `[21:24]`) files.
+- Added `Layer.id` and `SkpModel.layers_by_id` (mirroring `Material.id` and `SkpModel.materials_by_id`) so `Face.layer` and `Edge.layer` integer IDs resolve directly through the public typed model.
+- Added `Dimension.axis` (linear-dimension axis constraint: VFF tag `5BD1` and classic `CDimensionLinear` axis word — `0` unconstrained, `1` plane X, `2` plane Y) and `Definition.unresolved_dimension_count` / `SkpModel.unresolved_dimension_count` tracking linear dimensions whose endpoints could not be resolved.
+- Kept all existing private helper symbols and `SkpFile._parsed` keys working unchanged for backwards compatibility with downstream add-ons.
+
 ### Fixed — Python: prune empty subtrees and cycle-memoise DAG walks in `openskp.evaluate_model` (#731)
 
 - `_extract_world_triangles`, `_compute_world_bounds`, `_count_placed_instances_and_reuse`, `openskp.sample_point_cloud`, and `openskp.quantities` now prune subtrees with zero visible faces/triangles/vertices via `O(|defs| + |insts|)` reverse-graph reachability and memoise cyclic/diamond subgraphs cleanly (retaining `desc_visited` ancestor guards whenever any loop was blocked below a definition), preventing exponential slowdowns on deeply nested empty/hidden doubling chains while preserving exact ancestor-guarded results on looped component graphs.
