@@ -71,6 +71,7 @@ set(
   pages_dimensions_test.cpp
   parser_limits_test.cpp
   parser_test.cpp
+  per_mesh_origin_test.cpp
   ply_export_test.cpp
   scene_test.cpp
   stl_export_test.cpp

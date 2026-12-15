@@ -5,7 +5,15 @@ library openskp;
 export 'src/model.dart';
 export 'src/curves.dart' show LooseEdgeRun, CurveArc, looseEdgeRuns;
 export 'src/parser.dart' show SkpFile;
-export 'src/scene.dart' show Scene, InstanceNode, MeshMetadata, GlbPrimitive, CurveSetMetadata;
+export 'src/scene.dart'
+    show
+        Scene,
+        InstanceNode,
+        MeshMetadata,
+        GlbPrimitive,
+        CurveSetMetadata,
+        meshOriginThresholdM,
+        worldPositions;
 export 'src/instanced_scene.dart'
     show
         InstancedScene,

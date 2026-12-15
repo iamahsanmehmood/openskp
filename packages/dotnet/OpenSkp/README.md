@@ -154,7 +154,9 @@ class Program
 STL contains only the front winding of each SketchUp face, including faces
 painted differently on each side; STL does not carry colour. GLB and the
 colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
-painted sides.
+painted sides. When drawing or reading `GlbPrimitive.Positions` directly, add
+`prim.Origin` (or call `Scene.WorldPositions(prim)`) because meshes further
+than 100 m from the origin store float32 positions relative to a float64 `Origin`.
 
 ### 2. Colorized Textures in Scenes and GLB
 

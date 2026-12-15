@@ -78,6 +78,7 @@ fn make_quad_prim(mat_idx: usize, name: &str, x_off: f32) -> GlbPrimitive {
         material_index: mat_idx,
         geom_name: name.to_owned(),
         unpainted_back: false,
+        origin: [0.0; 3],
     }
 }
 
@@ -302,6 +303,7 @@ fn bakes_2017_fixture_materials_and_matches_sketchup_ground_truth() {
             definition_name: format!("Def_{i}"),
             variant_key: format!("{i}"),
             primitives: vec![make_local_quad(i)],
+            origin: [0.0; 3],
         })
         .collect();
     let mut root_children = Vec::new();

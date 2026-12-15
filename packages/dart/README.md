@@ -335,7 +335,7 @@ data model (the same shape the C# port also follows):
 
 ### `Scene` & GLB Export
 - `Scene buildScene()` — Opt-in scene graph flattener; resolves nested instance transforms into world-space meshes.
-- `List<GlbPrimitive> glbPrimitives` — Triangulated mesh primitives ready for GPU upload or GLB packaging.
+- `List<GlbPrimitive> glbPrimitives` — Triangulated mesh primitives ready for GPU upload or GLB packaging. `positions` are stored in metres (Y-up) relative to `origin` (zero within 100 m); add `origin` or call `worldPositions(prim)` when drawing or reading raw positions.
 - `Map<String, MeshMetadata> meshIndex` — Metadata map describing each baked mesh primitive, keyed by the matching `GlbPrimitive.geomName`.
 - `Uint8List toGlb(Scene scene)` — Serializes a baked scene into binary glTF 2.0 (GLB) bytes.
 - `void exportGlb(Scene scene, String path)` — Exports a baked scene directly to a `.glb` file on disk.

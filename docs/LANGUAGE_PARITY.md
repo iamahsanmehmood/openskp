@@ -82,6 +82,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-190).
 | Scenes: per-side UVs when front and back share a texture with different placement (explicit or inherited from painted instance, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes: SketchUp material `name` preserved on `gltf_materials` and GLB `materials` ([#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes: `InstanceNode.definition_attribute_dictionaries` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Scenes: float64 per-mesh origin for far-from-origin geometry (>100 m; baked + instanced + `#903` nested-child undo + GLB/OBJ/STL/PLY/DAE/DXF/IFC, [#834](https://github.com/iamahsanmehmood/openskp/issues/834), [#903](https://github.com/iamahsanmehmood/openskp/issues/903), [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Loose-edge curve support in scenes (`curve_sets`, `curve_resources`, `include_curve_sets`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Public typed model: `Edge.layer`/`Edge.curve_id`/`Face.layer`, `loose_edge_runs()` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Earcut-based triangulation (concave-quad diagonal check + overlapping-hole and empty-earcut fan fallback) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

@@ -36,6 +36,7 @@ fn prim(
         geom_name: geom_name.to_string(),
         back_triangles: Vec::new(),
         unpainted_back: false,
+        origin: [0.0; 3],
     }
 }
 

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -150,6 +151,7 @@ void validate_scene(const Scene& scene) {
     for (const auto value : primitive.positions) check_finite(value, prefix + "position");
     for (const auto value : primitive.normals) check_finite(value, prefix + "normal");
     for (const auto value : primitive.uvs) check_finite(value, prefix + "uv");
+    for (const auto value : primitive.origin) check_finite(value, prefix + "origin");
     for (const auto index : primitive.indices) {
       if (index >= vertex_count) throw std::invalid_argument(prefix + "index is out of range");
     }
@@ -267,8 +269,14 @@ gltf::Model make_model(const Scene& scene, const GlbOptions& options) {
     }
     if (total_bytes <= kGlbLimit) binary.reserve(total_bytes);
   }
-  gltf::Mesh mesh;
-  mesh.name = "OpenSKP Mesh";
+
+  struct OriginGroup {
+    std::array<double, 3> origin{0.0, 0.0, 0.0};
+    gltf::Mesh mesh;
+  };
+
+  std::vector<OriginGroup> origin_groups;
+  std::map<std::array<double, 3>, std::size_t> group_idx_by_origin;
 
   for (const auto& source : scene.glb_primitives) {
     const auto position_offset = append_values(
@@ -319,7 +327,20 @@ gltf::Model make_model(const Scene& scene, const GlbOptions& options) {
     primitive.indices = index_accessor;
     primitive.material = static_cast<int>(source.material_index);
     primitive.mode = TINYGLTF_MODE_TRIANGLES;
-    mesh.primitives.push_back(std::move(primitive));
+
+    auto it = group_idx_by_origin.find(source.origin);
+    std::size_t g_idx = 0;
+    if (it == group_idx_by_origin.end()) {
+      g_idx = origin_groups.size();
+      group_idx_by_origin.emplace(source.origin, g_idx);
+      OriginGroup grp;
+      grp.origin = source.origin;
+      grp.mesh.name = g_idx == 0 ? "OpenSKP Mesh" : ("OpenSKP Mesh " + std::to_string(g_idx));
+      origin_groups.push_back(std::move(grp));
+    } else {
+      g_idx = it->second;
+    }
+    origin_groups[g_idx].mesh.primitives.push_back(std::move(primitive));
   }
 
   if (!resolved.images.empty()) {
@@ -356,11 +377,18 @@ gltf::Model make_model(const Scene& scene, const GlbOptions& options) {
     }
   }
 
-  model.meshes.push_back(std::move(mesh));
-  model.nodes.emplace_back();
-  model.nodes[0].name = "OpenSKP Scene";
-  model.nodes[0].mesh = 0;
-  model.scenes[0].nodes.push_back(0);
+  for (std::size_t g = 0; g < origin_groups.size(); ++g) {
+    model.meshes.push_back(std::move(origin_groups[g].mesh));
+    gltf::Node node;
+    node.name = g == 0 ? "OpenSKP Scene" : ("OpenSKP Scene " + std::to_string(g));
+    node.mesh = static_cast<int>(g);
+    const auto& orig = origin_groups[g].origin;
+    if (orig[0] != 0.0 || orig[1] != 0.0 || orig[2] != 0.0) {
+      node.translation = {orig[0], orig[1], orig[2]};
+    }
+    model.nodes.push_back(std::move(node));
+    model.scenes[0].nodes.push_back(static_cast<int>(g));
+  }
   return model;
 }
 

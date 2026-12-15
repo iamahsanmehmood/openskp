@@ -96,11 +96,12 @@ String toObj(Scene scene, {String? mtlFilename}) {
   for (final prim in surfacePrimitives) {
     buffer.writeln('o ${prim.geomName}');
 
-    final vertCount = prim.positions.length ~/ 3;
+    final positions = worldPositions(prim);
+    final vertCount = positions.length ~/ 3;
     for (var i = 0; i < vertCount; i++) {
-      final x = prim.positions[i * 3].toStringAsFixed(6);
-      final y = prim.positions[i * 3 + 1].toStringAsFixed(6);
-      final z = prim.positions[i * 3 + 2].toStringAsFixed(6);
+      final x = positions[i * 3].toStringAsFixed(6);
+      final y = positions[i * 3 + 1].toStringAsFixed(6);
+      final z = positions[i * 3 + 2].toStringAsFixed(6);
       buffer.writeln('v $x $y $z');
     }
 

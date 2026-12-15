@@ -79,6 +79,11 @@ class MeshMetadata {
 
   String path;
 
+  /// Per-mesh origin in world-space metres (Y-up, float64) that the
+  /// corresponding [GlbPrimitive.positions] are stored relative to;
+  /// `(0.0, 0.0, 0.0)` for meshes within [meshOriginThresholdM] of the origin.
+  (double, double, double) origin;
+
   MeshMetadata({
     this.name = '',
     this.definitionName = '',
@@ -87,6 +92,7 @@ class MeshMetadata {
     Map<String, String>? properties,
     Map<String, Map<String, String>>? attributeDictionaries,
     this.path = '',
+    this.origin = (0.0, 0.0, 0.0),
   })  : properties = properties ?? {},
         attributeDictionaries = attributeDictionaries ?? {};
 }
@@ -95,7 +101,9 @@ class MeshMetadata {
 /// color from one flattened scene-graph position. Ready to hand straight
 /// to a GLB/glTF exporter or any other renderer.
 class GlbPrimitive {
-  /// Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up.
+  /// Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up,
+  /// relative to [origin]. Add [origin] (or call [worldPositions]) for world
+  /// coordinates.
   final List<double> positions;
 
   /// Flat [x, y, z, ...] vertex normals, matching positions 1:1.
@@ -130,6 +138,10 @@ class GlbPrimitive {
   /// [Scene.surfacePrimitives].
   final bool unpaintedBack;
 
+  /// Per-mesh origin in world-space metres (Y-up, float64) that [positions]
+  /// are stored relative to; `(0.0, 0.0, 0.0)` for meshes near the origin.
+  final (double, double, double) origin;
+
   GlbPrimitive({
     required this.positions,
     required this.normals,
@@ -139,7 +151,66 @@ class GlbPrimitive {
     required this.materialIndex,
     required this.geomName,
     this.unpaintedBack = false,
+    this.origin = (0.0, 0.0, 0.0),
   }) : backTriangles = backTriangles ?? const [];
+}
+
+/// Distance (metres along any axis) past which a mesh's positions are stored
+/// relative to a float64 per-mesh origin so float32 GLB buffers keep
+/// millimetre precision.
+const double meshOriginThresholdM = 100.0;
+
+/// Returns `true` if any component of [origin] is non-zero.
+bool isNonZeroOrigin((double, double, double) origin) =>
+    origin.$1 != 0.0 || origin.$2 != 0.0 || origin.$3 != 0.0;
+
+double _roundHalfEven(double v) {
+  final lo = v.floorToDouble();
+  final diff = v - lo;
+  double rounded;
+  if (diff < 0.5) {
+    rounded = lo;
+  } else if (diff > 0.5) {
+    rounded = lo + 1.0;
+  } else {
+    rounded = (lo.toInt().isEven) ? lo : lo + 1.0;
+  }
+  return rounded == 0.0 ? 0.0 : rounded;
+}
+
+/// Computes the rounded whole-metre float64 per-mesh origin from axis-aligned
+/// bounds in Y-up metres, or `(0.0, 0.0, 0.0)` when within [meshOriginThresholdM].
+(double, double, double) computeMeshOriginFromBounds(
+  double minX,
+  double maxX,
+  double minY,
+  double maxY,
+  double minZ,
+  double maxZ,
+) {
+  if (minX == double.infinity) return (0.0, 0.0, 0.0);
+  final cx = (minX + maxX) * 0.5;
+  final cy = (minY + maxY) * 0.5;
+  final cz = (minZ + maxZ) * 0.5;
+  final m = max(cx.abs(), max(cy.abs(), cz.abs()));
+  if (m <= meshOriginThresholdM) return (0.0, 0.0, 0.0);
+  return (_roundHalfEven(cx), _roundHalfEven(cy), _roundHalfEven(cz));
+}
+
+/// Returns [prim]'s vertex positions in float64 world metres (Y-up), adding
+/// [GlbPrimitive.origin] back to [GlbPrimitive.positions].
+List<double> worldPositions(GlbPrimitive prim) {
+  final (ox, oy, oz) = prim.origin;
+  if (ox == 0.0 && oy == 0.0 && oz == 0.0) {
+    return prim.positions;
+  }
+  final out = List<double>.filled(prim.positions.length, 0.0);
+  for (var i = 0; i + 2 < prim.positions.length; i += 3) {
+    out[i] = prim.positions[i] + ox;
+    out[i + 1] = prim.positions[i + 1] + oy;
+    out[i + 2] = prim.positions[i + 2] + oz;
+  }
+  return out;
 }
 
 /// One texture image referenced by Scene.gltfMaterials.
@@ -770,26 +841,43 @@ class SceneBuilder {
           final geomName = 'mesh_${meshCounter}_${safePath}_$meshLayer$colorSuffix';
           meshCounter++;
 
+          final vertCount = group.localVerts.length;
+          final worldPos = List<double>.filled(vertCount * 3, 0.0);
+          var minX = double.infinity, minY = double.infinity, minZ = double.infinity;
+          var maxX = double.negativeInfinity, maxY = double.negativeInfinity, maxZ = double.negativeInfinity;
+          for (int i = 0; i < vertCount; i++) {
+            final v = group.localVerts[i];
+            final pt = Transforms.transformPoint(currentMatrix, v);
+            final wx = pt.$1 * _inchesToM;
+            final wy = pt.$3 * _inchesToM;
+            final wz = -pt.$2 * _inchesToM;
+            worldPos[i * 3] = wx;
+            worldPos[i * 3 + 1] = wy;
+            worldPos[i * 3 + 2] = wz;
+            if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+            if (wy < minY) minY = wy; if (wy > maxY) maxY = wy;
+            if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+          }
+          final origin = computeMeshOriginFromBounds(minX, maxX, minY, maxY, minZ, maxZ);
+
           meshIndex[geomName] = MeshMetadata(
             name: isRootPath ? 'ROOT' : (pathName.split(' / ').lastOrNull ?? ''),
             definitionName: defName,
             layer: meshLayer,
             positionMm: (_round2(tx), _round2(ty), _round2(tz)),
             path: pathName,
+            origin: origin,
           );
 
-          final vertCount = group.localVerts.length;
           final positions = List<double>.filled(vertCount * 3, 0.0);
           final normals = List<double>.filled(vertCount * 3, 0.0);
           final uvs = List<double>.filled(vertCount * 2, 0.0);
           final vertexNormalsAccum = group.normalsAccum;
 
           for (int i = 0; i < vertCount; i++) {
-            final v = group.localVerts[i];
-            final pt = Transforms.transformPoint(currentMatrix, v);
-            positions[i * 3] = pt.$1 * _inchesToM;
-            positions[i * 3 + 1] = pt.$3 * _inchesToM;
-            positions[i * 3 + 2] = -pt.$2 * _inchesToM;
+            positions[i * 3] = worldPos[i * 3] - origin.$1;
+            positions[i * 3 + 1] = worldPos[i * 3 + 1] - origin.$2;
+            positions[i * 3 + 2] = worldPos[i * 3 + 2] - origin.$3;
 
             uvs[i * 2] = group.localUvs[i].$1;
             uvs[i * 2 + 1] = group.localUvs[i].$2;
@@ -858,6 +946,7 @@ class SceneBuilder {
             materialIndex: materialIndex,
             geomName: geomName,
             unpaintedBack: unpaintedBack,
+            origin: origin,
           ));
         }
       }

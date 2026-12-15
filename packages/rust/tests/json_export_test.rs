@@ -154,6 +154,7 @@ fn hand_scene() -> Scene {
             properties: BTreeMap::from([("p".to_string(), "1".to_string())]),
             path: "ROOT/W1".into(),
             attribute_dictionaries: dicts,
+            origin: [0.0; 3],
         },
     );
     scene

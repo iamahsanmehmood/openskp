@@ -225,10 +225,13 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
         push_str(&mut j, layer);
         let _ = write!(
             j,
-            ",\"material\":{},\"vertexCount\":{},\"positions\":{pos},\"normals\":{nrm},\"indices\":{idx},\"indexCount\":{}",
+            ",\"material\":{},\"vertexCount\":{},\"positions\":{pos},\"normals\":{nrm},\"indices\":{idx},\"indexCount\":{},\"origin\":[{},{},{}]",
             p.material_index,
             p.positions.len() / 3,
-            p.indices.len()
+            p.indices.len(),
+            p.origin[0],
+            p.origin[1],
+            p.origin[2]
         );
         if p.uvs.len() * 3 == p.positions.len() * 2 && !p.uvs.is_empty() {
             let uv = push_f32(&mut bin, &p.uvs);

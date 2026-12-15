@@ -24,6 +24,9 @@ namespace openskp {
 /// which is what keeps mirrored/non-uniform-scale placements correct
 /// without a per-instance normal copy.
 struct LocalPrimitive {
+  /// Flat [x, y, z, ...] positions in definition-local metres, Y-up, relative
+  /// to the owning `InstancedMeshResource::origin` (already folded into
+  /// placing nodes' matrices).
   std::vector<float> positions;
   std::vector<float> normals;
   std::vector<float> uvs;
@@ -47,6 +50,9 @@ struct InstancedMeshResource {
   std::string definition_name;
   std::string variant_key;
   std::vector<LocalPrimitive> primitives;
+  /// Per-mesh origin in definition-local metres (Y-up, float64) that this
+  /// resource's stored float32 positions are relative to. Zero near the origin.
+  std::array<double, 3> origin{0.0, 0.0, 0.0};
 };
 
 /// One definition-local loose-edge run (metres, glTF Y-up).
@@ -112,6 +118,10 @@ struct InstancedNode {
   std::optional<std::string> mesh_resource_id;
   std::vector<InstancedNode> children;
   std::optional<std::string> curve_resource_id;
+  /// Per-mesh origin (metres, Y-up, float64) that the referenced resource's
+  /// stored positions are relative to. Already folded into `matrix` and
+  /// undone on direct `children`.
+  std::array<double, 3> mesh_origin{0.0, 0.0, 0.0};
 };
 
 /// Axis-aligned bounds of the scene as PLACED, metres and Y-up.

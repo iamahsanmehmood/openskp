@@ -516,6 +516,7 @@ function toggleLayer(layerName, visible) {
 
 // Fit camera view to bounding box of loaded model
 function zoomToFit() {
+  modelGroup.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(modelGroup);
   if (box.isEmpty()) return;
 
@@ -713,6 +714,9 @@ function loadSkpBuffer(arrayBuffer, filename) {
         const material = new THREE.MeshStandardMaterial(materialOptions);
 
         const mesh = new THREE.Mesh(geometry, material);
+        if (prim.origin && (prim.origin[0] !== 0 || prim.origin[1] !== 0 || prim.origin[2] !== 0)) {
+          mesh.position.set(prim.origin[0], prim.origin[1], prim.origin[2]);
+        }
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.add(buildEdgeOverlay(geometry));

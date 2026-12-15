@@ -14,6 +14,7 @@ from xml.sax.saxutils import escape
 
 import numpy as np
 from openskp import SkpFile
+from openskp.scene import world_positions
 
 
 PAGE_WIDTH, PAGE_HEIGHT, MARGIN, LEGEND_ROW = 800, 600, 20, 20
@@ -39,7 +40,7 @@ def plan_svg(scene):
         tag = scene.mesh_index[primitive.geom_name].layer
         if scene.layer_hidden.get(tag):
             continue
-        points = np.reshape(primitive.positions, (-1, 3))
+        points = np.reshape(world_positions(primitive), (-1, 3))
         for triangle in np.reshape(primitive.indices, (-1, 3)):
             corners = points[triangle]
             key = plane_key(tag, corners)

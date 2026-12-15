@@ -362,9 +362,39 @@ namespace OpenSkp
             }
 
             var gltfMeshes = new List<object>();
+            var gltfNodes = new List<object>();
+            var rootNodeIndices = new List<object>();
             if (gltfPrimitives.Count > 0)
             {
-                gltfMeshes.Add(new Dictionary<string, object> { ["primitives"] = gltfPrimitives });
+                // Group primitives by their per-mesh origin (preserving encounter order).
+                // When every primitive sits near the world origin ((0, 0, 0)), this emits
+                // the exact single mesh + single untranslated node as before so near-origin
+                // GLB output stays byte-identical (openskp#834).
+                var groupIdxByOrigin = new Dictionary<(double X, double Y, double Z), int>();
+                var groups = new List<((double X, double Y, double Z) Origin, List<object> Primitives)>();
+                for (var i = 0; i < gltfPrimitives.Count; i++)
+                {
+                    var orig = prims[i].Origin;
+                    if (!groupIdxByOrigin.TryGetValue(orig, out var gIdx))
+                    {
+                        gIdx = groups.Count;
+                        groupIdxByOrigin[orig] = gIdx;
+                        groups.Add((orig, new List<object>()));
+                    }
+                    groups[gIdx].Primitives.Add(gltfPrimitives[i]);
+                }
+                for (var g = 0; g < groups.Count; g++)
+                {
+                    var (orig, groupPrims) = groups[g];
+                    gltfMeshes.Add(new Dictionary<string, object> { ["primitives"] = groupPrims });
+                    var node = new Dictionary<string, object> { ["mesh"] = g };
+                    if (orig.X != 0.0 || orig.Y != 0.0 || orig.Z != 0.0)
+                    {
+                        node["translation"] = new object[] { orig.X, orig.Y, orig.Z };
+                    }
+                    gltfNodes.Add(node);
+                    rootNodeIndices.Add(g);
+                }
             }
 
             var gltfJson = new Dictionary<string, object>
@@ -373,9 +403,9 @@ namespace OpenSkp
                 ["scene"] = 0,
                 ["scenes"] = new object[]
                 {
-                    new Dictionary<string, object> { ["nodes"] = gltfMeshes.Count > 0 ? new object[] { 0 } : Array.Empty<object>() },
+                    new Dictionary<string, object> { ["nodes"] = rootNodeIndices },
                 },
-                ["nodes"] = gltfMeshes.Count > 0 ? new object[] { new Dictionary<string, object> { ["mesh"] = 0 } } : Array.Empty<object>(),
+                ["nodes"] = gltfNodes,
                 ["meshes"] = gltfMeshes,
                 ["materials"] = materials,
                 ["buffers"] = new object[] { new Dictionary<string, object> { ["byteLength"] = totalBinaryLength } },

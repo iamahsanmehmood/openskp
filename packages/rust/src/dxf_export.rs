@@ -132,11 +132,8 @@ fn validate_primitive(prim: &GlbPrimitive, scale: f64) -> Result<(), DxfError> {
     if prim.indices.iter().any(|&i| i as usize >= vert_count) {
         return Err(DxfError::IndexOutOfRange);
     }
-    if prim
-        .positions
-        .iter()
-        .any(|&c| !(f64::from(c) * scale).is_finite())
-    {
+    let world_pos = crate::scene::world_positions(prim);
+    if world_pos.iter().any(|&c| !(c * scale).is_finite()) {
         return Err(DxfError::NonFiniteCoordinate);
     }
     Ok(())
@@ -331,7 +328,8 @@ pub fn to_dxf(scene: &Scene, scale: f64, mode: &str) -> Result<String, DxfError>
 
         // Polyface counts (71/72) and vertex indices (71-74) are signed
         // 16-bit fields. Larger meshes use independent 3DFACE triangles.
-        let vert_count = prim.positions.len() / 3;
+        let positions = crate::scene::world_positions(prim);
+        let vert_count = positions.len() / 3;
         if mode == "polyface" && vert_count <= 32767 && tri_count <= 32767 {
             // Structure verified against real ezdxf's own render_polyface()
             // output byte-for-byte, not guessed: face-record VERTEX entries
@@ -372,7 +370,7 @@ pub fn to_dxf(scene: &Scene, scale: f64, mode: &str) -> Result<String, DxfError>
             lines.push(" 72");
             lines.push(&tri_count.to_string());
 
-            for v in prim.positions.as_chunks::<3>().0 {
+            for v in positions.as_chunks::<3>().0 {
                 lines.push("  0");
                 lines.push("VERTEX");
                 lines.push("  5");
@@ -388,11 +386,11 @@ pub fn to_dxf(scene: &Scene, scale: f64, mode: &str) -> Result<String, DxfError>
                 lines.push("100");
                 lines.push("AcDbPolyFaceMeshVertex");
                 lines.push(" 10");
-                lines.push(&fmt6(f64::from(v[0]) * scale));
+                lines.push(&fmt6(v[0] * scale));
                 lines.push(" 20");
-                lines.push(&fmt6(f64::from(v[1]) * scale));
+                lines.push(&fmt6(v[1] * scale));
                 lines.push(" 30");
-                lines.push(&fmt6(f64::from(v[2]) * scale));
+                lines.push(&fmt6(v[2] * scale));
                 lines.push(" 70");
                 lines.push("192");
             }
@@ -443,7 +441,7 @@ pub fn to_dxf(scene: &Scene, scale: f64, mode: &str) -> Result<String, DxfError>
 
         // One coordinate of vertex `index`, scaled (indices were validated).
         let coord = |index: u32, axis: usize| -> String {
-            fmt6(f64::from(prim.positions[index as usize * 3 + axis]) * scale)
+            fmt6(positions[index as usize * 3 + axis] * scale)
         };
 
         for tri in prim.indices.as_chunks::<3>().0 {

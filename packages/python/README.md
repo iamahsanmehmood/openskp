@@ -104,6 +104,8 @@ for inst in scene.scene_hierarchy.children:
     print(f"  {inst.name} [{inst.layer}] @ {inst.position_mm}")
 ```
 
+When reading or drawing `GlbPrimitive.positions` directly, add `prim.origin` (or call `openskp.scene.world_positions(prim)`) — meshes further than 100 m from the origin store float32 `positions` relative to a float64 `origin`.
+
 ## Exporting
 
 ```python
