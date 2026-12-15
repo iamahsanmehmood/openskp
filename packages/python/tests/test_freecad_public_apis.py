@@ -148,6 +148,9 @@ def _freecad_classic_extract_projections(filepath: pathlib.Path) -> dict[int, tu
                         bp = cv.get("_back_proj_vec")
                         if fp is not None or bp is not None:
                             face_projs[s] = (fp, bp)
+                        # SketchUp and OpenSKP use the first CFaceTextureCoords
+                        # record when a classic face carries more than one.
+                        break
     return face_projs
 
 

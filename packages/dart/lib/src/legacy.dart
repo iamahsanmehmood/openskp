@@ -3156,6 +3156,9 @@ class Legacy {
               face.uvTransformBack = List<double>.from(cv.back);
               face.uvProjected = cv.frontProjected;
               face.uvProjectedBack = cv.backProjected;
+              // SketchUp (and our 2021+ reader) uses the first
+              // CFaceTextureCoords record when a face carries more than one.
+              break;
             }
           }
           face.attributeDicts =

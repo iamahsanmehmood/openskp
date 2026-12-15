@@ -2419,6 +2419,9 @@ void fill(GeometryBuilder& b,
             }
             f.uv_projected = ev->front_projected;
             f.uv_projected_back = ev->back_projected;
+            // SketchUp (and our 2021+ reader) uses the first
+            // CFaceTextureCoords record when a face carries more than one.
+            break;
           }
         }
       }

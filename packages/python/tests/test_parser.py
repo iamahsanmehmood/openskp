@@ -3812,3 +3812,65 @@ class TestTriangulateFace3dMatchesTrueArea:
 
         total_area = sum(tri_area_3d(t) for t in triangles)
         assert total_area == pytest.approx(true_area, rel=1e-6)
+
+
+class TestClassicFirstUvRecord:
+    """Classic faces with multiple CFaceTextureCoords records use the first.
+
+    SketchUp's C library and our 2021+ VFF reader both take the first texture
+    coordinate record on a face and ignore trailing duplicates. Previously the
+    classic MFC reader looped through every child without breaking, leaving the
+    last record in place.
+    """
+
+    def test_classic_dual_ftc_faces_use_first_record(self) -> None:
+        from openskp import SkpFile
+
+        fixture = (
+            pathlib.Path(__file__).resolve().parent
+            / "fixtures"
+            / "legacy_attribute_dictionaries_2017.skp"
+        )
+        model = SkpFile.open(str(fixture)).parse()
+        (sree,) = [d for d in model.definitions.values() if d.name == "Sree"]
+
+        by_pid = {f.persistent_id: f for f in sree.faces.values()}
+        face12 = by_pid[44886]
+        face4 = by_pid[45773]
+
+        assert len(face12.loops) == 1 and len(face12.loops[0]) == 12
+        assert len(face4.loops) == 1 and len(face4.loops[0]) == 4
+        for face in (face12, face4):
+            assert face.normal is not None
+            assert face.normal == pytest.approx((0.0, -1.0, 0.0), abs=1e-6)
+
+        # 12-corner face: first record has ~(0, -0.834765) on both sides
+        # (second, discarded record started with ~(0, -0.95)).
+        assert face12.uv_transform is not None
+        assert face12.uv_transform_back is not None
+        assert face12.uv_transform[0] == pytest.approx(0.0, abs=1e-6)
+        assert face12.uv_transform[1] == pytest.approx(-0.834765, abs=1e-5)
+        assert face12.uv_transform_back[0] == pytest.approx(0.0, abs=1e-6)
+        assert face12.uv_transform_back[1] == pytest.approx(-0.834765, abs=1e-5)
+        assert face12.uv_projected is True
+        assert face12.uv_projected_back is True
+        assert face12.uv_projection == pytest.approx((0.0, -1.0, 0.0), abs=1e-6)
+        assert face12.uv_projection_back == pytest.approx((0.0, -1.0, 0.0), abs=1e-6)
+
+        # 4-corner face: first record has identity front (unprojected) and
+        # ~(0, -0.834765) back (discarded second record had ~(0, -0.95) on both).
+        assert face4.uv_transform is not None
+        assert face4.uv_transform_back is not None
+        assert face4.uv_transform == pytest.approx([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], abs=1e-6)
+        assert face4.uv_transform_back[0] == pytest.approx(0.0, abs=1e-6)
+        assert face4.uv_transform_back[1] == pytest.approx(-0.834765, abs=1e-5)
+        assert face4.uv_projected is False
+        assert face4.uv_projected_back is True
+        assert face4.uv_projection is None
+        assert face4.uv_projection_back == pytest.approx((0.0, -1.0, 0.0), abs=1e-6)
+
+        # No face in Sree should carry the discarded second record's (0, -0.95) matrix.
+        for face in sree.faces.values():
+            for mat in (face.uv_transform, face.uv_transform_back):
+                if mat is not None:
+                    assert not (abs(mat[0]) < 1e-3 and abs(mat[1] + 0.95) < 0.02)
