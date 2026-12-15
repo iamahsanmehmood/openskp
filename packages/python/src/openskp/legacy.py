@@ -1112,10 +1112,32 @@ def _read_ftc(ar, r):
     back_pins = [r.f64s(4) for _ in range(r.u32())]
     fflags = r.u32()
     bflags = r.u32()
+    front_projected = bool(fflags & 2)
+    back_projected = bool(bflags & 2)
+    fp_raw = tuple(ks[9:12])
+    bp_raw = tuple(ks[21:24])
+    front_projection = (
+        fp_raw
+        if (
+            front_projected
+            and (fp_raw[0] * fp_raw[0] + fp_raw[1] * fp_raw[1] + fp_raw[2] * fp_raw[2]) > 1e-18
+        )
+        else None
+    )
+    back_projection = (
+        bp_raw
+        if (
+            back_projected
+            and (bp_raw[0] * bp_raw[0] + bp_raw[1] * bp_raw[1] + bp_raw[2] * bp_raw[2]) > 1e-18
+        )
+        else None
+    )
     return {'k': 'ftc', 'front': ks[0:9], 'back': ks[12:21],
             'front_pins': front_pins, 'back_pins': back_pins,
-            'front_projected': bool(fflags & 2),
-            'back_projected': bool(bflags & 2)}
+            'front_projected': front_projected,
+            'back_projected': back_projected,
+            'front_projection': front_projection,
+            'back_projection': back_projection}
 
 
 def _read_camera(ar, r):
@@ -1812,7 +1834,7 @@ def _read_dimlinear(ar, r):
            'connect': (c1, c2), 'connections': (conn1, conn2),
            'paths': (path1, path2),
            'offset': offset, 'plane_x': plane_x, 'normal': normal,
-           'offset_vector': offset_vector}
+           'offset_vector': offset_vector, 'axis': axis}
     if a is not None:
         out['a'] = a
     if b is not None:
@@ -2661,6 +2683,7 @@ class _Builder:
         self.section_planes = []
         self.texts = []
         self.dimensions = []
+        self.unresolved_dimension_count = 0
         self.construction_lines = []
         self.construction_points = []
         self.used_material_ids = set()
@@ -2923,6 +2946,8 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                         face['uv_transform_back'] = list(cv['back'])
                         face['uv_projected'] = cv.get('front_projected', False)
                         face['uv_projected_back'] = cv.get('back_projected', False)
+                        face['uv_projection'] = cv.get('front_projection')
+                        face['uv_projection_back'] = cv.get('back_projection')
             builder.faces[s] = face
         elif k == 'instance':
             attr_dicts = _extract_legacy_attribute_dictionaries(v.get('attrs'))
@@ -3020,8 +3045,11 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'plane_x': v.get('plane_x'),
                 'normal': v.get('normal'),
                 'offset_vector': v.get('offset_vector'),
+                'axis': v.get('axis', 0),
             }
             builder.dimensions.append(dim)
+            if pts[0] is None or pts[1] is None:
+                builder.unresolved_dimension_count += 1
         elif k == 'cline':
             db = v.get('db') or {}
             if db.get('mat'):

@@ -11,7 +11,13 @@ matching the layout found in the binary file.
 
 from __future__ import annotations
 
-from typing import List, Tuple
+from typing import List, Sequence, Tuple
+
+from ._face_groups import (
+    VERTICAL_TOLERANCE as UV_VERTICAL_TOLERANCE,
+    compute_face_uv,
+    face_uv_basis,
+)
 
 # ── Constants ─────────────────────────────────────────────────────────────
 
@@ -132,3 +138,73 @@ def is_identity(matrix: List[float], tol: float = 1e-9) -> bool:
         if abs(matrix[i] - expected) > tol:
             return False
     return True
+
+
+def instance_matrix_to_4x4(matrix: Sequence[float]) -> List[float]:
+    """Convert an :attr:`~openskp.model.Instance.matrix` to a 16-element column-major 4×4 matrix.
+
+    SketchUp instances parsed by OpenSKP store a 13-element list: indices
+    ``0..8`` are the 3×3 linear rotation/scale matrix in row-major order,
+    ``9..11`` are the translation ``(tx, ty, tz)`` in inches, and index ``12``
+    is a uniform scale multiplier ``s = 1/w`` applied to both the 3×3 block
+    and translation (``s * (R p + t)``). Legacy 12-element lists omit ``s``
+    (implicit ``1.0``), empty lists represent the identity, and 16-element
+    lists are treated as already column-major 4×4 matrices.
+
+    The returned 16-element list is directly compatible with
+    :func:`transform_point`, :func:`multiply_matrices`,
+    :func:`decompose_translation`, and :func:`is_identity`.
+
+    Args:
+        matrix: Instance matrix sequence (0, 12, 13, or 16 elements).
+
+    Returns:
+        A 16-element column-major 4×4 affine transformation matrix.
+
+    Raises:
+        ValueError: If *matrix* does not have length 0, 12, 13, or 16.
+    """
+    n = len(matrix)
+    if n == 0:
+        return list(IDENTITY_MATRIX)
+    if n == 16:
+        return [float(v) for v in matrix]
+    if n not in (12, 13):
+        raise ValueError(
+            f"expected instance matrix of length 0, 12, 13, or 16; got {n}"
+        )
+    s = float(matrix[12]) if n == 13 else 1.0
+    m0 = float(matrix[0]) * s
+    m1 = float(matrix[1]) * s
+    m2 = float(matrix[2]) * s
+    m3 = float(matrix[3]) * s
+    m4 = float(matrix[4]) * s
+    m5 = float(matrix[5]) * s
+    m6 = float(matrix[6]) * s
+    m7 = float(matrix[7]) * s
+    m8 = float(matrix[8]) * s
+    tx = float(matrix[9]) * s
+    ty = float(matrix[10]) * s
+    tz = float(matrix[11]) * s
+    return [
+        m0, m3, m6, 0.0,
+        m1, m4, m7, 0.0,
+        m2, m5, m8, 0.0,
+        tx, ty, tz, 1.0,
+    ]
+
+
+__all__ = [
+    "INCHES_TO_METRES",
+    "IDENTITY_MATRIX",
+    "UV_VERTICAL_TOLERANCE",
+    "multiply_matrices",
+    "transform_point",
+    "z_up_to_y_up",
+    "inches_to_metres",
+    "decompose_translation",
+    "is_identity",
+    "instance_matrix_to_4x4",
+    "face_uv_basis",
+    "compute_face_uv",
+]
