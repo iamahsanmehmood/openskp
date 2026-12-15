@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python, .NET, and Dart: mirrored-component triangle winding and inverse-transpose normals in `build_scene()`
+
+- Fixed `build_scene()` in Python (`packages/python/src/openskp/scene.py`), .NET (`packages/dotnet/OpenSkp/Scene.cs`), and Dart (`packages/dart/lib/src/scene.dart`) to flip baked triangle winding (`indices[1] <-> indices[2]`) when the accumulated instance transform has negative determinant (`det < 0`) and to transform vertex normals by the signed cofactor matrix (inverse-transpose), matching C++ (`scene.cpp`), Rust (`scene_build.rs`), and TypeScript (#915).
+- Verified every baked exporter (STL ASCII/binary, OBJ, PLY ASCII/binary, GLB, DAE, KMZ, IFC4/IFC2x3, DXF polyface/3dface, plus baked USD in Python) emits outward-wound faces and outward normals for mirrored components without double-flipping, while loose edges, UVs, and `build_instanced_scene()` stay unchanged.
+- Added regression tests covering plain, mirrored-X, mirrored-Z, stretched, mirrored-and-stretched (including sloped-wedge inverse-transpose checks), double-mirrored through a parent, and single-mirrored through a parent placements plus all baked exporters in Python (`test_mirrored_component_winding.py`), .NET (`MirroredComponentWindingTests.cs`), and Dart (`mirrored_component_winding_test.dart`), and updated the instanced-scene test flatten helpers (`test_instanced_scene.py`, `InstancedSceneTests.cs`, `instanced_scene_test.dart`) to match glTF's mirrored winding convention.
+- **Changed results:** `build_scene()` (and all baked exporters reading it) in Python, .NET, and Dart now emit outward-wound triangles (positive signed volume) and cofactor-transformed normals on mirrored (`det < 0`) and non-uniformly scaled instances, bringing all six languages into agreement; unmirrored uniform-scale meshes, loose edges, UVs, and `build_instanced_scene()` are unchanged.
+
 ### Fixed — Web viewer & TypeScript: single-sided material culling and mirrored component winding
 
 - Updated `examples/web-viewer/viewer.js` to respect each glTF material's `doubleSided` flag (`doubleSided ? THREE.DoubleSide : THREE.FrontSide`) instead of forcing `THREE.DoubleSide` on every material, so the unpainted back-side primitive of a front-painted face no longer covers the front paint (matching `packages/rust/viewer`).
