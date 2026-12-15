@@ -150,9 +150,15 @@ class LabelledPointCloud:
         }
 
 
-def _empty_cloud(units: str, seed: int, total_area: float = 0.0) -> LabelledPointCloud:
+def _empty_cloud(
+    units: str,
+    seed: int,
+    total_area: float = 0.0,
+    *,
+    points_dtype: Any = np.float32,
+) -> LabelledPointCloud:
     return LabelledPointCloud(
-        points=np.zeros((0, 3), dtype=np.float32),
+        points=np.zeros((0, 3), dtype=points_dtype),
         normals=np.zeros((0, 3), dtype=np.float32),
         face_indices=np.zeros((0,), dtype=np.int32),
         definition_ids=np.zeros((0,), dtype=np.int32),
@@ -460,13 +466,32 @@ def sample_point_cloud(
     Returns:
         A deterministic :class:`LabelledPointCloud`.
     """
+    return _sample_point_cloud_impl(
+        src,
+        num_points=num_points,
+        seed=seed,
+        include_hidden=include_hidden,
+        units=units,
+        points_dtype=np.float32,
+    )
+
+
+def _sample_point_cloud_impl(
+    src: SkpInput,
+    num_points: int = 1024,
+    *,
+    seed: int = 0,
+    include_hidden: bool = False,
+    units: str = "m",
+    points_dtype: Any = np.float32,
+) -> LabelledPointCloud:
     if num_points < 0:
         raise ValueError(f"num_points must be non-negative, got {num_points!r}")
     scale = _unit_scale(units)
     model = _load_model(src)
 
     if num_points == 0:
-        return _empty_cloud(units, int(seed))
+        return _empty_cloud(units, int(seed), points_dtype=points_dtype)
 
     local_cache: Dict[Any, _LocalDefTris] = {}
     dp_cache: Dict[Tuple[Any, _ShapeKey], _DagNode] = {}
@@ -583,7 +608,7 @@ def sample_point_cloud(
     total_area_sq_in = root_node.total_area
     total_area_world = total_area_sq_in * (scale * scale)
     if total_area_sq_in <= 0.0 or not math.isfinite(total_area_world):
-        return _empty_cloud(units, int(seed))
+        return _empty_cloud(units, int(seed), points_dtype=points_dtype)
 
     defs_vocab, mats_vocab, tags_vocab = _collect_reachable_vocabularies(
         model, local_cache, include_hidden=include_hidden
@@ -612,7 +637,7 @@ def sample_point_cloud(
     u_sorted = u_global[order]
 
     face_idx_dtype = np.int32 if root_node.total_faces <= _INT32_MAX else np.int64
-    out_points = np.zeros((num_points, 3), dtype=np.float32)
+    out_points = np.zeros((num_points, 3), dtype=points_dtype)
     out_normals = np.zeros((num_points, 3), dtype=np.float32)
     out_face_indices = np.zeros((num_points,), dtype=face_idx_dtype)
     out_def_ids = np.zeros((num_points,), dtype=np.int32)
@@ -666,7 +691,7 @@ def sample_point_cloud(
 
                 p_loc = w0 * local.v0[tri_idx] + w1 * local.v1[tri_idx] + w2 * local.v2[tri_idx]
                 p_world = (p_loc @ world_m[:3, :3].T + world_m[:3, 3]) * scale
-                out_points[sub_orig] = p_world.astype(np.float32)
+                out_points[sub_orig] = p_world.astype(points_dtype, copy=False)
 
                 local_f = local.tri_face_idx[tri_idx]
                 normal_mat, _ = _normal_transform(world_m)
@@ -725,7 +750,7 @@ def sample_point_cloud(
         u_sorted,
     )
 
-    out_points[out_points == 0.0] = np.float32(0.0)
+    out_points[out_points == 0.0] = points_dtype(0.0)
     out_normals[out_normals == 0.0] = np.float32(0.0)
 
     return LabelledPointCloud(

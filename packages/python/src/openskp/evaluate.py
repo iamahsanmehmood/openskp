@@ -16,8 +16,11 @@ reference model, :func:`evaluate_model` reports:
   ratio, top reused definitions, and loose root face count.
 * **Reference closeness** (when *reference* is given): 3-D bounding-box IoU,
   center distance, size delta, max corner error, surface-area and solid-volume
-  absolute/relative errors, and seeded point-cloud distances (symmetric L1 and
-  L2 Chamfer, Hausdorff, and F-score via :func:`openskp.sample_point_cloud`).
+  absolute/relative errors, and point-to-surface distances (sampled via
+  :func:`openskp.sample_point_cloud` and measured to the other model's
+  triangulated surface for symmetric L1/L2 Chamfer, Hausdorff, and F-score,
+  falling back to a dense target point cloud with reported noise floor above
+  200,000 triangles).
 """
 
 from __future__ import annotations
@@ -46,13 +49,22 @@ from .face_graph import (
     _unit_scale,
 )
 from .model import Definition, SkpFile, SkpModel
-from .point_cloud import sample_point_cloud
+from .point_cloud import (
+    _LocalDefTris,
+    _sample_point_cloud_impl,
+    _triangulate_definition_local,
+)
 from .quantities import quantities
 
 SkpInput = Union[str, pathlib.Path, SkpFile, SkpModel]
 
 _EXACT_BOUNDS_INSTANCE_LIMIT: int = 50_000
 _TOP_REUSED_LIMIT: int = 10
+_SURFACE_TRIANGLE_LIMIT: int = 200_000
+_DENSE_FALLBACK_MIN_POINTS: int = 8_192
+_DENSE_FALLBACK_MULTIPLIER: int = 8
+_DENSE_FALLBACK_MAX_POINTS: int = 32_768
+_DENSE_SEED_OFFSET: int = 1_000_003
 
 
 # ── Formatting & numeric helpers ──────────────────────────────────────────
@@ -440,6 +452,374 @@ def _min_euclidean_distances(
     return out
 
 
+# ── Exact point-to-surface (point-to-triangle) distance engine ──────────────
+
+
+def _extract_world_triangles(
+    model: SkpModel,
+    *,
+    include_hidden: bool,
+    scale: float,
+    max_triangles: int = _SURFACE_TRIANGLE_LIMIT,
+) -> Tuple[int, Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]]]:
+    """Count world triangles in ``O(|defs| + |insts|)`` and extract them if within limit.
+
+    Returns ``(total_tris, (v0, v1, v2))`` where each array has shape
+    ``(total_tris, 3)`` in ``units`` (float64), or ``(total_tris, None)`` when
+    ``total_tris == 0`` or ``total_tris > max_triangles``.
+    """
+    local_cache: Dict[Any, _LocalDefTris] = {}
+
+    def _get_local(dkey: Any, defn: Definition) -> _LocalDefTris:
+        cached = local_cache.get(dkey)
+        if cached is None:
+            cached = _triangulate_definition_local(defn, model, include_hidden=include_hidden)
+            local_cache[dkey] = cached
+        return cached
+
+    count_memo: Dict[Any, int] = {}
+
+    def _count_subtree(dkey: Any, defn: Definition, ancestors: set[int]) -> Tuple[int, bool]:
+        cached = count_memo.get(dkey)
+        if cached is not None:
+            return cached, False
+        total = int(_get_local(dkey, defn).v0.shape[0])
+        hit_cycle = False
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            if inst.ref_idx is None:
+                continue
+            if inst.ref_idx in ancestors:
+                hit_cycle = True
+                continue
+            child_def = model.definitions.get(inst.ref_idx)
+            if child_def is None:
+                continue
+            ancestors.add(inst.ref_idx)
+            sub_n, sub_cycle = _count_subtree(inst.ref_idx, child_def, ancestors)
+            ancestors.discard(inst.ref_idx)
+            if sub_cycle:
+                hit_cycle = True
+            total += sub_n
+        if not hit_cycle:
+            count_memo[dkey] = total
+        return total, hit_cycle
+
+    total_tris, _ = _count_subtree("ROOT", model.root, set())
+    if total_tris == 0 or total_tris > max_triangles:
+        return total_tris, None
+
+    out_v0 = np.empty((total_tris, 3), dtype=np.float64)
+    out_v1 = np.empty((total_tris, 3), dtype=np.float64)
+    out_v2 = np.empty((total_tris, 3), dtype=np.float64)
+    cursor = 0
+
+    def _emit_subtree(dkey: Any, defn: Definition, world_m: np.ndarray, ancestors: set[int]) -> None:
+        nonlocal cursor
+        local = _get_local(dkey, defn)
+        k = int(local.v0.shape[0])
+        if k > 0:
+            rot_t = world_m[:3, :3].T * scale
+            trans = world_m[:3, 3] * scale
+            out_v0[cursor : cursor + k] = local.v0 @ rot_t + trans
+            out_v1[cursor : cursor + k] = local.v1 @ rot_t + trans
+            out_v2[cursor : cursor + k] = local.v2 @ rot_t + trans
+            cursor += k
+        for inst in defn.instances:
+            if not include_hidden and inst.hidden:
+                continue
+            if inst.ref_idx is None or inst.ref_idx in ancestors:
+                continue
+            child_def = model.definitions.get(inst.ref_idx)
+            if child_def is None:
+                continue
+            child_m = world_m @ _normalize_matrix_4x4(inst.matrix)
+            ancestors.add(inst.ref_idx)
+            _emit_subtree(inst.ref_idx, child_def, child_m, ancestors)
+            ancestors.discard(inst.ref_idx)
+
+    _emit_subtree("ROOT", model.root, _IDENTITY_4X4, set())
+    if cursor < total_tris:
+        out_v0 = out_v0[:cursor]
+        out_v1 = out_v1[:cursor]
+        out_v2 = out_v2[:cursor]
+    return cursor, (out_v0, out_v1, out_v2)
+
+
+def _points_to_triangles_d2(
+    pts: np.ndarray,
+    v0: np.ndarray,
+    ab: np.ndarray,
+    ac: np.ndarray,
+    aa: np.ndarray,
+    ab_dot_ac: np.ndarray,
+    cc: np.ndarray,
+) -> np.ndarray:
+    """Exact squared Euclidean distance from each point in ``pts`` (M, 3) to triangles (K, 3).
+
+    Implements Ericson's 7-Voronoi-region closest-point-on-triangle algorithm
+    (Real-Time Collision Detection §5.1.5) in vectorized float64 NumPy.
+    """
+    ap_x = pts[:, None, 0] - v0[None, :, 0]
+    ap_y = pts[:, None, 1] - v0[None, :, 1]
+    ap_z = pts[:, None, 2] - v0[None, :, 2]
+
+    ab_x = ab[None, :, 0]
+    ab_y = ab[None, :, 1]
+    ab_z = ab[None, :, 2]
+    ac_x = ac[None, :, 0]
+    ac_y = ac[None, :, 1]
+    ac_z = ac[None, :, 2]
+
+    d1 = ap_x * ab_x + ap_y * ab_y + ap_z * ab_z
+    d2 = ap_x * ac_x + ap_y * ac_y + ap_z * ac_z
+    d3 = d1 - aa[None, :]
+    d4 = d2 - ab_dot_ac[None, :]
+    d5 = d1 - ab_dot_ac[None, :]
+    d6 = d2 - cc[None, :]
+
+    va = d3 * d6 - d5 * d4
+    vb = d5 * d2 - d1 * d6
+    vc = d1 * d4 - d3 * d2
+
+    # Region 7: interior of triangle ABC
+    denom = va + vb + vc
+    good_interior = denom > 1e-30
+    safe_denom = np.where(good_interior, denom, 1.0)
+    s = np.where(good_interior, vb / safe_denom, 0.0)
+    t = np.where(good_interior, vc / safe_denom, 0.0)
+
+    # Region 6: edge BC
+    d4_m_d3 = d4 - d3
+    d5_m_d6 = d5 - d6
+    m6 = (va <= 0.0) & (d4_m_d3 >= 0.0) & (d5_m_d6 >= 0.0)
+    denom6 = d4_m_d3 + d5_m_d6
+    w6 = np.where(denom6 > 0.0, d4_m_d3 / np.where(denom6 > 0.0, denom6, 1.0), 0.0)
+    s = np.where(m6, 1.0 - w6, s)
+    t = np.where(m6, w6, t)
+
+    # Region 5: edge AC
+    m5 = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
+    denom5 = d2 - d6
+    w5 = np.where(denom5 > 0.0, d2 / np.where(denom5 > 0.0, denom5, 1.0), 0.0)
+    s = np.where(m5, 0.0, s)
+    t = np.where(m5, w5, t)
+
+    # Region 4: vertex C
+    m4 = (d6 >= 0.0) & (d5 <= d6)
+    s = np.where(m4, 0.0, s)
+    t = np.where(m4, 1.0, t)
+
+    # Region 3: edge AB
+    m3 = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
+    denom3 = d1 - d3
+    v3 = np.where(denom3 > 0.0, d1 / np.where(denom3 > 0.0, denom3, 1.0), 0.0)
+    s = np.where(m3, v3, s)
+    t = np.where(m3, 0.0, t)
+
+    # Region 2: vertex B
+    m2 = (d3 >= 0.0) & (d4 <= d3)
+    s = np.where(m2, 1.0, s)
+    t = np.where(m2, 0.0, t)
+
+    # Region 1: vertex A
+    m1 = (d1 <= 0.0) & (d2 <= 0.0)
+    s = np.where(m1, 0.0, s)
+    t = np.where(m1, 0.0, t)
+
+    rx = ap_x - s * ab_x - t * ac_x
+    ry = ap_y - s * ab_y - t * ac_y
+    rz = ap_z - s * ab_z - t * ac_z
+    d2_mat = rx * rx + ry * ry + rz * rz
+    return np.min(d2_mat, axis=1)
+
+
+class _TriangleSurfaceIndex:
+    """AABB-pruned spatial leaf index for exact batched point-to-surface queries."""
+
+    def __init__(self, v0: np.ndarray, v1: np.ndarray, v2: np.ndarray) -> None:
+        n_tris = int(v0.shape[0])
+        tri_min = np.minimum(np.minimum(v0, v1), v2)
+        tri_max = np.maximum(np.maximum(v0, v1), v2)
+
+        if n_tris <= 128:
+            perm = np.arange(n_tris, dtype=np.intp)
+            leaf_starts = np.array([0], dtype=np.intp)
+            leaf_ends = np.array([n_tris], dtype=np.intp)
+            leaf_bmin = np.min(tri_min, axis=0, keepdims=True)
+            leaf_bmax = np.max(tri_max, axis=0, keepdims=True)
+        else:
+            centroids = (v0 + v1 + v2) * (1.0 / 3.0)
+            leaf_size = max(48, min(96, n_tris // 1024))
+            order = np.arange(n_tris, dtype=np.intp)
+            starts_list: List[int] = []
+            ends_list: List[int] = []
+            bmin_list: List[np.ndarray] = []
+            bmax_list: List[np.ndarray] = []
+
+            stack: List[Tuple[int, int]] = [(0, n_tris)]
+            while stack:
+                lo, hi = stack.pop()
+                count = hi - lo
+                if count <= leaf_size:
+                    sl = order[lo:hi]
+                    starts_list.append(lo)
+                    ends_list.append(hi)
+                    bmin_list.append(np.min(tri_min[sl], axis=0))
+                    bmax_list.append(np.max(tri_max[sl], axis=0))
+                    continue
+                sl = order[lo:hi]
+                c_sl = centroids[sl]
+                span = np.max(c_sl, axis=0) - np.min(c_sl, axis=0)
+                axis = int(np.argmax(span))
+                mid_rel = count // 2
+                part = np.argpartition(c_sl[:, axis], mid_rel)
+                order[lo:hi] = sl[part]
+                mid = lo + mid_rel
+                stack.append((mid, hi))
+                stack.append((lo, mid))
+
+            perm = order
+            leaf_starts = np.asarray(starts_list, dtype=np.intp)
+            leaf_ends = np.asarray(ends_list, dtype=np.intp)
+            leaf_bmin = np.asarray(bmin_list, dtype=np.float64)
+            leaf_bmax = np.asarray(bmax_list, dtype=np.float64)
+
+        self._v0 = np.ascontiguousarray(v0[perm])
+        self._ab = np.ascontiguousarray(v1[perm] - self._v0)
+        self._ac = np.ascontiguousarray(v2[perm] - self._v0)
+        self._aa = np.sum(self._ab * self._ab, axis=1)
+        self._ab_dot_ac = np.sum(self._ab * self._ac, axis=1)
+        self._cc = np.sum(self._ac * self._ac, axis=1)
+        self._leaf_starts = leaf_starts
+        self._leaf_ends = leaf_ends
+        self._leaf_bmin = leaf_bmin
+        self._leaf_bmax = leaf_bmax
+        self._num_leaves = int(leaf_starts.shape[0])
+
+    def _eval_leaf(self, pts: np.ndarray, leaf_idx: int) -> np.ndarray:
+        lo = int(self._leaf_starts[leaf_idx])
+        hi = int(self._leaf_ends[leaf_idx])
+        return _points_to_triangles_d2(
+            pts,
+            self._v0[lo:hi],
+            self._ab[lo:hi],
+            self._ac[lo:hi],
+            self._aa[lo:hi],
+            self._ab_dot_ac[lo:hi],
+            self._cc[lo:hi],
+        )
+
+    def min_distances(self, points: np.ndarray, *, chunk: int = 256) -> np.ndarray:
+        """Return exact Euclidean distance from each row of ``points`` to the surface."""
+        pts_all = np.asarray(points, dtype=np.float64)
+        n_pts = int(pts_all.shape[0])
+        if n_pts == 0:
+            return np.zeros((0,), dtype=np.float64)
+
+        out = np.empty((n_pts,), dtype=np.float64)
+        if self._num_leaves == 1:
+            for start in range(0, n_pts, chunk):
+                end = min(start + chunk, n_pts)
+                d2 = self._eval_leaf(pts_all[start:end], 0)
+                out[start:end] = np.sqrt(np.maximum(0.0, d2))
+            return out
+
+        bmin = self._leaf_bmin
+        bmax = self._leaf_bmax
+        for start in range(0, n_pts, chunk):
+            end = min(start + chunk, n_pts)
+            p = pts_all[start:end]
+            m = end - start
+
+            # Vectorized point-to-leaf-AABB squared distances, shape (m, L)
+            dx = np.maximum(
+                0.0, np.maximum(bmin[None, :, 0] - p[:, None, 0], p[:, None, 0] - bmax[None, :, 0])
+            )
+            dy = np.maximum(
+                0.0, np.maximum(bmin[None, :, 1] - p[:, None, 1], p[:, None, 1] - bmax[None, :, 1])
+            )
+            dz = np.maximum(
+                0.0, np.maximum(bmin[None, :, 2] - p[:, None, 2], p[:, None, 2] - bmax[None, :, 2])
+            )
+            box_d2 = dx * dx + dy * dy + dz * dz
+
+            # Pass 1: evaluate each point's closest AABB leaf for a tight initial upper bound
+            best_d2 = np.full((m,), np.inf, dtype=np.float64)
+            nearest = np.argmin(box_d2, axis=1)
+            for leaf_idx in np.unique(nearest):
+                l_int = int(leaf_idx)
+                mask = nearest == leaf_idx
+                p_idx = np.flatnonzero(mask)
+                best_d2[p_idx] = self._eval_leaf(p[p_idx], l_int)
+                box_d2[p_idx, l_int] = np.inf
+
+            # Pass 2: exact AABB-pruned refinement on any leaf closer than best_d2
+            active_mask = box_d2 < best_d2[:, None]
+            cand_leaves = np.flatnonzero(np.any(active_mask, axis=0))
+            if cand_leaves.size > 0:
+                min_box = np.min(box_d2[:, cand_leaves], axis=0)
+                leaf_order = cand_leaves[np.argsort(min_box, kind="mergesort")]
+                for leaf_idx in leaf_order:
+                    l_int = int(leaf_idx)
+                    p_idx = np.flatnonzero(box_d2[:, l_int] < best_d2)
+                    if p_idx.size == 0:
+                        continue
+                    d2 = self._eval_leaf(p[p_idx], l_int)
+                    best_d2[p_idx] = np.minimum(best_d2[p_idx], d2)
+
+            out[start:end] = np.sqrt(np.maximum(0.0, best_d2))
+        return out
+
+
+def _distances_to_model_surface(
+    src_points: np.ndarray,
+    dst_model: SkpModel,
+    dst_surface_area: float,
+    *,
+    num_points: int,
+    seed: int,
+    include_hidden: bool,
+    units: str,
+    scale: float,
+    max_surface_triangles: int = _SURFACE_TRIANGLE_LIMIT,
+) -> Tuple[np.ndarray, str, float]:
+    """Measure distance from ``src_points`` to ``dst_model``'s surface (or dense cloud fallback).
+
+    Returns ``(distances, method, noise_floor)`` where ``method`` is ``"surface"``
+    (exact point-to-triangle distance, ``noise_floor == 0.0``) or
+    ``"dense_point_cloud"`` (when ``dst_model`` exceeds ``max_surface_triangles``,
+    with ``noise_floor`` equal to the expected 2-D Poisson sampling spacing).
+    """
+    _, tris = _extract_world_triangles(
+        dst_model,
+        include_hidden=include_hidden,
+        scale=scale,
+        max_triangles=max_surface_triangles,
+    )
+    if tris is not None:
+        index = _TriangleSurfaceIndex(*tris)
+        return index.min_distances(src_points), "surface", 0.0
+
+    dense_n = min(
+        _DENSE_FALLBACK_MAX_POINTS,
+        max(_DENSE_FALLBACK_MIN_POINTS, int(num_points) * _DENSE_FALLBACK_MULTIPLIER),
+    )
+    dense_seed = (int(seed) + _DENSE_SEED_OFFSET) & 0xFFFFFFFF
+    dense_cloud = _sample_point_cloud_impl(
+        dst_model,
+        num_points=dense_n,
+        seed=dense_seed,
+        include_hidden=include_hidden,
+        units=units,
+        points_dtype=np.float64,
+    )
+    dists = _min_euclidean_distances(src_points, dense_cloud.points)
+    noise_floor = 0.5 * math.sqrt(max(0.0, float(dst_surface_area)) / float(dense_n))
+    return dists, "dense_point_cloud", noise_floor
+
+
 # ── Public dataclasses ────────────────────────────────────────────────────
 
 
@@ -480,6 +860,7 @@ class ModelMetrics:
 
     version: str
     units: str
+    unread_root_entities: int
     face_count: int
     edge_count: int
     total_surface_area: float
@@ -497,6 +878,7 @@ class ModelMetrics:
         return {
             "version": self.version,
             "units": self.units,
+            "unread_root_entities": self.unread_root_entities,
             "face_count": self.face_count,
             "edge_count": self.edge_count,
             "total_surface_area": _clean_float(self.total_surface_area),
@@ -534,6 +916,8 @@ class ReferenceComparison:
     f_score: Optional[float]
     num_points: int
     seed: int
+    distance_method: str = "surface"
+    distance_noise_floor: Optional[float] = 0.0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -559,6 +943,8 @@ class ReferenceComparison:
             "f_score": _opt_clean_float(self.f_score),
             "num_points": self.num_points,
             "seed": self.seed,
+            "distance_method": self.distance_method,
+            "distance_noise_floor": _opt_clean_float(self.distance_noise_floor),
         }
 
 
@@ -607,12 +993,30 @@ class EvaluationReport:
         if not self.opens:
             err = _escape_control_chars(self.error or "unknown parse error")
             lines.append(f"Opens:     no ({err})")
+            if self.reference_metrics is not None:
+                ref_unread = self.reference_metrics.unread_root_entities
+                ref_warn = " [PARTIAL READ]" if ref_unread > 0 else ""
+                lines.append(f"Unread:    reference={ref_unread} root entities{ref_warn}")
             return "\n".join(lines)
 
         assert self.metrics is not None
         m = self.metrics
         ver_part = f" ({_escape_control_chars(m.version)})" if m.version else ""
-        lines.append(f"Opens:     yes{ver_part}")
+        partial_part = (
+            f" [PARTIAL READ: {m.unread_root_entities} unread root entities]"
+            if m.unread_root_entities > 0
+            else ""
+        )
+        lines.append(f"Opens:     yes{ver_part}{partial_part}")
+        if self.reference_metrics is not None:
+            ref_unread = self.reference_metrics.unread_root_entities
+            ref_warn = " [PARTIAL READ]" if ref_unread > 0 else ""
+            lines.append(
+                f"Unread:    candidate={m.unread_root_entities}, "
+                f"reference={ref_unread} root entities{ref_warn}"
+            )
+        else:
+            lines.append(f"Unread:    {m.unread_root_entities} root entities")
         total_inst = m.solid_instance_count + m.non_solid_instance_count
         lines.append(
             f"Solids:    {m.solid_instance_count}/{total_inst} solid "
@@ -671,12 +1075,20 @@ class EvaluationReport:
                 f"  Volume:  abs_err={c.volume_abs_error:.6f} {vol_u} ({v_rel})"
             )
             if c.chamfer_l1 is not None and c.hausdorff is not None and c.f_score is not None:
+                if c.distance_method == "dense_point_cloud" and c.distance_noise_floor is not None:
+                    method_note = (
+                        f"method={c.distance_method}, "
+                        f"noise_floor~{c.distance_noise_floor:.4f} {len_u}"
+                    )
+                else:
+                    nf_val = c.distance_noise_floor if c.distance_noise_floor is not None else 0.0
+                    method_note = f"method={c.distance_method}, noise_floor={nf_val:.4f} {len_u}"
                 lines.append(
                     f"  Cloud:   chamfer_l1={c.chamfer_l1:.4f} {len_u}, "
                     f"chamfer_l2={c.chamfer_l2:.6f} {area_u}, "
                     f"hausdorff={c.hausdorff:.4f} {len_u}, "
                     f"F1@{c.f_score_threshold:.4f}{len_u}={c.f_score:.4f} "
-                    f"(P={c.precision:.4f}, R={c.recall:.4f}, n={c.num_points})"
+                    f"(P={c.precision:.4f}, R={c.recall:.4f}, n={c.num_points}, {method_note})"
                 )
             elif c.num_points == 0:
                 lines.append("  Cloud:   (skipped — num_points=0)")
@@ -732,6 +1144,7 @@ def _compute_model_metrics(
     return ModelMetrics(
         version=version,
         units=units,
+        unread_root_entities=int(getattr(model, "unread_root_entities", 0) or 0),
         face_count=qty.total_face_count,
         edge_count=qty.total_edge_count,
         total_surface_area=_clean_float(area),
@@ -817,25 +1230,54 @@ def _compare_to_reference(
     precision: Optional[float] = None
     recall: Optional[float] = None
     f_score: Optional[float] = None
+    distance_method: str = "skipped"
+    distance_noise_floor: Optional[float] = None
 
     if num_points > 0:
-        cand_cloud = sample_point_cloud(
+        scale = _unit_scale(units)
+        cand_cloud = _sample_point_cloud_impl(
             cand_model,
             num_points=num_points,
             seed=seed,
             include_hidden=include_hidden,
             units=units,
+            points_dtype=np.float64,
         )
-        ref_cloud = sample_point_cloud(
+        ref_cloud = _sample_point_cloud_impl(
             ref_model,
             num_points=num_points,
             seed=seed,
             include_hidden=include_hidden,
             units=units,
+            points_dtype=np.float64,
         )
         if cand_cloud.num_points > 0 and ref_cloud.num_points > 0:
-            d_c2r = _min_euclidean_distances(cand_cloud.points, ref_cloud.points)
-            d_r2c = _min_euclidean_distances(ref_cloud.points, cand_cloud.points)
+            d_c2r, meth_c2r, nf_c2r = _distances_to_model_surface(
+                cand_cloud.points,
+                ref_model,
+                ref_cloud.total_surface_area,
+                num_points=num_points,
+                seed=seed,
+                include_hidden=include_hidden,
+                units=units,
+                scale=scale,
+            )
+            d_r2c, meth_r2c, nf_r2c = _distances_to_model_surface(
+                ref_cloud.points,
+                cand_model,
+                cand_cloud.total_surface_area,
+                num_points=num_points,
+                seed=seed,
+                include_hidden=include_hidden,
+                units=units,
+                scale=scale,
+            )
+            distance_method = (
+                "surface"
+                if (meth_c2r == "surface" and meth_r2c == "surface")
+                else "dense_point_cloud"
+            )
+            distance_noise_floor = _clean_float(0.5 * (nf_c2r + nf_r2c))
             chamfer_l1 = _clean_float(0.5 * (float(np.mean(d_c2r)) + float(np.mean(d_r2c))))
             chamfer_l2 = _clean_float(
                 float(np.mean(d_c2r * d_c2r)) + float(np.mean(d_r2c * d_r2c))
@@ -873,6 +1315,8 @@ def _compare_to_reference(
         f_score=f_score,
         num_points=num_points,
         seed=int(seed),
+        distance_method=distance_method,
+        distance_noise_floor=distance_noise_floor,
     )
 
 

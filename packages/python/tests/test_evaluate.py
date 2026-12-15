@@ -89,9 +89,9 @@ def test_evaluate_synthetic_dataset_categories_and_self_reference(tmp_path: path
         assert cmp.area_rel_error == pytest.approx(0.0)
         assert cmp.volume_abs_error == pytest.approx(0.0)
         assert cmp.volume_rel_error == pytest.approx(0.0)
-        assert cmp.chamfer_l1 == pytest.approx(0.0)
-        assert cmp.chamfer_l2 == pytest.approx(0.0)
-        assert cmp.hausdorff == pytest.approx(0.0)
+        assert cmp.chamfer_l1 == pytest.approx(0.0, abs=1e-9)
+        assert cmp.chamfer_l2 == pytest.approx(0.0, abs=1e-12)
+        assert cmp.hausdorff == pytest.approx(0.0, abs=1e-9)
         assert cmp.f_score == pytest.approx(1.0)
 
 
@@ -141,6 +141,8 @@ def test_evaluate_detects_shift_scale_and_different_categories(tmp_path: pathlib
     assert rep_shift.opens is True
     assert rep_shift.comparison is not None
     cmp = rep_shift.comparison
+    assert cmp.distance_method == "surface"
+    assert cmp.distance_noise_floor == 0.0
     assert cmp.bbox_iou == pytest.approx(1.0 / 3.0, abs=1e-6)
     assert cmp.bbox_center_distance == pytest.approx(5.0, abs=1e-6)
     assert cmp.bbox_max_corner_error == pytest.approx(5.0, abs=1e-6)
@@ -158,13 +160,19 @@ def test_evaluate_detects_shift_scale_and_different_categories(tmp_path: pathlib
     p_big = tmp_path / "big.skp"
     p_big.write_bytes(b_big.to_bytes())
 
-    rep_big = evaluate_model(p_big, reference=p_ref, num_points=1024, seed=0, units="in")
+    rep_big = evaluate_model(
+        p_big, reference=p_ref, num_points=1024, seed=0, units="in", f_score_threshold=1.0
+    )
     assert rep_big.comparison is not None
+    assert rep_big.comparison.distance_method == "surface"
     assert rep_big.comparison.bbox_iou == pytest.approx(0.5, abs=1e-6)
     assert rep_big.comparison.volume_abs_error == pytest.approx(1000.0)
     assert rep_big.comparison.volume_rel_error == pytest.approx(1.0)
     assert rep_big.comparison.area_abs_error == pytest.approx(400.0)
     assert rep_big.comparison.bbox_size_delta == pytest.approx((10.0, 0.0, 0.0))
+    assert rep_big.comparison.chamfer_l1 is not None and rep_big.comparison.chamfer_l1 > 1.0
+    assert rep_big.comparison.hausdorff is not None and rep_big.comparison.hausdorff > 9.0
+    assert rep_big.comparison.f_score is not None and rep_big.comparison.f_score < 0.9
 
     # Candidate C: loose root geometry (no components at all) vs component reuse
     b_loose = create()
@@ -174,9 +182,173 @@ def test_evaluate_detects_shift_scale_and_different_categories(tmp_path: pathlib
     rep_loose = evaluate_model(p_loose, units="in")
     assert rep_loose.opens is True
     assert rep_loose.metrics is not None
+    assert rep_loose.metrics.solid_volume == pytest.approx(0.0)
     assert rep_loose.metrics.component_reuse.has_component_reuse is False
     assert rep_loose.metrics.component_reuse.total_instances == 0
     assert rep_loose.metrics.component_reuse.loose_root_face_count == 6
+
+
+def test_evaluate_reordered_cube_and_split_components_score_perfect(
+    tmp_path: pathlib.Path,
+) -> None:
+    s = 1.0 / 0.0254  # exact 1.0 m in SketchUp inches
+    cube_faces = [
+        [(0.0, 0.0, 0.0), (0.0, s, 0.0), (s, s, 0.0), (s, 0.0, 0.0)],
+        [(0.0, 0.0, s), (s, 0.0, s), (s, s, s), (0.0, s, s)],
+        [(0.0, 0.0, 0.0), (s, 0.0, 0.0), (s, 0.0, s), (0.0, 0.0, s)],
+        [(0.0, s, 0.0), (0.0, s, s), (s, s, s), (s, s, 0.0)],
+        [(0.0, 0.0, 0.0), (0.0, 0.0, s), (0.0, s, s), (0.0, s, 0.0)],
+        [(s, 0.0, 0.0), (s, s, 0.0), (s, s, s), (s, 0.0, s)],
+    ]
+
+    # Reference 1 m cube in forward face order
+    b_ref = create()
+    with b_ref.add_component_definition("CubeA") as d_ref:
+        for pts in cube_faces:
+            d_ref.add_face(pts)
+    b_ref.add_instance(d_ref)
+    p_ref = tmp_path / "cube_ref.skp"
+    p_ref.write_bytes(b_ref.to_bytes())
+
+    # Candidate 1: exact same 1 m cube with faces written in reversed/permuted order
+    b_reord = create()
+    with b_reord.add_component_definition("CubeB") as d_reord:
+        for idx in (5, 2, 0, 4, 1, 3):
+            # Also rotate vertex starting index around each face loop
+            pts = cube_faces[idx]
+            d_reord.add_face(pts[2:] + pts[:2])
+    b_reord.add_instance(d_reord)
+    p_reord = tmp_path / "cube_reordered.skp"
+    p_reord.write_bytes(b_reord.to_bytes())
+
+    for n_pts in (256, 2048):
+        rep = evaluate_model(p_reord, reference=p_ref, num_points=n_pts, seed=0, units="m")
+        assert rep.opens is True
+        assert rep.comparison is not None
+        assert rep.comparison.distance_method == "surface"
+        assert rep.comparison.distance_noise_floor == 0.0
+        assert rep.comparison.f_score == pytest.approx(1.0)
+        assert rep.comparison.chamfer_l1 is not None and rep.comparison.chamfer_l1 < 1e-6
+        assert rep.comparison.chamfer_l2 is not None and rep.comparison.chamfer_l2 < 1e-12
+        assert rep.comparison.hausdorff is not None and rep.comparison.hausdorff < 1e-6
+
+    # Candidate 2: exact same 1 m cube surface split across two separate components (3 faces each)
+    b_split = create()
+    with b_split.add_component_definition("ShellA") as d_a:
+        for pts in cube_faces[:3]:
+            d_a.add_face(pts)
+    with b_split.add_component_definition("ShellB") as d_b:
+        for pts in cube_faces[3:]:
+            d_b.add_face(pts)
+    b_split.add_instance(d_a)
+    b_split.add_instance(d_b)
+    p_split = tmp_path / "cube_split.skp"
+    p_split.write_bytes(b_split.to_bytes())
+
+    rep_split = evaluate_model(p_split, reference=p_ref, num_points=256, seed=0, units="m")
+    assert rep_split.comparison is not None
+    assert rep_split.comparison.distance_method == "surface"
+    assert rep_split.comparison.f_score == pytest.approx(1.0)
+    assert rep_split.comparison.chamfer_l1 is not None and rep_split.comparison.chamfer_l1 < 1e-6
+    assert rep_split.comparison.hausdorff is not None and rep_split.comparison.hausdorff < 1e-6
+
+    # Candidate 3: two separated cubes built as ONE merged component vs TWO reused instances
+    b_merged = create()
+    with b_merged.add_component_definition("TwoCubes") as d_m:
+        _add_box(d_m, 0.0, 0.0, 0.0, s, s, s)
+        _add_box(d_m, 3.0 * s, 0.0, 0.0, s, s, s)
+    b_merged.add_instance(d_m)
+    p_merged = tmp_path / "two_merged.skp"
+    p_merged.write_bytes(b_merged.to_bytes())
+
+    b_reused = create()
+    with b_reused.add_component_definition("UnitCube") as d_u:
+        _add_box(d_u, 0.0, 0.0, 0.0, s, s, s)
+    b_reused.add_instance(d_u, translation=(0.0, 0.0, 0.0))
+    b_reused.add_instance(d_u, translation=(3.0 * s, 0.0, 0.0))
+    p_reused = tmp_path / "two_reused.skp"
+    p_reused.write_bytes(b_reused.to_bytes())
+
+    rep_reused = evaluate_model(p_reused, reference=p_merged, num_points=512, seed=0, units="m")
+    assert rep_reused.metrics is not None and rep_reused.reference_metrics is not None
+    assert rep_reused.metrics.component_reuse.has_component_reuse is True
+    assert rep_reused.reference_metrics.component_reuse.has_component_reuse is False
+    assert rep_reused.comparison is not None
+    assert rep_reused.comparison.f_score == pytest.approx(1.0)
+    assert rep_reused.comparison.chamfer_l1 is not None and rep_reused.comparison.chamfer_l1 < 1e-6
+    assert rep_reused.comparison.hausdorff is not None and rep_reused.comparison.hausdorff < 1e-6
+
+
+def test_evaluate_reports_unread_root_entities_on_partial_classic_file(
+    tmp_path: pathlib.Path,
+) -> None:
+    partial_path = FIXTURES / "classic_scenes_2018.skp"
+    b_clean = create()
+    with b_clean.add_component_definition("Box") as d_box:
+        _add_box(d_box, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0)
+    b_clean.add_instance(d_box)
+    clean_path = tmp_path / "clean.skp"
+    clean_path.write_bytes(b_clean.to_bytes())
+
+    # Candidate is partially read
+    rep_cand = evaluate_model(partial_path, reference=clean_path, num_points=64, units="m")
+    assert rep_cand.opens is True
+    assert rep_cand.metrics is not None and rep_cand.reference_metrics is not None
+    assert rep_cand.metrics.unread_root_entities == 65
+    assert rep_cand.reference_metrics.unread_root_entities == 0
+    txt_cand = rep_cand.format_text()
+    assert "PARTIAL READ: 65 unread root entities" in txt_cand
+    assert "candidate=65" in txt_cand
+    payload_cand = rep_cand.to_dict()
+    assert payload_cand["metrics"]["unread_root_entities"] == 65
+    assert payload_cand["reference_metrics"]["unread_root_entities"] == 0
+    json.dumps(payload_cand, allow_nan=False)
+
+    # Reference is partially read
+    rep_ref = evaluate_model(clean_path, reference=partial_path, num_points=64, units="m")
+    assert rep_ref.opens is True
+    assert rep_ref.metrics is not None and rep_ref.reference_metrics is not None
+    assert rep_ref.metrics.unread_root_entities == 0
+    assert rep_ref.reference_metrics.unread_root_entities == 65
+    txt_ref = rep_ref.format_text()
+    assert "reference=65" in txt_ref
+    assert "PARTIAL READ" in txt_ref
+    payload_ref = rep_ref.to_dict()
+    assert payload_ref["metrics"]["unread_root_entities"] == 0
+    assert payload_ref["reference_metrics"]["unread_root_entities"] == 65
+
+
+def test_surface_bvh_matches_brute_force_on_real_fixture() -> None:
+    from openskp.evaluate import (
+        _TriangleSurfaceIndex,
+        _extract_world_triangles,
+        _points_to_triangles_d2,
+    )
+    from openskp.point_cloud import _sample_point_cloud_impl
+
+    sample = REPO_ROOT / "examples" / "web-viewer" / "samples" / "chair_and_table.skp"
+    model = openskp.SkpFile.open(sample).parse()
+    n_tris, tris = _extract_world_triangles(model, include_hidden=False, scale=0.0254)
+    assert n_tris > 128 and tris is not None
+    v0, v1, v2 = tris
+    index = _TriangleSurfaceIndex(v0, v1, v2)
+    assert index._num_leaves > 1
+
+    # Query both on-surface points and shifted off-surface points
+    cloud = _sample_point_cloud_impl(model, num_points=128, seed=11, units="m", points_dtype=float)
+    query_pts = cloud.points.copy()
+    query_pts[64:] += 0.15  # shifted off the surface
+
+    bvh_d = index.min_distances(query_pts)
+    ab = v1 - v0
+    ac = v2 - v0
+    aa = (ab * ab).sum(axis=1)
+    ab_ac = (ab * ac).sum(axis=1)
+    cc = (ac * ac).sum(axis=1)
+    brute_d = _points_to_triangles_d2(query_pts, v0, ab, ac, aa, ab_ac, cc) ** 0.5
+
+    assert float(max(abs(bvh_d - brute_d))) < 1e-14
+    assert float(max(bvh_d[:64])) < 1e-12
 
 
 def test_evaluate_broken_and_empty_candidates_and_validation(tmp_path: pathlib.Path) -> None:
@@ -253,7 +425,17 @@ def test_evaluate_vff_doubling_chain_completes_fast() -> None:
     assert rep.metrics.bounds_min is not None and rep.metrics.bounds_max is not None
     assert rep.comparison is not None
     assert rep.comparison.bbox_iou == pytest.approx(1.0)
-    assert rep.comparison.chamfer_l1 == pytest.approx(0.0)
+    # Exceeds the 200,000-triangle surface threshold -> dense target fallback with reported noise floor
+    assert rep.comparison.distance_method == "dense_point_cloud"
+    assert (
+        rep.comparison.distance_noise_floor is not None
+        and rep.comparison.distance_noise_floor > 0.0
+    )
+    assert rep.comparison.chamfer_l1 is not None
+    assert rep.comparison.chamfer_l1 <= 3.0 * rep.comparison.distance_noise_floor
+    txt = rep.format_text()
+    assert "method=dense_point_cloud" in txt
+    assert "noise_floor~" in txt
 
 
 def test_cli_evaluate_text_and_json(tmp_path: pathlib.Path, capsys) -> None:
@@ -271,7 +453,7 @@ def test_cli_evaluate_text_and_json(tmp_path: pathlib.Path, capsys) -> None:
     assert payload["opens"] is True
     assert payload["metrics"]["component_reuse"]["has_component_reuse"] is True
     assert math.isclose(payload["comparison"]["bbox_iou"], 1.0)
-    assert math.isclose(payload["comparison"]["chamfer_l1"], 0.0)
+    assert math.isclose(payload["comparison"]["chamfer_l1"], 0.0, abs_tol=1e-9)
 
     # Human-readable text output on a corrupt candidate still returns 0 with Opens: no
     bad = tmp_path / "broken.skp"
