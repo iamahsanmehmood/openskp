@@ -164,6 +164,112 @@ const int _skFontSchema = 1;
 const int _textSchema = 9;
 const int _constructionLineSchema = 1;
 const int _constructionPointSchema = 0;
+const int _viewPageSchema = 13;
+const int _pageCaptureAll = 0x7F;
+
+// 64x32 plain light-grey RGB PNG matching Python's create._scene_thumbnail_png().
+const List<int> _sceneThumbnailPng = [
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0x2D, 0xFF, 0xE9,
+  0xD3, 0x00, 0x00, 0x00, 0x3F, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0xED, 0xCF, 0x31, 0x0D, 0x00,
+  0x30, 0x0C, 0xC0, 0xB0, 0xF2, 0x47, 0x36, 0x58, 0x05, 0xB1, 0xC3, 0xAA, 0x14, 0x23, 0x48, 0xE6,
+  0x1D, 0x37, 0x3A, 0xE0, 0x57, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03,
+  0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03,
+  0x5A, 0x03, 0xDA, 0x02, 0x59, 0x77, 0xC1, 0x0F, 0xFB, 0x62, 0x1F, 0x32, 0x00, 0x00, 0x00, 0x00,
+  0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+const List<int> _sceneAxesHeader = [
+  0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x01, 0, 0, 0, 0, 0,
+];
+
+const List<double> _sceneAxesDoubles = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+const List<int> _sceneTailFlags = [0x00, 0x00, 0x01, 0x01, 0x01];
+const List<int> _styleDeclPrefix = [
+  0xFF, 0xFF, 0x02, 0x00, 0x09, 0x00,
+  0x43, 0x53, 0x6B, 0x70, 0x53, 0x74, 0x79, 0x6C, 0x65,
+];
+
+class _StoredScene {
+  final String name;
+  final Point3 eye;
+  final Point3 target;
+  final Point3 up;
+  final bool perspective;
+  final double fov;
+  final double orthoHeight;
+  final List<int> hiddenLayers;
+
+  const _StoredScene({
+    required this.name,
+    required this.eye,
+    required this.target,
+    required this.up,
+    required this.perspective,
+    required this.fov,
+    required this.orthoHeight,
+    required this.hiddenLayers,
+  });
+}
+
+class _SceneBlock {
+  final List<int> data;
+  final int slotsUsed;
+  final int firstSceneSlot;
+  final int styleSlot;
+  final int styleClassSlot;
+  final int nextPid;
+
+  const _SceneBlock({
+    required this.data,
+    required this.slotsUsed,
+    required this.firstSceneSlot,
+    required this.styleSlot,
+    required this.styleClassSlot,
+    required this.nextPid,
+  });
+}
+
+List<int> _backrefBytes(int slot) {
+  if (slot < 0x7FFF) {
+    return _u16(slot);
+  }
+  return [..._u16(0x7FFF), ..._u32(slot)];
+}
+
+Point3 _defaultSceneUp(Point3 eye, Point3 target) {
+  final dx = target.$1 - eye.$1;
+  final dy = target.$2 - eye.$2;
+  final dz = target.$3 - eye.$3;
+  final len = sqrt(dx * dx + dy * dy + dz * dz);
+  if (!(len > 0.0) || !len.isFinite) {
+    throw SkpWriteError('scene camera eye and target coincide');
+  }
+  final nx = dx / len;
+  final ny = dy / len;
+  final nz = dz / len;
+  final ux = -nz * nx;
+  final uy = -nz * ny;
+  final uz = 1.0 - nz * nz;
+  final ulen = sqrt(ux * ux + uy * uy + uz * uz);
+  if (ulen < 1e-9) return (0.0, 1.0, 0.0);
+  return (ux / ulen, uy / ulen, uz / ulen);
+}
+
+void _checkNoUnpairedSurrogate(String text, String label) {
+  final units = text.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final code = units[i];
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      if (i + 1 >= units.length || units[i + 1] < 0xDC00 || units[i + 1] > 0xDFFF) {
+        throw SkpWriteError('$label is not valid text: unpaired UTF-16 surrogate');
+      }
+      i++;
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      throw SkpWriteError('$label is not valid text: unpaired UTF-16 surrogate');
+    }
+  }
+}
 
 /// Sentinel a CConstructionLine's start/end distance-parameter carries when
 /// unbounded in that direction - real SketchUp's own value, ground-truth
@@ -1536,6 +1642,70 @@ class _ArchiveWriter {
     buf.addAll(_f64(b));
     buf.addAll(_f64(c));
     buf.addAll(_f64(d));
+  }
+
+  (int, int, int) writeScenes(
+    List<_StoredScene> scenes,
+    List<int> rendering,
+    List<int> shadow,
+    List<int> styleObject,
+  ) {
+    var firstSceneSlot = 0;
+    var styleSlot = 0;
+    var styleClassSlot = 0;
+    for (var i = 0; i < scenes.length; i++) {
+      final sc = scenes[i];
+      final sceneSlot = _newOfKnownClass('CViewPage', schema: _viewPageSchema);
+      if (i == 0) firstSceneSlot = sceneSlot;
+      _preamble();
+      _writeStr(sc.name);
+      _writeStr('');
+      buf.addAll(_u32(_pageCaptureAll));
+      buf.addAll(_u16(0x8000 | ccameraSlot));
+      _alloc();
+      buf.addAll(
+        packCameraBody(
+          eye: sc.eye,
+          target: sc.target,
+          up: sc.up,
+          clipNear: 1.0,
+          clipFar: 1000.0,
+          perspective: sc.perspective,
+          fov: sc.fov,
+          orthoHeight: sc.orthoHeight,
+        ),
+      );
+      _null(); // no thumbnail CDib
+      buf.add(0);
+      buf.addAll(rendering);
+      if (i == 0) {
+        buf.addAll(styleObject);
+        styleClassSlot = _alloc();
+        styleSlot = _alloc();
+      } else {
+        _backref(styleSlot);
+      }
+      buf.addAll(const [0, 0, 0]);
+      buf.addAll(shadow);
+      buf.addAll(_sceneAxesHeader);
+      for (final v in _sceneAxesDoubles) {
+        buf.addAll(_f64(v));
+      }
+      buf.add(0);
+      buf.addAll(_u32(0)); // no hidden entities
+      buf.addAll(_u32(sc.hiddenLayers.length));
+      for (final handle in sc.hiddenLayers) {
+        _backref(handle);
+      }
+      buf.addAll(_u32(0)); // no section planes
+      buf.add(0x01);
+      buf.addAll(_f64(-1.0));
+      buf.addAll(_f64(-1.0));
+      buf.addAll(_sceneTailFlags);
+      buf.addAll(_u32(_sceneThumbnailPng.length));
+      buf.addAll(_sceneThumbnailPng);
+    }
+    return (firstSceneSlot, styleSlot, styleClassSlot);
   }
 
   /// Write one solid-color `CMaterial` record and return its slot.
@@ -3099,6 +3269,7 @@ class SkpBuilder implements GeometryHost {
   /// [materialsByName].
   final Map<String, int> layersByName = {};
   int _layerCount = 0;
+  final List<_StoredScene> _scenes = [];
 
   /// Deferred the same way as the layer writer: component definitions
   /// splice in after layers, before root-level geometry.
@@ -4282,6 +4453,146 @@ class SkpBuilder implements GeometryHost {
     _faceCount++; // reuses the "at least one root entity" check in toBytes
   }
 
+  /// Add a scene (SketchUp's Scenes tabs; a "page" in the SDK): a named
+  /// camera plus the layers (tags) it hides. Captures everything (flags
+  /// `0x7F`), keeps insertion order, and selects the first scene without
+  /// changing the model start camera.
+  void addScene(
+    String name,
+    Point3 eye,
+    Point3 target, {
+    Point3? up,
+    bool perspective = true,
+    double fov = 35.0,
+    double orthoHeight = 200.0,
+    Iterable<int> hiddenLayers = const [],
+  }) {
+    if (name.isEmpty) {
+      throw SkpWriteError('a scene needs a name');
+    }
+    _checkNoUnpairedSurrogate(name, 'scene name');
+    if (name.codeUnits.length >= 0xFF) {
+      throw SkpWriteError('scene name too long to encode (255 char limit)');
+    }
+    if (_scenes.any((s) => s.name == name)) {
+      throw SkpWriteError("a scene named '$name' already exists");
+    }
+    final known = layersByName.values.toSet();
+    final seen = <int>{};
+    final hidden = <int>[];
+    final unknown = <int>[];
+    for (final h in hiddenLayers) {
+      if (!known.contains(h)) {
+        unknown.add(h);
+      } else if (seen.add(h)) {
+        hidden.add(h);
+      }
+    }
+    if (unknown.isNotEmpty) {
+      throw SkpWriteError('hidden_layers has handles addLayer never returned: $unknown');
+    }
+    if (!eye.$1.isFinite ||
+        !eye.$2.isFinite ||
+        !eye.$3.isFinite ||
+        !target.$1.isFinite ||
+        !target.$2.isFinite ||
+        !target.$3.isFinite ||
+        !fov.isFinite ||
+        !orthoHeight.isFinite ||
+        (up != null && (!up.$1.isFinite || !up.$2.isFinite || !up.$3.isFinite))) {
+      throw SkpWriteError('scene camera values must be finite numbers');
+    }
+    final dx = target.$1 - eye.$1;
+    final dy = target.$2 - eye.$2;
+    final dz = target.$3 - eye.$3;
+    final dlen = sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(dlen > 0.0) || !dlen.isFinite) {
+      throw SkpWriteError('scene camera eye and target coincide');
+    }
+    final resolvedUp = up ?? _defaultSceneUp(eye, target);
+    final ulen = sqrt(
+      resolvedUp.$1 * resolvedUp.$1 +
+          resolvedUp.$2 * resolvedUp.$2 +
+          resolvedUp.$3 * resolvedUp.$3,
+    );
+    final cx = dy * resolvedUp.$3 - dz * resolvedUp.$2;
+    final cy = dz * resolvedUp.$1 - dx * resolvedUp.$3;
+    final cz = dx * resolvedUp.$2 - dy * resolvedUp.$1;
+    final clen = sqrt(cx * cx + cy * cy + cz * cz);
+    final denom = ulen > 1e-300 ? ulen : 1e-300;
+    if (clen <= 1e-9 * dlen * denom) {
+      throw SkpWriteError('scene up vector is zero or parallel to the view direction');
+    }
+    if (!(fov > 0.0 && fov < 180.0)) {
+      throw SkpWriteError('scene field of view must be between 0 and 180 degrees');
+    }
+    if (!(orthoHeight > 0.0)) {
+      throw SkpWriteError('scene ortho_height must be positive');
+    }
+    _scenes.add(
+      _StoredScene(
+        name: name,
+        eye: eye,
+        target: target,
+        up: resolvedUp,
+        perspective: perspective,
+        fov: fov,
+        orthoHeight: orthoHeight,
+        hiddenLayers: hidden,
+      ),
+    );
+  }
+
+  _SceneBlock _serializeScenes(
+    int firstSlot,
+    int nextPid,
+    List<int> patchedPrefix,
+    List<int> patchedTail,
+  ) {
+    final roOff = _doc.renderingOptionsOffset;
+    final roLen = _doc.renderingOptionsLen;
+    final shOff = _doc.shadowInfoTailRel;
+    final shLen = _doc.shadowInfoLen;
+    final styleEnd = _doc.styleTailRefs.$1;
+    final styleStart = _doc.styleObjectTailRel;
+    if (roOff + roLen > patchedPrefix.length ||
+        shOff + shLen > patchedTail.length ||
+        styleEnd - styleStart < _styleDeclPrefix.length) {
+      throw SkpWriteError('scaffold layout not as expected for scenes');
+    }
+    final rendering = patchedPrefix.sublist(roOff, roOff + roLen);
+    final shadow = patchedTail.sublist(shOff, shOff + shLen);
+    final styleObject = patchedTail.sublist(styleStart, styleEnd);
+    for (var i = 0; i < _styleDeclPrefix.length; i++) {
+      if (styleObject[i] != _styleDeclPrefix[i]) {
+        throw SkpWriteError('scaffold layout not as expected for scenes');
+      }
+    }
+    final sw = _ArchiveWriter(
+      nextSlot: firstSlot,
+      classSlot: const {},
+      nextPid: nextPid,
+      attrContainerSlot: _doc.attrContainerSlot,
+      attributeNamedSlot: _doc.attributeNamedSlot,
+      ccameraSlot: _doc.ccameraSlot,
+      dimFontPayload: _dimFontPayload,
+    );
+    final (firstSceneSlot, styleSlot, styleClassSlot) = sw.writeScenes(
+      _scenes,
+      rendering,
+      shadow,
+      styleObject,
+    );
+    return _SceneBlock(
+      data: sw.buf,
+      slotsUsed: sw.nextSlot - firstSlot,
+      firstSceneSlot: firstSceneSlot,
+      styleSlot: styleSlot,
+      styleClassSlot: styleClassSlot,
+      nextPid: sw.nextPid,
+    );
+  }
+
   /// Return the finished file's bytes.
   Uint8List toBytes() {
     if (_pendingGroups.isNotEmpty) {
@@ -4304,6 +4615,7 @@ class SkpBuilder implements GeometryHost {
     final geometryInitialSlot = _scaffoldNextSlot + materialShift + layerShift + definitionShift;
     final geometryShift = _geometryWriter!.nextSlot - geometryInitialSlot;
     final newRootCount = _origRootCount + _newEntityCount;
+    final totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
 
     final out = <int>[];
 
@@ -4323,9 +4635,26 @@ class SkpBuilder implements GeometryHost {
     if (_documentOptions != null) {
       _patchDocumentPrefix(prefix, _doc, _documentOptions!);
     }
+
+    final tail = List<int>.from(_data.sublist(_tailPos));
+    if (_documentOptions != null) {
+      _patchStyleItems(tail, _doc.savedStyleItemsTailRel, _doc.styleItemCount, _documentOptions!);
+      _patchStyleItems(tail, _doc.workingStyleItemsTailRel, _doc.styleItemCount, _documentOptions!);
+    }
+
+    _SceneBlock? sceneBlock;
+    if (_scenes.isNotEmpty) {
+      sceneBlock = _serializeScenes(
+        _scaffoldNextSlot + totalTailShift,
+        _nextPid(),
+        prefix,
+        tail,
+      );
+    }
+
     // The model's 64-bit next-persistent-ID counter: the next unused pid
     // after every section has allocated its entities.
-    _patchU64(prefix, _doc.pidCounterOffset, _nextPid());
+    _patchU64(prefix, _doc.pidCounterOffset, sceneBlock?.nextPid ?? _nextPid());
     out.addAll(prefix);
     out.addAll(_u32(_materialCount));
     out.addAll(_materialWriter.buf);
@@ -4363,18 +4692,51 @@ class SkpBuilder implements GeometryHost {
     out.addAll(_data.sublist(_rootCountPos + 4, _tailPos));
     out.addAll(_geometryWriter!.buf);
 
-    final tail = List<int>.from(_data.sublist(_tailPos));
-    if (_documentOptions != null) {
-      _patchStyleItems(tail, _doc.savedStyleItemsTailRel, _doc.styleItemCount, _documentOptions!);
-      _patchStyleItems(tail, _doc.workingStyleItemsTailRel, _doc.styleItemCount, _documentOptions!);
-    }
-    final totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
     final sortedRefs = List<int>.from(_doc.tailRefPositions)..sort();
-    var growth = 0;
-    for (final pos in sortedRefs) {
-      growth += _shiftRef(tail, pos + growth, totalTailShift);
+    final shifts = <int, int>{for (final pos in sortedRefs) pos: totalTailShift};
+    if (sceneBlock != null) {
+      for (final pos in _doc.fontTailRefs) {
+        shifts[pos] = (shifts[pos] ?? totalTailShift) + sceneBlock.slotsUsed;
+      }
+      final s0 = _doc.styleTailRefs.$1;
+      final s1 = _doc.styleTailRefs.$2;
+      final scaffoldStyle = _readU16At(_data, _tailPos + s0);
+      final scaffoldClass = _readU16At(_data, _tailPos + s1) & 0x7FFF;
+      shifts[s0] = sceneBlock.styleSlot - scaffoldStyle;
+      shifts[s1] = sceneBlock.styleClassSlot - scaffoldClass;
     }
-    out.addAll(tail);
+    var growth = 0;
+    var styleStart = _doc.styleObjectTailRel;
+    var styleEnd = 0;
+    for (final pos in sortedRefs) {
+      final here = pos + growth;
+      if (pos == _doc.styleTailRefs.$1) styleEnd = here;
+      growth += _shiftRef(tail, here, shifts[pos]!);
+      if (pos < _doc.styleObjectTailRel) styleStart = _doc.styleObjectTailRel + growth;
+    }
+    if (sceneBlock != null) {
+      final countPos = _doc.pageListTailRel + 4;
+      if (!(countPos + 6 <= styleStart &&
+          styleStart < styleEnd &&
+          tail[styleStart] == 0xFF &&
+          tail[styleStart + 1] == 0xFF)) {
+        throw SkpWriteError('scaffold style object not where expected');
+      }
+      for (var i = 0; i < 6; i++) {
+        if (tail[countPos + i] != 0) {
+          throw SkpWriteError('scaffold scene list is not empty where expected');
+        }
+      }
+      out.addAll(tail.sublist(0, countPos));
+      out.addAll(_u32(_scenes.length));
+      out.addAll(sceneBlock.data);
+      out.addAll(_backrefBytes(sceneBlock.firstSceneSlot));
+      out.addAll(tail.sublist(countPos + 6, styleStart));
+      out.addAll(_backrefBytes(sceneBlock.styleSlot));
+      out.addAll(tail.sublist(styleEnd));
+    } else {
+      out.addAll(tail);
+    }
     return Uint8List.fromList(out);
   }
 

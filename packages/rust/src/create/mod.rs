@@ -41,7 +41,7 @@ pub(crate) mod blank_document;
 pub(crate) mod geometry;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::PI;
 use std::fmt;
 use std::fs::{self, File};
@@ -51,8 +51,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 use archive::{
-    archive_uuid, detect_image_subtype, shift_ref, write_u32_at, ArcCurveParams, ArchiveWriter,
-    AttributeDictList, EdgeFlags, FaceSpec, IdSource, Placement, PutLe, TextureSource, Topology,
+    archive_uuid, backref_bytes, detect_image_subtype, read_u16_at, shift_ref, write_u32_at,
+    ArcCurveParams, ArchiveWriter, AttributeDictList, EdgeFlags, FaceSpec, IdSource, Placement,
+    PutLe, StoredScene, TextureSource, Topology,
 };
 use blank_document::pack_skfont_body;
 #[doc(hidden)]
@@ -267,6 +268,34 @@ pub struct SectionPlaneOptions {
     pub layer: Option<i32>,
     pub hidden: bool,
     pub locked: bool,
+}
+
+/// Camera and tag-visibility options for [`SkpBuilder::add_scene`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneOptions {
+    /// Camera up vector; `None` = world +Z made orthogonal to the view direction
+    /// (`+Y` when looking straight down).
+    pub up: Option<Point3>,
+    /// `false` for a parallel (orthographic) camera; `true` (default) for perspective.
+    pub perspective: bool,
+    /// Field of view in degrees for a perspective view (default `35.0`).
+    pub fov: f64,
+    /// Visible height in inches for a parallel view (default `200.0`).
+    pub ortho_height: f64,
+    /// Layer handles (from `add_layer`) hidden when this scene is active.
+    pub hidden_layers: Vec<i32>,
+}
+
+impl Default for SceneOptions {
+    fn default() -> Self {
+        Self {
+            up: None,
+            perspective: true,
+            fov: 35.0,
+            ortho_height: 200.0,
+            hidden_layers: Vec::new(),
+        }
+    }
 }
 
 /// Text placement and drawing properties; point/leader are in owner-local inches.
@@ -703,6 +732,7 @@ pub struct SkpBuilder {
     layer_writer: Option<ArchiveWriter>,
     layer_writer_start: i32,
     layer_count: i32,
+    scenes: Vec<StoredScene>,
 
     definition_writer: Option<ArchiveWriter>,
     definition_writer_start: i32,
@@ -1193,6 +1223,7 @@ impl SkpBuilder {
             layer_writer: None,
             layer_writer_start: 0,
             layer_count: 0,
+            scenes: Vec::new(),
             definition_writer: None,
             definition_writer_start: 0,
             definition_count: 0,
@@ -2308,6 +2339,103 @@ impl SkpBuilder {
         Ok(())
     }
 
+    /// Add a scene (SketchUp's Scenes tabs; a "page" in the SDK): a named camera plus the layers
+    /// (tags) it hides. Captures everything (flags `0x7F`), keeps insertion order, and selects the
+    /// first scene without changing the model start camera.
+    pub fn add_scene(
+        &mut self,
+        name: &str,
+        eye: Point3,
+        target: Point3,
+        options: &SceneOptions,
+    ) -> Result<(), SkpWriteError> {
+        if name.is_empty() {
+            return Err(SkpWriteError::new("a scene needs a name"));
+        }
+        if name.encode_utf16().count() >= 0xFF {
+            return Err(SkpWriteError::new(
+                "scene name too long to encode (255 char limit)",
+            ));
+        }
+        if self.scenes.iter().any(|s| s.name == name) {
+            return Err(SkpWriteError::new(format!(
+                "a scene named {name:?} already exists"
+            )));
+        }
+        let known: BTreeSet<i32> = self.layers_by_name.values().copied().collect();
+        let mut hidden = Vec::new();
+        for &h in &options.hidden_layers {
+            if !known.contains(&h) {
+                return Err(SkpWriteError::new(format!(
+                    "hidden_layers has handles add_layer never returned: [{h}]"
+                )));
+            }
+            if !hidden.contains(&h) {
+                hidden.push(h);
+            }
+        }
+        let finite_up = options.up.is_none_or(|u| u.iter().all(|v| v.is_finite()));
+        if !eye.iter().all(|v| v.is_finite())
+            || !target.iter().all(|v| v.is_finite())
+            || !options.fov.is_finite()
+            || !options.ortho_height.is_finite()
+            || !finite_up
+        {
+            return Err(SkpWriteError::new(
+                "scene camera values must be finite numbers",
+            ));
+        }
+        let dx = target[0] - eye[0];
+        let dy = target[1] - eye[1];
+        let dz = target[2] - eye[2];
+        let dlen = (dx * dx + dy * dy + dz * dz).sqrt();
+        if !dlen.is_finite() || dlen <= 0.0 {
+            return Err(SkpWriteError::new("scene camera eye and target coincide"));
+        }
+        let up = match options.up {
+            Some(u) => u,
+            None => {
+                let (nx, ny, nz) = (dx / dlen, dy / dlen, dz / dlen);
+                let (ux, uy, uz) = (-nz * nx, -nz * ny, 1.0 - nz * nz);
+                let ulen = (ux * ux + uy * uy + uz * uz).sqrt();
+                if ulen < 1e-9 {
+                    [0.0, 1.0, 0.0]
+                } else {
+                    [ux / ulen, uy / ulen, uz / ulen]
+                }
+            }
+        };
+        let ulen = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+        let cx = dy * up[2] - dz * up[1];
+        let cy = dz * up[0] - dx * up[2];
+        let cz = dx * up[1] - dy * up[0];
+        let clen = (cx * cx + cy * cy + cz * cz).sqrt();
+        if clen <= 1e-9 * dlen * ulen.max(1e-300) {
+            return Err(SkpWriteError::new(
+                "scene up vector is zero or parallel to the view direction",
+            ));
+        }
+        if !(options.fov > 0.0 && options.fov < 180.0) {
+            return Err(SkpWriteError::new(
+                "scene field of view must be between 0 and 180 degrees",
+            ));
+        }
+        if options.ortho_height <= 0.0 {
+            return Err(SkpWriteError::new("scene ortho_height must be positive"));
+        }
+        self.scenes.push(StoredScene {
+            name: name.to_owned(),
+            eye,
+            target,
+            up,
+            perspective: options.perspective,
+            fov: options.fov,
+            ortho_height: options.ortho_height,
+            hidden_layers: hidden,
+        });
+        Ok(())
+    }
+
     /// The finished file's bytes. Fails if nothing was added at the root level (a closed group
     /// counts) or a definition is still open while groups wait to be placed.
     pub fn to_bytes(&mut self) -> Result<Vec<u8>, SkpWriteError> {
@@ -2328,19 +2456,94 @@ impl SkpBuilder {
         let dshift = self.definition_shift();
         let geometry_shift =
             geometry.next_slot - (doc.scaffold_next_slot + mshift + lshift + dshift);
+        let total_tail_shift = mshift + lshift + dshift + geometry_shift;
         let data: &[u8] = &doc.data;
+
+        let mut prefix = data[..doc.material_count_pos].to_vec();
+        if let Some(guid) = &self.model_guid {
+            prefix[doc.model_guid_offset..doc.model_guid_offset + 16].copy_from_slice(guid);
+        }
+        if let Some(options) = &self.document_options {
+            patch_document_prefix(&mut prefix, doc, options);
+        }
+
+        let mut tail = data[doc.tail_pos..].to_vec();
+        if let Some(options) = &self.document_options {
+            patch_style_items(
+                &mut tail,
+                doc.saved_style_items_tail_rel,
+                doc.style_item_count,
+                options,
+            );
+            patch_style_items(
+                &mut tail,
+                doc.working_style_items_tail_rel,
+                doc.style_item_count,
+                options,
+            );
+        }
+
+        struct SceneBlock {
+            data: Vec<u8>,
+            slots_used: i32,
+            first_scene_slot: i32,
+            style_slot: i32,
+            style_class_slot: i32,
+            next_pid: u64,
+        }
+
+        let scene_block = if !self.scenes.is_empty() {
+            const STYLE_DECL_PREFIX: &[u8] = b"\xFF\xFF\x02\x00\x09\x00CSkpStyle";
+            let ro_off = doc.rendering_options_offset;
+            let ro_len = doc.rendering_options_len;
+            let sh_off = doc.shadow_info_tail_rel;
+            let sh_len = doc.shadow_info_len;
+            let st_start = doc.style_object_tail_rel;
+            let st_end = doc.style_tail_refs[0];
+            if ro_off + ro_len > prefix.len()
+                || sh_off + sh_len > tail.len()
+                || st_end < st_start
+                || !tail[st_start..st_end].starts_with(STYLE_DECL_PREFIX)
+            {
+                return Err(SkpWriteError::new(
+                    "scaffold layout not as expected for scenes",
+                ));
+            }
+            let first_slot = doc.scaffold_next_slot + total_tail_shift;
+            let mut sw = ArchiveWriter::with_doc(
+                first_slot,
+                HashMap::new(),
+                geometry.next_pid,
+                doc,
+                self.dim_font_payload.clone(),
+            );
+            let (first_scene_slot, style_slot, style_class_slot) = sw.write_scenes(
+                &self.scenes,
+                &prefix[ro_off..ro_off + ro_len],
+                &tail[sh_off..sh_off + sh_len],
+                &tail[st_start..st_end],
+            )?;
+            Some(SceneBlock {
+                slots_used: sw.next_slot - first_slot,
+                data: sw.buf,
+                first_scene_slot,
+                style_slot,
+                style_class_slot,
+                next_pid: sw.next_pid,
+            })
+        } else {
+            None
+        };
+
+        let pid_at = doc.pid_counter_offset;
+        let final_next_pid = scene_block
+            .as_ref()
+            .map_or(geometry.next_pid, |sb| sb.next_pid);
+        prefix[pid_at..pid_at + 8].copy_from_slice(&final_next_pid.to_le_bytes());
 
         let mut out =
             Vec::with_capacity(data.len() + self.material_writer.buf.len() + geometry.buf.len());
-        out.extend_from_slice(&data[..doc.material_count_pos]);
-        if let Some(guid) = &self.model_guid {
-            out[doc.model_guid_offset..doc.model_guid_offset + 16].copy_from_slice(guid);
-        }
-        if let Some(options) = &self.document_options {
-            patch_document_prefix(&mut out, doc, options);
-        }
-        let pid_at = doc.pid_counter_offset;
-        out[pid_at..pid_at + 8].copy_from_slice(&geometry.next_pid.to_le_bytes());
+        out.extend_from_slice(&prefix);
         out.put_u32(self.material_count as u32);
         out.extend_from_slice(&self.material_writer.buf);
 
@@ -2378,30 +2581,60 @@ impl SkpBuilder {
         // A shift that widens to the 6-byte escape form grows the tail buffer, pushing every
         // later position forward, so all are applied in ascending original offset while tracking
         // that growth.
-        let mut tail = data[doc.tail_pos..].to_vec();
-        if let Some(options) = &self.document_options {
-            patch_style_items(
-                &mut tail,
-                doc.saved_style_items_tail_rel,
-                doc.style_item_count,
-                options,
-            );
-            patch_style_items(
-                &mut tail,
-                doc.working_style_items_tail_rel,
-                doc.style_item_count,
-                options,
-            );
-        }
-        let total_tail_shift = mshift + lshift + dshift + geometry_shift;
         let mut actions: Vec<usize> = doc.tail_ref_positions.clone();
         actions.sort_unstable();
+        let mut shifts: HashMap<usize, i32> =
+            actions.iter().map(|&pos| (pos, total_tail_shift)).collect();
+        if let Some(sb) = &scene_block {
+            for &pos in &doc.font_tail_refs {
+                *shifts.entry(pos).or_insert(total_tail_shift) += sb.slots_used;
+            }
+            let s0 = doc.style_tail_refs[0];
+            let s1 = doc.style_tail_refs[1];
+            let scaffold_style = i32::from(read_u16_at(data, doc.tail_pos + s0));
+            let scaffold_class = i32::from(read_u16_at(data, doc.tail_pos + s1) & 0x7FFF);
+            shifts.insert(s0, sb.style_slot - scaffold_style);
+            shifts.insert(s1, sb.style_class_slot - scaffold_class);
+        }
         let mut growth = 0;
+        let mut style_start = doc.style_object_tail_rel;
+        let mut style_end = 0;
         for pos in actions {
             let here = pos + growth;
-            growth += shift_ref(&mut tail, here, total_tail_shift);
+            if pos == doc.style_tail_refs[0] {
+                style_end = here;
+            }
+            growth += shift_ref(&mut tail, here, shifts[&pos]);
+            if pos < doc.style_object_tail_rel {
+                style_start = doc.style_object_tail_rel + growth;
+            }
         }
-        out.extend_from_slice(&tail);
+        if let Some(sb) = scene_block {
+            let count_pos = doc.page_list_tail_rel + 4;
+            if !(count_pos + 6 <= style_start
+                && style_start < style_end
+                && tail[style_start] == 0xFF
+                && tail[style_start + 1] == 0xFF)
+            {
+                return Err(SkpWriteError::new(
+                    "scaffold style object not where expected",
+                ));
+            }
+            if tail[count_pos..count_pos + 6] != [0u8; 6] {
+                return Err(SkpWriteError::new(
+                    "scaffold scene list is not empty where expected",
+                ));
+            }
+            out.extend_from_slice(&tail[..count_pos]);
+            out.put_u32(self.scenes.len() as u32);
+            out.extend_from_slice(&sb.data);
+            out.extend_from_slice(&backref_bytes(sb.first_scene_slot));
+            out.extend_from_slice(&tail[count_pos + 6..style_start]);
+            out.extend_from_slice(&backref_bytes(sb.style_slot));
+            out.extend_from_slice(&tail[style_end..]);
+        } else {
+            out.extend_from_slice(&tail);
+        }
         Ok(out)
     }
 
