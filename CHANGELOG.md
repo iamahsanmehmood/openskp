@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: OpenUSD ASCII (`.usda`) export (`openskp.export.usd` and `openskp convert ... .usda`) (#731)
+
+- Added `openskp.export.usd` (`to_usda`, `export`, `UsdDocument`) and `.usda` support in `openskp convert` (documented in `docs/USD.md`), writing standard `#usda 1.0` directly with no external `pxr` dependency required:
+  - Emits triangulated `Mesh` prims (`metersPerUnit = 1`, `upAxis = "Y"`, vertex `normals`, `primvars:st` UVs, `doubleSided`, `extent`, `MaterialBindingAPI`, and float64 `double3 xformOp:translate` for baked meshes with non-zero per-mesh origin), `UsdPreviewSurface` shaders (linear sRGB `diffuseColor`, `metallic`, `roughness`, `opacity`, plus `UsdUVTexture` + `UsdPrimvarReader_float2` with `string inputs:varname = "st"` for textured materials and sidecar texture files), and deduplicated component prototypes under `class "_Prototypes"` placed via internal USD `prepend references` (`instanceable = true`) with float64 `matrix4d xformOp:transform` (including root-node per-mesh origin transforms).
+  - Verified with Blender 5.3.0's USD importer (`bpy.ops.wm.usd_import`) on writer-made instanced/translucent models, far-from-origin models (1 km nested/root and 3,000 km baked), and repository fixtures (`chair_and_table.skp`, `capilla_quiroz_v17.skp`, `SU_File.skp`), matching evaluated triangle counts (`72`, `24`, `12`, `704`, `939`, `104`), world bounds, collection instances, textures, and `UsdPreviewSurface` materials.
+
 ### Added — Python example: synthetic `.skp` dataset generator and notebook (#731)
 
 - Added `examples/python/synthetic_dataset.py`, a deterministic script that writes varied parametric models across four categories (`box`, `stairs`, `frame`, and `room`) in classic and 2021+ VFF formats with OpenSKP's writer, together with `labels.csv` and `manifest.jsonl` (categories, stratified train/val/test splits, parameters, and analytical solid volumes; `expected_solid_volume_cu_in` is the sum of each solid instance's volume matching `openskp.quantities()`, not the geometric union volume, so overlapping members such as frame diagonal braces meeting columns and beams are counted twice). Generated `.skp` files stay out of git; generating and verifying 200 models runs in a few seconds.

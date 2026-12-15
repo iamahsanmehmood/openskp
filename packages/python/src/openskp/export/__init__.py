@@ -8,6 +8,7 @@ into various output formats:
 * :mod:`openskp.export.json_export` — Full metadata JSON.
 * :mod:`openskp.export.dae` — COLLADA 1.4.1 (``.dae``) plus texture images.
 * :mod:`openskp.export.kmz` — Google Earth KMZ placed by the model's geo-location.
+* :mod:`openskp.export.usd` — OpenUSD ASCII (``.usda``) with ``UsdPreviewSurface`` materials and instanced references.
 
 Example::
 
@@ -25,6 +26,6 @@ Example::
 
 from __future__ import annotations
 
-from . import dae, dxf, glb, ifc, json_export, kmz, obj, ply, stl
+from . import dae, dxf, glb, ifc, json_export, kmz, obj, ply, stl, usd
 
-__all__ = ["dae", "dxf", "glb", "ifc", "json_export", "kmz", "obj", "ply", "stl"]
+__all__ = ["dae", "dxf", "glb", "ifc", "json_export", "kmz", "obj", "ply", "stl", "usd"]
