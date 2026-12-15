@@ -122,7 +122,7 @@ namespace OpenSkp.Tests
         {
             var capillaPath = FixturePath("capilla_quiroz_v17.skp");
             var sc = SkpFile.BuildScene(capillaPath);
-            Assert.Equal(20, sc.CurveSets.Count);
+            Assert.Equal(19, sc.CurveSets.Count);
             Assert.All(sc.CurveSets, cs =>
             {
                 Assert.Equal(2, cs.PointsM.Count);
@@ -131,11 +131,15 @@ namespace OpenSkp.Tests
             });
 
             var rootRuns = sc.CurveSets.Where(cs => cs.Path == "ROOT").ToList();
-            Assert.Equal(5, rootRuns.Count);
+            Assert.Equal(4, rootRuns.Count);
             Assert.Equal(
-                Enumerable.Range(1, 5).Select(i => $"Layer0_{i}").OrderBy(s => s),
+                Enumerable.Range(1, 4).Select(i => $"Layer0_{i}").OrderBy(s => s),
                 rootRuns.Select(cs => cs.Name).OrderBy(s => s));
             Assert.All(rootRuns, cs => Assert.True(cs.NameIsGenerated));
+
+            var scAll = SkpFile.BuildScene(capillaPath, new SkpParseOptions { IncludeHidden = true });
+            Assert.Equal(20, scAll.CurveSets.Count);
+            Assert.Equal(5, scAll.CurveSets.Count(cs => cs.Path == "ROOT"));
 
             var innerRuns = sc.CurveSets.Where(cs => cs.Path == "ROOT / puerta").ToList();
             Assert.Equal(15, innerRuns.Count);
@@ -150,11 +154,27 @@ namespace OpenSkp.Tests
             Assert.Empty(instOff.CurveResources);
             Assert.Null(instOff.SceneHierarchy.CurveResourceId);
 
-            var gondolaSc = SkpFile.BuildScene(FixturePath("gondola_v20.skp"));
+            var gondolaPath = FixturePath("gondola_v20.skp");
+            var gondolaSc = SkpFile.BuildScene(gondolaPath);
             Assert.Equal(
                 new[] { "Gondulas Laterais", "Layer0" },
                 gondolaSc.CurveSets.Select(cs => cs.Layer).Distinct().OrderBy(s => s));
-            Assert.Equal(57232, gondolaSc.CurveSets.Count(cs => cs.Layer == "Gondulas Laterais"));
+            Assert.Equal(5130, gondolaSc.CurveSets.Count);
+            Assert.Equal(5124, gondolaSc.CurveSets.Count(cs => cs.Layer == "Gondulas Laterais"));
+
+            var gondolaAll = SkpFile.BuildScene(gondolaPath, new SkpParseOptions { IncludeHidden = true });
+            Assert.Equal(57250, gondolaAll.CurveSets.Count);
+            Assert.Equal(57232, gondolaAll.CurveSets.Count(cs => cs.Layer == "Gondulas Laterais"));
+
+            var gondolaInst = SkpFile.BuildInstancedScene(gondolaPath);
+            Assert.Equal(3, gondolaInst.CurveResources.Count);
+            Assert.Equal(371, gondolaInst.CurveResources.Sum(r => r.Curves.Count));
+            Assert.Null(gondolaInst.SceneHierarchy.CurveResourceId);
+
+            var gondolaInstAll = SkpFile.BuildInstancedScene(gondolaPath, new SkpParseOptions { IncludeHidden = true });
+            Assert.Equal(4, gondolaInstAll.CurveResources.Count);
+            Assert.Equal(4105, gondolaInstAll.CurveResources.Sum(r => r.Curves.Count));
+            Assert.NotNull(gondolaInstAll.SceneHierarchy.CurveResourceId);
         }
 
         [Theory]
@@ -167,7 +187,7 @@ namespace OpenSkp.Tests
         {
             var bytes = File.ReadAllBytes(FixturePath(fixtureName));
             var model = SkpFile.Parse(bytes);
-            var instScene = SkpFile.BuildInstancedScene(bytes);
+            var instScene = SkpFile.BuildInstancedScene(bytes, new SkpParseOptions { IncludeHidden = true });
 
             bool checkedAny = false;
             foreach (var res in instScene.CurveResources)
@@ -199,6 +219,15 @@ namespace OpenSkp.Tests
                 {
                     Assert.Empty(def.LooseEdgeRuns());
                 }
+            }
+
+            var visScene = SkpFile.BuildInstancedScene(bytes);
+            foreach (var res in visScene.CurveResources)
+            {
+                var def = res.DefinitionId.HasValue ? model.Definitions[res.DefinitionId.Value] : model.Root;
+                int visibleRuns = SkpModel.LooseEdgeRuns(def)
+                    .Count(r => r.EdgeIds.All(eid => !def.Edges[eid].Hidden));
+                Assert.Equal(visibleRuns, res.Curves.Count);
             }
         }
 
@@ -274,6 +303,59 @@ namespace OpenSkp.Tests
             Assert.Equal("Wood", byId[nodes["OnLayer0"].CurveResourceId!].Curves[0].Layer);
             Assert.Equal("LayerA", byId[nodes["OnA"].CurveResourceId!].Curves[0].Layer);
             Assert.Equal("LayerB", byId[nodes["OnB"].CurveResourceId!].Curves[0].Layer);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void HiddenLooseEdges_OmittedByDefault_IncludedWithIncludeHidden(bool useVff)
+        {
+            byte[] bytes;
+            if (useVff)
+            {
+                var w = SkpCreate.NewVffFile();
+                VffComponentDefinitionBuilder dHid;
+                using (dHid = w.AddComponentDefinition("HiddenOnly"))
+                {
+                    dHid.AddPolyline(new (double, double, double)[] { (0, 0, 0), (5, 0, 0) }, hiddenEdges: true);
+                }
+                w.AddPolyline(new (double, double, double)[] { (0, 0, 0), (10, 0, 0) });
+                w.AddPolyline(new (double, double, double)[] { (0, 10, 0), (10, 10, 0) }, hiddenEdges: true);
+                w.AddPolyline(new (double, double, double)[] { (0, 20, 0), (10, 20, 0) }, softEdges: true);
+                w.AddPolyline(new (double, double, double)[] { (0, 30, 0), (10, 30, 0) }, smoothEdges: true);
+                w.AddInstance(dHid, name: "HiddenInst");
+                bytes = w.ToBytes();
+            }
+            else
+            {
+                var w = SkpCreate.NewFile();
+                ComponentDefinitionBuilder dHid;
+                using (dHid = w.AddComponentDefinition("HiddenOnly"))
+                {
+                    dHid.AddPolyline(new (double, double, double)[] { (0, 0, 0), (5, 0, 0) }, hiddenEdges: true);
+                }
+                w.AddPolyline(new (double, double, double)[] { (0, 0, 0), (10, 0, 0) });
+                w.AddPolyline(new (double, double, double)[] { (0, 10, 0), (10, 10, 0) }, hiddenEdges: true);
+                w.AddPolyline(new (double, double, double)[] { (0, 20, 0), (10, 20, 0) }, softEdges: true);
+                w.AddPolyline(new (double, double, double)[] { (0, 30, 0), (10, 30, 0) }, smoothEdges: true);
+                w.AddInstance(dHid, name: "HiddenInst");
+                bytes = w.ToBytes();
+            }
+
+            var sc = SkpFile.BuildScene(bytes);
+            var scAll = SkpFile.BuildScene(bytes, new SkpParseOptions { IncludeHidden = true });
+            Assert.Equal(3, sc.CurveSets.Count);
+            Assert.Equal(5, scAll.CurveSets.Count);
+
+            var inst = SkpFile.BuildInstancedScene(bytes);
+            var instAll = SkpFile.BuildInstancedScene(bytes, new SkpParseOptions { IncludeHidden = true });
+            Assert.Single(inst.CurveResources);
+            Assert.Equal(3, inst.CurveResources[0].Curves.Count);
+            Assert.Null(inst.SceneHierarchy.Children[0].CurveResourceId);
+
+            Assert.Equal(2, instAll.CurveResources.Count);
+            Assert.Equal(5, instAll.CurveResources.Sum(r => r.Curves.Count));
+            Assert.NotNull(instAll.SceneHierarchy.Children[0].CurveResourceId);
         }
     }
 }

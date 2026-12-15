@@ -2,6 +2,7 @@ import { GeometryBuilder } from './geometry';
 import { foldScale } from './transforms';
 
 export const INCHES_TO_M = 0.0254;
+const HIDDEN_EDGE = 0x01;
 const NON_DRAWABLE_EDGE_MASK = 0x01 | 0x08 | 0x10; // hidden | soft | smooth
 
 /**
@@ -147,7 +148,8 @@ export function orderCurveEdges(
  */
 export function chainLooseEdges(
   builder: GeometryBuilder,
-  respectVisibility = false
+  respectVisibility = false,
+  includeHidden = false
 ): LooseEdgeRun[] {
   if (builder.edges.size === 0) return [];
 
@@ -160,12 +162,13 @@ export function chainLooseEdges(
     }
   }
 
+  const skipMask = respectVisibility ? NON_DRAWABLE_EDGE_MASK : includeHidden ? 0 : HIDDEN_EDGE;
   const groups = new Map<number, number[]>();
   const runs: LooseEdgeRun[] = [];
   for (const [eid, [v1, v2]] of builder.edges.entries()) {
     if (used.has(eid)) continue;
     if (v1 === null || v2 === null || v1 === v2) continue;
-    if (respectVisibility && ((builder.edgeFlags.get(eid) ?? 0) & NON_DRAWABLE_EDGE_MASK) !== 0) {
+    if (skipMask !== 0 && ((builder.edgeFlags.get(eid) ?? 0) & skipMask) !== 0) {
       continue;
     }
     const cid = builder.edgeCurves.get(eid);
@@ -243,9 +246,10 @@ function resolveExplicitRunLayer(
 export function prepareDefinitionCurves(
   builder: GeometryBuilder,
   layerIdToName: Map<number, string>,
-  respectVisibility = false
+  respectVisibility = false,
+  includeHidden = false
 ): PreparedDefCurves {
-  const rawRuns = chainLooseEdges(builder, respectVisibility);
+  const rawRuns = chainLooseEdges(builder, respectVisibility, includeHidden);
   if (rawRuns.length === 0) return { runs: [] };
 
   const runs: PreparedCurveRun[] = [];

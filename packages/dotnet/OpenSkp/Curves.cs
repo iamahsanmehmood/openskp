@@ -44,6 +44,7 @@ namespace OpenSkp
     internal static class Curves
     {
         public const double InchesToM = 0.0254;
+        private const int EdgeHidden = 0x01;
 
         public static double Round6(double x)
         {
@@ -212,7 +213,9 @@ namespace OpenSkp
             return runs;
         }
 
-        public static List<LooseEdgeRun> ChainLooseEdges(GeometryBuilder builder)
+        public static List<LooseEdgeRun> ChainLooseEdges(
+            GeometryBuilder builder,
+            bool includeHidden = false)
         {
             if (builder.Edges.Count == 0)
             {
@@ -241,6 +244,10 @@ namespace OpenSkp
                 long eid = kv.Key;
                 var (v1, v2) = kv.Value;
                 if (used.Contains(eid) || !v1.HasValue || !v2.HasValue || v1.Value == v2.Value)
+                {
+                    continue;
+                }
+                if (!includeHidden && builder.EdgeFlags.TryGetValue(eid, out var ef) && (ef & EdgeHidden) != 0)
                 {
                     continue;
                 }
@@ -340,9 +347,10 @@ namespace OpenSkp
 
         public static PreparedDefCurves PrepareDefinitionCurves(
             GeometryBuilder builder,
-            Dictionary<long, string> layerIdToName)
+            Dictionary<long, string> layerIdToName,
+            bool includeHidden = false)
         {
-            var rawRuns = ChainLooseEdges(builder);
+            var rawRuns = ChainLooseEdges(builder, includeHidden);
             if (rawRuns.Count == 0)
             {
                 return new PreparedDefCurves();

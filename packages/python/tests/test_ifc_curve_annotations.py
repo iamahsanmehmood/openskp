@@ -312,15 +312,20 @@ class TestNoSilentTruncation:
         assert len(model.by_type("IfcRelContainedInSpatialStructure")) == 1
 
     def test_a_real_files_curve_sets_arrive_intact(self):
-        # capilla's 20 loose-edge runs: 5 at the model root, 15 inside the
-        # "puerta" component. None of them is a proven arc, so they stay
-        # polylines - asserted, so this test cannot pass by finding arcs that
-        # are not there.
+        # capilla's 20 loose-edge runs: 5 at the model root (1 hidden, 4 visible)
+        # and 15 inside the "puerta" component. Default build_scene omits the
+        # hidden loose edge (19); include_hidden=True restores all 20.
         text = to_ifc(SkpFile.open(str(CAPILLA)).build_scene())
         _assert_ids_are_dense(text)
-        assert text.count("IFCANNOTATION(") == 20
-        assert text.count("IFCPOLYLINE(") == 20
+        assert text.count("IFCANNOTATION(") == 19
+        assert text.count("IFCPOLYLINE(") == 19
         assert "IFCINDEXEDPOLYCURVE(" not in text
+
+        text_all = to_ifc(SkpFile.open(str(CAPILLA)).build_scene(include_hidden=True))
+        _assert_ids_are_dense(text_all)
+        assert text_all.count("IFCANNOTATION(") == 20
+        assert text_all.count("IFCPOLYLINE(") == 20
+        assert "IFCINDEXEDPOLYCURVE(" not in text_all
 
 
 class TestClassifierArity:

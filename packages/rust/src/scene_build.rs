@@ -624,10 +624,11 @@ impl<'a> Baker<'a> {
         path: &str,
     ) {
         let p = self.p;
+        let include_hidden = self.o.include_hidden;
         let prepared = self
             .prepared_curves
             .entry(defid)
-            .or_insert_with(|| prepare_def_curves(p, b));
+            .or_insert_with(|| prepare_def_curves(p, b, include_hidden));
         if prepared.runs.is_empty() {
             return;
         }

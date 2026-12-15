@@ -433,7 +433,11 @@ class InstancedSceneBuilder {
       final prepKey = defId ?? -1;
       var prepared = preparedCurvesCache[prepKey];
       if (prepared == null) {
-        prepared = prepareDefinitionCurves(builder, layerIdToName);
+        prepared = prepareDefinitionCurves(
+          builder,
+          layerIdToName,
+          includeHidden: options?.includeHidden ?? false,
+        );
         preparedCurvesCache[prepKey] = prepared;
       }
       if (prepared.runs.isEmpty) {

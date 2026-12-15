@@ -1568,12 +1568,12 @@ class SkpFile:
                 the colour of the face's tag, in one double-sided set, as
                 openskp did up to 1.6.0. A file whose face colours can't be
                 read (SketchUp 3) always uses the tag colour.
-            include_hidden: Also bake faces and group/component placements
-                that carry SketchUp's own *Hide* flag. Off by default:
-                SketchUp does not draw them, so a hidden reference plane or
-                a hidden copy of a group would otherwise show up in every
-                export. Tag (layer) visibility is separate and unchanged:
-                see :attr:`Scene.layer_hidden`.
+            include_hidden: Also bake faces, loose edges, and group/component
+                placements that carry SketchUp's own *Hide* flag. Off by
+                default: SketchUp does not draw them, so a hidden reference
+                plane, hidden loose edge, or hidden copy of a group would
+                otherwise show up in every export. Tag (layer) visibility is
+                separate and unchanged: see :attr:`Scene.layer_hidden`.
 
         Returns:
             A populated :class:`openskp.scene.Scene`.
@@ -1630,9 +1630,10 @@ class SkpFile:
                 :meth:`build_scene`.
             unpainted_faces: ``"style"`` (the default) or ``"tag"``; see
                 :meth:`build_scene`.
-            include_hidden: Also emit faces inside each mesh resource that
-                carry SketchUp's own *Hide* flag (off by default). Hidden
-                group/component placements always remain in
+            include_hidden: Also emit faces inside each mesh resource and
+                loose edges inside each curve resource that carry SketchUp's
+                own *Hide* flag (off by default). Hidden group/component
+                placements always remain in
                 :attr:`InstancedScene.scene_hierarchy` with
                 :attr:`InstancedNode.hidden` set to ``True``.
 

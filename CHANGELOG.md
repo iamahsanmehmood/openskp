@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prevents the #853 overstated-definition-count guard from breaking out early when a pre-2021 file lists a previously serialized nested component definition as a back-reference in the top-level definition list (which previously caused `implausible root entity count` failures or silently truncated root entities), while preserving overstated-count handling (#853) and leaving all existing fixtures unchanged.
 - Added SketchUp 7 back-reference (`legacy_v7_def_backref.skp`) and overstated-count (`legacy_v7_def_overcount_r12.skp`) fixtures and regression tests (including the `0x7FFF + u32` big-index form) across all six languages.
 
+### Fixed — All six languages: omit hidden loose edges from scenes by default
+
+- Gave hidden loose edges (edges carrying SketchUp's `Hide` flag, bit `0x01`) the same visibility rule as hidden faces in `build_scene` (`curve_sets`) and `build_instanced_scene` (`curve_resources`) across Python, TypeScript, .NET, Dart, C++, and Rust: omitted by default and included when `include_hidden` / `includeHidden` / `IncludeHidden` is set (and downstream IFC export and the Rust WASM viewer follow automatically via `curve_sets`; visible, soft, and smooth non-hidden loose edges are unchanged, and TypeScript's opt-in `respectEdgeVisibility` continues to filter `soft`/`smooth` as well).
+- **Changed results:** `Scene.curve_sets`, `InstancedScene.curve_resources`, and IFC `IfcAnnotation` exports omit hidden loose edges by default (`gondola_v20.skp`: 371 of 4,105 definition-level loose edges and 5,130 of 57,250 baked runs; `capilla_quiroz_v17.skp`: 19 of 20); pass `include_hidden=True` / `includeHidden: true` / `IncludeHidden = true` to include them. Visible loose edges are unchanged.
+
 ### Fixed — All six languages: use the first `CFaceTextureCoords` record on classic faces
 
 - Stopped after the first `CFaceTextureCoords` child in a classic (pre-2021) face's attribute container across Python, TypeScript, .NET, Dart, C++, and Rust (`legacy.*`), matching SketchUp's C library and our 2021+ VFF reader instead of overwriting with trailing duplicate texture coordinate records.
