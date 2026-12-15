@@ -88,7 +88,8 @@ namespace OpenSkp
     public sealed class GlbPrimitive
     {
         /// <summary>Flat [x, y, z, x, y, z, ...] vertex positions, in
-        /// metres, Y-up.</summary>
+        /// metres, Y-up, relative to <see cref="Origin"/>. Add <see cref="Origin"/>
+        /// (or call <see cref="Scene.WorldPositions"/>) for world coordinates.</summary>
         public float[] Positions { get; set; } = Array.Empty<float>();
 
         /// <summary>Flat [x, y, z, ...] vertex normals, matching Positions

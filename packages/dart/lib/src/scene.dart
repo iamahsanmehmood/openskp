@@ -101,7 +101,9 @@ class MeshMetadata {
 /// color from one flattened scene-graph position. Ready to hand straight
 /// to a GLB/glTF exporter or any other renderer.
 class GlbPrimitive {
-  /// Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up.
+  /// Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up,
+  /// relative to [origin]. Add [origin] (or call [worldPositions]) for world
+  /// coordinates.
   final List<double> positions;
 
   /// Flat [x, y, z, ...] vertex normals, matching positions 1:1.

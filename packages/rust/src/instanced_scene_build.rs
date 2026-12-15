@@ -195,6 +195,7 @@ struct Instancer<'a> {
     material_index_by_key: BTreeMap<GroupKey, usize>,
     mesh_resources: Vec<InstancedMeshResource>,
     resource_index_by_key: HashMap<String, usize>,
+    resource_origin_by_id: HashMap<String, [f64; 3]>,
     curve_resources: Vec<InstancedCurveResource>,
     curve_resource_id_by_key: HashMap<String, Option<String>>,
     prepared_local_curves: HashMap<Option<EntityId>, Vec<LocalCurveTemplate>>,
@@ -397,6 +398,8 @@ impl<'a> Instancer<'a> {
             origin: resource_origin,
         });
         self.resource_index_by_key.insert(key, index);
+        self.resource_origin_by_id
+            .insert(id.clone(), resource_origin);
         Ok(Some(id))
     }
 
@@ -583,8 +586,8 @@ impl<'a> Instancer<'a> {
             }
 
             if let Some(ref rid) = node.mesh_resource_id {
-                if let Some(res) = self.mesh_resources.iter().find(|r| &r.id == rid) {
-                    node.mesh_origin = res.origin;
+                if let Some(&origin) = self.resource_origin_by_id.get(rid) {
+                    node.mesh_origin = origin;
                 }
                 if crate::scene::is_non_zero_origin(node.mesh_origin) {
                     // The resource's positions are relative to mesh_origin, so the
@@ -648,6 +651,7 @@ pub fn build_instanced_scene_raw(
         material_index_by_key: BTreeMap::new(),
         mesh_resources: Vec::new(),
         resource_index_by_key: HashMap::new(),
+        resource_origin_by_id: HashMap::new(),
         curve_resources: Vec::new(),
         curve_resource_id_by_key: HashMap::new(),
         prepared_local_curves: HashMap::new(),
@@ -666,8 +670,8 @@ pub fn build_instanced_scene_raw(
 
     let root_mesh_origin = root_mesh_resource_id
         .as_deref()
-        .and_then(|rid| inst.mesh_resources.iter().find(|r| r.id == rid))
-        .map_or([0.0; 3], |r| r.origin);
+        .and_then(|rid| inst.resource_origin_by_id.get(rid).copied())
+        .unwrap_or([0.0; 3]);
     let root_matrix = if crate::scene::is_non_zero_origin(root_mesh_origin) {
         if !root_children.is_empty() {
             let undo = translation4([

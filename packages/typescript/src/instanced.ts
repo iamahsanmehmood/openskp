@@ -44,7 +44,8 @@ import {
  * SketchUp-space (inches, Z-up) values are never exposed on this type.
  */
 export interface LocalPrimitive {
-  /** Flat [x, y, z, ...] positions in DEFINITION-LOCAL space, metres, Y-up. */
+  /** Flat [x, y, z, ...] positions in DEFINITION-LOCAL space, metres, Y-up, relative to
+   * the owning {@link InstancedMeshResource.origin} (already folded into placing nodes' matrices). */
   positions: Float32Array;
   /** Flat [x, y, z, ...] local-space vertex normals, matching `positions` 1:1.
    *

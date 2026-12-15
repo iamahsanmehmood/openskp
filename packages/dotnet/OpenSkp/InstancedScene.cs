@@ -17,7 +17,7 @@ namespace OpenSkp
     /// scale placements correct without a per-instance normal copy.</summary>
     public sealed class LocalPrimitive
     {
-        /// <summary>Flat <c>[x, y, z, ...]</c> vertex positions in definition-local metres (glTF Y-up).</summary>
+        /// <summary>Flat <c>[x, y, z, ...]</c> vertex positions in definition-local metres (glTF Y-up), relative to the owning <see cref="InstancedMeshResource.Origin"/> (already folded into placing nodes' matrices).</summary>
         public float[] Positions { get; set; } = Array.Empty<float>();
         /// <summary>Flat <c>[nx, ny, nz, ...]</c> local vertex normals matching <see cref="Positions"/> 1:1.</summary>
         public float[] Normals { get; set; } = Array.Empty<float>();

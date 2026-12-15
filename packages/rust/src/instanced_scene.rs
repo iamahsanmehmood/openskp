@@ -11,6 +11,9 @@ use crate::scene::{CurveArc, GltfMaterial, SceneTexture};
 /// Y-up). Normal transformation is deferred to the consumer's node transform.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LocalPrimitive {
+    /// Flat `[x, y, z, ...]` positions in definition-local metres, Y-up,
+    /// relative to the owning [`InstancedMeshResource::origin`] (already folded
+    /// into placing nodes' matrices).
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
     pub uvs: Vec<f32>,

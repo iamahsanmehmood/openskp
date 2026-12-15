@@ -201,6 +201,7 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
   };
 
   std::map<std::string, std::size_t> resource_index_by_key;
+  std::unordered_map<std::string, std::array<double, 3>> resource_origin_by_id;
   ByteContentKeyer byte_keyer;
 
   // Identity of a mesh resource: (definition, effective fallback color,
@@ -398,6 +399,7 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
     const auto index = scene.mesh_resources.size();
     resource_index_by_key.emplace(key, index);
     const auto id = resource.id;
+    resource_origin_by_id.emplace(id, resource_origin);
     scene.mesh_resources.push_back(std::move(resource));
     return id;
   };
@@ -513,11 +515,9 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
       }
 
       if (node.mesh_resource_id) {
-        for (const auto& res : scene.mesh_resources) {
-          if (res.id == *node.mesh_resource_id) {
-            node.mesh_origin = res.origin;
-            break;
-          }
+        auto origin_it = resource_origin_by_id.find(*node.mesh_resource_id);
+        if (origin_it != resource_origin_by_id.end()) {
+          node.mesh_origin = origin_it->second;
         }
         if (is_non_zero_origin(node.mesh_origin)) {
           // The resource's positions are relative to mesh_origin, so the node
@@ -559,11 +559,9 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
 
   std::array<double, 3> root_mesh_origin{0.0, 0.0, 0.0};
   if (root_mesh_resource_id) {
-    for (const auto& res : scene.mesh_resources) {
-      if (res.id == *root_mesh_resource_id) {
-        root_mesh_origin = res.origin;
-        break;
-      }
+    auto origin_it = resource_origin_by_id.find(*root_mesh_resource_id);
+    if (origin_it != resource_origin_by_id.end()) {
+      root_mesh_origin = origin_it->second;
     }
   }
   auto root_matrix = kIdentityGltf;

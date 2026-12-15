@@ -49,6 +49,8 @@ struct MeshMetadata {
 };
 
 struct GlbPrimitive {
+  /// Flat [x, y, z, ...] vertex positions in metres, Y-up, relative to
+  /// `origin`. Add `origin` (or call `world_positions()`) for world space.
   std::vector<float> positions;
   std::vector<float> normals;
   // Flat [u, v, u, v, ...] texture coordinates, matching positions 1:1.

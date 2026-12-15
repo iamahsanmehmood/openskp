@@ -30,6 +30,9 @@ import 'transforms.dart';
 /// which is what keeps mirrored/non-uniform-scale placements correct
 /// without a per-instance normal copy.
 class LocalPrimitive {
+  /// Flat [x, y, z, ...] positions in definition-local metres, Y-up, relative
+  /// to the owning [InstancedMeshResource.origin] (already folded into placing
+  /// nodes' matrices).
   final List<double> positions;
   final List<double> normals;
   final List<double> uvs;

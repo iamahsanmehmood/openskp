@@ -705,6 +705,8 @@ y_m =  z_inches × 0.0254
 z_m = -y_inches × 0.0254
 ```
 
+Meshes further than 100 m from the origin store float32 `positions` relative to a float64 per-mesh `origin`; add `origin` back (or use the `world_positions` / `worldPositions` / `WorldPositions` helper) when drawing or reading raw positions.
+
 The scene graph's `position_mm` fields (`InstanceNode`/`MeshMetadata`) use
 the same axis swap but **millimeters** (`× 25.4`) instead, since they're
 metadata for placement/inspection rather than renderer-facing vertex data.

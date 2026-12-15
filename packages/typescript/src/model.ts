@@ -649,7 +649,8 @@ export interface MeshMetadata {
  * sharing a single resolved color from one flattened scene-graph position.
  * Ready to hand straight to a GLB/glTF exporter or any other renderer. */
 export interface GlbPrimitive {
-  /** Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up. */
+  /** Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up, relative to {@link origin}.
+   * Add `origin` (or call {@link worldPositions}) for world coordinates. */
   positions: Float32Array;
   /** Flat [x, y, z, ...] vertex normals, matching `positions` 1:1. */
   normals: Float32Array;

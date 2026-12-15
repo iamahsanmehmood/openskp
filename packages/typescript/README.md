@@ -205,12 +205,18 @@ SketchUp stores geometry in **inches on a Z-up** axis system. Both scene
 builders convert to **metres on glTF's Y-up** axes, applying the same
 `(x, y, z) -> (x, z, -y)` swap, so:
 
+- `GlbPrimitive.positions` are in metres, Y-up, relative to `GlbPrimitive.origin`
+  (zero within 100 m of the origin); add `origin` (or call `worldPositions(prim)`)
+  when reading raw positions, or set your mesh/node translation from `origin` when
+  drawing.
 - `LocalPrimitive.positions` / `normals` are in metres, Y-up, and in
-  **definition-local space** — no instance transform applied.
+  **definition-local space** relative to `InstancedMeshResource.origin` (already
+  folded into each placing `InstancedNode.matrix`) — no instance transform applied.
 - `InstancedNode.matrix` is a 16-element **column-major glTF matrix**, in
   metres, Y-up, and is **relative to its parent**. Compose the chain by
   walking the tree, exactly as glTF does. The root node's matrix is the
-  identity.
+  identity (or translates by its `meshOrigin` when loose root geometry sits
+  further than 100 m from the origin).
 - `InstancedNode.positionMm` is the one exception: it is the node's
   **absolute** position in **millimetres on SketchUp's Z-up** axes, kept in
   that frame so it matches the baked path's `InstanceNode.positionMm`

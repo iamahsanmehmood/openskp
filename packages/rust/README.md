@@ -47,7 +47,9 @@ Both containers are read: VFF (SketchUp 2021+) and the classic MFC `CArchive` (S
 
 STL contains only the front winding of each SketchUp face, including faces painted differently on
 each side; STL does not carry colour. GLB and the colour-capable OBJ, PLY, DXF, IFC and Fragments
-exports retain separately painted sides.
+exports retain separately painted sides. When drawing or reading `GlbPrimitive::positions` directly,
+add `prim.origin` (or call `openskp::world_positions(&prim)`) because meshes further than 100 m
+from the origin store `f32` positions relative to an `f64` `origin`.
 
 `build_scene` / `build_instanced_scene`, as well as `GlbOptions::new().with_textures(true)` and
 `InstancedGlbOptions::new().with_textures(true)`, bake colorized PNG textures in-tree on top of

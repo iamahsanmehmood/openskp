@@ -55,6 +55,8 @@ pub struct MeshMetadata {
 /// One triangulated, world-space mesh (metres, glTF Y-up).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GlbPrimitive {
+    /// Flat `[x, y, z, ...]` vertex positions in metres, Y-up, relative to
+    /// `origin`. Add `origin` (or call [`world_positions`]) for world space.
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
     /// Flat `[u, v, ...]` texture coordinates matching positions 1:1.

@@ -168,7 +168,8 @@ class GlbPrimitive:
 
     Attributes:
         positions: Flat [x, y, z, x, y, z, ...] vertex positions, in
-            metres, Y-up.
+            metres, Y-up, relative to :attr:`origin`. Add ``origin`` (or call
+            :func:`world_positions`) for world coordinates.
         normals: Flat [x, y, z, ...] vertex normals, matching *positions*
             1:1.
         uvs: Flat [u, v, u, v, ...] texture coordinates, matching

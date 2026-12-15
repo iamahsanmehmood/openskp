@@ -24,6 +24,9 @@ namespace openskp {
 /// which is what keeps mirrored/non-uniform-scale placements correct
 /// without a per-instance normal copy.
 struct LocalPrimitive {
+  /// Flat [x, y, z, ...] positions in definition-local metres, Y-up, relative
+  /// to the owning `InstancedMeshResource::origin` (already folded into
+  /// placing nodes' matrices).
   std::vector<float> positions;
   std::vector<float> normals;
   std::vector<float> uvs;
