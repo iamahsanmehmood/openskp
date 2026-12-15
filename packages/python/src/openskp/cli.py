@@ -157,8 +157,11 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     if ext != ".kmz" and (any(v is not None for v in geo_args) or args.heading is not None):
         print("Error: --latitude/--longitude/--heading only apply to .kmz output", file=sys.stderr)
         return 1
-    if ext != ".glb" and (args.textures or args.instanced):
-        print("Error: --textures/--instanced only apply to .glb output", file=sys.stderr)
+    if ext != ".glb" and (args.textures or args.instanced or args.single_surface):
+        print(
+            "Error: --textures/--instanced/--single-surface only apply to .glb output",
+            file=sys.stderr,
+        )
         return 1
     if (args.latitude is None) != (args.longitude is None):
         print("Error: pass both --latitude and --longitude", file=sys.stderr)
@@ -191,7 +194,13 @@ def _cmd_convert(args: argparse.Namespace) -> int:
             # Metres, glTF's own unit, so any glTF reader opens the model at
             # the right size (openskp#817). The API default is still "mm".
             exporter = instanced_glb if args.instanced else glb
-            exporter.export(skp, str(dst), units="m", textures=args.textures)
+            exporter.export(
+                skp,
+                str(dst),
+                units="m",
+                textures=args.textures,
+                single_surface=args.single_surface,
+            )
         elif ext == ".json":
             from .export import json_export
 
@@ -461,6 +470,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--instanced", action="store_true",
         help="Store each component's mesh once and place it with transforms, "
         "instead of a copy for every placement",
+    )
+    gltf.add_argument(
+        "--single-surface", action="store_true",
+        help="Write each face once with the front's paint, double-sided "
+        "(front wins where front and back differ; avoids overlapping back faces in path tracers such as Blender Cycles)",
     )
     convert_parser.set_defaults(func=_cmd_convert)
 
