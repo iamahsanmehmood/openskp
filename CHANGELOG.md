@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Web viewer & TypeScript: single-sided material culling and mirrored component winding
+
+- Updated `examples/web-viewer/viewer.js` to respect each glTF material's `doubleSided` flag (`doubleSided ? THREE.DoubleSide : THREE.FrontSide`) instead of forcing `THREE.DoubleSide` on every material, so the unpainted back-side primitive of a front-painted face no longer covers the front paint (matching `packages/rust/viewer`).
+- Fixed `buildScene()` in `packages/typescript/src/model.ts` to flip triangle winding (`indices[1] <-> indices[2]`) and transform normals with the signed cofactor matrix (inverse-transpose, matching C++ `scene.cpp` and Rust `scene_build.rs`) when a placed instance's accumulated transform has negative determinant (mirrored components), so mirrored painted components show their front paint and outward lighting instead of grey back faces under single-sided culling. Added regression test `packages/typescript/tests/mirrored-component-winding.test.ts` and updated `tests/helpers/flatten-instanced.ts` to match glTF's mirrored winding convention.
+- Fixed a gender typo in `README.es.md` (`una [buen primer issue]` -> `un [buen primer issue]`).
+- **Changed results:** the web viewer now displays front paint cleanly on single-sided faces (including mirrored components), and TypeScript's `buildScene()` emits outward-wound triangles and cofactor-transformed normals on mirrored (`det < 0`) and non-uniformly scaled instances; unmirrored uniform-scale meshes are unchanged.
+
 ### Added — Python: generated-model evaluation kit (`openskp.evaluate_model` and `openskp evaluate`) (#731)
 
 - Added `openskp.evaluate_model(candidate, reference=None, *, num_points=2048, seed=0, include_hidden=False, units="m", f_score_threshold=None)` (`EvaluationReport`, `ModelMetrics`, `ComponentReuseSummary`, `ReferenceComparison`) and CLI `openskp evaluate <file> [--reference <ref>] [--json] [--units m|in] [--points N] [--seed S] [--f-threshold FLOAT] [--include-hidden]`.

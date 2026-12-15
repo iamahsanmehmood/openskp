@@ -1588,6 +1588,13 @@ export function buildSceneFromParsed(
         const uvs = new Float32Array(group.localVerts.length * 2);
         const vertexNormalsAccum = group.normalsAccum;
 
+        const m0 = currentMatrix[0], m1 = currentMatrix[1], m2 = currentMatrix[2];
+        const m3 = currentMatrix[3], m4 = currentMatrix[4], m5 = currentMatrix[5];
+        const m6 = currentMatrix[6], m7 = currentMatrix[7], m8 = currentMatrix[8];
+        const matDet = m0 * (m4 * m8 - m5 * m7) - m1 * (m3 * m8 - m5 * m6) + m2 * (m3 * m7 - m4 * m6);
+        const mirrored = matDet < 0;
+        const normSign = mirrored ? -1 : 1;
+
         for (let i = 0; i < group.localVerts.length; i++) {
           const w = worldVerts[i];
           positions[i * 3] = w[0] - ox;
@@ -1615,9 +1622,19 @@ export function buildSceneFromParsed(
           const normLen = Math.sqrt(rawNorm[0] ** 2 + rawNorm[1] ** 2 + rawNorm[2] ** 2);
           const n = normLen > 1e-6 ? [rawNorm[0] / normLen, rawNorm[1] / normLen, rawNorm[2] / normLen] : [0, 0, 1];
 
-          const nx = currentMatrix[0] * n[0] + currentMatrix[1] * n[1] + currentMatrix[2] * n[2];
-          const ny = currentMatrix[3] * n[0] + currentMatrix[4] * n[1] + currentMatrix[5] * n[2];
-          const nz = currentMatrix[6] * n[0] + currentMatrix[7] * n[1] + currentMatrix[8] * n[2];
+          // Use the cofactor matrix signed by det(M) (inverse-transpose, matching
+          // C++ scene.cpp / Rust scene_build.rs) so non-uniformly scaled and
+          // mirrored components keep outward surface normals.
+          let nx: number, ny: number, nz: number;
+          if (matDet !== 0) {
+            nx = normSign * ((m4 * m8 - m5 * m7) * n[0] + (m5 * m6 - m3 * m8) * n[1] + (m3 * m7 - m4 * m6) * n[2]);
+            ny = normSign * ((m2 * m7 - m1 * m8) * n[0] + (m0 * m8 - m2 * m6) * n[1] + (m1 * m6 - m0 * m7) * n[2]);
+            nz = normSign * ((m1 * m5 - m2 * m4) * n[0] + (m2 * m3 - m0 * m5) * n[1] + (m0 * m4 - m1 * m3) * n[2]);
+          } else {
+            nx = m0 * n[0] + m1 * n[1] + m2 * n[2];
+            ny = m3 * n[0] + m4 * n[1] + m5 * n[2];
+            nz = m6 * n[0] + m7 * n[1] + m8 * n[2];
+          }
 
           const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
           if (l > 1e-6) {
@@ -1631,11 +1648,13 @@ export function buildSceneFromParsed(
           }
         }
 
+        // Flip triangle winding for mirrored instances (det < 0) so single-sided
+        // front faces stay CCW-outward after the transform is baked away.
         const indices = new Uint32Array(group.localFaces.length * 3);
         for (let i = 0; i < group.localFaces.length; i++) {
           indices[i * 3] = group.localFaces[i][0];
-          indices[i * 3 + 1] = group.localFaces[i][1];
-          indices[i * 3 + 2] = group.localFaces[i][2];
+          indices[i * 3 + 1] = group.localFaces[i][mirrored ? 2 : 1];
+          indices[i * 3 + 2] = group.localFaces[i][mirrored ? 1 : 2];
         }
 
         const materialIndex = getMaterialIndex(

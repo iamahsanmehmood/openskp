@@ -51,7 +51,7 @@ Lo mismo en [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 
 **⭐ Si OpenSKP te sirve, [dale una estrella](https://github.com/iamahsanmehmood/openskp). Así otras personas lo encuentran.**
 
-**¿Quieres ayudar?** Empieza por una [buen primer issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) o pregunta en [Discusiones](https://github.com/iamahsanmehmood/openskp/discussions).
+**¿Quieres ayudar?** Empieza por un [buen primer issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) o pregunta en [Discusiones](https://github.com/iamahsanmehmood/openskp/discussions).
 
 [Inicio rápido](#-inicio-rápido) · [Funciones](#-funciones) · [Complementos](#-complementos-para-blender-y-freecad) · [Hecho con IA](#-hecho-con-ia-también) · [Destacado](#-destacado) · [En producción](#-en-producción) · [Hecho con OpenSKP](#-hecho-con-openskp) · [Documentación](#-documentación) · [Cómo contribuir](#-cómo-contribuir)
 
