@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `InstancedCurveResource` has a new field `origin` (`Origin` in .NET): the offset its points are relative to, the same value as `InstancedNode.mesh_origin` on the nodes that place it, and zero for everything closer than 100 m.
 - **Changed results:** `curve_resources` of definitions more than 100 m from their own origin, and of geometry loose in the model more than 100 m out. Everything else, and `build_scene()`, is unchanged.
 - Added `far_loose_edges_2017.skp` and the same test in all six languages: every loose edge and arc of the instanced scene is where `build_scene()` puts it.
+
 ### Added — Rust: layer ids on the model (`Layer.id`, `layers_by_id()`, `layer_by_id()`) (#933, #896)
 
 - `Layer` gains `id: Option<EntityId>`, the layer id that `Face::layer_id`, `Edge::layer_id` and the other entities' layer ids name, and `SkpModel` gains `layers_by_id()` and `layer_by_id(id)`, matching Python's `Layer.id` and `SkpModel.layers_by_id`. Before this a Rust caller could not turn a layer id into its layer: the table was private.
