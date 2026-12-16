@@ -48,7 +48,7 @@ and C++ (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob
   and JSON — all written from scratch, no third-party CAD/BIM SDK involved.
   The DXF writer is verified against real desktop AutoCAD, not just lenient
   DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ, placed on
-  the globe from the model's own SketchUp geo-location.
+  the globe from the model's own SketchUp geo-location, and OpenUSD (`.usda`).
 - **Streaming / low-memory parsing** — peak memory is bounded by the
   largest single definition, not the whole file.
 - **Structured observability** — opt-in progress reporting and
@@ -205,15 +205,20 @@ openskp diff before.skp after.skp --json
 openskp quantities model.skp --by tag --output quantities.csv
 openskp quantities model.skp --by material --json
 
+# Check a generated model by itself, or against a reference
+openskp evaluate generated.skp
+openskp evaluate generated.skp --reference truth.skp --json
+
 # Build deterministic JSONL + per-model .npz arrays (+ models.parquet if openskp[parquet] is installed)
 openskp dataset build ./skp_models ./out_dataset
 openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
 
-# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, or .kmz (inferred from extension)
+# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, .kmz, or .usda (inferred from extension)
 openskp convert model.skp output.glb                           # metres, glTF's own unit
 openskp convert model.skp output.glb --textures --instanced    # embed textures, share component meshes
 openskp convert model.skp output.obj
 openskp convert model.skp output.ifc
+openskp convert model.skp output.usda           # OpenUSD, components as shared prototypes
 openskp convert model.skp output.kmz            # geo-located model
 openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
 ```
@@ -231,6 +236,8 @@ For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_data
 `openskp.diff("before.skp", "after.skp")` returns a `DiffReport` listing added, removed and changed definitions, placements, materials and tags. It matches them by content, not by internal IDs, so two saves of the same model compare cleanly even after a resave to another SketchUp version — see [docs/DIFF.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DIFF.md).
 
 `openskp.quantities("model.skp", by="tag")` returns a `QuantitiesReport` with world-space face areas (matching SketchUp's own), volumes of closed solids, instance counts and edge lengths per tag, component or material, written as CSV or JSON; every placement it could not treat as a solid is listed with the reason — see [docs/QUANTITIES.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/QUANTITIES.md).
+
+`openskp.evaluate_model("generated.skp", reference="truth.skp")` returns an `EvaluationReport`: whether the file opens, closed solids, area, volume, size and component reuse, and against a reference the box overlap and surface distances — see [docs/EVALUATION.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/EVALUATION.md). `openskp.build_face_graph` and `openskp.sample_point_cloud` give NumPy-ready face graphs and labelled point clouds — see [docs/FACE_GRAPH_AND_POINT_CLOUDS.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/FACE_GRAPH_AND_POINT_CLOUDS.md). OpenUSD export is `openskp.export.usd` — see [docs/USD.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/USD.md).
 
 ## Writing
 
@@ -418,7 +425,7 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.materials` | Material and layer XML parsing |
 | `openskp.metadata` | Dynamic properties and scene hierarchy |
 | `openskp.transforms` | 3D matrix transforms and coordinate conversion |
-| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, JSON, COLLADA, and KMZ exporters |
+| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, JSON, COLLADA, KMZ, and OpenUSD exporters |
 | `openskp.create` | Writer — build new `.skp` files from scratch |
 | `openskp.create_vff` | Writer — build new VFF (SketchUp 2021+) files |
 | `openskp.edit` | Load an existing legacy `.skp` file and rebuild it as a new writer |
@@ -430,6 +437,8 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.repair` | Write a repaired copy of a damaged 2021+ file and report what could not be fixed (`repair`) |
 | `openskp.diff` | Compare two models by content (`diff`, `DiffReport`) |
 | `openskp.quantities` | Areas, volumes, lengths and counts per tag, component or material (`quantities`, `QuantitiesReport`) |
+| `openskp.build_face_graph`, `openskp.sample_point_cloud` | Face adjacency graphs and seeded, labelled point clouds |
+| `openskp.evaluate_model` | Measure a generated model by itself or against a reference (`EvaluationReport`) |
 
 ## Requirements
 

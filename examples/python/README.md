@@ -47,9 +47,9 @@ folder). `synthetic_dataset.ipynb` generates the dataset into a temporary
 directory by default and loads it with `openskp.quantities`,
 `openskp.build_face_graph`, and `openskp.sample_point_cloud`.
 
-`build_face_graph` and `sample_point_cloud` require the release after `1.9.0`.
-Until that release is published, install from a clone of this repository by
-running the following from the repository root:
+`build_face_graph` and `sample_point_cloud` require openskp `1.10.0` or newer.
+To run the notebook from a clone of this repository, run the following from the
+repository root:
 
 ```bash
 pip install ./packages/python jupyter

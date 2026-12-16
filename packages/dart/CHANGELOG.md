@@ -5,6 +5,25 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+## 1.10.0
+
+- **Files from before 2021 that 1.9.0 could not open, or opened with most of the
+  model missing, read again** (a component list that refers back to a nested
+  component).
+- **Mirrored components face the right way:** `buildScene()` and every export made
+  from it turn their triangles and normals outwards.
+- **Far from the origin, millimetres stay:** meshes more than 100 m away store
+  `positions` relative to `origin`; use `worldPositions` for world coordinates.
+  New fields: `origin` on `GlbPrimitive`, `MeshMetadata` and
+  `InstancedMeshResource`, and `meshOrigin` on `InstancedNode`.
+- **Hidden lines stay hidden:** loose edges hidden in SketchUp are left out of scenes
+  and IFC export, like hidden faces; `ParseOptions(includeHidden: true)` brings them
+  back.
+- 2019 and 2020 files with more than 32,766 objects and tag line styles open.
+- A classic face that carries several texture positions uses the first, as
+  SketchUp does.
+- **Writer:** adding thousands of polylines is many times faster.
+
 ## 1.9.0
 
 - **COLLADA and Google Earth export:** `toDae`, `toKmzBytes` and `exportKmz` write `.dae` (COLLADA

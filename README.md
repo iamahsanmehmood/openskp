@@ -63,7 +63,7 @@ OpenSKP is an open-source toolkit for SketchUp (`.skp`) files, built entirely th
 
 - **Read** SketchUp 2021+ files and the classic ones from SketchUp 3 to 2020 ([known exceptions](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometry, materials and textures, components, tags, scenes, dimensions and attributes.
 - **Write** real, editable models from scratch, or extend an existing file with `open_existing()`: `create()` and `open_existing()` save files in the SketchUp 2017 classic format in every language, and Python, TypeScript, .NET and Rust also write SketchUp 2021+ files (`create_vff()`, `createVff()`, `SkpCreate.NewVffFile()`). No writer needs a file made by SketchUp: the empty document is built in code. See [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) and [how each writer is checked](docs/LANGUAGE_PARITY.md#writer-validation).
-- **Convert** to GLB, OBJ, STL, PLY, DXF, IFC4, COLLADA (`.dae`), Google Earth KMZ and JSON without a CAD or BIM SDK; also to and from Fragments (`.frag`). See [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities).
+- **Convert** to GLB, OBJ, STL, PLY, DXF, IFC4, COLLADA (`.dae`), Google Earth KMZ and JSON without a CAD or BIM SDK, and to OpenUSD (`.usda`) in Python; also to and from Fragments (`.frag`). See [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities).
 - **Clean up and check** files: remove unused components, materials and tags with `purge`, fix damaged 2021+ files with `repair` (Python and TypeScript); report a model's health, compare two files, and take off quantities (Python). See [Purge](docs/PURGE.md), [Repair](docs/REPAIR.md), [Health](docs/HEALTH.md), [Diff](docs/DIFF.md) and [Quantities](docs/QUANTITIES.md).
 - **Generate code** that rebuilds a model, for example as a start for an AI coding agent or to compare two models as text. See [Generating code from a file](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
 
@@ -81,15 +81,16 @@ Python, TypeScript, .NET, Dart and C++ are published packages; Rust is in this r
 - **People who work with model data**: build [machine-learning datasets](docs/DATASET.md) from folders of models, or [check and clean](docs/PROVENANCE.md) what a file says about where it has been before sharing it.
 - **AI coding agents**, which can build real SketchUp models [with nothing but the writer API](#-built-by-ai-too).
 
-### New in 1.9.0
+### New in 1.10.0
 
-- **Clean up and fix files**: `openskp purge` removes unused components, materials, tags, styles and thumbnails, and `openskp repair` fixes damaged 2021+ files and says plainly what it cannot fix. Both are in Python and TypeScript (`npx openskp purge|repair`) and give the same bytes.
-- **Understand a model** (Python): `openskp info --health`, `openskp diff` between two files, and `openskp quantities` (areas, volumes, lengths and counts per tag, component or material, with face areas that match SketchUp's own).
-- **Write SketchUp 2021+ files in four languages**: .NET (`SkpCreate.NewVffFile()`) and Rust (`create_vff()`) join Python and TypeScript.
-- **COLLADA (`.dae`) and Google Earth KMZ export** in all six languages.
-- **More files open and look right**: SketchUp 3 to 5 files with component thumbnails, classic images from before 2014, classic scenes saved by SketchUp 2025; hard edges keep sharp normals everywhere, and meshes far from the origin keep their millimetres (Python).
+- **Fixes for 1.9.0**: some files from before 2021 failed to open or lost most of their model, and components nested far from the origin could land in the wrong place. If you read classic files with 1.9.0, please update.
+- **Right way round, and exact**: mirrored components face outwards in scenes and every export, and meshes far from the origin keep their millimetres, now in all six languages.
+- **OpenUSD export** (Python): `openskp convert model.skp out.usda`, with components as shared prototypes.
+- **For machine learning and generated models** (Python): face graphs, labelled point clouds, and `openskp evaluate` to score a generated model.
+- **Section planes**: Python and Rust tell which plane cuts, for the model and for each scene; Rust now reads the planes of 2021+ files.
+- **Web viewer**: "Check & Clean" finds damage and unused content in a 2021+ file, right in the browser.
 
-Everything, with the upgrade notes: [CHANGELOG.md](CHANGELOG.md#190--2026-12-14--all-5-languages) · [release notes](https://openskp.com/release-notes.html#v1-9-0).
+Everything, with the upgrade notes: [CHANGELOG.md](CHANGELOG.md#1100--2026-12-16--all-5-languages) · [release notes](https://openskp.com/release-notes.html#v1-10-0).
 
 ---
 
@@ -239,13 +240,13 @@ Each add-on has its own guide, changelog and issue tracker in its repository; pl
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ Available | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ Source package | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-All five published languages are on **1.9.0** as of the 2026-12-14 synchronized
+All five published languages are on **1.10.0** as of the 2026-12-16 synchronized
 release, and the Rust package in this repository carries the same version. The
 version number is the same, the capability nearly so: Python, TypeScript, .NET
 and Rust also write SketchUp 2021+ files; Python and TypeScript have a command
 line (`openskp info` / `convert`) and `purge` / `repair`; Python alone has the
-health report, `diff`, `quantities`, the dataset builder, the provenance report
-and `openskp scrub`. A few smaller differences are listed below. All five parse both the modern VFF (2021+)
+health report, `diff`, `quantities`, `evaluate`, face graphs and point clouds,
+OpenUSD export, the dataset builder, the provenance report and `openskp scrub`. A few smaller differences are listed below. All five parse both the modern VFF (2021+)
 and classic MFC (SketchUp 3–2020) `.skp` containers, and support the same
 opt-in scene-baking (`buildScene()`) and observability APIs. Full detail
 on what differs between languages, and which real SketchUp file versions
@@ -255,7 +256,7 @@ actually parse today, is in the section right below.
 
 ## 🔀 Feature Support by Language
 
-The main features across the five published languages and Rust — ✅ in 1.9.0,
+The main features across the five published languages and Rust — ✅ in 1.10.0,
 🔶 partial (see the cell), ❌ not yet ported. Rust is in this repository at the
 same version and is used by git tag. Full detail in
 **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — this is the condensed
@@ -269,7 +270,8 @@ version.
 | Attribute dictionaries on instances, faces, definitions and the model (Dynamic Components), every value type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Attribute dictionaries in the JSON export (Python also in a GLB sidecar) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes, texts, dimensions, construction lines and points | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Section planes of 2021+ files | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Section planes of 2021+ files | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Which section plane cuts, for the model and for each scene (2021+ files) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Scene baking, instancing-preserving scenes, recoloured textures tinted | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Loose-edge curves (structural framing) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer (`create()`): materials, tags, definitions, groups, faces, curves, images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -280,10 +282,12 @@ version.
 | Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: units, tag visibility, property sets, classification; curves and arcs as annotations | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Export: COLLADA (`.dae`) and Google Earth KMZ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Export: OpenUSD (`.usda`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fragments (`.frag`) export and import** ([details](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | Command line (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
 | Health report (`openskp info --health`), `openskp diff`, and `openskp quantities` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Dataset builder, provenance report, and `openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Face graphs, labelled point clouds, and `openskp evaluate` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge` / `openskp purge`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Repair damaged 2021+ `.skp` files (`repair` / `openskp repair`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
@@ -928,6 +932,9 @@ The full source for each topic also lives here as plain Markdown:
 | [Repair Damaged Files](docs/REPAIR.md) | Rebuild cut ZIP archive directories, recompute `model.dat` container sizes and `0063` high words, and recompute the VFF header integrity word on damaged 2021+ `.skp` files without modifying the input (`repair`, `RepairResult`, `openskp repair`) |
 | [Semantic Diff](docs/DIFF.md) | What changed between two `.skp` files, matched by content rather than internal IDs (`diff`, `DiffReport`, `openskp diff`) |
 | [Quantity Takeoff](docs/QUANTITIES.md) | Face areas, solid volumes, instance counts and edge lengths per tag, component or material, as CSV or JSON (`quantities`, `QuantitiesReport`, `openskp quantities`) |
+| [OpenUSD Export](docs/USD.md) | Write `.usda` files with shared component prototypes, without `pxr` (`openskp.export.usd`, `openskp convert model.skp out.usda`) |
+| [Face Graphs and Point Clouds](docs/FACE_GRAPH_AND_POINT_CLOUDS.md) | Face adjacency graphs and seeded, labelled point clouds for machine learning (`build_face_graph`, `sample_point_cloud`) |
+| [Evaluating Generated Models](docs/EVALUATION.md) | Check a generated model by itself or against a reference (`evaluate_model`, `openskp evaluate`) |
 | [Binary Format Spec](docs/BINARY_FORMAT.md) | Reverse-engineered VFF / TLV format documentation |
 | [Architecture](docs/ARCHITECTURE.md) | Library design, memory model, and module structure |
 | [API Design](docs/API_DESIGN.md) | Cross-platform API quick reference |

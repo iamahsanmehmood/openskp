@@ -349,7 +349,7 @@ differs is only naming, per each language's own convention:
 | Dart | ✅ | ✅ `exportGlb` | ✅ `exportObj` | ✅ `exportStl` | ✅ `exportPly` | ✅ `toDxf` / `exportDxf` | ✅ `toIfc` / `exportIfc` | ✅ `toJson` (in-memory only) |
 | C++ | ✅ | ✅ `export_glb` | ✅ `export_obj` | ✅ `export_stl` | ✅ `export_ply` | ✅ `to_dxf` / `export_dxf` | ✅ `to_ifc` / `export_ifc` | ✅ `export_json` |
 
-Every language, Rust included, also writes COLLADA 1.4.1 (`.dae`, textures written beside it) and Google Earth KMZ (placed from the model's own geo-location, or one you pass): Python `openskp.export.dae` / `openskp.export.kmz`, TypeScript `toDAE` / `exportDAE` and `toKMZBytes` / `exportKMZ`, .NET `DaeExport.ExportDae` and `KmzExport.ExportKmz`, Dart `toDae` / `exportDae` and `toKmzBytes` / `exportKmz`, C++ and Rust `to_dae` / `export_dae` and `to_kmz_bytes` / `export_kmz`.
+Every language, Rust included, also writes COLLADA 1.4.1 (`.dae`, textures written beside it) and Google Earth KMZ (placed from the model's own geo-location, or one you pass): Python `openskp.export.dae` / `openskp.export.kmz`, TypeScript `toDAE` / `exportDAE` and `toKMZBytes` / `exportKMZ`, .NET `DaeExport.ExportDae` and `KmzExport.ExportKmz`, Dart `toDae` / `exportDae` and `toKmzBytes` / `exportKmz`, C++ and Rust `to_dae` / `export_dae` and `to_kmz_bytes` / `export_kmz`. Python also writes OpenUSD (`.usda`, `openskp.export.usd`, see [USD.md](USD.md)).
 
 All five languages provide built-in converters for GLB, OBJ, STL, PLY, DXF 3D, IFC4 (BIM), and JSON metadata; file-writing (not just in-memory bytes/objects) is included for every format in every language, with two exceptions: TypeScript's GLB export and TypeScript/.NET/Dart's JSON export are in-memory only (see below for both). Below is the Python conversion example:
 
@@ -1025,9 +1025,8 @@ faithfully reproduced for that specific file - per-edge flags collapsed
 to a per-face approximation, a projected/distorted texture falling back
 to the default projection, a colorized (tinted) material variant losing
 its tint, section planes/text/dimensions not carried over on replay (the
-writer can now *create* new text/dimension entities via `add_text`/
-`add_dimension`, just not reproduce existing ones from the source file;
-section planes still have no writer support at all), and
+writer can *create* new ones via `add_section_plane`/`add_text`/
+`add_dimension`, just not reproduce existing ones from the source file), and
 an original circle/arc's curve grouping (this project's reader doesn't
 preserve it, so it round-trips as a plain straight-edged face) - see
 [`openskp/edit.py`](../packages/python/src/openskp/edit.py)'s own
