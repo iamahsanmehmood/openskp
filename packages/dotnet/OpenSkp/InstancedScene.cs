@@ -459,7 +459,8 @@ namespace OpenSkp
                 long prepKey = defId ?? -1L;
                 if (!preparedCurvesCache.TryGetValue(prepKey, out var prepared))
                 {
-                    prepared = Curves.PrepareDefinitionCurves(builder, layerIdToName);
+                    prepared = Curves.PrepareDefinitionCurves(
+                        builder, layerIdToName, includeHidden: options?.IncludeHidden == true);
                     preparedCurvesCache[prepKey] = prepared;
                 }
                 if (prepared.Runs.Count == 0)

@@ -52,7 +52,7 @@ def test_matches_build_instanced_scenes_curve_resources(fixture_name):
     typed_model = typed.parse()
 
     instanced = SkpFile.open(path)
-    instanced_scene = instanced.build_instanced_scene()
+    instanced_scene = instanced.build_instanced_scene(include_hidden=True)
 
     definitions_by_id = dict(typed_model.definitions)
     definitions_by_id["ROOT"] = typed_model.root
@@ -87,6 +87,19 @@ def test_matches_build_instanced_scenes_curve_resources(fixture_name):
         # silently skipped as if the test found nothing to check.
         for definition in list(typed_model.definitions.values()) + [typed_model.root]:
             assert loose_edge_runs(definition) == []
+
+    # Default build_instanced_scene() omits hidden loose edges while leaving
+    # visible loose edges unchanged.
+    visible_scene = SkpFile.open(path).build_instanced_scene()
+    for resource in getattr(visible_scene, "curve_resources", None) or []:
+        definition = definitions_by_id.get(resource.definition_id)
+        assert definition is not None
+        visible_edge_count = sum(
+            1
+            for edge_ids, _vids, _closed in loose_edge_runs(definition)
+            if not any(definition.edges[eid].hidden for eid in edge_ids)
+        )
+        assert len(resource.curves) == visible_edge_count
 
 
 def test_edge_layer_and_curve_id_are_populated_when_the_file_has_them():

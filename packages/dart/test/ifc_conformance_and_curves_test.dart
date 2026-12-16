@@ -231,10 +231,15 @@ void main() {
       expect(RegExp(r'^#\d+=IFCARCINDEX\(', multiLine: true).hasMatch(arcText),
           isFalse);
 
-      final capillaIfc =
-          toIfc(SkpFile.open('test/fixtures/capilla_quiroz_v17.skp').buildScene());
+      final capilla = SkpFile.open('test/fixtures/capilla_quiroz_v17.skp');
+      final capillaIfc = toIfc(capilla.buildScene());
       _assertIdsAreDense(capillaIfc);
-      expect(RegExp(r'=IFCANNOTATION\(').allMatches(capillaIfc).length, equals(20));
+      expect(RegExp(r'=IFCANNOTATION\(').allMatches(capillaIfc).length, equals(19));
+
+      final capillaIfcAll =
+          toIfc(capilla.buildScene(const ParseOptions(includeHidden: true)));
+      _assertIdsAreDense(capillaIfcAll);
+      expect(RegExp(r'=IFCANNOTATION\(').allMatches(capillaIfcAll).length, equals(20));
 
       final arcsIfc =
           toIfc(SkpFile.open('test/fixtures/arcs_2021.skp').buildScene());

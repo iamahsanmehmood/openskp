@@ -337,33 +337,49 @@ fn build_scene(name: &str) -> openskp::Scene {
 
 #[test]
 fn a_classic_file_bakes_its_loose_edges() {
-    let sc = build_scene("capilla_quiroz_v17.skp");
-    assert_eq!(sc.curve_sets.len(), 20);
+    let skp = SkpFile::open(fixture("capilla_quiroz_v17.skp")).unwrap();
+    let sc = skp.build_scene(&ParseOptions::default()).unwrap();
+    assert_eq!(sc.curve_sets.len(), 19);
     assert!(sc.curve_sets.iter().all(|cs| cs.points_m.len() == 2));
     assert!(sc
         .curve_sets
         .iter()
         .all(|cs| !cs.closed && cs.arc.is_none()));
+
+    let sc_all = skp
+        .build_scene(&ParseOptions::new().with_include_hidden(true))
+        .unwrap();
+    assert_eq!(sc_all.curve_sets.len(), 20);
 }
 
 // Root-level loose geometry has no name in the file: it is named from its
 // layer and a sequence number, flagged as generated.
 #[test]
 fn root_runs_are_named_from_layer_and_sequence() {
-    let sc = build_scene("capilla_quiroz_v17.skp");
+    let skp = SkpFile::open(fixture("capilla_quiroz_v17.skp")).unwrap();
+    let sc = skp.build_scene(&ParseOptions::default()).unwrap();
     let root: Vec<_> = sc
         .curve_sets
         .iter()
         .filter(|cs| cs.path == "ROOT")
         .collect();
-    assert_eq!(root.len(), 5);
+    assert_eq!(root.len(), 4);
     let mut names: Vec<&str> = root.iter().map(|cs| cs.name.as_str()).collect();
     names.sort();
-    assert_eq!(
-        names,
-        ["Layer0_1", "Layer0_2", "Layer0_3", "Layer0_4", "Layer0_5"]
-    );
+    assert_eq!(names, ["Layer0_1", "Layer0_2", "Layer0_3", "Layer0_4"]);
     assert!(root.iter().all(|cs| cs.name_is_generated));
+
+    let sc_all = skp
+        .build_scene(&ParseOptions::new().with_include_hidden(true))
+        .unwrap();
+    assert_eq!(
+        sc_all
+            .curve_sets
+            .iter()
+            .filter(|cs| cs.path == "ROOT")
+            .count(),
+        5
+    );
 }
 
 #[test]
@@ -380,20 +396,58 @@ fn runs_inside_a_component_keep_the_real_name() {
         .all(|cs| cs.name == "puerta" && cs.definition_name == "puerta" && !cs.name_is_generated));
 }
 
-// gondola's layer 43 resolves to "Gondulas Laterais" and 1102 of its edges
-// sit on it.
+// gondola's layer 43 resolves to "Gondulas Laterais". Hidden loose edges are
+// omitted by default (5,130 baked / 371 instanced) and included with
+// include_hidden (57,250 baked / 4,105 instanced).
 #[test]
 fn an_edge_layer_reaches_the_curve_set() {
-    let sc = build_scene("gondola_v20.skp");
+    let skp = SkpFile::open(fixture("gondola_v20.skp")).unwrap();
+    let sc = skp.build_scene(&ParseOptions::default()).unwrap();
     let layers: BTreeSet<&str> = sc.curve_sets.iter().map(|cs| cs.layer.as_str()).collect();
     assert_eq!(layers, BTreeSet::from(["Gondulas Laterais", "Layer0"]));
+    assert_eq!(sc.curve_sets.len(), 5130);
     assert_eq!(
         sc.curve_sets
             .iter()
             .filter(|cs| cs.layer == "Gondulas Laterais")
             .count(),
+        5124
+    );
+
+    let inc_hidden = ParseOptions::new().with_include_hidden(true);
+    let sc_all = skp.build_scene(&inc_hidden).unwrap();
+    assert_eq!(sc_all.curve_sets.len(), 57250);
+    assert_eq!(
+        sc_all
+            .curve_sets
+            .iter()
+            .filter(|cs| cs.layer == "Gondulas Laterais")
+            .count(),
         57232
     );
+
+    let inst = skp.build_instanced_scene(&ParseOptions::default()).unwrap();
+    assert_eq!(inst.curve_resources.len(), 3);
+    assert_eq!(
+        inst.curve_resources
+            .iter()
+            .map(|r| r.curves.len())
+            .sum::<usize>(),
+        371
+    );
+    assert!(inst.scene_hierarchy.curve_resource_id.is_none());
+
+    let inst_all = skp.build_instanced_scene(&inc_hidden).unwrap();
+    assert_eq!(inst_all.curve_resources.len(), 4);
+    assert_eq!(
+        inst_all
+            .curve_resources
+            .iter()
+            .map(|r| r.curves.len())
+            .sum::<usize>(),
+        4105
+    );
+    assert!(inst_all.scene_hierarchy.curve_resource_id.is_some());
 }
 
 // A VFF file's loose edges (counts cross-checked against the Python
@@ -447,7 +501,7 @@ fn a_vff_root_arc_is_recovered() {
 #[test]
 fn a_vff_closed_circle_becomes_two_half_turns() {
     let sc = build_scene("coedge_orientation_regression.skp");
-    assert_eq!(sc.curve_sets.len(), 1199);
+    assert_eq!(sc.curve_sets.len(), 855);
     let sc_all = SkpFile::open(fixture("coedge_orientation_regression.skp"))
         .expect("open")
         .build_scene(&ParseOptions::new().with_include_hidden(true))
@@ -623,4 +677,156 @@ fn curve_resources_deduplicate_by_effective_layer_and_respect_own_tags() {
         by_id[nodes["OnB"].curve_resource_id.as_deref().unwrap()].curves[0].layer,
         "LayerB"
     );
+}
+
+#[test]
+fn hidden_loose_edges_follow_include_hidden_rule_classic_and_vff() {
+    use openskp::create::{create, DefinitionOptions, InstanceOptions, PolylineOptions};
+    use openskp::create_vff::{create_vff, VffCreateOptions};
+
+    // Classic
+    let classic_bytes = {
+        let mut w = create();
+        let d_hid = {
+            let mut d = w
+                .add_component_definition("HiddenOnly", &DefinitionOptions::default())
+                .unwrap();
+            d.add_polyline(
+                &[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]],
+                &PolylineOptions {
+                    hidden_edges: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            d.close().unwrap()
+        };
+        w.add_polyline(
+            &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
+            &PolylineOptions::default(),
+        )
+        .unwrap();
+        w.add_polyline(
+            &[[0.0, 10.0, 0.0], [10.0, 10.0, 0.0]],
+            &PolylineOptions {
+                hidden_edges: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.add_polyline(
+            &[[0.0, 20.0, 0.0], [10.0, 20.0, 0.0]],
+            &PolylineOptions {
+                soft_edges: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.add_polyline(
+            &[[0.0, 30.0, 0.0], [10.0, 30.0, 0.0]],
+            &PolylineOptions {
+                smooth_edges: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.add_instance(
+            d_hid,
+            &InstanceOptions {
+                name: Some("HiddenInst".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.to_bytes().unwrap()
+    };
+
+    // VFF 2021+
+    let vff_bytes = {
+        let mut w = create_vff(VffCreateOptions::default()).unwrap();
+        let d_hid = {
+            let mut d = w
+                .add_component_definition("HiddenOnly", &DefinitionOptions::default())
+                .unwrap();
+            d.add_polyline(
+                &[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]],
+                &PolylineOptions {
+                    hidden_edges: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            d.close().unwrap()
+        };
+        w.add_polyline(
+            &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
+            &PolylineOptions::default(),
+        )
+        .unwrap();
+        w.add_polyline(
+            &[[0.0, 10.0, 0.0], [10.0, 10.0, 0.0]],
+            &PolylineOptions {
+                hidden_edges: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.add_polyline(
+            &[[0.0, 20.0, 0.0], [10.0, 20.0, 0.0]],
+            &PolylineOptions {
+                soft_edges: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.add_polyline(
+            &[[0.0, 30.0, 0.0], [10.0, 30.0, 0.0]],
+            &PolylineOptions {
+                smooth_edges: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.add_instance(
+            &d_hid,
+            &InstanceOptions {
+                name: Some("HiddenInst".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        w.to_bytes().unwrap()
+    };
+
+    let inc_hidden = ParseOptions::new().with_include_hidden(true);
+    for bytes in [classic_bytes, vff_bytes] {
+        let skp = SkpFile::from_buffer(bytes);
+        assert_eq!(
+            skp.build_scene(&ParseOptions::default())
+                .unwrap()
+                .curve_sets
+                .len(),
+            3
+        );
+        assert_eq!(skp.build_scene(&inc_hidden).unwrap().curve_sets.len(), 5);
+
+        let inst = skp.build_instanced_scene(&ParseOptions::default()).unwrap();
+        assert_eq!(inst.curve_resources.len(), 1);
+        assert_eq!(inst.curve_resources[0].curves.len(), 3);
+        assert!(inst.scene_hierarchy.children[0].curve_resource_id.is_none());
+
+        let inst_all = skp.build_instanced_scene(&inc_hidden).unwrap();
+        assert_eq!(inst_all.curve_resources.len(), 2);
+        assert_eq!(
+            inst_all
+                .curve_resources
+                .iter()
+                .map(|r| r.curves.len())
+                .sum::<usize>(),
+            5
+        );
+        assert!(inst_all.scene_hierarchy.children[0]
+            .curve_resource_id
+            .is_some());
+    }
 }

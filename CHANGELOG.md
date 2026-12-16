@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > - **Mirrored components face the right way everywhere.** `build_scene()` and every export made from it
 >   now turn the triangles and normals of mirrored components outwards in all six languages.
 > - **Far from the origin, millimetres stay** in all six languages; 1.9.0 had it in Python only (#834).
+> - **Hidden lines stay hidden.** Loose edges hidden in SketchUp no longer show up in scenes, in all six
+>   languages; hidden faces already behaved this way (#926).
 > - **Section planes.** Python and Rust tell which plane cuts, for the model and for each scene, and Rust
 >   reads the section planes of 2021+ files (@ultracat in #921 and #922, #920).
 > - **OpenUSD export (Python):** `openskp convert model.skp out.usda`, with components as shared
@@ -45,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 >   relative to `origin`; add it back, or use the `worldPositions` / `WorldPositions` / `world_positions`
 >   helper. Instanced scenes already carry it in the node matrices. Models nearer than 100 m give the same
 >   GLB bytes as before.
+> - *Hidden loose edges (all six languages):* left out of `curve_sets`, `curve_resources` and IFC export
+>   unless you ask for hidden things with `include_hidden` / `includeHidden` / `IncludeHidden`.
 > - *Classic faces with several texture records:* the first one counts, as in SketchUp.
 > - *Python without `mapbox_earcut`:* concave faces and faces with holes are now filled correctly.
 > - *Rust:* modules that were hidden from the documentation are private now; structs built field by field
@@ -67,6 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated `_definition_starts_at` / `definitionStartsAt` / `DefinitionStartsAt` / `definition_starts_at` across Python (`legacy.py`), TypeScript (`legacy.ts`), .NET (`Legacy.cs`), Dart (`legacy.dart`), C++ (`legacy.cpp`), and Rust (`legacy/archive.rs`) to also accept an MFC object back-reference (`u16` in `1..0x7FFE`, or `0x7FFF` followed by a `u32` with its high bit clear, translated through burn bands) whose store-map slot already holds a `CComponentDefinition` object.
 - Prevents the #853 overstated-definition-count guard from breaking out early when a pre-2021 file lists a previously serialized nested component definition as a back-reference in the top-level definition list (which previously caused `implausible root entity count` failures or silently truncated root entities), while preserving overstated-count handling (#853) and leaving all existing fixtures unchanged.
 - Added SketchUp 7 back-reference (`legacy_v7_def_backref.skp`) and overstated-count (`legacy_v7_def_overcount_r12.skp`) fixtures and regression tests (including the `0x7FFF + u32` big-index form) across all six languages.
+
+### Fixed — All six languages: omit hidden loose edges from scenes by default
+
+- Gave hidden loose edges (edges carrying SketchUp's `Hide` flag, bit `0x01`) the same visibility rule as hidden faces in `build_scene` (`curve_sets`) and `build_instanced_scene` (`curve_resources`) across Python, TypeScript, .NET, Dart, C++, and Rust: omitted by default and included when `include_hidden` / `includeHidden` / `IncludeHidden` is set (and downstream IFC export and the Rust WASM viewer follow automatically via `curve_sets`; visible, soft, and smooth non-hidden loose edges are unchanged, and TypeScript's opt-in `respectEdgeVisibility` continues to filter `soft`/`smooth` as well).
+- **Changed results:** `Scene.curve_sets`, `InstancedScene.curve_resources`, and IFC `IfcAnnotation` exports omit hidden loose edges by default (`gondola_v20.skp`: 371 of 4,105 definition-level loose edges and 5,130 of 57,250 baked runs; `capilla_quiroz_v17.skp`: 19 of 20); pass `include_hidden=True` / `includeHidden: true` / `IncludeHidden = true` to include them. Visible loose edges are unchanged.
 
 ### Fixed — All six languages: use the first `CFaceTextureCoords` record on classic faces
 

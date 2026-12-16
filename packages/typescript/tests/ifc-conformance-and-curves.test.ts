@@ -254,15 +254,16 @@ describe('IFC4 STEP conformance and loose-edge curve annotations (#285)', () => 
     expect(arcText).not.toMatch(/^#\d+=IFCARCINDEX\(/m);
 
     const capillaBytes = fs.readFileSync(path.join(FIXTURES, 'capilla_quiroz_v17.skp'));
-    const capillaScene = buildScene(
-      capillaBytes.buffer.slice(
-        capillaBytes.byteOffset,
-        capillaBytes.byteOffset + capillaBytes.byteLength
-      ) as ArrayBuffer
-    );
-    const capillaIfc = toIFC(capillaScene);
+    const capillaBuf = capillaBytes.buffer.slice(
+      capillaBytes.byteOffset,
+      capillaBytes.byteOffset + capillaBytes.byteLength
+    ) as ArrayBuffer;
+    const capillaIfc = toIFC(buildScene(capillaBuf));
     assertIdsAreDense(capillaIfc);
-    expect((capillaIfc.match(/=IFCANNOTATION\(/g) ?? []).length).toBe(20);
+    expect((capillaIfc.match(/=IFCANNOTATION\(/g) ?? []).length).toBe(19);
+    const capillaIfcAll = toIFC(buildScene(capillaBuf, { includeHidden: true }));
+    assertIdsAreDense(capillaIfcAll);
+    expect((capillaIfcAll.match(/=IFCANNOTATION\(/g) ?? []).length).toBe(20);
 
     const arcsBytes = fs.readFileSync(path.join(FIXTURES, 'arcs_2021.skp'));
     const arcsScene = buildScene(

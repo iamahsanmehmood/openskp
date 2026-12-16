@@ -114,7 +114,7 @@ TEST(LooseEdgeCurves, SolveRunArcAcceptsCircularArcsAndRejectsInvalidOnes) {
 TEST(LooseEdgeCurves, BuildSceneBakesLooseEdgeCurveSetsOnFixtures) {
   const auto capilla = SkpFile::open(test::fixture("capilla_quiroz_v17.skp"));
   const auto sc = capilla.build_scene();
-  ASSERT_EQ(sc.curve_sets.size(), 20u);
+  ASSERT_EQ(sc.curve_sets.size(), 19u);
   for (const auto& cs : sc.curve_sets) {
     EXPECT_EQ(cs.points_m.size(), 2u);
     EXPECT_FALSE(cs.closed);
@@ -129,8 +129,17 @@ TEST(LooseEdgeCurves, BuildSceneBakesLooseEdgeCurveSetsOnFixtures) {
     }
   }
   std::sort(root_names.begin(), root_names.end());
-  EXPECT_EQ(root_names,
-            (std::vector<std::string>{"Layer0_1", "Layer0_2", "Layer0_3", "Layer0_4", "Layer0_5"}));
+  EXPECT_EQ(root_names, (std::vector<std::string>{"Layer0_1", "Layer0_2", "Layer0_3", "Layer0_4"}));
+
+  ParseOptions inc_hidden;
+  inc_hidden.include_hidden = true;
+  const auto sc_all = capilla.build_scene(inc_hidden);
+  ASSERT_EQ(sc_all.curve_sets.size(), 20u);
+  std::size_t root_all_count = 0;
+  for (const auto& cs : sc_all.curve_sets) {
+    if (cs.path == "ROOT") ++root_all_count;
+  }
+  EXPECT_EQ(root_all_count, 5u);
 
   std::size_t inner_count = 0;
   for (const auto& cs : sc.curve_sets) {
@@ -151,7 +160,8 @@ TEST(LooseEdgeCurves, BuildSceneBakesLooseEdgeCurveSetsOnFixtures) {
   const auto inst_off = capilla.build_instanced_scene(off_opts);
   EXPECT_TRUE(inst_off.curve_resources.empty());
 
-  const auto gondola_sc = SkpFile::open(test::fixture("gondola_v20.skp")).build_scene();
+  const auto gondola = SkpFile::open(test::fixture("gondola_v20.skp"));
+  const auto gondola_sc = gondola.build_scene();
   std::set<std::string> gondola_layers;
   std::size_t gondulas_count = 0;
   for (const auto& cs : gondola_sc.curve_sets) {
@@ -159,7 +169,30 @@ TEST(LooseEdgeCurves, BuildSceneBakesLooseEdgeCurveSetsOnFixtures) {
     if (cs.layer == "Gondulas Laterais") ++gondulas_count;
   }
   EXPECT_EQ(gondola_layers, (std::set<std::string>{"Gondulas Laterais", "Layer0"}));
-  EXPECT_EQ(gondulas_count, 57232u);
+  EXPECT_EQ(gondola_sc.curve_sets.size(), 5130u);
+  EXPECT_EQ(gondulas_count, 5124u);
+
+  const auto gondola_all = gondola.build_scene(inc_hidden);
+  std::size_t gondulas_all_count = 0;
+  for (const auto& cs : gondola_all.curve_sets) {
+    if (cs.layer == "Gondulas Laterais") ++gondulas_all_count;
+  }
+  EXPECT_EQ(gondola_all.curve_sets.size(), 57250u);
+  EXPECT_EQ(gondulas_all_count, 57232u);
+
+  const auto gondola_inst = gondola.build_instanced_scene();
+  EXPECT_EQ(gondola_inst.curve_resources.size(), 3u);
+  std::size_t gondola_inst_curves = 0;
+  for (const auto& r : gondola_inst.curve_resources) gondola_inst_curves += r.curves.size();
+  EXPECT_EQ(gondola_inst_curves, 371u);
+  EXPECT_FALSE(gondola_inst.scene_hierarchy.curve_resource_id.has_value());
+
+  const auto gondola_inst_all = gondola.build_instanced_scene(inc_hidden);
+  EXPECT_EQ(gondola_inst_all.curve_resources.size(), 4u);
+  std::size_t gondola_inst_all_curves = 0;
+  for (const auto& r : gondola_inst_all.curve_resources) gondola_inst_all_curves += r.curves.size();
+  EXPECT_EQ(gondola_inst_all_curves, 4105u);
+  EXPECT_TRUE(gondola_inst_all.scene_hierarchy.curve_resource_id.has_value());
 
   const auto untitled_sc = SkpFile::open(test::fixture("Untitled.skp")).build_scene();
   ASSERT_EQ(untitled_sc.curve_sets.size(), 526u);
@@ -195,10 +228,8 @@ TEST(LooseEdgeCurves, BuildSceneBakesLooseEdgeCurveSetsOnFixtures) {
 
   const auto coedge_skp = SkpFile::open(test::fixture("coedge_orientation_regression.skp"));
   const auto coedge_sc = coedge_skp.build_scene();
-  EXPECT_EQ(coedge_sc.curve_sets.size(), 1199u);
-  ParseOptions coedge_inc_hidden;
-  coedge_inc_hidden.include_hidden = true;
-  EXPECT_EQ(coedge_skp.build_scene(coedge_inc_hidden).curve_sets.size(), 1200u);
+  EXPECT_EQ(coedge_sc.curve_sets.size(), 855u);
+  EXPECT_EQ(coedge_skp.build_scene(inc_hidden).curve_sets.size(), 1200u);
   std::vector<const CurveSetMetadata*> recovered_arcs;
   for (const auto& cs : coedge_sc.curve_sets) {
     if (cs.arc.has_value()) recovered_arcs.push_back(&cs);
@@ -221,11 +252,13 @@ TEST(LooseEdgeCurves, LooseEdgeRunsMatchesInstancedSceneCurveResources) {
       "gondola_v20.skp",
       "single_material_v17.skp",
   };
+  ParseOptions inc_hidden;
+  inc_hidden.include_hidden = true;
   for (const char* name : kFixtures) {
     SCOPED_TRACE(name);
     const auto skp = SkpFile::open(test::fixture(name));
     const auto model = skp.parse();
-    const auto inst_scene = skp.build_instanced_scene();
+    const auto inst_scene = skp.build_instanced_scene(inc_hidden);
 
     bool checked_any = false;
     for (const auto& res : inst_scene.curve_resources) {
@@ -251,6 +284,19 @@ TEST(LooseEdgeCurves, LooseEdgeRunsMatchesInstancedSceneCurveResources) {
       for (const auto& [did, def] : model.definitions) {
         EXPECT_TRUE(def.loose_edge_runs().empty());
       }
+    }
+
+    const auto vis_scene = skp.build_instanced_scene();
+    for (const auto& res : vis_scene.curve_resources) {
+      const Definition& def =
+          res.definition_id ? model.definitions.at(*res.definition_id) : model.root();
+      std::size_t visible_runs = 0;
+      for (const auto& r : loose_edge_runs(def)) {
+        const bool all_vis = std::all_of(r.edge_ids.begin(), r.edge_ids.end(),
+                                         [&](EntityId eid) { return !def.edges.at(eid).hidden; });
+        if (all_vis) ++visible_runs;
+      }
+      EXPECT_EQ(res.curves.size(), visible_runs);
     }
   }
 }
@@ -345,6 +391,48 @@ TEST(LooseEdgeCurves, CurveResourcesDeduplicateByEffectiveLayerAndRespectOwnTags
   EXPECT_EQ(by_id[*by_name["OnLayer0"]->curve_resource_id]->curves[0].layer, "Wood");
   EXPECT_EQ(by_id[*by_name["OnA"]->curve_resource_id]->curves[0].layer, "LayerA");
   EXPECT_EQ(by_id[*by_name["OnB"]->curve_resource_id]->curves[0].layer, "LayerB");
+}
+
+TEST(LooseEdgeCurves, HiddenLooseEdgesFollowIncludeHiddenRule) {
+  auto w = create();
+  auto& d_hid = w->add_component_definition("HiddenOnly");
+  PolylineOptions hid_opts{};
+  hid_opts.hidden_edges = true;
+  d_hid.add_polyline({{0, 0, 0}, {5, 0, 0}}, hid_opts);
+  d_hid.close();
+
+  w->add_polyline({{0, 0, 0}, {10, 0, 0}});
+  w->add_polyline({{0, 10, 0}, {10, 10, 0}}, hid_opts);
+  PolylineOptions soft_opts{};
+  soft_opts.soft_edges = true;
+  w->add_polyline({{0, 20, 0}, {10, 20, 0}}, soft_opts);
+  PolylineOptions smooth_opts{};
+  smooth_opts.smooth_edges = true;
+  w->add_polyline({{0, 30, 0}, {10, 30, 0}}, smooth_opts);
+
+  InstanceOptions iopts{};
+  iopts.name = "HiddenInst";
+  w->add_instance(d_hid, iopts);
+
+  const auto skp = SkpFile::from_buffer(w->to_bytes());
+  EXPECT_EQ(skp.build_scene().curve_sets.size(), 3u);
+
+  ParseOptions inc_hidden;
+  inc_hidden.include_hidden = true;
+  EXPECT_EQ(skp.build_scene(inc_hidden).curve_sets.size(), 5u);
+
+  const auto inst = skp.build_instanced_scene();
+  ASSERT_EQ(inst.curve_resources.size(), 1u);
+  EXPECT_EQ(inst.curve_resources[0].curves.size(), 3u);
+  ASSERT_EQ(inst.scene_hierarchy.children.size(), 1u);
+  EXPECT_FALSE(inst.scene_hierarchy.children[0].curve_resource_id.has_value());
+
+  const auto inst_all = skp.build_instanced_scene(inc_hidden);
+  ASSERT_EQ(inst_all.curve_resources.size(), 2u);
+  std::size_t total_all = 0;
+  for (const auto& r : inst_all.curve_resources) total_all += r.curves.size();
+  EXPECT_EQ(total_all, 5u);
+  EXPECT_TRUE(inst_all.scene_hierarchy.children[0].curve_resource_id.has_value());
 }
 
 }  // namespace

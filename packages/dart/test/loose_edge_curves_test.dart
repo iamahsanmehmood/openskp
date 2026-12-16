@@ -123,17 +123,21 @@ void main() {
     test('bakes loose-edge curveSets on capilla_quiroz_v17.skp and gondola_v20.skp', () {
       final capilla = SkpFile.open(_fixturePath('capilla_quiroz_v17.skp'));
       final sc = capilla.buildScene();
-      expect(sc.curveSets, hasLength(20));
+      expect(sc.curveSets, hasLength(19));
       expect(
         sc.curveSets.every((cs) => cs.pointsM.length == 2 && !cs.closed && cs.arc == null),
         isTrue,
       );
 
       final rootRuns = sc.curveSets.where((cs) => cs.path == 'ROOT').toList();
-      expect(rootRuns, hasLength(5));
+      expect(rootRuns, hasLength(4));
       final rootNames = rootRuns.map((cs) => cs.name).toList()..sort();
-      expect(rootNames, equals(['Layer0_1', 'Layer0_2', 'Layer0_3', 'Layer0_4', 'Layer0_5']));
+      expect(rootNames, equals(['Layer0_1', 'Layer0_2', 'Layer0_3', 'Layer0_4']));
       expect(rootRuns.every((cs) => cs.nameIsGenerated), isTrue);
+
+      final scAll = capilla.buildScene(const ParseOptions(includeHidden: true));
+      expect(scAll.curveSets, hasLength(20));
+      expect(scAll.curveSets.where((cs) => cs.path == 'ROOT'), hasLength(5));
 
       final innerRuns = sc.curveSets.where((cs) => cs.path == 'ROOT / puerta').toList();
       expect(innerRuns, hasLength(15));
@@ -148,15 +152,41 @@ void main() {
       expect(instOff.curveResources, isEmpty);
       expect(instOff.sceneHierarchy.curveResourceId, isNull);
 
-      final gondolaSc = SkpFile.open(_fixturePath('gondola_v20.skp')).buildScene();
+      final gondolaFile = SkpFile.open(_fixturePath('gondola_v20.skp'));
+      final gondolaSc = gondolaFile.buildScene();
       expect(
         gondolaSc.curveSets.map((cs) => cs.layer).toSet(),
         equals({'Gondulas Laterais', 'Layer0'}),
       );
+      expect(gondolaSc.curveSets, hasLength(5130));
       expect(
         gondolaSc.curveSets.where((cs) => cs.layer == 'Gondulas Laterais').length,
+        equals(5124),
+      );
+
+      final gondolaAll = gondolaFile.buildScene(const ParseOptions(includeHidden: true));
+      expect(gondolaAll.curveSets, hasLength(57250));
+      expect(
+        gondolaAll.curveSets.where((cs) => cs.layer == 'Gondulas Laterais').length,
         equals(57232),
       );
+
+      final gondolaInst = gondolaFile.buildInstancedScene();
+      expect(gondolaInst.curveResources, hasLength(3));
+      expect(
+        gondolaInst.curveResources.fold<int>(0, (n, r) => n + r.curves.length),
+        equals(371),
+      );
+      expect(gondolaInst.sceneHierarchy.curveResourceId, isNull);
+
+      final gondolaInstAll =
+          gondolaFile.buildInstancedScene(const ParseOptions(includeHidden: true));
+      expect(gondolaInstAll.curveResources, hasLength(4));
+      expect(
+        gondolaInstAll.curveResources.fold<int>(0, (n, r) => n + r.curves.length),
+        equals(4105),
+      );
+      expect(gondolaInstAll.sceneHierarchy.curveResourceId, isNotNull);
     });
 
     for (final fixtureName in [
@@ -169,7 +199,8 @@ void main() {
       test('looseEdgeRuns matches buildInstancedScene().curveResources on $fixtureName', () {
         final file = SkpFile.open(_fixturePath(fixtureName));
         final model = file.parse();
-        final instScene = file.buildInstancedScene();
+        final instScene =
+            file.buildInstancedScene(const ParseOptions(includeHidden: true));
 
         var checkedAny = false;
         for (final res in instScene.curveResources) {
@@ -198,6 +229,16 @@ void main() {
           for (final def in [...model.definitions.values, model.root]) {
             expect(looseEdgeRuns(def), isEmpty);
           }
+        }
+
+        final visScene = file.buildInstancedScene();
+        for (final res in visScene.curveResources) {
+          final def = res.definitionId == null ? model.root : model.definitions[res.definitionId!]!;
+          final visibleRuns = def
+              .looseEdgeRuns()
+              .where((r) => r.edgeIds.every((eid) => !def.edges[eid]!.hidden))
+              .length;
+          expect(res.curves, hasLength(visibleRuns));
         }
       });
     }
@@ -263,6 +304,32 @@ void main() {
       expect(byId[byName['OnLayer0']!.curveResourceId!]!.curves[0].layer, 'Wood');
       expect(byId[byName['OnA']!.curveResourceId!]!.curves[0].layer, 'LayerA');
       expect(byId[byName['OnB']!.curveResourceId!]!.curves[0].layer, 'LayerB');
+    });
+
+    test('omits hidden loose edges by default and restores them with includeHidden', () {
+      final w = create();
+      final dHid = w.addComponentDefinition('HiddenOnly', (d) {
+        d.addPolyline([(0.0, 0.0, 0.0), (5.0, 0.0, 0.0)], hiddenEdges: true);
+      });
+      w.addPolyline([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0)]);
+      w.addPolyline([(0.0, 10.0, 0.0), (10.0, 10.0, 0.0)], hiddenEdges: true);
+      w.addPolyline([(0.0, 20.0, 0.0), (10.0, 20.0, 0.0)], softEdges: true);
+      w.addPolyline([(0.0, 30.0, 0.0), (10.0, 30.0, 0.0)], smoothEdges: true);
+      w.addInstance(dHid, name: 'HiddenInst');
+
+      final file = SkpFile.fromBuffer(w.toBytes());
+      expect(file.buildScene().curveSets, hasLength(3));
+      expect(file.buildScene(const ParseOptions(includeHidden: true)).curveSets, hasLength(5));
+
+      final inst = file.buildInstancedScene();
+      expect(inst.curveResources, hasLength(1));
+      expect(inst.curveResources[0].curves, hasLength(3));
+      expect(inst.sceneHierarchy.children[0].curveResourceId, isNull);
+
+      final instAll = file.buildInstancedScene(const ParseOptions(includeHidden: true));
+      expect(instAll.curveResources, hasLength(2));
+      expect(instAll.curveResources.fold<int>(0, (n, r) => n + r.curves.length), equals(5));
+      expect(instAll.sceneHierarchy.children[0].curveResourceId, isNotNull);
     });
   });
 }

@@ -16,6 +16,9 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
   `positions` relative to `origin`; use `worldPositions` for world coordinates.
   New fields: `origin` on `GlbPrimitive`, `MeshMetadata` and
   `InstancedMeshResource`, and `meshOrigin` on `InstancedNode`.
+- **Hidden lines stay hidden:** loose edges hidden in SketchUp are left out of scenes
+  and IFC export, like hidden faces; `ParseOptions(includeHidden: true)` brings them
+  back.
 - 2019 and 2020 files with more than 32,766 objects and tag line styles open.
 - A classic face that carries several texture positions uses the first, as
   SketchUp does.

@@ -912,7 +912,9 @@ def build_scene(
         if include_curve_sets:
             _cached_curves = prepared_curves_cache.get(def_id)
             if _cached_curves is None:
-                _cached_curves = _prepare_definition_curves(builder, layer_id_to_name)
+                _cached_curves = _prepare_definition_curves(
+                    builder, layer_id_to_name, include_hidden=include_hidden
+                )
                 prepared_curves_cache[def_id] = _cached_curves
             _prepared_runs, _curve_counts = _cached_curves
             if _prepared_runs:

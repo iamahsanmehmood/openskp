@@ -773,7 +773,9 @@ def build_instanced_scene(
         local_runs = prepared_local_curves_cache.get(def_id)
         if local_runs is None:
             builder = d["builder"]
-            prepared_runs, curve_counts = _prepare_definition_curves(builder, layer_id_to_name)
+            prepared_runs, curve_counts = _prepare_definition_curves(
+                builder, layer_id_to_name, include_hidden=include_hidden
+            )
             local_runs = []
             for eids, local_verts, closed, explicit_layer in prepared_runs:
                 pts = [

@@ -6,6 +6,7 @@ import 'model.dart';
 import 'transforms.dart';
 
 const double inchesToM = 0.0254;
+const int _edgeHidden = 0x01;
 
 /// One chained run of loose edges: its edges in walk order, the vertex ids
 /// along it, and whether it returns to its first vertex (which is then NOT
@@ -183,7 +184,10 @@ List<LooseEdgeRun> orderCurveEdges(
 
 /// Turn a definition builder's *loose* edges (edges no face uses) into ordered
 /// polyline runs, grouped strictly by [GeometryBuilder.edgeCurves].
-List<LooseEdgeRun> chainLooseEdges(GeometryBuilder builder) {
+List<LooseEdgeRun> chainLooseEdges(
+  GeometryBuilder builder, {
+  bool includeHidden = false,
+}) {
   if (builder.edges.isEmpty) return const [];
 
   final used = <int>{};
@@ -202,6 +206,9 @@ List<LooseEdgeRun> chainLooseEdges(GeometryBuilder builder) {
     if (used.contains(eid)) continue;
     final (v1, v2) = entry.value;
     if (v1 == null || v2 == null || v1 == v2) continue;
+    if (!includeHidden && ((builder.edgeFlags[eid] ?? 0) & _edgeHidden) != 0) {
+      continue;
+    }
     final cid = builder.edgeCurves[eid];
     if (cid != null && cid != 0) {
       (groups[cid] ??= <int>[]).add(eid);
@@ -311,9 +318,10 @@ String resolveRunLayer(
 
 PreparedDefCurves prepareDefinitionCurves(
   GeometryBuilder builder,
-  Map<int, String> layerIdToName,
-) {
-  final rawRuns = chainLooseEdges(builder);
+  Map<int, String> layerIdToName, {
+  bool includeHidden = false,
+}) {
+  final rawRuns = chainLooseEdges(builder, includeHidden: includeHidden);
   if (rawRuns.isEmpty) return const PreparedDefCurves();
 
   final runs = <PreparedCurveRun>[];
