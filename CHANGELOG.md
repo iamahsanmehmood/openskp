@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: use fixed 120-byte PNG constant for classic scene thumbnails
+
+- Replaced runtime `zlib.compress()` in `openskp.create._scene_thumbnail_png()` with the exact fixed 120-byte 64×32 plain light-grey RGB PNG constant carried by C++, TypeScript, .NET, Dart, and Rust so classic writer scene bytes stay deterministic across zlib builds (such as zlib-ng in Python 3.14 on Windows, which previously compressed the thumbnail to 115 bytes).
+
 ### Added — TypeScript, .NET, Dart, and Rust: classic writer scenes (`addScene` / `AddScene` / `add_scene`) (#285)
 
 - Ported classic v17 `CViewPage` scene writing (`add_scene`, camera + hidden tags + document rendering/style options + 6-byte escape refs past slot `0x7FFF`) to TypeScript (`SkpBuilder.addScene`), .NET (`SkpBuilder.AddScene`), Dart (`SkpBuilder.addScene`), and Rust (`SkpBuilder::add_scene` + `SceneOptions`), matching Python's `openskp.create` and C++'s `SkpBuilder::add_scene` options and validation errors.

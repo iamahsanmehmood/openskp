@@ -175,6 +175,31 @@ def test_hidden_layers_any_iterable_once_each(tmp_path):
     assert _parse(tmp_path, builder.to_bytes()).pages[0].hidden_layers == ["Plan", "Roof"]
 
 
+def test_scene_thumbnail_uses_fixed_120_byte_png():
+    """The classic scene thumbnail is carried as fixed bytes so output does not
+    vary across zlib implementations (e.g. zlib-ng on Python 3.14 Windows)."""
+    import hashlib
+    import zlib
+    from openskp.create import _SCENE_THUMBNAIL_PNG, _scene_thumbnail_png
+
+    thumb = _scene_thumbnail_png()
+    assert thumb == _SCENE_THUMBNAIL_PNG
+    assert len(thumb) == 120
+    assert (
+        hashlib.sha256(thumb).hexdigest()
+        == "5889a4b3973bc3ee5d84bc22354f7ddf4229122610aa60fc1275d88b474a6f3c"
+    )
+    assert thumb[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">IIBBBBB", thumb[16:29]) == (64, 32, 8, 2, 0, 0, 0)
+    idat_len = struct.unpack(">I", thumb[33:37])[0]
+    assert zlib.decompress(thumb[41 : 41 + idat_len]) == (b"\x00" + b"\xc8\xc8\xc8" * 64) * 32
+
+    builder, _, _ = _two_layer_model()
+    builder.add_scene("FixedThumb", (0.0, -100.0, 50.0), (0.0, 0.0, 0.0))
+    raw = builder.to_bytes()
+    assert struct.pack("<I", 120) + thumb in raw
+
+
 # ── reader: a real SketchUp 2020 scene ───────────────────────────────────
 
 def test_reads_the_scene_of_a_real_sketchup_2020_file():
