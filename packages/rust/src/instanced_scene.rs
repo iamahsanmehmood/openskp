@@ -94,6 +94,10 @@ pub struct InstancedNode {
     /// Every attribute dictionary other than `dynamic_attributes` and
     /// `SU_InstanceSet`, stringified.
     pub attribute_dictionaries: StringDictionaries,
+    /// Every attribute dictionary of the definition this node places,
+    /// stringified: a dynamic component's formulas and options live there, not
+    /// on the placement.
+    pub definition_attribute_dictionaries: StringDictionaries,
     /// Whether this placement itself is hidden (SketchUp's "Hide" on the
     /// instance, not a tag/layer toggle), the same flag the baked path's
     /// `Instance::hidden` reports. `Some(false)` for the root. `None` on a
@@ -123,6 +127,7 @@ impl Default for InstancedNode {
             position_mm: [0.0; 3],
             properties: BTreeMap::new(),
             attribute_dictionaries: BTreeMap::new(),
+            definition_attribute_dictionaries: BTreeMap::new(),
             hidden: None,
             mesh_resource_id: None,
             curve_resource_id: None,

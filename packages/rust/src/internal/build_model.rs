@@ -65,6 +65,7 @@ fn definition(
         id,
         guid: r.guid,
         name: r.name,
+        description: r.description,
         always_faces_camera: r.always_faces_camera,
         shadows_face_sun: r.shadows_face_sun,
         no_scale_mask: r.no_scale_mask,
@@ -193,6 +194,8 @@ fn definition(
 pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
     let mut p = p;
     let mut m = SkpModel {
+        name: std::mem::take(&mut p.model_name),
+        description: std::mem::take(&mut p.model_description),
         version: std::mem::take(&mut p.version),
         units: p.units.take(),
         attribute_dictionaries: std::mem::take(&mut p.model_attribute_dicts),

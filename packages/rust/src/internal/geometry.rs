@@ -708,6 +708,8 @@ pub fn collect_definitions(
                     d.guid = guid_from_windows_bytes(&c.payload)?;
                 } else if c.tag == "7E15" {
                     d.name = text(&c.payload);
+                } else if c.tag == "7F15" {
+                    d.description = text(&c.payload);
                 } else if c.tag == "8315" && !c.payload.is_empty() {
                     // Definition kind: 0 component, 1 group (what SketchUp's
                     // own API reports too), 2 the quad backing an Image.

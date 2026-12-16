@@ -83,6 +83,31 @@ pub(crate) fn scene_dictionaries(i: &RawInstance) -> StringDictionaries {
         .collect()
 }
 
+/// Each definition's own dictionaries, stringified once and shared by every
+/// node that places it (`definition_attribute_dictionaries` of both scenes'
+/// nodes).
+#[derive(Default)]
+pub(crate) struct DefinitionDictionaries(HashMap<EntityId, StringDictionaries>);
+
+impl DefinitionDictionaries {
+    /// The stringified dictionaries of definition `r`, empty when the
+    /// reference names no definition.
+    pub(crate) fn of(&mut self, p: &RawParsed, r: Option<EntityId>) -> StringDictionaries {
+        let Some(r) = r else {
+            return StringDictionaries::new();
+        };
+        self.0
+            .entry(r)
+            .or_insert_with(|| {
+                p.definitions
+                    .get(&r)
+                    .map(|d| stringify_attr_dictionaries(&d.parsed_dictionaries))
+                    .unwrap_or_default()
+            })
+            .clone()
+    }
+}
+
 /// An instance's layer: its own id resolved to a name, the parent's layer
 /// when the id names no layer, or the raw text when it is not a number.
 pub(crate) fn instance_layer(
@@ -310,33 +335,12 @@ struct Baker<'a> {
     path_updates: HashMap<String, PathUpdate>,
     /// Per-layer sequence numbers for generated root curve-set names.
     curve_seq: HashMap<String, usize>,
-    /// Each definition's own dictionaries, stringified once and shared by
-    /// every node that places it
-    /// (`InstanceNode::definition_attribute_dictionaries`).
-    definition_dicts: HashMap<EntityId, StringDictionaries>,
+    definition_dicts: DefinitionDictionaries,
     face_layers: HashMap<Option<EntityId>, FaceLayerSummary>,
     prepared_curves: HashMap<Option<EntityId>, PreparedDefCurves>,
 }
 
 impl<'a> Baker<'a> {
-    /// The stringified dictionaries of definition `r`, empty when the
-    /// reference names no definition.
-    fn definition_dictionaries(&mut self, r: Option<EntityId>) -> StringDictionaries {
-        let Some(r) = r else {
-            return StringDictionaries::new();
-        };
-        let p = self.p;
-        self.definition_dicts
-            .entry(r)
-            .or_insert_with(|| {
-                p.definitions
-                    .get(&r)
-                    .map(|d| stringify_attr_dictionaries(&d.parsed_dictionaries))
-                    .unwrap_or_default()
-            })
-            .clone()
-    }
-
     fn face_layer_summary(
         &mut self,
         defid: Option<EntityId>,
@@ -388,6 +392,7 @@ impl<'a> Baker<'a> {
                 fallback_material: inherited_material,
                 use_face_tag_colors,
                 include_hidden: self.o.include_hidden,
+                single_surface: self.o.single_surface,
             };
             build_local_face_groups(p, b, &mut ctx).map_err(build_error)?
         };
@@ -584,7 +589,7 @@ impl<'a> Baker<'a> {
                 }
             }
             let dicts = scene_dictionaries(i);
-            let definition_attribute_dictionaries = self.definition_dictionaries(i.ref_idx);
+            let definition_attribute_dictionaries = self.definition_dicts.of(p, i.ref_idx);
             let node = InstanceNode {
                 name: display_name.clone(),
                 name_is_generated,
@@ -721,7 +726,7 @@ pub fn build_scene_raw(mut p: RawParsed, o: &ParseOptions) -> Result<Scene, SkpP
         active: BTreeSet::new(),
         path_updates: HashMap::new(),
         curve_seq: HashMap::new(),
-        definition_dicts: HashMap::new(),
+        definition_dicts: DefinitionDictionaries::default(),
         face_layers: HashMap::new(),
         prepared_curves: HashMap::new(),
     };

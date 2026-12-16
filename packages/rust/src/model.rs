@@ -1041,6 +1041,9 @@ pub struct Definition {
     pub id: EntityId,
     pub guid: String,
     pub name: String,
+    /// The component's description, as typed in SketchUp's Entity Info or
+    /// Component Attributes; `""` when it has none.
+    pub description: String,
     pub vertices: BTreeMap<EntityId, Vertex>,
     pub edges: BTreeMap<EntityId, Edge>,
     pub faces: BTreeMap<EntityId, Face>,
@@ -1199,6 +1202,10 @@ pub fn loose_edge_runs(definition: &Definition) -> Vec<LooseEdgeRun> {
 /// Top-level model: definitions, layers, materials, styles and scenes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkpModel {
+    /// The model's name (Model Info > File), or `""`.
+    pub name: String,
+    /// The model's description (Model Info > File), or `""`.
+    pub description: String,
     /// SketchUp version string (e.g. "{25.0.575}").
     pub version: String,
     /// Unit-system string from meta/meta.dat (VFF only).
@@ -1253,6 +1260,8 @@ pub struct SkpModel {
 impl Default for SkpModel {
     fn default() -> Self {
         Self {
+            name: String::new(),
+            description: String::new(),
             version: "unknown".into(),
             units: None,
             definitions: BTreeMap::new(),

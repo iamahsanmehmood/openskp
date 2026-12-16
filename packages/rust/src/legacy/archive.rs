@@ -1639,7 +1639,7 @@ impl<'a> Archive<'a> {
         }
         v.guid = guid_from_windows_bytes(self.r.raw(16)?)?;
         v.name = self.r.utf16()?;
-        self.r.utf16()?;
+        v.description = self.r.utf16()?;
         self.r.utf16()?;
         self.r.u32()?;
         let thumb_cs = self.class_slot.get("CThumbnail").copied();

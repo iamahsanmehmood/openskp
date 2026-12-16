@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use crate::model::{
     CoEdge, Color3, ConstructionLine, ConstructionPoint, Dimension, EntityId,
-    OrderedAttributeDictList, ParsedAttrDictionaries, SectionPlane, StringDictionaries, StyleItem,
-    StyleWatermark, TextEntity, Vec3, ViewCamera,
+    OrderedAttributeDictList, ParsedAttrDict, ParsedAttrDictionaries, ParsedAttribute,
+    SectionPlane, StringDictionaries, StyleItem, StyleWatermark, TextEntity, Vec3, ViewCamera,
 };
 
 pub mod build_model;
@@ -48,7 +48,7 @@ pub(crate) use self::pages_dimensions::{
     assign_vff_annotations_with_limit, compose_instance_world, parse_dimensions, parse_pages,
 };
 #[cfg(test)]
-pub(crate) use self::vff::{read_meta_units, valid_header};
+pub(crate) use self::vff::{read_meta_info, valid_header};
 #[cfg(test)]
 pub(crate) use crate::legacy::{
     find_count_after_v20_filler, find_empty_root_after_v20_filler, legacy_connection_paths,
@@ -327,6 +327,15 @@ pub struct GeometryBuilder {
     pub construction_points: Vec<ConstructionPoint>,
 }
 
+/// A string entry of an attribute dictionary; `""` when it is absent or not a
+/// string.
+pub fn string_property(dict: &ParsedAttrDict, key: &str) -> String {
+    match dict.get(key) {
+        Some(ParsedAttribute::String(s)) => s.clone(),
+        _ => String::new(),
+    }
+}
+
 /// A stored texture projection direction, or `None` when it has no length.
 pub fn projection_direction(v: Vec3) -> Option<Vec3> {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1e-18).then_some(v)
@@ -346,6 +355,7 @@ impl GeometryBuilder {
 pub struct RawDefinition {
     pub guid: String,
     pub name: String,
+    pub description: String,
     pub always_faces_camera: bool,
     pub shadows_face_sun: bool,
     pub no_scale_mask: u32,
@@ -502,6 +512,8 @@ impl Default for RawCamera {
 /// build_scene_raw / build_instanced_scene_raw shape it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RawParsed {
+    pub model_name: String,
+    pub model_description: String,
     pub version: String,
     /// The model's unit-system string from meta/meta.dat (VFF only).
     pub units: Option<String>,
@@ -545,6 +557,8 @@ pub struct RawParsed {
 impl Default for RawParsed {
     fn default() -> Self {
         Self {
+            model_name: String::new(),
+            model_description: String::new(),
             version: "unknown".into(),
             units: None,
             layer_colors: BTreeMap::new(),

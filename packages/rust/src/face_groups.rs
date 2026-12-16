@@ -381,6 +381,8 @@ pub struct FaceGroupContext<'a> {
     pub use_face_tag_colors: bool,
     /// Whether faces carrying SketchUp's own "Hide" flag are emitted.
     pub include_hidden: bool,
+    /// Emit each face once, double-sided, with its front side's paint.
+    pub single_surface: bool,
 }
 
 const IDENTITY_UV_TRANSFORM: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -538,7 +540,11 @@ pub fn build_local_face_groups(
             continue;
         }
         let front_mat = find_material(parsed, f.material_id).or(ctx.fallback_material);
-        let back_mat = find_material(parsed, f.back_material_id).or(ctx.fallback_material);
+        let back_mat = if ctx.single_surface {
+            front_mat
+        } else {
+            find_material(parsed, f.back_material_id).or(ctx.fallback_material)
+        };
         let face_fallback =
             if ctx.use_face_tag_colors && (front_mat.is_none() || back_mat.is_none()) {
                 f.layer_id
@@ -650,6 +656,7 @@ pub fn build_local_face_groups(
         {
             same_side = false;
         }
+        same_side |= ctx.single_surface;
         let avg_rgb_for = |m: Option<&RawMaterial>, is_col: bool| -> Option<[u8; 3]> {
             if !is_col {
                 return None;

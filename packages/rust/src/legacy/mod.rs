@@ -25,8 +25,9 @@ use std::sync::Arc;
 
 use crate::errors::SkpParseError;
 use crate::internal::{
-    extract_version, read_f64, read_u16, read_u32, transform_point, Error, GeometryBuilder,
-    RawArcFrame, RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed, RawTexture, Result,
+    extract_version, read_f64, read_u16, read_u32, string_property, transform_point, Error,
+    GeometryBuilder, RawArcFrame, RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed,
+    RawTexture, Result,
 };
 use crate::model::{
     stringify_attr_dict, stringify_attr_dictionaries, AttributeValue, CoEdge, Color3,
@@ -41,9 +42,7 @@ pub use self::pages::scan_pages_for_layers;
 use self::archive::{
     bootstrap_two_materials, probe_layer_anchor_bases, walk_with_bases, Archive, WalkResult,
 };
-use self::reader::header_major;
-#[cfg(test)]
-use self::reader::R;
+use self::reader::{header_major, R};
 #[cfg(test)]
 use crate::model::ParsedAttribute;
 
@@ -181,6 +180,8 @@ pub struct LegacyText {
 pub struct LegacyValue {
     pub k: LegacyKind,
     pub name: String,
+    /// Definition only.
+    pub description: String,
     pub label: String,
     pub line_style: String,
     pub text: String,
@@ -257,6 +258,7 @@ impl Default for LegacyValue {
         Self {
             k: LegacyKind::None,
             name: String::new(),
+            description: String::new(),
             label: String::new(),
             line_style: String::new(),
             text: String::new(),
@@ -1411,6 +1413,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             let Some(v) = &s.v else { continue };
             let mut d = RawDefinition {
                 name: v.name.clone(),
+                description: v.description.clone(),
                 guid: v.guid.clone(),
                 always_faces_camera: v.faces_camera,
                 shadows_face_sun: v.shadows_face_sun,
@@ -1447,8 +1450,14 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
     out.face_colors = model_face_colors(data, walked.ar.ver);
     out.color_by_tag = model_color_by_tag(data, walked.ar.ver);
     // The model's own dictionaries, which the root definition shares.
-    let (model_dicts, model_typed_dicts) =
-        premodel_attribute_dictionaries_pair(data, walked.ar.ver);
+    let (mut model_dicts, model_typed_dicts) = premodel_dictionaries(data, walked.ar.ver);
+    if let Some(properties) = model_dicts.remove(MODEL_PROPERTIES) {
+        out.model_name = string_property(&properties, "Name");
+        out.model_description = string_property(&properties, "Description");
+    }
+    if out.model_description.is_empty() {
+        out.model_description = header_model_description(data).unwrap_or_default();
+    }
     out.model_attribute_dicts = model_dicts;
     out.model_typed_attribute_dicts = model_typed_dicts.clone();
     out.root.no_scale_mask = root_no_scale_mask(data, walked.ar.ver);
@@ -1607,7 +1616,25 @@ fn read_model_camera(data: &[u8], end: usize) -> Option<ViewCamera> {
 /// dictionary is a class-ref to b+2, which gives b. Later containers are the
 /// class-refs to b that read as one. Returns the dictionaries of every
 /// container found, empty when there is none or the bytes do not read.
+///
+/// `ModelProperties` (Name, Description, IsDynamic, ...) is SketchUp's own
+/// model-info record. It is stored in a container, but SketchUp's API does
+/// not list it among the model's attribute dictionaries, so it is not one
+/// here either.
 pub(crate) fn premodel_attribute_dictionaries_pair(
+    data: &[u8],
+    ver: i32,
+) -> (ParsedAttrDictionaries, OrderedAttributeDictList) {
+    let (mut dicts, typed) = premodel_dictionaries(data, ver);
+    dicts.remove(MODEL_PROPERTIES);
+    (dicts, typed)
+}
+
+const MODEL_PROPERTIES: &str = "ModelProperties";
+
+/// [`premodel_attribute_dictionaries_pair`] with the `ModelProperties` record
+/// still among the parsed dictionaries (never among the typed ones).
+fn premodel_dictionaries(
     data: &[u8],
     ver: i32,
 ) -> (ParsedAttrDictionaries, OrderedAttributeDictList) {
@@ -1756,7 +1783,7 @@ pub(crate) fn premodel_attribute_dictionaries_pair(
             out.entry(name).or_default().extend(entries);
         }
         for dict in extract_legacy_typed_attribute_dictionaries(Some(slot), &ar.slots) {
-            if dict.name == "ModelProperties" {
+            if dict.name == MODEL_PROPERTIES {
                 continue;
             }
             if let Some(&idx) = pos_by_name.get(&dict.name) {
@@ -1775,12 +1802,38 @@ pub(crate) fn premodel_attribute_dictionaries_pair(
             }
         }
     }
-    // `ModelProperties` (Name, Description, IsDynamic, ...) is SketchUp's own
-    // model-info record. It is stored in a container, but SketchUp's API does
-    // not list it among the model's attribute dictionaries, so it is not one
-    // here either.
-    out.remove("ModelProperties");
     (out, typed_out)
+}
+
+/// The description in the model header, the string right before the options
+/// manager's first provider name. Files without a `ModelProperties` record
+/// keep it only there.
+fn header_model_description(data: &[u8]) -> Option<String> {
+    let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let marker = utf16("End-Of-Version-Map");
+    let start = find_bytes(data, &marker, 0, data.len().min(8192))? + marker.len();
+    for provider in ["NamedOptions", "UnitsOptions"] {
+        let end = data.len().min(start + 16384);
+        let Some(at) = find_bytes(data, &utf16(provider), start, end) else {
+            continue;
+        };
+        // 8 bytes and the provider name's own string marker come between.
+        let Some(header) = at.checked_sub(12).filter(|&h| h > start) else {
+            continue;
+        };
+        if data[at - 4..at - 1] != [0xFF, 0xFE, 0xFF] {
+            continue;
+        }
+        return (4..=(header - start).min(4100))
+            .step_by(2)
+            .map(|back| header - back)
+            .filter(|&at| data[at..].starts_with(&[0xFF, 0xFE, 0xFF]))
+            .find_map(|at| {
+                let mut r = R::new(data, at);
+                r.utf16().ok().filter(|_| r.p == header)
+            });
+    }
+    None
 }
 
 fn face_colors_distance_after_camera(ver: i32) -> Option<usize> {
