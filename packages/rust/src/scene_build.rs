@@ -463,10 +463,10 @@ impl<'a> Baker<'a> {
             prim.positions = vec![0.0; count * 3];
             prim.normals = vec![0.0; count * 3];
             prim.uvs = vec![0.0; count * 2];
-            for i in 0..count {
-                prim.positions[i * 3] = (world_pts[i][0] - origin[0]) as f32;
-                prim.positions[i * 3 + 1] = (world_pts[i][1] - origin[1]) as f32;
-                prim.positions[i * 3 + 2] = (world_pts[i][2] - origin[2]) as f32;
+            for (i, world) in world_pts.iter().enumerate().take(count) {
+                prim.positions[i * 3] = (world[0] - origin[0]) as f32;
+                prim.positions[i * 3 + 1] = (world[1] - origin[1]) as f32;
+                prim.positions[i * 3 + 2] = (world[2] - origin[2]) as f32;
                 prim.uvs[i * 2] = g.uvs[i][0];
                 prim.uvs[i * 2 + 1] = g.uvs[i][1];
                 let mut n = g.normals[i];
