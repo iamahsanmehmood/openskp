@@ -522,6 +522,11 @@ pub struct Layer {
     pub parsed_dictionaries: ParsedAttrDictionaries,
     /// Ordered typed attribute dictionaries preserving all 13 classic value types.
     pub typed_attribute_dictionaries: OrderedAttributeDictList,
+    /// The layer (tag) id that [`Face::layer_id`], [`Edge::layer_id`] and
+    /// the other entities' layer ids name, or `None` when no id resolves to
+    /// this layer (Python's `Layer.id`). When several ids name the same
+    /// layer, the first one; [`SkpModel::layers_by_id`] has them all.
+    pub id: Option<EntityId>,
 }
 
 impl Default for Layer {
@@ -534,6 +539,7 @@ impl Default for Layer {
             attribute_dictionaries: BTreeMap::new(),
             parsed_dictionaries: BTreeMap::new(),
             typed_attribute_dictionaries: Vec::new(),
+            id: None,
         }
     }
 }
@@ -1285,5 +1291,27 @@ impl SkpModel {
             .iter()
             .map(|(&id, &i)| (id, &self.materials[i]))
             .collect()
+    }
+
+    /// Every layer (tag) keyed by each id that names it, the ids that
+    /// [`Face::layer_id`], [`Edge::layer_id`] and the other entities' layer
+    /// ids hold (Python's `SkpModel.layers_by_id`). Several ids may name one
+    /// layer.
+    pub fn layers_by_id(&self) -> BTreeMap<EntityId, &Layer> {
+        self.layer_names
+            .iter()
+            .filter_map(|(&id, name)| {
+                self.layers
+                    .iter()
+                    .find(|l| &l.name == name)
+                    .map(|l| (id, l))
+            })
+            .collect()
+    }
+
+    /// The layer (tag) a layer id names, or `None` when it names none.
+    pub fn layer_by_id(&self, id: EntityId) -> Option<&Layer> {
+        let name = self.layer_names.get(&id)?;
+        self.layers.iter().find(|l| &l.name == name)
     }
 }

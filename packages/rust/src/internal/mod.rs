@@ -507,6 +507,10 @@ pub struct RawParsed {
     pub layer_parsed_dictionaries: BTreeMap<String, ParsedAttrDictionaries>,
     pub layer_typed_dictionaries: BTreeMap<String, OrderedAttributeDictList>,
     pub layer_id_to_name: BTreeMap<EntityId, String>,
+    /// The id the reader gave the default layer when no record named one
+    /// (VFF: `1 → "Layer0"`, as Python's `layer_id_to_name[1]`); a layer's
+    /// own id comes before it.
+    pub layer_default_id: Option<EntityId>,
     pub pages: Vec<RawPage>,
     pub camera: Option<ViewCamera>,
     pub unread_root_entities: usize,
@@ -540,6 +544,7 @@ impl Default for RawParsed {
             layer_parsed_dictionaries: BTreeMap::new(),
             layer_typed_dictionaries: BTreeMap::new(),
             layer_id_to_name: BTreeMap::new(),
+            layer_default_id: None,
             pages: Vec::new(),
             camera: None,
             unread_root_entities: 0,

@@ -918,9 +918,10 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
             }
         }
     }
-    p.layer_id_to_name
-        .entry(1)
-        .or_insert_with(|| "Layer0".into());
+    if let std::collections::btree_map::Entry::Vacant(e) = p.layer_id_to_name.entry(1) {
+        e.insert("Layer0".into());
+        p.layer_default_id = Some(1);
+    }
     if !p.layer_colors.contains_key("Layer0") {
         p.layer_order.push("Layer0".into());
         p.layer_colors.insert("Layer0".into(), [136, 136, 136]);
