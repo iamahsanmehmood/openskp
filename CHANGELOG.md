@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added — Rust: 2021+ section planes, and which plane cuts for the model and for each scene (#920)
-
-- The Rust reader read no 2021+ section plane: the `9313` plane pool and its `5C44` planes were not parsed as containers, so `Definition::section_planes` was empty for every VFF file (the Python reader has read them since the start). `packages/rust/src/internal/bytes.rs` now descends into both, and `collect_geometry` reads each plane's `5D44` plane, `5E44` name, `5F44` symbol, hidden flag and layer, as Python does.
-- Added `SectionPlane::id` (VFF `5C44 > D007 > DC05 > DE05`; classic: the plane's persistent id), `Definition::active_section_plane_id` (VFF tag `1394`, the writer's `T_ACTIVE_SECTION`) and `Page::active_section_plane_id` (VFF tag `7151` of the scene's `7148` record, in the same runs as `714B`; `None` when the scene turns on no plane). Classic active planes are not read yet.
-- Checked against the Python reader (#921) on `genuine_annotations_2025.skp`, `genuine_scenes_2025.skp`, `legacy_annotations.skp`, two more VFF annotation fixtures and a user's SketchUp 2027 file with one scene per floor: planes, ids, the model's active plane and each scene's active plane are the same.
-- **Changed results:** `Definition::section_planes` in 2021+ files now lists the file's section planes where it was empty.
-
 ### Fixed — Python, .NET, and Dart: mirrored-component triangle winding and inverse-transpose normals in `build_scene()`
 
 - Fixed `build_scene()` in Python (`packages/python/src/openskp/scene.py`), .NET (`packages/dotnet/OpenSkp/Scene.cs`), and Dart (`packages/dart/lib/src/scene.dart`) to flip baked triangle winding (`indices[1] <-> indices[2]`) when the accumulated instance transform has negative determinant (`det < 0`) and to transform vertex normals by the signed cofactor matrix (inverse-transpose), matching C++ (`scene.cpp`), Rust (`scene_build.rs`), and TypeScript (#915).
@@ -36,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed — Python: prune empty subtrees and cycle-memoise DAG walks in `openskp.evaluate_model` (#731)
 
 - `_extract_world_triangles`, `_compute_world_bounds`, `_count_placed_instances_and_reuse`, `openskp.sample_point_cloud`, and `openskp.quantities` now prune subtrees with zero visible faces/triangles/vertices via `O(|defs| + |insts|)` reverse-graph reachability and memoise cyclic/diamond subgraphs cleanly (retaining `desc_visited` ancestor guards whenever any loop was blocked below a definition), preventing exponential slowdowns on deeply nested empty/hidden doubling chains while preserving exact ancestor-guarded results on looped component graphs.
+
+### Added — Rust: 2021+ section planes, and which plane cuts for the model and for each scene (#920)
+
+- The Rust reader read no 2021+ section plane: the `9313` plane pool and its `5C44` planes were not parsed as containers, so `Definition::section_planes` was empty for every VFF file (the Python reader has read them since the start). `packages/rust/src/internal/bytes.rs` now descends into both, and `collect_geometry` reads each plane's `5D44` plane, `5E44` name, `5F44` symbol, hidden flag and layer, as Python does.
+- Added `SectionPlane::id` (VFF `5C44 > D007 > DC05 > DE05`; classic: the plane's persistent id), `Definition::active_section_plane_id` (VFF tag `1394`, the writer's `T_ACTIVE_SECTION`) and `Page::active_section_plane_id` (VFF tag `7151` of the scene's `7148` record, in the same runs as `714B`; `None` when the scene turns on no plane). Classic active planes are not read yet.
+- Checked against the Python reader (#921) on `genuine_annotations_2025.skp`, `genuine_scenes_2025.skp`, `legacy_annotations.skp`, two more VFF annotation fixtures and a user's SketchUp 2027 file with one scene per floor: planes, ids, the model's active plane and each scene's active plane are the same.
+- **Changed results:** `Definition::section_planes` in 2021+ files now lists the file's section planes where it was empty.
 
 ### Fixed — Web viewer & TypeScript: single-sided material culling and mirrored component winding
 
