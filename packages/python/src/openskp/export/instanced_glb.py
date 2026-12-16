@@ -83,6 +83,7 @@ def export(
     units: str = "mm",
     textures: bool = False,
     unpainted_faces: str = "style",
+    single_surface: bool = False,
 ) -> str:
     """Export a parsed SkpFile to GLB (binary glTF 2.0), preserving
     SketchUp's component/group instancing instead of baking it out.
@@ -111,6 +112,13 @@ def export(
             in the model's front and back face colours, as SketchUp does;
             ``"tag"`` gives them the colour of their tag. See
             :meth:`openskp.SkpFile.build_scene`.
+        single_surface: Write each SketchUp face once with its front side's
+            paint/colour and ``doubleSided=True``, instead of emitting a
+            separate single-sided back copy for unpainted or one-side-painted
+            faces. Avoids coplanar overlapping faces that render black in
+            path tracers such as Blender Cycles. Where front and back have
+            different paint (or different texture placement), the front side
+            wins. ``False`` by default, leaving the default output unchanged.
 
     Returns:
         Absolute path to the written GLB file.
@@ -145,6 +153,7 @@ def export(
         original_textures=textures,
         unpainted_faces=unpainted_faces,
         _bake_colorized_textures=textures,
+        _single_surface=bool(single_surface),
     )
 
     trimesh_scene = trimesh.Scene()

@@ -457,6 +457,7 @@ def build_scene(
     include_hidden: bool = False,
     *,
     _bake_colorized_textures: bool = True,
+    _single_surface: bool = False,
 ) -> Scene:
     """Bake every instance actually placed in ``parsed`` (the output of
     :func:`openskp._core.full_parse` / ``full_parse_legacy``) into
@@ -751,6 +752,7 @@ def build_scene(
                     fallback_back_color=fallback_back_color,
                     face_tag_color=face_tag_color_fn,
                     include_hidden=include_hidden,
+                    single_surface=_single_surface,
                 ),
             )
 

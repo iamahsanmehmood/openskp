@@ -113,8 +113,11 @@ from openskp.export import glb, obj, stl, ply, dxf, ifc, json_export
 
 # Export to GLB (glTF 2.0 binary) - takes the SkpFile itself. units="m" writes
 # metres, glTF's own unit; the default is still "mm" and changes to "m" in a
-# later release.
+# later release. Pass single_surface=True for path tracers such as Blender
+# Cycles to write each face once, double-sided, with the front's paint (where
+# front and back have different paint, the front wins).
 glb.export(skp, "output.glb", units="m")
+glb.export(skp, "output_cycles.glb", units="m", textures=True, single_surface=True)
 
 # Export to Wavefront OBJ (+ companion .mtl) - takes a built Scene
 obj.export(scene, "output.obj")
@@ -150,7 +153,11 @@ json_export.export(model, "output.json", scene=scene)
 STL contains only the front winding of each SketchUp face, including faces
 painted differently on each side; STL does not carry colour. GLB and the
 colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
-painted sides.
+painted sides by default. For GLB, pass `single_surface=True` (or
+`--single-surface` on `openskp convert`) to emit each face once with the
+front's paint and `doubleSided: true` (preventing overlapping coplanar back
+faces in path tracers such as Blender Cycles); where front and back have
+different paint or texture placement, the front side wins.
 
 ### Colorized textures in scenes and GLB
 
@@ -216,6 +223,7 @@ openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-
 # Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, .kmz, or .usda (inferred from extension)
 openskp convert model.skp output.glb                           # metres, glTF's own unit
 openskp convert model.skp output.glb --textures --instanced    # embed textures, share component meshes
+openskp convert model.skp output.glb --textures --single-surface  # one double-sided mesh per face (front paint wins; for Cycles)
 openskp convert model.skp output.obj
 openskp convert model.skp output.ifc
 openskp convert model.skp output.usda           # OpenUSD, components as shared prototypes

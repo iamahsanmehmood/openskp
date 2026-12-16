@@ -357,6 +357,7 @@ def build_instanced_scene(
     include_hidden: bool = False,
     *,
     _bake_colorized_textures: bool = True,
+    _single_surface: bool = False,
 ) -> InstancedScene:
     """Build an instanced scene from already-parsed raw data.
 
@@ -593,7 +594,7 @@ def build_instanced_scene(
         elif style_colors is not None:
             fallback_color, fallback_back_color = style_colors
             color_part = f"{fallback_color[0]},{fallback_color[1]},{fallback_color[2]}"
-            if fallback_back_color != fallback_color:
+            if not _single_surface and fallback_back_color != fallback_color:
                 color_part += f"/{fallback_back_color[0]},{fallback_back_color[1]},{fallback_back_color[2]}"
         else:
             uniform_layer, has_untagged = _face_layer_summary(def_id)
@@ -650,6 +651,7 @@ def build_instanced_scene(
                 fallback_back_color=fallback_back_color,
                 face_tag_color=face_tag_color_fn,
                 include_hidden=include_hidden,
+                single_surface=_single_surface,
             ),
         )
 

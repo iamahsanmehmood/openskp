@@ -23,3 +23,8 @@ print("GLB exported successfully!")
 from openskp.export import instanced_glb
 
 instanced_glb.export(skp, "output_instanced.glb", units="m", textures=True)
+
+# For path tracers such as Blender Cycles, write each face once as a
+# double-sided surface using the front's paint (where front and back have
+# different paint, the front wins).
+glb.export(skp, "output_single_surface.glb", units="m", textures=True, single_surface=True)
