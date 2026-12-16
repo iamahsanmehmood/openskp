@@ -35,6 +35,7 @@ pub mod transforms;
 
 mod json_writer;
 pub mod triangulator;
+pub mod usd_export;
 
 /// Raw DEFLATE / zlib compressor (no external crates).
 pub mod deflate;
@@ -118,4 +119,7 @@ pub use create::{
     DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
     InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SceneOptions,
     SectionPlaneOptions, SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
+};
+pub use usd_export::{
+    export_usd, export_usd_instanced, to_usda, to_usda_instanced, UsdDocument, UsdError, UsdOptions,
 };
