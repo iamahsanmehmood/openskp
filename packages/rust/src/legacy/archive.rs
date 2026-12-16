@@ -1971,8 +1971,9 @@ pub(crate) fn walk_with_bases<'a>(
     ))
 }
 
-// True when the bytes at `at` begin a CComponentDefinition record: its
-// first-use class declaration, or a class-ref to its known slot.
+// True when the bytes at `at` begin a CComponentDefinition entry: its
+// first-use class declaration, a class-ref to its known slot, or an object
+// back-reference to a CComponentDefinition already in the store map.
 fn definition_starts_at(ar: &Archive, at: usize) -> bool {
     let d = ar.r.d;
     if at + 26 <= d.len()
@@ -1982,9 +1983,40 @@ fn definition_starts_at(ar: &Archive, at: usize) -> bool {
     {
         return true;
     }
-    ar.class_slot
+    if ar
+        .class_slot
         .get("CComponentDefinition")
         .is_some_and(|&cs| is_class_ref(d, at, cs))
+    {
+        return true;
+    }
+    if at + 2 > d.len() {
+        return false;
+    }
+    let tag = u16::from_le_bytes([d[at], d[at + 1]]);
+    let mut slot: u64 = if tag == 0x7fff {
+        if at + 6 > d.len() {
+            return false;
+        }
+        let big = u32::from_le_bytes([d[at + 2], d[at + 3], d[at + 4], d[at + 5]]);
+        if big & 0x8000_0000 != 0 {
+            return false;
+        }
+        u64::from(big)
+    } else if tag == 0 || tag & 0x8000 != 0 {
+        return false;
+    } else {
+        u64::from(tag)
+    };
+    if !ar.burns.is_empty() && slot >= ar.burns[0].0 {
+        let Some(w) = ar.translate_ref(slot) else {
+            return false;
+        };
+        slot = w;
+    }
+    ar.slots
+        .get(&slot)
+        .is_some_and(|e| !e.cls && &*e.name == "CComponentDefinition")
 }
 
 type Walked = (

@@ -2463,13 +2463,36 @@ def _probe_layer_anchor_bases(data: bytes, ver: int, start: int,
 
 
 def _definition_starts_at(ar, at: int) -> bool:
-    """True when the bytes at *at* begin a CComponentDefinition record: its
-    first-use class declaration, or a class-ref to its known slot."""
+    """True when the bytes at *at* begin a CComponentDefinition entry: its
+    first-use class declaration, a class-ref to its known slot, or an object
+    back-reference to a CComponentDefinition already in the store map."""
     data = ar.data
     if data[at:at + 2] == bytes([0xFF, 0xFF]) and data[at + 6:at + 26] == b'CComponentDefinition':
         return True
     def_cls = ar.class_slot.get('CComponentDefinition')
-    return def_cls is not None and _is_class_ref(data, at, def_cls)
+    if def_cls is not None and _is_class_ref(data, at, def_cls):
+        return True
+    if at + 2 > len(data):
+        return False
+    tag = struct.unpack_from('<H', data, at)[0]
+    if tag == 0x7FFF:
+        if at + 6 > len(data):
+            return False
+        big = struct.unpack_from('<I', data, at + 2)[0]
+        if big & 0x80000000:
+            return False
+        slot = big
+    elif tag == 0 or (tag & 0x8000):
+        return False
+    else:
+        slot = tag
+    walker = (ar._translate_ref(slot)
+              if ar.burns and slot >= ar.burns[0][0]
+              else slot)
+    if walker is None:
+        return False
+    ent = ar.slots.get(walker)
+    return ent is not None and ent[0] == 'obj' and ent[1] == 'CComponentDefinition'
 
 
 def _walk_model(data: bytes, ver: int, start: int, mat_count: int,

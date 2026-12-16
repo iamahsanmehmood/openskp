@@ -2857,8 +2857,9 @@ namespace OpenSkp
         }
 
         /// <summary>True when the bytes at <paramref name="at"/> begin a
-        /// CComponentDefinition record: its first-use class declaration, or a
-        /// class-ref to its known slot.</summary>
+        /// CComponentDefinition entry: its first-use class declaration, a
+        /// class-ref to its known slot, or an object back-reference to a
+        /// CComponentDefinition already in the store map.</summary>
         internal static bool DefinitionStartsAt(Archive ar, byte[] data, int at)
         {
             if (at + 26 <= data.Length && data[at] == 0xFF && data[at + 1] == 0xFF
@@ -2866,8 +2867,36 @@ namespace OpenSkp
             {
                 return true;
             }
-            return ar.ClassSlot.TryGetValue("CComponentDefinition", out int defCls)
-                && LegacyBytes.IsClassRef(data, at, defCls);
+            if (ar.ClassSlot.TryGetValue("CComponentDefinition", out int defCls)
+                && LegacyBytes.IsClassRef(data, at, defCls))
+            {
+                return true;
+            }
+            if (at + 2 > data.Length) return false;
+            int tag = Tlv.ReadU16(data, at);
+            int slot;
+            if (tag == 0x7FFF)
+            {
+                if (at + 6 > data.Length) return false;
+                uint big = Tlv.ReadU32(data, at + 2);
+                if ((big & 0x80000000u) != 0) return false;
+                slot = (int)big;
+            }
+            else if (tag == 0 || (tag & 0x8000) != 0)
+            {
+                return false;
+            }
+            else
+            {
+                slot = tag;
+            }
+            int? walker = ar.Burns.Count > 0 && slot >= ar.Burns[0].Start
+                ? ar.TranslateRef(slot)
+                : slot;
+            return walker.HasValue
+                && ar.Slots.TryGetValue(walker.Value, out var ent)
+                && ent.Kind == "obj"
+                && ent.Name == "CComponentDefinition";
         }
 
         private static WalkResult WalkModel(byte[] data, int ver, int start, uint matCount, int baseSlot)

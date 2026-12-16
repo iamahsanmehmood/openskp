@@ -2468,8 +2468,9 @@ function buildAndReleaseDefinition(ar: Archive, slot: number, def: any): void {
   }
 }
 
-/** True when the bytes at `at` begin a CComponentDefinition record: its
- * first-use class declaration, or a class-ref to its known slot. */
+/** True when the bytes at `at` begin a CComponentDefinition entry: its
+ * first-use class declaration, a class-ref to its known slot, or an object
+ * back-reference to a CComponentDefinition already in the store map. */
 function definitionStartsAt(ar: Archive, data: Uint8Array, at: number): boolean {
   if (
     at + 26 <= data.length &&
@@ -2480,7 +2481,32 @@ function definitionStartsAt(ar: Archive, data: Uint8Array, at: number): boolean 
     return true;
   }
   const defCls = ar.classSlot.get('CComponentDefinition');
-  return defCls !== undefined && isClassRef(data, at, defCls);
+  if (defCls !== undefined && isClassRef(data, at, defCls)) {
+    return true;
+  }
+  if (at + 2 > data.length) return false;
+  const tag = data[at] | (data[at + 1] << 8);
+  let slot: number;
+  if (tag === 0x7fff) {
+    if (at + 6 > data.length) return false;
+    const big =
+      (data[at + 2] |
+        (data[at + 3] << 8) |
+        (data[at + 4] << 16) |
+        (data[at + 5] << 24)) >>>
+      0;
+    if ((big & 0x80000000) !== 0) return false;
+    slot = big;
+  } else if (tag === 0 || (tag & 0x8000) !== 0) {
+    return false;
+  } else {
+    slot = tag;
+  }
+  const walker =
+    ar.burns.length > 0 && slot >= ar.burns[0][0] ? ar.translateRef(slot) : slot;
+  if (walker === null) return false;
+  const ent = ar.slots.get(walker);
+  return ent !== undefined && ent[0] === 'obj' && ent[1] === 'CComponentDefinition';
 }
 
 function walkModel(data: Uint8Array, ver: number, start: number, matCount: number, base: number): WalkResult {
