@@ -8,6 +8,7 @@ import {
   looseEdgeRuns,
   Definition,
   create,
+  createVff,
 } from '../src/index';
 import { GeometryBuilder, ArcFrame } from '../src/geometry';
 import { chainLooseEdges, solveRunArc, round6, INCHES_TO_M } from '../src/curves';
@@ -90,25 +91,68 @@ describe('Loose-edge curve chaining and analytic arcs (#285)', () => {
     expect(runs[0].vertexIds).toHaveLength(3);
   });
 
-  it('respects edge visibility on loose edges when respectEdgeVisibility is true', () => {
-    const w = create();
-    w.addPolyline([[0, 0, 0], [10, 0, 0]]);
-    w.addPolyline([[0, 10, 0], [10, 10, 0]], { hiddenEdges: true });
-    w.addPolyline([[0, 20, 0], [10, 20, 0]], { softEdges: true });
-    w.addPolyline([[0, 30, 0], [10, 30, 0]], { smoothEdges: true });
-    const bytes = w.toBytes();
-    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  it('omits hidden loose edges by default, restores them with includeHidden, and filters soft/smooth with respectEdgeVisibility', () => {
+    for (const useVff of [false, true]) {
+      const w = useVff ? createVff() : create();
+      const hiddenOnly = w.addComponentDefinition('HiddenOnly', (d) => {
+        d.addPolyline(
+          [
+            [0, 0, 0],
+            [5, 0, 0],
+          ],
+          { hiddenEdges: true }
+        );
+      });
 
-    expect(buildScene(buf).curveSets!).toHaveLength(4);
-    expect(buildScene(buf, { respectEdgeVisibility: true }).curveSets!).toHaveLength(1);
+      w.addPolyline([
+        [0, 0, 0],
+        [10, 0, 0],
+      ]);
+      w.addPolyline(
+        [
+          [0, 10, 0],
+          [10, 10, 0],
+        ],
+        { hiddenEdges: true }
+      );
+      w.addPolyline(
+        [
+          [0, 20, 0],
+          [10, 20, 0],
+        ],
+        { softEdges: true }
+      );
+      w.addPolyline(
+        [
+          [0, 30, 0],
+          [10, 30, 0],
+        ],
+        { smoothEdges: true }
+      );
+      w.addInstance(hiddenOnly, { name: 'HiddenInst' });
 
-    const instDefault = buildInstancedScene(buf);
-    expect(instDefault.curveResources!).toHaveLength(1);
-    expect(instDefault.curveResources![0].curves).toHaveLength(4);
+      const bytes = w.toBytes();
+      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
-    const instVisibleOnly = buildInstancedScene(buf, { respectEdgeVisibility: true });
-    expect(instVisibleOnly.curveResources!).toHaveLength(1);
-    expect(instVisibleOnly.curveResources![0].curves).toHaveLength(1);
+      // Default omits hidden loose edges (root + HiddenOnly), keeping visible, soft, smooth.
+      expect(buildScene(buf).curveSets!).toHaveLength(3);
+      expect(buildScene(buf, { includeHidden: true }).curveSets!).toHaveLength(5);
+      expect(buildScene(buf, { respectEdgeVisibility: true }).curveSets!).toHaveLength(1);
+
+      const instDefault = buildInstancedScene(buf);
+      expect(instDefault.curveResources!).toHaveLength(1);
+      expect(instDefault.curveResources![0].curves).toHaveLength(3);
+      expect(instDefault.sceneHierarchy.children[0].curveResourceId).toBeUndefined();
+
+      const instAll = buildInstancedScene(buf, { includeHidden: true });
+      expect(instAll.curveResources!).toHaveLength(2);
+      expect(instAll.curveResources!.reduce((n, r) => n + r.curves.length, 0)).toBe(5);
+      expect(instAll.sceneHierarchy.children[0].curveResourceId).toBeDefined();
+
+      const instVisibleOnly = buildInstancedScene(buf, { respectEdgeVisibility: true });
+      expect(instVisibleOnly.curveResources!).toHaveLength(1);
+      expect(instVisibleOnly.curveResources![0].curves).toHaveLength(1);
+    }
   });
 
   it('recovers circular arcs and rejects split, elliptical, or off-circle runs', () => {
@@ -159,21 +203,24 @@ describe('Loose-edge curve chaining and analytic arcs (#285)', () => {
     const capillaBuf = readFixtureBuffer('capilla_quiroz_v17.skp');
     const sc = buildScene(capillaBuf);
     const curveSets = sc.curveSets!;
-    expect(curveSets).toHaveLength(20);
+    expect(curveSets).toHaveLength(19);
     expect(curveSets.every((cs) => cs.pointsM.length === 2 && !cs.closed && cs.arc === null)).toBe(
       true
     );
 
     const rootRuns = curveSets.filter((cs) => cs.path === 'ROOT');
-    expect(rootRuns).toHaveLength(5);
+    expect(rootRuns).toHaveLength(4);
     expect(rootRuns.map((cs) => cs.name).sort()).toEqual([
       'Layer0_1',
       'Layer0_2',
       'Layer0_3',
       'Layer0_4',
-      'Layer0_5',
     ]);
     expect(rootRuns.every((cs) => cs.nameIsGenerated)).toBe(true);
+
+    const scAll = buildScene(capillaBuf, { includeHidden: true });
+    expect(scAll.curveSets!).toHaveLength(20);
+    expect(scAll.curveSets!.filter((cs) => cs.path === 'ROOT')).toHaveLength(5);
 
     const innerRuns = curveSets.filter((cs) => cs.path === 'ROOT / puerta');
     expect(innerRuns).toHaveLength(15);
@@ -188,14 +235,30 @@ describe('Loose-edge curve chaining and analytic arcs (#285)', () => {
     expect(instOff.curveResources).toEqual([]);
     expect(instOff.sceneHierarchy.curveResourceId).toBeUndefined();
 
-    const gondolaSc = buildScene(readFixtureBuffer('gondola_v20.skp'));
+    const gondolaBuf = readFixtureBuffer('gondola_v20.skp');
+    const gondolaSc = buildScene(gondolaBuf);
     const gondolaCurves = gondolaSc.curveSets!;
     expect(new Set(gondolaCurves.map((cs) => cs.layer))).toEqual(
       new Set(['Gondulas Laterais', 'Layer0'])
     );
-    expect(gondolaCurves.filter((cs) => cs.layer === 'Gondulas Laterais')).toHaveLength(
+    expect(gondolaCurves).toHaveLength(5130);
+    expect(gondolaCurves.filter((cs) => cs.layer === 'Gondulas Laterais')).toHaveLength(5124);
+
+    const gondolaAll = buildScene(gondolaBuf, { includeHidden: true });
+    expect(gondolaAll.curveSets!).toHaveLength(57250);
+    expect(gondolaAll.curveSets!.filter((cs) => cs.layer === 'Gondulas Laterais')).toHaveLength(
       57232
     );
+
+    const gondolaInst = buildInstancedScene(gondolaBuf);
+    expect(gondolaInst.curveResources!).toHaveLength(3);
+    expect(gondolaInst.curveResources!.reduce((n, r) => n + r.curves.length, 0)).toBe(371);
+    expect(gondolaInst.sceneHierarchy.curveResourceId).toBeUndefined();
+
+    const gondolaInstAll = buildInstancedScene(gondolaBuf, { includeHidden: true });
+    expect(gondolaInstAll.curveResources!).toHaveLength(4);
+    expect(gondolaInstAll.curveResources!.reduce((n, r) => n + r.curves.length, 0)).toBe(4105);
+    expect(gondolaInstAll.sceneHierarchy.curveResourceId).toBeDefined();
   });
 
   it.each([
@@ -207,7 +270,7 @@ describe('Loose-edge curve chaining and analytic arcs (#285)', () => {
   ])('looseEdgeRuns matches buildInstancedScene().curveResources on %s', (fixtureName) => {
     const buf = readFixtureBuffer(fixtureName);
     const model = parseSkp(buf);
-    const instScene = buildInstancedScene(buf);
+    const instScene = buildInstancedScene(buf, { includeHidden: true });
 
     const defsById = new Map<number | string, Definition>(model.definitions);
     defsById.set('ROOT', model.root);
@@ -241,6 +304,16 @@ describe('Loose-edge curve chaining and analytic arcs (#285)', () => {
       for (const def of [...model.definitions.values(), model.root]) {
         expect(looseEdgeRuns(def)).toEqual([]);
       }
+    }
+
+    const visInstScene = buildInstancedScene(buf);
+    for (const res of visInstScene.curveResources ?? []) {
+      const def = defsById.get(res.definitionId)!;
+      const edgesById = new Map(def.edges.map((e) => [e.id, e]));
+      const visibleRuns = looseEdgeRuns(def).filter((r) =>
+        r.edgeIds.every((eid) => !edgesById.get(eid)?.hidden)
+      );
+      expect(res.curves).toHaveLength(visibleRuns.length);
     }
   });
 

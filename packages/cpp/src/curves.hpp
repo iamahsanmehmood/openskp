@@ -28,7 +28,7 @@ double round6(double x);
 
 std::vector<EntityId> py_set_order(const std::vector<EntityId>& keys);
 
-std::vector<LooseEdgeRun> chain_loose_edges(const GeometryBuilder& b);
+std::vector<LooseEdgeRun> chain_loose_edges(const GeometryBuilder& b, bool include_hidden = false);
 
 PreparedDefCurves prepare_def_curves(const RawParsed& parsed, const GeometryBuilder& b,
                                      const ParseOptions& options = {});

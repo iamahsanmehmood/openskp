@@ -359,6 +359,7 @@ export function buildInstancedSceneFromParsed(
   const preparedCurvesCache = new Map<number | string, PreparedDefCurves>();
   const includeCurveSets = options?.includeCurveSets !== false;
   const respectEdgeVis = options?.respectEdgeVisibility === true;
+  const includeHidden = options?.includeHidden === true;
 
   /**
    * Identity of a mesh resource. Caching on the definition id ALONE would
@@ -449,7 +450,7 @@ export function buildInstancedSceneFromParsed(
 
     let prepared = preparedCurvesCache.get(defId);
     if (prepared === undefined) {
-      prepared = prepareDefinitionCurves(d.builder, layerIdToName, respectEdgeVis);
+      prepared = prepareDefinitionCurves(d.builder, layerIdToName, respectEdgeVis, includeHidden);
       preparedCurvesCache.set(defId, prepared);
     }
     if (prepared.runs.length === 0) {

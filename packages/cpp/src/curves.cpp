@@ -290,7 +290,7 @@ std::vector<EntityId> py_set_order(const std::vector<EntityId>& keys) {
   return out;
 }
 
-std::vector<LooseEdgeRun> chain_loose_edges(const GeometryBuilder& b) {
+std::vector<LooseEdgeRun> chain_loose_edges(const GeometryBuilder& b, bool include_hidden) {
   if (b.edges.empty()) return {};
 
   std::unordered_set<EntityId> used;
@@ -312,6 +312,10 @@ std::vector<LooseEdgeRun> chain_loose_edges(const GeometryBuilder& b) {
     const EntityId a = *pair.first;
     const EntityId c = *pair.second;
     if (a == c) continue;
+    if (!include_hidden) {
+      auto fi = b.edge_flags.find(eid);
+      if (fi != b.edge_flags.end() && (fi->second & kDrawHidden) != 0) continue;
+    }
 
     auto ci = b.edge_curves.find(eid);
     if (ci != b.edge_curves.end() && ci->second != 0) {
@@ -332,7 +336,7 @@ std::vector<LooseEdgeRun> chain_loose_edges(const GeometryBuilder& b) {
 
 PreparedDefCurves prepare_def_curves(const RawParsed& parsed, const GeometryBuilder& b,
                                      const ParseOptions& options) {
-  auto raw_runs = chain_loose_edges(b);
+  auto raw_runs = chain_loose_edges(b, options.include_hidden);
   if (raw_runs.empty()) return {};
 
   PreparedDefCurves out;

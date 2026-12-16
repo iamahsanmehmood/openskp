@@ -856,18 +856,18 @@ export interface SceneOptions {
    * {@link InstancedScene.curveResources}. Face-bounding edges are already
    * represented by face triangles and are not emitted as curves regardless.
    *
-   * Off by default. Hidden faces and hidden placements are omitted by default
-   * regardless of this flag; see {@link includeHidden}.
+   * Off by default. Hidden faces, hidden loose edges, and hidden placements
+   * are omitted by default regardless of this flag; see {@link includeHidden}.
    */
   respectEdgeVisibility?: boolean;
   /**
-   * Also emit faces and (in {@link buildScene}) group/component placements
-   * carrying SketchUp's own "Hide" flag. Off by default: SketchUp does not
-   * draw them. In {@link buildInstancedScene}, hidden placements always stay
-   * in {@link InstancedScene.sceneHierarchy} with `hidden: true`, while
-   * hidden faces inside mesh resources are omitted unless `includeHidden` is
-   * `true`. Tag (layer) visibility is separate and unchanged
-   * ({@link SkpScene.layerHidden}).
+   * Also emit faces, loose edges, and (in {@link buildScene}) group/component
+   * placements carrying SketchUp's own "Hide" flag. Off by default: SketchUp
+   * does not draw them. In {@link buildInstancedScene}, hidden placements
+   * always stay in {@link InstancedScene.sceneHierarchy} with `hidden: true`,
+   * while hidden faces inside mesh resources and hidden loose edges inside
+   * curve resources are omitted unless `includeHidden` is `true`. Tag (layer)
+   * visibility is separate and unchanged ({@link SkpScene.layerHidden}).
    */
   includeHidden?: boolean;
   /**
@@ -1685,7 +1685,7 @@ export function buildSceneFromParsed(
     if (includeCurveSets) {
       let prepared = preparedCurvesCache.get(defId);
       if (prepared === undefined) {
-        prepared = prepareDefinitionCurves(builder, layerIdToName, respectEdgeVis);
+        prepared = prepareDefinitionCurves(builder, layerIdToName, respectEdgeVis, includeHidden);
         preparedCurvesCache.set(defId, prepared);
       }
       if (prepared.runs.length > 0) {

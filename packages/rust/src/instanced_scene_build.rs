@@ -435,8 +435,9 @@ impl<'a> Instancer<'a> {
             return hit.clone();
         }
         let p = self.p;
+        let include_hidden = self.o.include_hidden;
         let templates = self.prepared_local_curves.entry(defid).or_insert_with(|| {
-            let prepared = prepare_def_curves(p, builder);
+            let prepared = prepare_def_curves(p, builder, include_hidden);
             prepared
                 .runs
                 .into_iter()
