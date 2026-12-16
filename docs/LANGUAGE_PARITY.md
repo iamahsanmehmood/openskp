@@ -159,7 +159,7 @@ What remains open across languages after **1.11.0** is tracked in
 | Item | Present in | Needs porting to |
 |:---|:---|:---|
 | Writer for 2021+ VFF files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, solid/textured materials, UVs, tags, components, groups, curves, attribute dictionaries, texts/dimensions, guides, section planes, scenes/camera) | Python (`create_vff.py`), TypeScript (`create-vff.ts`), .NET (`CreateVff.cs`), Rust (`create_vff/`); Dart has the core (`create_vff.dart`: faces, holes, solid materials, tags, components, groups) | The rest of it in Dart; C++ *(plus VFF `add_image`, vertex-attached dimensions, and VFF `open_existing()`)* |
-| Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571)) | Python (`cli.py`), TypeScript (`cli.ts`), Rust (`bin/openskp.rs`) | .NET, Dart, C++ |
+| Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571)) | Python (`cli.py`), TypeScript (`cli.ts`), Rust (`main.rs`) | .NET, Dart, C++ |
 | IFC `IFCELEMENTASSEMBLY` wrapper grouping and 3-arg custom `classifier(name, layer, path)` | Python (`export/ifc.py`), Rust (`ifc_export.rs`, `to_ifc_with_path_classifier`) | TypeScript, .NET, Dart, C++ — 2-arg custom `classifier` and no `IFCELEMENTASSEMBLY` |
 | Component scale-grip suppression mask (`Definition.no_scale_mask`, read + written + replayed + codegen) | C++ (`model.hpp`, `create.hpp`), Rust (`model.rs`, `create/mod.rs`) | Python, TypeScript, .NET, Dart |
 | VFF 2021+ section planes (reading) | Python, TypeScript, .NET, C++, Rust | Dart |

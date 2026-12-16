@@ -18,6 +18,6 @@ exclude = ["tests/fixtures/", "src/unit_tests/"]
 
 [[bin]]
 name = "openskp"
-path = "src/bin/openskp.rs"
+path = "src/main.rs"
 # The library already documents a crate of this name.
 doc = false
