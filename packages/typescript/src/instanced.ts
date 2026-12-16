@@ -119,6 +119,10 @@ export interface InstancedCurveResource {
   definitionId: number | string;
   definitionName: string;
   curves: LocalCurve[];
+  /** Metres, Y-up, float64: the offset the points (and arc points) are
+   * relative to. Always the origin of the same definition's mesh resource,
+   * because both are placed by one node matrix, which includes it. */
+  origin?: [number, number, number];
 }
 
 /**
@@ -438,7 +442,13 @@ export function buildInstancedSceneFromParsed(
     return hit;
   }
 
-  function curveResourceFor(defId: number | string, layer: string): string | undefined {
+  /** `meshOrigin` is the origin of the definition's mesh resource. It depends
+   * only on the definition, so it isn't part of the cache key. */
+  function curveResourceFor(
+    defId: number | string,
+    layer: string,
+    meshOrigin: [number, number, number]
+  ): string | undefined {
     if (!includeCurveSets) return undefined;
     const d = defsDict.get(defId);
     if (!d) return undefined;
@@ -458,6 +468,13 @@ export function buildInstancedSceneFromParsed(
       return undefined;
     }
 
+    const relative = (points: [number, number, number][]): [number, number, number][] =>
+      points.map((p) => [
+        round6(p[0] - meshOrigin[0]),
+        round6(p[1] - meshOrigin[1]),
+        round6(p[2] - meshOrigin[2]),
+      ]);
+    const shifted = hasOrigin(meshOrigin);
     const curves: LocalCurve[] = [];
     for (const run of prepared.runs) {
       const pts: [number, number, number][] = new Array(run.localVerts.length);
@@ -470,11 +487,19 @@ export function buildInstancedSceneFromParsed(
         ];
       }
       const runLayer = run.explicitLayer ?? effectiveLayer;
+      const arc = solveRunArc(
+        d.builder,
+        run.edgeIds,
+        null,
+        pts,
+        run.closed,
+        prepared.curveEdgeCounts
+      );
       curves.push({
-        pointsM: pts,
+        pointsM: shifted ? relative(pts) : pts,
         closed: run.closed,
         layer: runLayer,
-        arc: solveRunArc(d.builder, run.edgeIds, null, pts, run.closed, prepared.curveEdgeCounts),
+        arc: shifted && arc ? { ...arc, points: relative(arc.points) } : arc,
       });
     }
     if (curves.length === 0) {
@@ -488,6 +513,7 @@ export function buildInstancedSceneFromParsed(
       definitionId: defId,
       definitionName: d.name || '',
       curves,
+      origin: meshOrigin,
     });
     curveResourceIdByKey.set(key, id);
     return id;
@@ -867,7 +893,7 @@ export function buildInstancedSceneFromParsed(
         hidden: inst.hidden ?? false,
         meshResourceId: meshRid,
         ...((): { curveResourceId?: string } => {
-          const cid = curveResourceFor(refIdx, lName);
+          const cid = curveResourceFor(refIdx, lName, meshOrigin);
           return cid !== undefined ? { curveResourceId: cid } : {};
         })(),
         meshOrigin,
@@ -885,9 +911,9 @@ export function buildInstancedSceneFromParsed(
   // component/group) is kept, as the baked path keeps it: it becomes the
   // root node's own mesh resource.
   const rootMeshResourceId = meshResourceFor('ROOT', undefined, 'Layer0');
-  const rootCurveResourceId = curveResourceFor('ROOT', 'Layer0');
   const rootMeshOrigin: [number, number, number] =
     (rootMeshResourceId !== undefined ? resourceOriginById.get(rootMeshResourceId) : undefined) ?? [0, 0, 0];
+  const rootCurveResourceId = curveResourceFor('ROOT', 'Layer0', rootMeshOrigin);
 
   if (hasOrigin(rootMeshOrigin) && rootChildren.length > 0) {
     const undo = translation4([-rootMeshOrigin[0], -rootMeshOrigin[1], -rootMeshOrigin[2]]);

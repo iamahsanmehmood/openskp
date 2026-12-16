@@ -482,3 +482,64 @@ def test_near_origin_instanced_glb_bytes_are_unchanged(tmp_path: pathlib.Path) -
         skp.parse()
         instanced_glb.export(skp, str(out), units="m")
     assert first.read_bytes() == second.read_bytes()
+
+
+# ── Loose edges of far definitions ───────────────────────────────────────────
+
+FAR_LOOSE_EDGES = pathlib.Path(__file__).parent / "fixtures" / "far_loose_edges_2017.skp"
+
+
+def _instanced_loose_edges(scene):
+    """World points of every placed loose-edge run and of its arc, as the
+    node matrices place them."""
+    resources = {r.id: r for r in scene.curve_resources}
+    runs, arcs = [], []
+
+    def place(world, points):
+        return [
+            tuple(
+                world[i] * p[0] + world[4 + i] * p[1] + world[8 + i] * p[2] + world[12 + i]
+                for i in range(3)
+            )
+            for p in points
+        ]
+
+    def walk(node, parent):
+        world = _mul4(parent, node.matrix)
+        if node.curve_resource_id is not None:
+            resource = resources[node.curve_resource_id]
+            assert resource.origin == node.mesh_origin
+            for curve in resource.curves:
+                runs.append(place(world, curve.points_m))
+                if curve.arc is not None:
+                    arcs.append(place(world, curve.arc["points"]))
+        for child in node.children:
+            walk(child, world)
+
+    walk(scene.scene_hierarchy, IDENTITY_GLTF)
+    return sorted(runs), sorted(arcs)
+
+
+def test_loose_edges_of_far_definitions_are_where_the_baked_scene_puts_them() -> None:
+    """far_loose_edges_2017.skp holds the same face, polyline and arc 1 km
+    from the origin of a turned component and 2 km out in the model itself,
+    plus a component with loose edges only. Mesh positions are stored relative
+    to an origin that is in the node matrix, so the loose edges must be too."""
+    baked = SkpFile.open(str(FAR_LOOSE_EDGES)).build_scene()
+    scene = SkpFile.open(str(FAR_LOOSE_EDGES)).build_instanced_scene()
+
+    runs, arcs = _instanced_loose_edges(scene)
+    expected_runs = sorted([tuple(p) for p in c.points_m] for c in baked.curve_sets)
+    expected_arcs = sorted([tuple(p) for p in c.arc["points"]] for c in baked.curve_sets if c.arc)
+
+    assert (len(runs), len(arcs)) == (5, 2)
+    for got, want in ((runs, expected_runs), (arcs, expected_arcs)):
+        assert [len(points) for points in got] == [len(points) for points in want]
+        for got_points, want_points in zip(got, want):
+            for p, q in zip(got_points, want_points):
+                assert p == pytest.approx(q, abs=2e-6)
+
+    origins = {r.definition_name: r.origin for r in scene.curve_resources}
+    assert origins["Lines only"] == (0.0, 0.0, 0.0)
+    assert origins["Far part"][0] == pytest.approx(1000.0, abs=1.0)
+    assert origins["ROOT_MODEL"][0] == pytest.approx(2000.0, abs=1.0)

@@ -108,11 +108,17 @@ class InstancedCurveResource {
   final String definitionName;
   final List<LocalCurve> curves;
 
+  /// Metres, Y-up: the offset the points (and arc points) are relative to.
+  /// Always the [InstancedMeshResource.origin] of the same definition's mesh
+  /// resource, because both are placed by one node matrix, which includes it.
+  final (double, double, double) origin;
+
   InstancedCurveResource({
     required this.id,
     required this.definitionId,
     required this.definitionName,
     required this.curves,
+    this.origin = (0.0, 0.0, 0.0),
   });
 }
 
@@ -416,11 +422,14 @@ class InstancedSceneBuilder {
       return summary;
     }
 
+    // meshOrigin is the origin of the definition's mesh resource. It depends only
+    // on the definition, so it isn't part of the cache key.
     String? curveResourceForBuilder(
       GeometryBuilder builder,
       String defName,
       int? defId,
       String layer,
+      (double, double, double) meshOrigin,
     ) {
       if (!includeCurveSets) return null;
       final effectiveLayer =
@@ -445,6 +454,15 @@ class InstancedSceneBuilder {
         return null;
       }
 
+      List<(double, double, double)> relative(List<(double, double, double)> points) => [
+            for (final p in points)
+              (
+                round6(p.$1 - meshOrigin.$1),
+                round6(p.$2 - meshOrigin.$2),
+                round6(p.$3 - meshOrigin.$3),
+              ),
+          ];
+      final shifted = isNonZeroOrigin(meshOrigin);
       final localCurves = <LocalCurve>[];
       for (final run in prepared.runs) {
         final pts = <(double, double, double)>[
@@ -456,18 +474,21 @@ class InstancedSceneBuilder {
             ),
         ];
         final runLayer = run.explicitLayer ?? effectiveLayer;
+        final arc = solveRunArc(
+          builder,
+          run.edgeIds,
+          null,
+          pts,
+          closed: run.closed,
+          curveEdgeCounts: prepared.curveEdgeCounts,
+        );
         localCurves.add(LocalCurve(
-          pointsM: pts,
+          pointsM: shifted ? relative(pts) : pts,
           closed: run.closed,
           layer: runLayer,
-          arc: solveRunArc(
-            builder,
-            run.edgeIds,
-            null,
-            pts,
-            closed: run.closed,
-            curveEdgeCounts: prepared.curveEdgeCounts,
-          ),
+          arc: shifted && arc != null
+              ? CurveArc(points: relative(arc.points), segments: arc.segments)
+              : arc,
         ));
       }
       if (localCurves.isEmpty) {
@@ -481,6 +502,7 @@ class InstancedSceneBuilder {
         definitionId: defId,
         definitionName: defName,
         curves: localCurves,
+        origin: meshOrigin,
       ));
       curveResourceIdByKey[key] = resourceId;
       return resourceId;
@@ -915,6 +937,7 @@ class InstancedSceneBuilder {
                   childDef.name ?? '',
                   refIdx,
                   lName,
+                  meshOrigin,
                 )
               : null,
           meshOrigin: meshOrigin,
@@ -931,10 +954,11 @@ class InstancedSceneBuilder {
     // component/group) is kept, as the baked path keeps it: it becomes
     // the root node's own mesh resource.
     final rootMeshResourceId = meshResourceForBuilder(parsed.root.builder, 'ROOT_MODEL', null, null, 'Layer0');
-    final rootCurveResourceId = curveResourceForBuilder(parsed.root.builder, 'ROOT_MODEL', null, 'Layer0');
     final rootMeshOrigin = rootMeshResourceId != null
         ? (resourceOriginById[rootMeshResourceId] ?? (0.0, 0.0, 0.0))
         : (0.0, 0.0, 0.0);
+    final rootCurveResourceId =
+        curveResourceForBuilder(parsed.root.builder, 'ROOT_MODEL', null, 'Layer0', rootMeshOrigin);
     var rootMatrix = List<double>.from(identityGltf);
     if (isNonZeroOrigin(rootMeshOrigin)) {
       rootMatrix = translation4(rootMeshOrigin);

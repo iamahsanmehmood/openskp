@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — All 6 languages: loose edges of parts drawn far from their own origin in the instanced scene (#834)
+
+- Since 1.9.0 in Python, and 1.10.0 in the other languages, the instanced scene stores the mesh of a definition more than 100 m from its own origin relative to an offset, and the matrix of the nodes that place it includes that offset. The loose edges of the same definition are placed by the same matrix but were still stored relative to the definition's own origin, so they landed the whole offset away from the faces. Their points, and the points of their arcs, are now relative to the same offset.
+- `InstancedCurveResource` has a new field `origin` (`Origin` in .NET): the offset its points are relative to, the same value as `InstancedNode.mesh_origin` on the nodes that place it, and zero for everything closer than 100 m.
+- **Changed results:** `curve_resources` of definitions more than 100 m from their own origin, and of geometry loose in the model more than 100 m out. Everything else, and `build_scene()`, is unchanged.
+- Added `far_loose_edges_2017.skp` and the same test in all six languages: every loose edge and arc of the instanced scene is where `build_scene()` puts it.
+
 ### Added — Rust: layer ids on the model (`Layer.id`, `layers_by_id()`, `layer_by_id()`) (#933, #896)
 
 - `Layer` gains `id: Option<EntityId>`, the layer id that `Face::layer_id`, `Edge::layer_id` and the other entities' layer ids name, and `SkpModel` gains `layers_by_id()` and `layer_by_id(id)`, matching Python's `Layer.id` and `SkpModel.layers_by_id`. Before this a Rust caller could not turn a layer id into its layer: the table was private.

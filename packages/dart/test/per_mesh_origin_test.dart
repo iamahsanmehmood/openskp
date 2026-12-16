@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:openskp/openskp.dart';
@@ -470,6 +471,69 @@ void main() {
       expect(inst.bounds!.max.$1, closeTo(bMax[0], 1e-3));
       expect(inst.bounds!.max.$2, closeTo(bMax[1], 1e-3));
       expect(inst.bounds!.max.$3, closeTo(bMax[2], 1e-3));
+    });
+
+    test('loose edges of far definitions are where the baked scene puts them', () {
+      // The same face, polyline and arc 1 km from the origin of a turned
+      // component and 2 km out in the model itself, plus a component with
+      // loose edges only.
+      final bytes =
+          File('${Directory.current.path}/test/fixtures/far_loose_edges_2017.skp').readAsBytesSync();
+      final baked = SkpFile.fromBuffer(bytes).buildScene();
+      final scene = SkpFile.fromBuffer(bytes).buildInstancedScene();
+      final resources = {for (final r in scene.curveResources) r.id: r};
+
+      final runs = <List<(double, double, double)>>[];
+      final arcs = <List<(double, double, double)>>[];
+      void walk(InstancedNode node, List<double> parent) {
+        final world = _mul4(parent, node.matrix);
+        List<(double, double, double)> place(List<(double, double, double)> points) =>
+            [for (final p in points) _transformPt(world, p.$1, p.$2, p.$3)];
+        final id = node.curveResourceId;
+        if (id != null) {
+          final resource = resources[id]!;
+          expect(resource.origin, node.meshOrigin);
+          for (final curve in resource.curves) {
+            runs.add(place(curve.pointsM));
+            final arc = curve.arc;
+            if (arc != null) arcs.add(place(arc.points));
+          }
+        }
+        for (final child in node.children) {
+          walk(child, world);
+        }
+      }
+
+      walk(scene.sceneHierarchy, <double>[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+      int byFirst(List<(double, double, double)> a, List<(double, double, double)> b) {
+        final x = a.first.$1.compareTo(b.first.$1);
+        return x != 0 ? x : a.first.$2.compareTo(b.first.$2);
+      }
+
+      final expectedRuns = [for (final c in baked.curveSets) c.pointsM]..sort(byFirst);
+      final expectedArcs = [
+        for (final c in baked.curveSets)
+          if (c.arc != null) c.arc!.points,
+      ]..sort(byFirst);
+      runs.sort(byFirst);
+      arcs.sort(byFirst);
+      expect([runs.length, arcs.length], [5, 2]);
+      for (final (got, want) in [(runs, expectedRuns), (arcs, expectedArcs)]) {
+        expect([for (final p in got) p.length], [for (final p in want) p.length]);
+        for (var i = 0; i < got.length; i++) {
+          for (var j = 0; j < got[i].length; j++) {
+            expect(got[i][j].$1, closeTo(want[i][j].$1, 2e-6));
+            expect(got[i][j].$2, closeTo(want[i][j].$2, 2e-6));
+            expect(got[i][j].$3, closeTo(want[i][j].$3, 2e-6));
+          }
+        }
+      }
+      double originX(String name) =>
+          scene.curveResources.firstWhere((r) => r.definitionName == name).origin.$1;
+      expect(originX('Lines only'), 0.0);
+      expect(originX('Far part'), closeTo(1000.0, 1.0));
+      expect(originX('ROOT_MODEL'), closeTo(2000.0, 1.0));
     });
   });
 }

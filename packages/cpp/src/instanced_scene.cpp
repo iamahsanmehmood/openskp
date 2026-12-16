@@ -217,9 +217,12 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
 
   std::map<std::string, std::optional<std::string>> curve_resource_id_by_key;
   std::map<std::optional<EntityId>, PreparedDefCurves> prepared_curves_cache;
-  auto curve_resource_for_builder = [&](const GeometryBuilder& builder, const std::string& defname,
-                                        std::optional<EntityId> defid,
-                                        const std::string& layer) -> std::optional<std::string> {
+  // mesh_origin is the origin of the definition's mesh resource. It depends only
+  // on the definition, so it isn't part of the cache key.
+  auto curve_resource_for_builder =
+      [&](const GeometryBuilder& builder, const std::string& defname, std::optional<EntityId> defid,
+          const std::string& layer,
+          const std::array<double, 3>& mesh_origin) -> std::optional<std::string> {
     if (!o.include_curve_sets) return std::nullopt;
     const std::string effective_layer =
         layer == "Layer0" ? get_face_layer_summary(defid, builder).uniform_layer.value_or(layer)
@@ -239,6 +242,12 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
       return std::nullopt;
     }
 
+    const bool shifted = is_non_zero_origin(mesh_origin);
+    auto make_relative = [&](std::vector<std::array<double, 3>>& points) {
+      for (auto& point : points) {
+        for (std::size_t k = 0; k < 3; ++k) point[k] = round6(point[k] - mesh_origin[k]);
+      }
+    };
     std::vector<LocalCurve> local_curves;
     local_curves.reserve(prepared.runs.size());
     for (const auto& run : prepared.runs) {
@@ -253,6 +262,10 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
       lc.layer = run.explicit_layer.value_or(effective_layer);
       lc.arc = solve_run_arc(builder, run.edge_ids, nullptr, pts, run.closed,
                              &prepared.curve_edge_counts);
+      if (shifted) {
+        make_relative(pts);
+        if (lc.arc) make_relative(lc.arc->points);
+      }
       lc.points_m = std::move(pts);
       local_curves.push_back(std::move(lc));
     }
@@ -266,6 +279,7 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
     resource.definition_id = defid;
     resource.definition_name = defname;
     resource.curves = std::move(local_curves);
+    resource.origin = mesh_origin;
     const std::string id = resource.id;
     curve_resource_id_by_key.emplace(key, id);
     scene.curve_resources.push_back(std::move(resource));
@@ -508,17 +522,17 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
           // curve_resources register in identical order across ports.
           node.mesh_resource_id = mesh_resource_for_builder(d->second.builder, d->second.name,
                                                             *i.ref_idx, inst_material, l_name);
-          node.curve_resource_id =
-              curve_resource_for_builder(d->second.builder, d->second.name, *i.ref_idx, l_name);
+          if (node.mesh_resource_id) {
+            auto origin_it = resource_origin_by_id.find(*node.mesh_resource_id);
+            if (origin_it != resource_origin_by_id.end()) node.mesh_origin = origin_it->second;
+          }
+          node.curve_resource_id = curve_resource_for_builder(d->second.builder, d->second.name,
+                                                              *i.ref_idx, l_name, node.mesh_origin);
           active.erase(*i.ref_idx);
         }
       }
 
       if (node.mesh_resource_id) {
-        auto origin_it = resource_origin_by_id.find(*node.mesh_resource_id);
-        if (origin_it != resource_origin_by_id.end()) {
-          node.mesh_origin = origin_it->second;
-        }
         if (is_non_zero_origin(node.mesh_origin)) {
           // The resource's positions are relative to mesh_origin, so the node
           // translates by it before its own placement transform. Children
@@ -550,8 +564,6 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
   // root node's own mesh resource.
   auto root_mesh_resource_id =
       mesh_resource_for_builder(p.root.builder, "ROOT_MODEL", std::nullopt, nullptr, "Layer0");
-  auto root_curve_resource_id =
-      curve_resource_for_builder(p.root.builder, "ROOT_MODEL", std::nullopt, "Layer0");
 
   scene.layer_hidden = p.layer_hidden;
   scene.unread_root_entities = p.unread_root_entities;
@@ -564,6 +576,8 @@ InstancedScene build_instanced_scene_raw(RawParsed&& p, const ParseOptions& o) {
       root_mesh_origin = origin_it->second;
     }
   }
+  auto root_curve_resource_id = curve_resource_for_builder(
+      p.root.builder, "ROOT_MODEL", std::nullopt, "Layer0", root_mesh_origin);
   auto root_matrix = kIdentityGltf;
   if (is_non_zero_origin(root_mesh_origin)) {
     root_matrix = translation4(root_mesh_origin);

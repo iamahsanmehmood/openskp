@@ -69,6 +69,10 @@ struct InstancedCurveResource {
   std::optional<EntityId> definition_id;
   std::string definition_name;
   std::vector<LocalCurve> curves;
+  /// Metres, Y-up: the offset the points (and arc points) are relative to.
+  /// Always InstancedMeshResource::origin of the same definition's mesh
+  /// resource, because both are placed by one node matrix, which includes it.
+  std::array<double, 3> origin{0.0, 0.0, 0.0};
 };
 
 /// One placed node in the instanced scene graph.

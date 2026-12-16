@@ -563,5 +563,63 @@ namespace OpenSkp.Tests
             Assert.InRange(inst.Bounds.Max.Y, bakedMax[1] - 1e-3, bakedMax[1] + 1e-3);
             Assert.InRange(inst.Bounds.Max.Z, bakedMax[2] - 1e-3, bakedMax[2] + 1e-3);
         }
+
+        [Fact]
+        public void LooseEdgesOfFarDefinitionsAreWhereTheBakedScenePutsThem()
+        {
+            // The same face, polyline and arc 1 km from the origin of a turned component and
+            // 2 km out in the model itself, plus a component with loose edges only.
+            var bytes = File.ReadAllBytes(
+                Path.Combine(AppContext.BaseDirectory, "fixtures", "far_loose_edges_2017.skp"));
+            var baked = SkpFile.BuildScene(bytes);
+            var scene = SkpFile.BuildInstancedScene(bytes);
+            var resources = scene.CurveResources.ToDictionary(r => r.Id);
+
+            var runs = new List<List<(double X, double Y, double Z)>>();
+            var arcs = new List<List<(double X, double Y, double Z)>>();
+            void Walk(InstancedNode node, double[] parent)
+            {
+                var world = Mul4(parent, node.Matrix);
+                List<(double X, double Y, double Z)> Place(List<(double X, double Y, double Z)> points) =>
+                    points.Select(p => TransformPt(world, p.X, p.Y, p.Z)).ToList();
+                if (node.CurveResourceId != null)
+                {
+                    var resource = resources[node.CurveResourceId];
+                    Assert.Equal(node.MeshOrigin, resource.Origin);
+                    foreach (var curve in resource.Curves)
+                    {
+                        runs.Add(Place(curve.PointsM));
+                        if (curve.Arc != null) arcs.Add(Place(curve.Arc.Points));
+                    }
+                }
+                foreach (var child in node.Children) Walk(child, world);
+            }
+            Walk(scene.SceneHierarchy, new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 });
+
+            Assert.Equal((5, 2), (runs.Count, arcs.Count));
+            void Same(
+                List<List<(double X, double Y, double Z)>> got, IEnumerable<List<(double X, double Y, double Z)>> want)
+            {
+                var g = got.OrderBy(p => p[0].X).ThenBy(p => p[0].Y).ToList();
+                var w = want.OrderBy(p => p[0].X).ThenBy(p => p[0].Y).ToList();
+                Assert.Equal(w.Select(p => p.Count), g.Select(p => p.Count));
+                for (int i = 0; i < g.Count; i++)
+                {
+                    for (int j = 0; j < g[i].Count; j++)
+                    {
+                        Assert.InRange(g[i][j].X, w[i][j].X - 2e-6, w[i][j].X + 2e-6);
+                        Assert.InRange(g[i][j].Y, w[i][j].Y - 2e-6, w[i][j].Y + 2e-6);
+                        Assert.InRange(g[i][j].Z, w[i][j].Z - 2e-6, w[i][j].Z + 2e-6);
+                    }
+                }
+            }
+            Same(runs, baked.CurveSets.Select(c => c.PointsM));
+            Same(arcs, baked.CurveSets.Where(c => c.Arc != null).Select(c => c.Arc!.Points));
+
+            double OriginX(string name) => scene.CurveResources.First(r => r.DefinitionName == name).Origin.X;
+            Assert.Equal(0.0, OriginX("Lines only"));
+            Assert.InRange(OriginX("Far part"), 999.0, 1001.0);
+            Assert.InRange(OriginX("ROOT_MODEL"), 1999.0, 2001.0);
+        }
     }
 }

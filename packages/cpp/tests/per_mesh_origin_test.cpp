@@ -14,6 +14,8 @@
 
 #include <openskp/openskp.hpp>
 
+#include "test_helpers.hpp"
+
 #if OPENSKP_ENABLE_GLTF
 #define TINYGLTF_NO_STB_IMAGE
 #define TINYGLTF_NO_STB_IMAGE_WRITE
@@ -606,6 +608,70 @@ TEST(PerMeshOrigin, RotatedAndScaledFarDefinitionMatchesBakedBounds) {
     EXPECT_NEAR(inst.bounds->min[k], bp.lo[k], 1e-3);
     EXPECT_NEAR(inst.bounds->max[k], bp.hi[k], 1e-3);
   }
+}
+
+TEST(PerMeshOrigin, LooseEdgesOfFarDefinitionsAreWhereTheBakedScenePutsThem) {
+  // The same face, polyline and arc 1 km from the origin of a turned component
+  // and 2 km out in the model itself, plus a component with loose edges only.
+  const auto file = SkpFile::open(test::fixture("far_loose_edges_2017.skp"));
+  const auto baked = file.build_scene();
+  const auto scene = file.build_instanced_scene();
+  std::map<std::string, const InstancedCurveResource*> resources;
+  std::map<std::string, double> origin_x;
+  for (const auto& r : scene.curve_resources) {
+    resources[r.id] = &r;
+    origin_x[r.definition_name] = r.origin[0];
+  }
+
+  using Points = std::vector<std::array<double, 3>>;
+  std::vector<Points> runs, arcs;
+  std::function<void(const InstancedNode&, const std::array<double, 16>&)> walk =
+      [&](const InstancedNode& node, const std::array<double, 16>& parent) {
+        const auto world = mul4_test(parent, node.matrix);
+        auto place = [&](const Points& points) {
+          Points out;
+          for (const auto& p : points) out.push_back(transform_pt(world, p[0], p[1], p[2]));
+          return out;
+        };
+        if (node.curve_resource_id) {
+          const auto& resource = *resources.at(*node.curve_resource_id);
+          EXPECT_EQ(resource.origin, node.mesh_origin);
+          for (const auto& curve : resource.curves) {
+            runs.push_back(place(curve.points_m));
+            if (curve.arc) arcs.push_back(place(curve.arc->points));
+          }
+        }
+        for (const auto& child : node.children) walk(child, world);
+      };
+  walk(scene.scene_hierarchy, {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+
+  std::vector<Points> expected_runs, expected_arcs;
+  for (const auto& c : baked.curve_sets) {
+    expected_runs.push_back(c.points_m);
+    if (c.arc) expected_arcs.push_back(c.arc->points);
+  }
+  ASSERT_EQ(runs.size(), 5u);
+  ASSERT_EQ(arcs.size(), 2u);
+  auto expect_same = [](std::vector<Points> got, std::vector<Points> want) {
+    auto by_first = [](const Points& a, const Points& b) {
+      return std::abs(a[0][0] - b[0][0]) > 1e-4 ? a[0][0] < b[0][0] : a[0][1] < b[0][1];
+    };
+    std::sort(got.begin(), got.end(), by_first);
+    std::sort(want.begin(), want.end(), by_first);
+    ASSERT_EQ(got.size(), want.size());
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      ASSERT_EQ(got[i].size(), want[i].size());
+      for (std::size_t j = 0; j < got[i].size(); ++j) {
+        for (int k = 0; k < 3; ++k) EXPECT_NEAR(got[i][j][k], want[i][j][k], 2e-6);
+      }
+    }
+  };
+  expect_same(runs, expected_runs);
+  expect_same(arcs, expected_arcs);
+
+  EXPECT_EQ(origin_x.at("Lines only"), 0.0);
+  EXPECT_NEAR(origin_x.at("Far part"), 1000.0, 1.0);
+  EXPECT_NEAR(origin_x.at("ROOT_MODEL"), 2000.0, 1.0);
 }
 
 }  // namespace

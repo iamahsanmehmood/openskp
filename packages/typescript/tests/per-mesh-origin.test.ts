@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import {
   create,
   buildScene,
@@ -472,5 +474,62 @@ describe('Per-mesh origin for far-from-origin meshes (#834 / #897 / #903)', () =
           Math.abs(p[2] - expectedZ) < 1e-6,
       ),
     ).toBe(true);
+  });
+
+  it('loose edges of far definitions are where the baked scene puts them', () => {
+    // The same face, polyline and arc 1 km from the origin of a turned component
+    // and 2 km out in the model itself, plus a component with loose edges only.
+    const bytes = new Uint8Array(
+      fs.readFileSync(path.join(__dirname, 'fixtures', 'far_loose_edges_2017.skp'))
+    );
+    const baked = buildScene(bytes);
+    const scene = buildInstancedScene(bytes);
+    const resources = new Map(scene.curveResources!.map((r) => [r.id, r]));
+
+    const runs: number[][][] = [];
+    const arcs: number[][][] = [];
+    const walk = (node: InstancedNode, parent: readonly number[]): void => {
+      const world = mul4(parent, node.matrix);
+      const place = (points: readonly (readonly number[])[]): number[][] =>
+        points.map((p) =>
+          [0, 1, 2].map(
+            (i) => world[i] * p[0] + world[4 + i] * p[1] + world[8 + i] * p[2] + world[12 + i]
+          )
+        );
+      if (node.curveResourceId !== undefined) {
+        const resource = resources.get(node.curveResourceId)!;
+        expect(resource.origin).toEqual(node.meshOrigin);
+        for (const curve of resource.curves) {
+          runs.push(place(curve.pointsM));
+          if (curve.arc) arcs.push(place(curve.arc.points));
+        }
+      }
+      for (const child of node.children) walk(child, world);
+    };
+    walk(scene.sceneHierarchy, IDENTITY_GLTF);
+
+    const bySize = (a: number[][], b: number[][]): number => a[0][0] - b[0][0] || a[0][1] - b[0][1];
+    const expectedRuns = baked.curveSets.map((c) => c.pointsM.map((p) => [...p])).sort(bySize);
+    const expectedArcs = baked.curveSets
+      .filter((c) => c.arc)
+      .map((c) => c.arc!.points.map((p) => [...p]))
+      .sort(bySize);
+    expect([runs.length, arcs.length]).toEqual([5, 2]);
+    for (const [got, want] of [
+      [runs.sort(bySize), expectedRuns],
+      [arcs.sort(bySize), expectedArcs],
+    ]) {
+      expect(got.map((points) => points.length)).toEqual(want.map((points) => points.length));
+      got.forEach((points, i) =>
+        points.forEach((p, j) =>
+          p.forEach((v, k) => expect(Math.abs(v - want[i][j][k])).toBeLessThan(2e-6))
+        )
+      );
+    }
+    const originX = (name: string): number =>
+      scene.curveResources!.find((r) => r.definitionName === name)!.origin![0];
+    expect(originX('Lines only')).toBe(0);
+    expect(Math.abs(originX('Far part') - 1000)).toBeLessThanOrEqual(1);
+    expect(Math.abs(originX('ROOT_MODEL') - 2000)).toBeLessThanOrEqual(1);
   });
 });
