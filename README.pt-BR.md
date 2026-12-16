@@ -735,6 +735,9 @@ O texto-fonte completo de cada tópico também está aqui, em Markdown simples (
 | [Reparo de arquivos danificados](docs/REPAIR.md) | Conserta o diretório ZIP, os tamanhos de contêiner e a palavra de integridade de arquivos 2021+ danificados, sem alterar a entrada (`repair`, `openskp repair`) |
 | [Diff semântico](docs/DIFF.md) | O que mudou entre dois arquivos `.skp`, comparando pelo conteúdo e não por IDs internos (`diff`, `openskp diff`) |
 | [Levantamento de quantitativos](docs/QUANTITIES.md) | Áreas de faces, volumes de sólidos, contagens de instâncias e comprimentos de arestas por tag, componente ou material, em CSV ou JSON (`quantities`, `openskp quantities`) |
+| [Exportação OpenUSD](docs/USD.md) | Escreve arquivos `.usda` com protótipos de componentes compartilhados, sem `pxr` (`openskp.export.usd`, `openskp convert model.skp out.usda`) |
+| [Grafos de faces e nuvens de pontos](docs/FACE_GRAPH_AND_POINT_CLOUDS.md) | Grafos de adjacência de faces e nuvens de pontos rotuladas e reproduzíveis para aprendizado de máquina (`build_face_graph`, `sample_point_cloud`) |
+| [Avaliar modelos gerados](docs/EVALUATION.md) | Verifica um modelo gerado sozinho ou contra uma referência (`evaluate_model`, `openskp evaluate`) |
 | [Especificação do formato binário](docs/BINARY_FORMAT.md) | Documentação do formato VFF / TLV obtida por engenharia reversa |
 | [Arquitetura](docs/ARCHITECTURE.md) | Projeto da biblioteca, modelo de memória e estrutura de módulos |
 | [Design da API](docs/API_DESIGN.md) | Referência rápida da API multiplataforma |

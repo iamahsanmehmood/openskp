@@ -828,6 +828,9 @@ El texto completo de cada tema también está aquí, en Markdown:
 | [Reparar archivos dañados](docs/REPAIR.md) | Reconstruye directorios de archivo ZIP cortados, recalcula los tamaños de contenedor de `model.dat` y las palabras altas `0063`, y recalcula la palabra de integridad de la cabecera VFF en archivos `.skp` 2021+ dañados, sin modificar la entrada (`repair`, `RepairResult`, `openskp repair`) |
 | [Diferencia semántica](docs/DIFF.md) | Qué cambió entre dos archivos `.skp`, emparejado por contenido y no por IDs internos (`diff`, `DiffReport`, `openskp diff`) |
 | [Cuantificación](docs/QUANTITIES.md) | Áreas de cara, volúmenes de sólidos, conteos de instancias y longitudes de arista por etiqueta, componente o material, en CSV o JSON (`quantities`, `QuantitiesReport`, `openskp quantities`) |
+| [Exportación a OpenUSD](docs/USD.md) | Escribe archivos `.usda` con prototipos de componentes compartidos, sin `pxr` (`openskp.export.usd`, `openskp convert model.skp out.usda`) |
+| [Grafos de caras y nubes de puntos](docs/FACE_GRAPH_AND_POINT_CLOUDS.md) | Grafos de adyacencia de caras y nubes de puntos etiquetadas y reproducibles para aprendizaje automático (`build_face_graph`, `sample_point_cloud`) |
+| [Evaluar modelos generados](docs/EVALUATION.md) | Comprueba un modelo generado por sí solo o contra una referencia (`evaluate_model`, `openskp evaluate`) |
 | [Especificación del formato binario](docs/BINARY_FORMAT.md) | Documentación del formato VFF / TLV obtenida por ingeniería inversa |
 | [Arquitectura](docs/ARCHITECTURE.md) | Diseño de la biblioteca, modelo de memoria y estructura de módulos |
 | [Diseño de la API](docs/API_DESIGN.md) | Referencia rápida de la API común a las plataformas |

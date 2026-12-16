@@ -834,6 +834,9 @@ openskp quantities model.skp --by tag --output quantities.csv
 | [壊れたファイルの修復](docs/REPAIR.md) | 壊れた 2021 以降の `.skp` ファイルの ZIP ディレクトリ、コンテナサイズ、整合性ワードを、入力を変更せずに直す（`repair`、`RepairResult`、`openskp repair`） |
 | [差分](docs/DIFF.md) | 2 つの `.skp` ファイルの違いを内部 ID ではなく内容で突き合わせる（`diff`、`DiffReport`、`openskp diff`） |
 | [数量の拾い出し](docs/QUANTITIES.md) | タグ、コンポーネント、マテリアルごとの面の面積、ソリッドの体積、インスタンス数、エッジの長さを CSV または JSON で（`quantities`、`QuantitiesReport`、`openskp quantities`） |
+| [OpenUSD エクスポート](docs/USD.md) | `pxr` なしで、コンポーネントのプロトタイプを共有する `.usda` ファイルを書き出し（`openskp.export.usd`、`openskp convert model.skp out.usda`） |
+| [面グラフと点群](docs/FACE_GRAPH_AND_POINT_CLOUDS.md) | 機械学習のための、面の隣接グラフと再現可能なラベル付き点群（`build_face_graph`、`sample_point_cloud`） |
+| [生成モデルの評価](docs/EVALUATION.md) | 生成したモデルを単体で、または参照モデルと比べてチェック（`evaluate_model`、`openskp evaluate`） |
 | [バイナリ形式の仕様](docs/BINARY_FORMAT.md) | リバースエンジニアリングした VFF / TLV 形式のドキュメント |
 | [アーキテクチャ](docs/ARCHITECTURE.md) | ライブラリの設計、メモリモデル、モジュール構成 |
 | [API 設計](docs/API_DESIGN.md) | クロスプラットフォーム API のクイックリファレンス |
