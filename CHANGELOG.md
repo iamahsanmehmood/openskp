@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Rust: 2021+ section planes, and which plane cuts for the model and for each scene (#920)
+
+- The Rust reader read no 2021+ section plane: the `9313` plane pool and its `5C44` planes were not parsed as containers, so `Definition::section_planes` was empty for every VFF file (the Python reader has read them since the start). `packages/rust/src/internal/bytes.rs` now descends into both, and `collect_geometry` reads each plane's `5D44` plane, `5E44` name, `5F44` symbol, hidden flag and layer, as Python does.
+- Added `SectionPlane::id` (VFF `5C44 > D007 > DC05 > DE05`; classic: the plane's persistent id), `Definition::active_section_plane_id` (VFF tag `1394`, the writer's `T_ACTIVE_SECTION`) and `Page::active_section_plane_id` (VFF tag `7151` of the scene's `7148` record, in the same runs as `714B`; `None` when the scene turns on no plane). Classic active planes are not read yet.
+- Checked against the Python reader (#921) on `genuine_annotations_2025.skp`, `genuine_scenes_2025.skp`, `legacy_annotations.skp`, two more VFF annotation fixtures and a user's SketchUp 2027 file with one scene per floor: planes, ids, the model's active plane and each scene's active plane are the same.
+- **Changed results:** `Definition::section_planes` in 2021+ files now lists the file's section planes where it was empty.
+
 ### Fixed — All six languages: use the first `CFaceTextureCoords` record on classic faces
 
 - Stopped after the first `CFaceTextureCoords` child in a classic (pre-2021) face's attribute container across Python, TypeScript, .NET, Dart, C++, and Rust (`legacy.*`), matching SketchUp's C library and our 2021+ VFF reader instead of overwriting with trailing duplicate texture coordinate records.

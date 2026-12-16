@@ -108,6 +108,10 @@ fn is_container(b0: u8, b1: u8) -> bool {
             | (0x69, 0x42)
             | (0x6C, 0x42)
             | (0x68, 0x42)
+            // 2021+ section planes: pool 9313 -> 5C44, plane/name/symbol
+            // inside (Python's `_CONTAINER_TAGS`).
+            | (0x93, 0x13)
+            | (0x5C, 0x44)
     )
 }
 

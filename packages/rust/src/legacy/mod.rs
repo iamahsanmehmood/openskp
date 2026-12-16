@@ -1119,6 +1119,7 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                     sp.layer = v.layer.to_string();
                 }
                 sp.hidden = v.hidden != 0;
+                sp.id = pids.get(&s).map(|&p| p as EntityId);
                 b.section_planes.push(sp);
             }
             LegacyKind::Text => {
