@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] — 2026-12-16 — all 5 languages
 
-> **What most readers will notice**
+> What most readers will notice, from the entries below (everything since 1.10.0):
 >
 > - **Loose edges far from the origin are back in place.** In instanced scenes, the loose edges of a part
 >   drawn more than 100 m from its own origin landed the whole distance away from its faces. All six
