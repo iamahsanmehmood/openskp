@@ -8,12 +8,13 @@ FlatBuffers are implemented in-tree.
 > [!IMPORTANT]
 > This project was built by reverse engineering a proprietary binary format. It is not affiliated with or endorsed by Trimble Inc. or SketchUp.
 
-Not on crates.io yet; depend on it by path or by git:
-
 ```toml
 [dependencies]
-openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.11.0" }
+openskp = "1.11"
 ```
+
+Versions 0.1 to 0.5 of this crate name were a different project by another author, now called
+[skpwright](https://github.com/hew3d/skpwright). Its author kindly passed the name on.
 
 Requires **Rust 1.88 or newer** (2021 edition; tested on `1.88` and `stable` in CI).
 

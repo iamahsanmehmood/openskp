@@ -1,8 +1,7 @@
 # Language Parity & Version Support
 
-OpenSKP ships as five published native ports — Python, TypeScript, .NET, Dart,
-and C++ — plus a sixth native Rust port (`packages/rust`) in the repository,
-not bindings around a shared core. Each one reverse-engineers and implements
+OpenSKP ships as six native packages — Python, TypeScript, .NET, Dart, C++
+and Rust — not bindings around a shared core. Each one reverse-engineers and implements
 the format on its own, cross-validated against the others on real files.
 Features don't always land in every language at the same time: most new
 capability is researched and ground-truthed in Python or C++ first, then ported
@@ -16,9 +15,7 @@ cross-language porting backlog) and [`ROADMAP.md`](../ROADMAP.md).
 
 ## 1. Package versions
 
-All 5 published languages ship **1.11.0**, and the sixth package, Rust
-(`packages/rust`), carries **1.11.0** in the repository (depend on it by git tag or path; it
-is not published to crates.io yet). Same version number does not mean
+All 6 languages ship **1.11.0**. Same version number does not mean
 byte-for-byte identical capability — see [§2](#2-feature-matrix) and
 [§3](#3-whats-still-outstanding-after-1110) for the exact differences, and
 [CHANGELOG.md](../CHANGELOG.md) for what shipped in each release.
@@ -30,7 +27,7 @@ byte-for-byte identical capability — see [§2](#2-feature-matrix) and
 | 🚀 .NET | [NuGet](https://www.nuget.org/packages/OpenSkp) | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) |
 | 🎯 Dart | [pub.dev](https://pub.dev/packages/openskp) | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) |
 | ⚙️ C++ | [GitHub Releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) |
-| 🦀 Rust | `packages/rust` (git / path; not on crates.io) | `1.11.0` *(git tag `v1.11.0`)* |
+| 🦀 Rust | [crates.io](https://crates.io/crates/openskp) | [![crates.io](https://img.shields.io/crates/v/openskp.svg?label=)](https://crates.io/crates/openskp) |
 
 Each published language releases independently by pushing its own tag — see
 [CONTRIBUTING.md § Releasing](../CONTRIBUTING.md#releasing-maintainers) for
@@ -39,12 +36,11 @@ the exact tag format per language (Dart uses the bare `vX.Y.Z` tag rather than
 
 ## 2. Feature matrix
 
-Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.11.0**
-(for Rust, in `packages/rust` at the same version — not on crates.io yet).
+Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.11.0**.
 🔶 = partial, or in a separate unpublished package — see cell text. ❌ = not
 yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 
-| Feature | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
+| Feature | Python | TypeScript | .NET | Dart | C++ | Rust |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Reading** | | | | | | |
 | Parse VFF (2021+), including wrapped 4 GiB `model.dat` recovery | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -136,7 +132,7 @@ Both directions — exporting an `InstancedScene` to [ThatOpen's Fragments](http
 | 🚀 .NET | `dotnet add package OpenSkp.Fragments` (`OpenSkp.Fragments`) | `FragmentsExport.ToFragments()`, `ExportFragments()` | `FragmentsExport.FromFragments()`, `ReadFragments()` | ✅ On [NuGet](https://www.nuget.org/packages/OpenSkp.Fragments) (`1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | 🎯 Dart | Git / path dependency on `packages/dart_fragments` (`openskp_fragments`) | `toFragments()`, `exportFragments()` | `fromFragments()`, `readFragments()` | 🔶 On `main`, **not published to pub.dev** (`publish_to: none`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
-| 🦀 Rust | Git / path dependency on `packages/rust` (`openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | 🔶 In the repository (`1.11.0`), **not on crates.io** | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| 🦀 Rust | `cargo add openskp` (included in `openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | ✅ On [crates.io](https://crates.io/crates/openskp) (`1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 
 ### Writer validation
 
@@ -149,7 +145,7 @@ Not every language's `.skp` writer (`create()` / `open_existing()`) is checked d
 | 📘 **TypeScript** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `createVff()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across 7 scenarios, and 2021+ `createVff()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
 | 🚀 **.NET** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `NewVffFile()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `NewFile()` asserted byte-identical to C++ across all 7 scenarios, and 2021+ `NewVffFile()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
 | 🎯 **Dart** | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s and Python's writer output, byte-for-byte + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ |
-| 🦀 **Rust** *(unpublished)* | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
+| 🦀 **Rust** | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
 
 *Floating-point trigonometry note:* `sin` and `cos` (used when writing circles, arcs, and rotations) come from each language runtime's math library (for example C's `glibc` or Windows UCRT `libm` vs JavaScript V8's FDLIBM) and can therefore differ in the last bit (`1` ULP of an IEEE-754 `double`) on some angles across languages or platforms. The cross-writer parity check in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) allows for this by choosing rotation angles and curve segment counts whose `sin`/`cos` values round identically across the tested math libraries, so every non-random byte in the parity scenarios is still compared bit-for-bit without masking geometry floats.
 
@@ -217,7 +213,7 @@ The real-world sweep consists of 16 saves of one 5 MB, 146-definition textured
 project across SketchUp 3 through 2025; its V5 save is a corrupted 0-byte file,
 leaving **15 usable files**. **14 of those 15 usable saves** (V4, V6, V7, V8,
 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, and 2025) parse in all
-five published readers with identical geometry and placement totals (32,982
+the Python, TypeScript, .NET, Dart and C++ readers with identical geometry and placement totals (32,982
 vertices, 40,925 edges, 9,652 faces, and 150 instances; full scene-build and
 export verification on that project was run in Python). The 15th, **V3**,
 reads in all six readers since 1.8.0 (#705), with the same totals. If you hit an unparsed classic file in

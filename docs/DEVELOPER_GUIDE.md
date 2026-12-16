@@ -43,8 +43,9 @@ others, that's stated plainly rather than smoothed over.
 | .NET / C# | `dotnet add package OpenSkp` | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) |
 | Dart / Flutter | `dart pub add openskp` | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) |
 | C++17 / CMake | build/install `packages/cpp`, then `find_package(OpenSkp CONFIG REQUIRED)` | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) |
+| Rust | `cargo add openskp` | [![crates.io](https://img.shields.io/crates/v/openskp.svg?label=)](https://crates.io/crates/openskp) |
 
-All five are independent packages sharing one reverse-engineered format
+All six are independent packages sharing one reverse-engineered format
 specification, not bindings around a shared native core — each is a
 from-scratch, idiomatic implementation in its own language, cross-validated
 against the others on the same real files.
@@ -199,18 +200,15 @@ definitions. The naive approach — parse the entire file into one in-memory
 tree, then walk it — means peak memory scales with the *whole file's* node
 count, which is what made large files crash outright before this was fixed.
 
-All five languages parse **one top-level `F401` record at a time**:
+All six languages parse a 2021+ file **one top-level record at a time**:
 `iter_top_level_lazy()` / `iterTopLevelLazy()` / `IterTopLevelLazy()` do a
 cheap flat header scan (O(sibling count), not O(total node count)) to find
 each top-level block, build *only that one record's* subtree, hand it to
-the caller, and let it be reclaimed before the next one is built. In Python
-([#265](https://github.com/iamahsanmehmood/openskp/pull/265)), TypeScript,
-and C++ ([#300](https://github.com/iamahsanmehmood/openskp/pull/300), plus
-Rust), that pre-scan also unwraps the `F901 > 7017 > 7117` definition-list
-wrapper chain ([#264](https://github.com/iamahsanmehmood/openskp/issues/264))
-so each `7C15` definition is built and dropped individually; `.NET` and
-`Dart` currently unwrap `F401` only. Where definitions are streamed
-individually, peak **walk** memory is bounded by the size of the **single
+the caller, and let it be reclaimed before the next one is built. That
+pre-scan also unwraps the `F901 > 7017 > 7117` definition-list wrapper chain
+([#264](https://github.com/iamahsanmehmood/openskp/issues/264)) in every
+language, so each `7C15` definition is built and dropped individually. Peak
+**walk** memory is bounded by the size of the **single
 largest** record rather than the file's total size (see below for
 TypeScript's materialized-model V8 heap ceiling) — and the same header scan
 gives the total record count for [progress reporting](#observability) with
@@ -640,7 +638,7 @@ landed in Python first, where features are validated against SketchUp's C
 library; TypeScript, .NET, and Dart are checked byte-for-byte against
 Python's output in CI, C++ is checked against SketchUp via
 `packages/cpp/tools/check_native_skp.py` and tested across GCC, Clang, and
-MSVC in CI, and the unpublished Rust port is checked byte-for-byte against
+MSVC in CI, and the Rust writer is checked byte-for-byte against
 C++. See [LANGUAGE_PARITY.md § Writer validation](LANGUAGE_PARITY.md#writer-validation)
 for exact per-language verification and feature differences (for example,
 Dart's 2021+ writer has no textures, curves, annotations or scenes yet, and
@@ -653,7 +651,7 @@ C++ writes classic files only).
 | .NET | ✅ SketchUp 2017 classic (`{17.0.1}`) | `SkpCreate.NewFile()` | `SkpEdit.OpenExisting()` | ✅ `SkpCreate.NewVffFile()` |
 | Dart | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` | 🔶 `createVff()`: faces, solid materials, tags, components, groups |
 | C++ | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` | ❌ |
-| Rust *(git)* | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` | ✅ `openskp::create_vff::create_vff()` |
+| Rust | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` | ✅ `openskp::create_vff::create_vff()` |
 
 Every language's entry point returns an `SkpBuilder` that assembles a
 classic MFC `CArchive`-format `.skp` file byte-for-byte — geometry,
