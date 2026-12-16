@@ -874,6 +874,21 @@ class SceneBuilder {
           final uvs = List<double>.filled(vertCount * 2, 0.0);
           final vertexNormalsAccum = group.normalsAccum;
 
+          final m0 = currentMatrix.length > 0 ? currentMatrix[0] : 1.0;
+          final m1 = currentMatrix.length > 1 ? currentMatrix[1] : 0.0;
+          final m2 = currentMatrix.length > 2 ? currentMatrix[2] : 0.0;
+          final m3 = currentMatrix.length > 3 ? currentMatrix[3] : 0.0;
+          final m4 = currentMatrix.length > 4 ? currentMatrix[4] : 1.0;
+          final m5 = currentMatrix.length > 5 ? currentMatrix[5] : 0.0;
+          final m6 = currentMatrix.length > 6 ? currentMatrix[6] : 0.0;
+          final m7 = currentMatrix.length > 7 ? currentMatrix[7] : 0.0;
+          final m8 = currentMatrix.length > 8 ? currentMatrix[8] : 1.0;
+          final matDet = m0 * (m4 * m8 - m5 * m7) -
+              m1 * (m3 * m8 - m5 * m6) +
+              m2 * (m3 * m7 - m4 * m6);
+          final mirrored = matDet < 0.0;
+          final normSign = mirrored ? -1.0 : 1.0;
+
           for (int i = 0; i < vertCount; i++) {
             positions[i * 3] = worldPos[i * 3] - origin.$1;
             positions[i * 3 + 1] = worldPos[i * 3 + 1] - origin.$2;
@@ -895,19 +910,29 @@ class SceneBuilder {
               nz0 = 1;
             }
 
-            final m0 = currentMatrix.length > 0 ? currentMatrix[0] : 1.0;
-            final m1 = currentMatrix.length > 1 ? currentMatrix[1] : 0.0;
-            final m2 = currentMatrix.length > 2 ? currentMatrix[2] : 0.0;
-            final m3 = currentMatrix.length > 3 ? currentMatrix[3] : 0.0;
-            final m4 = currentMatrix.length > 4 ? currentMatrix[4] : 1.0;
-            final m5 = currentMatrix.length > 5 ? currentMatrix[5] : 0.0;
-            final m6 = currentMatrix.length > 6 ? currentMatrix[6] : 0.0;
-            final m7 = currentMatrix.length > 7 ? currentMatrix[7] : 0.0;
-            final m8 = currentMatrix.length > 8 ? currentMatrix[8] : 1.0;
-
-            final nx = m0 * nx0 + m1 * ny0 + m2 * nz0;
-            final ny = m3 * nx0 + m4 * ny0 + m5 * nz0;
-            final nz = m6 * nx0 + m7 * ny0 + m8 * nz0;
+            // Use the cofactor matrix signed by det(M) (inverse-transpose,
+            // matching C++ scene.cpp / Rust scene_build.rs / TypeScript
+            // model.ts / Python scene.py) so non-uniformly scaled and mirrored
+            // components keep outward surface normals.
+            final double nx, ny, nz;
+            if (matDet != 0.0) {
+              nx = normSign *
+                  ((m4 * m8 - m5 * m7) * nx0 +
+                      (m5 * m6 - m3 * m8) * ny0 +
+                      (m3 * m7 - m4 * m6) * nz0);
+              ny = normSign *
+                  ((m2 * m7 - m1 * m8) * nx0 +
+                      (m0 * m8 - m2 * m6) * ny0 +
+                      (m1 * m6 - m0 * m7) * nz0);
+              nz = normSign *
+                  ((m1 * m5 - m2 * m4) * nx0 +
+                      (m2 * m3 - m0 * m5) * ny0 +
+                      (m0 * m4 - m1 * m3) * nz0);
+            } else {
+              nx = m0 * nx0 + m1 * ny0 + m2 * nz0;
+              ny = m3 * nx0 + m4 * ny0 + m5 * nz0;
+              nz = m6 * nx0 + m7 * ny0 + m8 * nz0;
+            }
             final length = _len3(nx, ny, nz);
             if (length > 1e-6) {
               normals[i * 3] = nx / length;
@@ -920,11 +945,13 @@ class SceneBuilder {
             }
           }
 
+          // Flip triangle winding for mirrored instances (det < 0) so
+          // single-sided front faces stay CCW-outward after baking.
           final indices = <int>[];
           for (final tri in group.localFaces) {
             indices.add(tri[0]);
-            indices.add(tri[1]);
-            indices.add(tri[2]);
+            indices.add(tri[mirrored ? 2 : 1]);
+            indices.add(tri[mirrored ? 1 : 2]);
           }
 
           final materialIndex = getMaterialIndex(
