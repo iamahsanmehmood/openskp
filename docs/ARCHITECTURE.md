@@ -156,8 +156,8 @@ if a shift crosses the 0x7FFE short-reference ceiling, and cascading that
 growth through any later fixed position in the same buffer.
 
 Python's `create_vff` module, TypeScript's `createVff()`, .NET's
-`SkpCreate.NewVffFile()` and Rust's `create_vff()` write the modern
-VFF container. They build an empty SketchUp 2025 document in code
+`SkpCreate.NewVffFile()`, Dart's `createVff()` and Rust's `create_vff()` write
+the modern VFF container. They build an empty SketchUp 2025 document in code
 (`build_blank_vff()` / `buildBlankVff()`; a template file can be passed
 instead), parse its `model.dat` record tree, append new records to the
 model's own pools, allocate ids above the next-id counter, and repack the archive
@@ -167,7 +167,8 @@ the same TLV tags the reader documents in
 methods mirror `create()`'s names, argument order, defaults and errors, so
 one model-building function can target either writer. It covers faces,
 materials and textures, tags, definitions, instances and groups, curves,
-attributes, texts, dimensions, guides, section planes and scenes.
+attributes, texts, dimensions, guides, section planes and scenes; Dart's has
+faces, solid materials, tags, definitions, instances and groups so far.
 
 `open_existing()` takes the complementary approach for a file that
 already has real content: rather than trying to patch or append to an
@@ -216,7 +217,7 @@ platform:
 | Errors / observability | `errors.py` / logging | `errors.ts` / `observability.ts` | `Errors.cs` / `Observability.cs` | `errors.dart` / `observability.dart` | `errors.cpp` / `observability.cpp` |
 | Public entry point | `model.py` | `index.ts` | `Parser.cs` | `parser.dart` | `parser.cpp` |
 | Writer (create new files) | `create.py` | `create.ts` | `Create.cs` | `create.dart` | `create.hpp` / `create.cpp` |
-| Writer (create VFF 2021+ files) | `create_vff.py` + `_vff_writer/` | `create-vff.ts` | `CreateVff.cs` + `VffWriter/` | — | — |
+| Writer (create VFF 2021+ files) | `create_vff.py` + `_vff_writer/` | `create-vff.ts` | `CreateVff.cs` + `VffWriter/` | `create_vff.dart` + `vff_writer/` | — |
 | Writer (edit existing files) | `edit.py` | `edit.ts` | `Edit.cs` | `edit.dart` | `edit.hpp` / `edit.cpp` |
 | Writer (generate rebuild code) | `codegen.py` | `codegen.ts` | `Codegen.cs` | `codegen.dart` | `codegen.hpp` / `codegen.cpp` |
 

@@ -16,11 +16,11 @@ cross-language porting backlog) and [`ROADMAP.md`](../ROADMAP.md).
 
 ## 1. Package versions
 
-All 5 published languages ship **1.10.0**, and the sixth package, Rust
-(`packages/rust`), carries **1.10.0** in the repository (depend on it by git tag or path; it
+All 5 published languages ship **1.11.0**, and the sixth package, Rust
+(`packages/rust`), carries **1.11.0** in the repository (depend on it by git tag or path; it
 is not published to crates.io yet). Same version number does not mean
 byte-for-byte identical capability — see [§2](#2-feature-matrix) and
-[§3](#3-whats-still-outstanding-after-1100) for the exact differences, and
+[§3](#3-whats-still-outstanding-after-1110) for the exact differences, and
 [CHANGELOG.md](../CHANGELOG.md) for what shipped in each release.
 
 | Language | Registry | Released version |
@@ -30,7 +30,7 @@ byte-for-byte identical capability — see [§2](#2-feature-matrix) and
 | 🚀 .NET | [NuGet](https://www.nuget.org/packages/OpenSkp) | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) |
 | 🎯 Dart | [pub.dev](https://pub.dev/packages/openskp) | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) |
 | ⚙️ C++ | [GitHub Releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) |
-| 🦀 Rust | `packages/rust` (git / path; not on crates.io) | `1.10.0` *(git tag `v1.10.0`)* |
+| 🦀 Rust | `packages/rust` (git / path; not on crates.io) | `1.11.0` *(git tag `v1.11.0`)* |
 
 Each published language releases independently by pushing its own tag — see
 [CONTRIBUTING.md § Releasing](../CONTRIBUTING.md#releasing-maintainers) for
@@ -39,10 +39,10 @@ the exact tag format per language (Dart uses the bare `vX.Y.Z` tag rather than
 
 ## 2. Feature matrix
 
-Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.10.0**
+Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.11.0**
 (for Rust, in `packages/rust` at the same version — not on crates.io yet).
 🔶 = partial, or in a separate unpublished package — see cell text. ❌ = not
-yet in that language; see [§3](#3-whats-still-outstanding-after-1100).
+yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 
 | Feature | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -83,7 +83,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1100).
 | Scenes: per-side UVs when front and back share a texture with different placement (explicit or inherited from painted instance, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes: SketchUp material `name` preserved on `gltf_materials` and GLB `materials` ([#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Scenes: `InstanceNode.definition_attribute_dictionaries` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Scenes: float64 per-mesh origin for far-from-origin geometry (>100 m; baked + instanced + `#903` nested-child undo + GLB/OBJ/STL/PLY/DAE/DXF/IFC, [#834](https://github.com/iamahsanmehmood/openskp/issues/834), [#903](https://github.com/iamahsanmehmood/openskp/issues/903), [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Scenes: float64 per-mesh origin for far-from-origin geometry (>100 m; baked + instanced + `#903` nested-child undo + loose edges of instanced scenes + GLB/OBJ/STL/PLY/DAE/DXF/IFC, [#834](https://github.com/iamahsanmehmood/openskp/issues/834), [#903](https://github.com/iamahsanmehmood/openskp/issues/903), [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Loose-edge curve support in scenes (`curve_sets`, `curve_resources`, `include_curve_sets`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Public typed model: `Edge.layer`/`Edge.curve_id`/`Face.layer`, `loose_edge_runs()` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Earcut-based triangulation (concave-quad diagonal check + overlapping-hole and empty-earcut fan fallback) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -100,7 +100,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1100).
 | Writer: linear dimensions (`offset_vector`, `layer`, `hidden`, `text`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: section planes (root + component definitions, `layer`, `hidden`, `locked`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: construction lines/points (root + component definitions, `layer` + `hidden`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
+| Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | ✅ | ✅ | ✅ | 🔶 faces, holes, solid materials, tags, components, groups | ❌ | ✅ |
 | Writer: scenes (`add_scene`: camera + hidden layers, classic + 2021+ where available, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Editor (`open_existing()`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SKP-to-code generator (`to_*_code()`), round-tripping `applied_width`/opacity/`filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -131,12 +131,12 @@ Both directions — exporting an `InstancedScene` to [ThatOpen's Fragments](http
 
 | Language | Package & install | Export (`.skp` → `.frag`) | Read (`.frag` → `InstancedScene`) | Registry status | Verification scope |
 |:---|:---|:---|:---|:---|:---|
-| 🐍 Python | `pip install "openskp[fragments]"` (`openskp.export.fragments`) | `to_fragments()`, `export()` | `from_fragments()`, `read()` | ✅ On [PyPI](https://pypi.org/project/openskp/) (`1.10.0`) | Self round-trip + real `@thatopen/fragments` (`IfcImporter`) production `.frag` file (`CIRCLE_EXTRUSION` samples skipped with warning) |
-| 📘 TypeScript | `npm install openskp` (included in `openskp`) | `toFragments()`, `skp.toFragments()` | `fromFragments()` | ✅ On [npm](https://www.npmjs.com/package/openskp) (`1.10.0`) | Self round-trip + real `@thatopen/fragments` (`SingleThreadedFragmentsModel`) load check on export; not tested on external `IfcImporter` `.frag` input |
-| 🚀 .NET | `dotnet add package OpenSkp.Fragments` (`OpenSkp.Fragments`) | `FragmentsExport.ToFragments()`, `ExportFragments()` | `FragmentsExport.FromFragments()`, `ReadFragments()` | ✅ On [NuGet](https://www.nuget.org/packages/OpenSkp.Fragments) (`1.10.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| 🐍 Python | `pip install "openskp[fragments]"` (`openskp.export.fragments`) | `to_fragments()`, `export()` | `from_fragments()`, `read()` | ✅ On [PyPI](https://pypi.org/project/openskp/) (`1.11.0`) | Self round-trip + real `@thatopen/fragments` (`IfcImporter`) production `.frag` file (`CIRCLE_EXTRUSION` samples skipped with warning) |
+| 📘 TypeScript | `npm install openskp` (included in `openskp`) | `toFragments()`, `skp.toFragments()` | `fromFragments()` | ✅ On [npm](https://www.npmjs.com/package/openskp) (`1.11.0`) | Self round-trip + real `@thatopen/fragments` (`SingleThreadedFragmentsModel`) load check on export; not tested on external `IfcImporter` `.frag` input |
+| 🚀 .NET | `dotnet add package OpenSkp.Fragments` (`OpenSkp.Fragments`) | `FragmentsExport.ToFragments()`, `ExportFragments()` | `FragmentsExport.FromFragments()`, `ReadFragments()` | ✅ On [NuGet](https://www.nuget.org/packages/OpenSkp.Fragments) (`1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | 🎯 Dart | Git / path dependency on `packages/dart_fragments` (`openskp_fragments`) | `toFragments()`, `exportFragments()` | `fromFragments()`, `readFragments()` | 🔶 On `main`, **not published to pub.dev** (`publish_to: none`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
-| ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.10.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
-| 🦀 Rust | Git / path dependency on `packages/rust` (`openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | 🔶 In the repository (`1.10.0`), **not on crates.io** | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| 🦀 Rust | Git / path dependency on `packages/rust` (`openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | 🔶 In the repository (`1.11.0`), **not on crates.io** | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 
 ### Writer validation
 
@@ -144,29 +144,30 @@ Not every language's `.skp` writer (`create()` / `open_existing()`) is checked d
 
 | Language | What the writer is checked against | Automated cross-writer CI check | Measured byte differences |
 |:---|:---|:---|:---|
-| ⚙️ **C++** | SketchUp's C library via [`packages/cpp/tools/check_native_skp.py`](../packages/cpp/tools/check_native_skp.py) (including `--resave` to modern VFF) + native binary invariants + self round-trip test suite | Unified reference baseline for all six classic writers across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | Baseline (masks only random UUIDs at `0x34..0x43`, definition/instance UUIDs, and `u32` definition timestamps) |
-| 🐍 **Python** | SketchUp's C library (`SketchUpAPI`, including `--resave` to modern VFF and direct VFF `create_vff()` validation) during feature development + C++'s classic writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across all 5 scenarios, and 2021+ `create_vff()` reference baseline for TypeScript and .NET across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) |
-| 📘 **TypeScript** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `createVff()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across 5 scenarios, and 2021+ `createVff()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
-| 🚀 **.NET** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `NewVffFile()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `NewFile()` asserted byte-identical to C++ across all 5 scenarios, and 2021+ `NewVffFile()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
-| 🎯 **Dart** | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s and Python's writer output, byte-for-byte + self round-trip test suite | Asserted byte-identical to C++ across all 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ |
-| 🦀 **Rust** *(unpublished)* | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
+| ⚙️ **C++** | SketchUp's C library via [`packages/cpp/tools/check_native_skp.py`](../packages/cpp/tools/check_native_skp.py) (including `--resave` to modern VFF) + native binary invariants + self round-trip test suite | Unified reference baseline for all six classic writers across 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | Baseline (masks only random UUIDs at `0x34..0x43`, definition/instance UUIDs, and `u32` definition timestamps) |
+| 🐍 **Python** | SketchUp's C library (`SketchUpAPI`, including `--resave` to modern VFF and direct VFF `create_vff()` validation) during feature development + C++'s classic writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across all 7 scenarios, and 2021+ `create_vff()` reference baseline for TypeScript and .NET across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) |
+| 📘 **TypeScript** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `createVff()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across 7 scenarios, and 2021+ `createVff()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
+| 🚀 **.NET** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `NewVffFile()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `NewFile()` asserted byte-identical to C++ across all 7 scenarios, and 2021+ `NewVffFile()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
+| 🎯 **Dart** | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s and Python's writer output, byte-for-byte + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ |
+| 🦀 **Rust** *(unpublished)* | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
 
 *Floating-point trigonometry note:* `sin` and `cos` (used when writing circles, arcs, and rotations) come from each language runtime's math library (for example C's `glibc` or Windows UCRT `libm` vs JavaScript V8's FDLIBM) and can therefore differ in the last bit (`1` ULP of an IEEE-754 `double`) on some angles across languages or platforms. The cross-writer parity check in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) allows for this by choosing rotation angles and curve segment counts whose `sin`/`cos` values round identically across the tested math libraries, so every non-random byte in the parity scenarios is still compared bit-for-bit without masking geometry floats.
 
-## 3. What's still outstanding after 1.10.0
+## 3. What's still outstanding after 1.11.0
 
-What remains open across languages after **1.10.0** is tracked in
+What remains open across languages after **1.11.0** is tracked in
 [issue #285](https://github.com/iamahsanmehmood/openskp/issues/285):
 
 | Item | Present in | Needs porting to |
 |:---|:---|:---|
-| Writer for 2021+ VFF files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, solid/textured materials, UVs, tags, components, groups, curves, attribute dictionaries, texts/dimensions, guides, section planes, scenes/camera) | Python (`create_vff.py`), TypeScript (`create-vff.ts`), .NET (`CreateVff.cs`), Rust (`create_vff/`) | Dart, C++ *(plus VFF `add_image`, vertex-attached dimensions, and VFF `open_existing()`)* |
+| Writer for 2021+ VFF files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, solid/textured materials, UVs, tags, components, groups, curves, attribute dictionaries, texts/dimensions, guides, section planes, scenes/camera) | Python (`create_vff.py`), TypeScript (`create-vff.ts`), .NET (`CreateVff.cs`), Rust (`create_vff/`); Dart has the core (`create_vff.dart`: faces, holes, solid materials, tags, components, groups) | The rest of it in Dart; C++ *(plus VFF `add_image`, vertex-attached dimensions, and VFF `open_existing()`)* |
 | Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571)) | Python (`cli.py`), TypeScript (`cli.ts`) | .NET, Dart, C++, Rust |
 | IFC `IFCELEMENTASSEMBLY` wrapper grouping and 3-arg custom `classifier(name, layer, path)` | Python (`export/ifc.py`) | TypeScript, .NET, Dart, C++, Rust — 2-arg custom `classifier` and no `IFCELEMENTASSEMBLY` |
 | Component scale-grip suppression mask (`Definition.no_scale_mask`, read + written + replayed + codegen) | C++ (`model.hpp`, `create.hpp`), Rust (`model.rs`, `create/mod.rs`) | Python, TypeScript, .NET, Dart |
 | VFF 2021+ section planes (reading) | Python, TypeScript, .NET, C++, Rust | Dart |
 | Which section plane cuts: `SectionPlane.id`, `Definition.active_section_plane_id`, `Page.active_section_plane_id` ([#920](https://github.com/iamahsanmehmood/openskp/issues/920)) | Python, Rust *(2021+ files; the active plane of classic files is open everywhere)* | TypeScript, .NET, Dart, C++ |
 | Public helpers of [#896](https://github.com/iamahsanmehmood/openskp/issues/896): `face_uv_basis` / `compute_face_uv`, `Face.uv_projection`, `layers_by_id`, `Dimension.axis`, `Instance.matrix4x4` | Python; Rust has `Layer.id` and `layers_by_id()` / `layer_by_id()` | TypeScript, .NET, Dart, C++; Rust for the rest |
+| Single-surface GLB (`single_surface`, for path tracers) | Python (`export/glb.py`, `export/instanced_glb.py`) | TypeScript, .NET, Dart, C++, Rust — not scheduled yet |
 | OpenUSD (`.usda`) export ([USD.md](USD.md)) | Python (`export/usd.py`) | TypeScript, .NET, Dart, C++, Rust — not scheduled yet |
 | Purge and repair of 2021+ files (`purge`, `repair`, [#825](https://github.com/iamahsanmehmood/openskp/issues/825), [#827](https://github.com/iamahsanmehmood/openskp/issues/827)) | Python (`purge.py`, `repair.py`), TypeScript (`purge.ts`, `repair.ts`) | .NET, Dart, C++, Rust |
 | Health report, semantic diff, quantity takeoff, `evaluate`, face graphs and point clouds, dataset builder, provenance report and `scrub` ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | Python | TypeScript, .NET, Dart, C++, Rust — not scheduled yet ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) |
@@ -189,7 +190,7 @@ blank document in code (`5,796` bytes; no bundled `.skp` template or byte blob)
 and splices entities at the positions returned by that builder. These writers never
 emit VFF (2021+) or any classic version other than SketchUp 2017 (Python's
 separate `create_vff()`, TypeScript's `createVff()`, .NET's
-`SkpCreate.NewVffFile()`, and Rust's `create_vff()` write 2021+ VFF files from their own code-built blank
+`SkpCreate.NewVffFile()`, Dart's `createVff()`, and Rust's `create_vff()` write 2021+ VFF files from their own code-built blank
 document with no bundled `.skp` template); SketchUp 2017 and every newer
 SketchUp release open classic output
 natively. `open_existing()`

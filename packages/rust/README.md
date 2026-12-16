@@ -12,7 +12,7 @@ Not on crates.io yet; depend on it by path or by git:
 
 ```toml
 [dependencies]
-openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.10.0" }
+openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.11.0" }
 ```
 
 Requires **Rust 1.88 or newer** (2021 edition; tested on `1.88` and `stable` in CI).
@@ -31,9 +31,13 @@ Both containers are read: VFF (SketchUp 2021+) and the classic MFC `CArchive` (S
 Section planes are in `Definition::section_planes`; `Definition::active_section_plane_id` and
 `Page::active_section_plane_id` name the one that cuts, for the model and for each scene (2021+ files).
 
+`Layer::id` is the id that `Face::layer_id`, `Edge::layer_id` and the other entities' layer ids name;
+`SkpModel::layer_by_id(id)` and `layers_by_id()` turn such an id into its layer.
+
 ## Writing, editing and code generation
 
-- `openskp::create()` returns an `SkpBuilder` for a new SketchUp 2017 (`{17.0.1}`) classic-format file from scratch.
+- `openskp::create()` returns an `SkpBuilder` for a new SketchUp 2017 (`{17.0.1}`) classic-format file from scratch,
+  scenes included (`SkpBuilder::add_scene`: camera and hidden layers).
 - `openskp::create_vff::create_vff(VffCreateOptions::default())` returns `Result<VffBuilder, SkpWriteError>` for a new SketchUp 2021+ file: faces, materials and
   textures, tags, components, groups, curves, attribute dictionaries, texts, dimensions, guides,
   section planes and scenes. Its empty document is built in code, and CI checks its output byte for

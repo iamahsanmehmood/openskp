@@ -67,13 +67,14 @@ Enable mobile (iOS/Android), desktop, and web developers to parse and build 3D S
   The DXF writer is verified against real desktop AutoCAD, not just
   lenient DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ,
   placed on the globe from the model's own SketchUp geo-location.
-- **Write support**: build new legacy-format `.skp` files from scratch:
+- **Write support**: build new classic-format `.skp` files from scratch:
   geometry (including true, editable circular/arc curves, freeform
   polylines, faces with holes cut out, and non-planar auto-triangulation),
   materials (solid + PNG/JPEG textures), layers, nested component
-  definitions and groups, instance rotation/visibility, and custom
+  definitions and groups, instance rotation/visibility, scenes, and custom
   attribute dictionaries — or load and extend an existing file with
-  `openExisting()`. No SDK at runtime; checked byte-for-byte in CI against
+  `openExisting()`. `createVff()` writes SketchUp 2021+ files (faces, solid
+  materials, tags, components and groups so far). No SDK at runtime; checked byte-for-byte in CI against
   the SDK-validated Python writer (see
   [Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)
   and [Writing](#-writing) below).
@@ -249,8 +250,9 @@ component definitions with multiple instances, groups, nested
 definitions and nested group instances, per-instance rotation and
 visibility, explicit per-side texture positioning, custom key/value
 attribute dictionaries, circular faces and partial arcs, freeform
-polyline curves, faces with holes cut out, and non-planar
-auto-triangulation. `openExisting()` loads an *existing* legacy-format
+polyline curves, faces with holes cut out, non-planar
+auto-triangulation, and scenes (`addScene`: a camera and the layers it
+hides). `openExisting()` loads an *existing* legacy-format
 file and rebuilds it as a new builder, so more geometry can be added
 before saving. See [`lib/src/create.dart`](https://github.com/iamahsanmehmood/openskp/blob/main/packages/dart/lib/src/create.dart) for the
 full scope notes.
@@ -280,6 +282,29 @@ void main() {
   );
 
   builder.save('output.skp');
+}
+```
+
+### SketchUp 2021+ files
+
+`createVff()` writes the modern format instead. It covers faces and holes,
+solid materials, tags, component definitions and instances, and groups;
+textures, curves, attributes, texts, dimensions, guides, section planes and
+scenes are not in it yet, so use `create()` for those.
+
+```dart
+import 'dart:io';
+import 'package:openskp/openskp.dart';
+
+void main() {
+  final builder = createVff();
+  final red = builder.addMaterial('Red', [255, 0, 0]);
+  final roof = builder.addLayer('Roof', color: [180, 60, 40]);
+  builder.addFace(
+    [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 100.0, 0.0), (0.0, 100.0, 0.0)],
+    material: red, layer: roof,
+  );
+  File('output_2025.skp').writeAsBytesSync(builder.toBytes());
 }
 ```
 

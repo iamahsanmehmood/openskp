@@ -5,6 +5,16 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+## 1.11.0
+
+- **SketchUp 2021+ files can be written:** `createVff()` and `buildBlankVff()` make them without any
+  file from SketchUp: faces and holes, solid materials, tags, component definitions and instances,
+  nested groups, and extending an existing 2021+ file. Textures, curves, attributes, texts,
+  dimensions, guides, section planes and scenes follow.
+- **Scenes in classic files:** `SkpBuilder.addScene` writes a camera and the layers it hides.
+- **Instanced scenes:** the loose edges of parts drawn more than 100 m from their own origin are
+  where their faces are again. New field: `origin` on `InstancedCurveResource`.
+
 ## 1.10.0
 
 - **Files from before 2021 that 1.9.0 could not open, or opened with most of the
