@@ -74,7 +74,8 @@ pub use fragments::{
 };
 pub use glb::{export_glb, to_glb, DecodedRgbaImage, GlbError, GlbOptions, GlbResult, ImageCodec};
 pub use ifc_export::{
-    classify_element, export_ifc, generate_ifc_guid, to_ifc, IfcClassifier, IfcError, METRES_TO_MM,
+    classify_element, export_ifc, generate_ifc_guid, to_ifc, to_ifc_with_path_classifier,
+    IfcClassifier, IfcError, IfcPathClassifier, METRES_TO_MM,
 };
 pub use instanced_glb::{export_instanced_glb, to_instanced_glb, InstancedGlbOptions};
 pub use instanced_scene::{
