@@ -225,6 +225,10 @@ class FaceGroupContext:
     # :func:`openskp.instanced_scene.build_instanced_scene` turn this off
     # unless asked to keep them.
     include_hidden: bool = False
+    # Emit each face once using its front side's material/colour/UVs with
+    # ``double_sided=True`` (no separate back-side copy). Where front and
+    # back have different paint, the front wins.
+    single_surface: bool = False
 
 
 def unpainted_style_colors(
@@ -359,16 +363,26 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
         front_mat = resolve_material(
             f_data.get("material_id"), ctx.material_id_to_name, ctx.materials, ctx.materials_by_folder
         ) or ctx.fallback_material
-        back_mat = resolve_material(
-            f_data.get("back_material_id"), ctx.material_id_to_name, ctx.materials, ctx.materials_by_folder
-        ) or ctx.fallback_material
-        face_fallback = (
-            ctx.face_tag_color(f_data.get("layer"))
-            if ctx.face_tag_color is not None and (front_mat is None or back_mat is None)
-            else None
-        )
-        front_color = resolve_color(front_mat) or face_fallback or ctx.fallback_color
-        back_color = resolve_color(back_mat) or face_fallback or fallback_back_color
+        if ctx.single_surface:
+            face_fallback = (
+                ctx.face_tag_color(f_data.get("layer"))
+                if ctx.face_tag_color is not None and front_mat is None
+                else None
+            )
+            front_color = resolve_color(front_mat) or face_fallback or ctx.fallback_color
+            back_mat = None
+            back_color = front_color
+        else:
+            back_mat = resolve_material(
+                f_data.get("back_material_id"), ctx.material_id_to_name, ctx.materials, ctx.materials_by_folder
+            ) or ctx.fallback_material
+            face_fallback = (
+                ctx.face_tag_color(f_data.get("layer"))
+                if ctx.face_tag_color is not None and (front_mat is None or back_mat is None)
+                else None
+            )
+            front_color = resolve_color(front_mat) or face_fallback or ctx.fallback_color
+            back_color = resolve_color(back_mat) or face_fallback or fallback_back_color
 
         loops = []
         for loop in f_data["loops"]:
@@ -389,6 +403,12 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
         fn = f_data["normal"]
         xr, yr = face_uv_basis(fn)
         front_uv = f_data.get("uv_transform")
+
+        if ctx.single_surface:
+            _add_face_side(face_groups, builder, triangles, fn, front_color, True, False, front_mat,
+                           front_uv, xr, yr, ctx.texture_index_for)
+            continue
+
         back_uv = f_data.get("uv_transform_back")
 
         same_side = (

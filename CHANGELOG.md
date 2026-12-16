@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Aligned C++'s `CViewPage` placeholder thumbnail PNG (64×32 RGB PNG), 255-UTF-16-unit scene name check, and zero layer-handle rejection with Python and the four ports so all six classic writers achieve 0-byte-diff parity on scenes.
 - Added the 6-language classic `scenes` scenario to Writer Parity CI (`.github/workflows/ci-writer-parity.yml`), verified with 0 non-GUID/timestamp byte differences across all six classic writers and read back with SketchUp 2025's C API (`SketchUpAPI.dll`: scene names, cameras, and hidden layers).
 
+### Added — Python: single-surface GLB export option (`single_surface=True` and `--single-surface`)
+
+- Added `single_surface: bool = False` to `openskp.export.glb.export()` and `openskp.export.instanced_glb.export()`, and `--single-surface` to `openskp convert ... .glb`.
+- When enabled, every SketchUp face (unpainted, one-side-painted, or two-side-painted) is written once with its front side's material/colour/UVs and `doubleSided: true` instead of emitting a coplanar single-sided back copy, preventing ray self-intersection in path tracers such as Blender Cycles; where front and back have different paint or texture placement, the front side wins (and back-only materials/textures are omitted).
+- When off (the default), both flat and instanced GLB output stay byte-for-byte unchanged.
+- Added regression tests (`packages/python/tests/test_glb_single_surface.py`) verifying exact real triangle counts, `doubleSided: true`, front-wins material/UV/texture selection, zero coincident triangles across flat, mirrored, and instanced exports and repository fixtures, outward mirrored signed volume, default byte-for-byte invariance, and CLI validation.
+
 ## [1.10.0] — 2026-12-16 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.9.0):
