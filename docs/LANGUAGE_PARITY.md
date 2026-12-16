@@ -40,7 +40,7 @@ Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.11.0**.
 🔶 = partial, or in a separate unpublished package — see cell text. ❌ = not
 yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 
-| Feature | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
+| Feature | Python | TypeScript | .NET | Dart | C++ | Rust |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Reading** | | | | | | |
 | Parse VFF (2021+), including wrapped 4 GiB `model.dat` recovery | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -145,7 +145,7 @@ Not every language's `.skp` writer (`create()` / `open_existing()`) is checked d
 | 📘 **TypeScript** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `createVff()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `create()` asserted byte-identical to C++ across 7 scenarios, and 2021+ `createVff()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
 | 🚀 **.NET** | SketchUp's C library (`SketchUpAPI` on classic & 2021+ `NewVffFile()` scenarios) + C++'s classic and Python's classic & 2021+ VFF writer output, byte-for-byte + self round-trip test suite | Classic `NewFile()` asserted byte-identical to C++ across all 7 scenarios, and 2021+ `NewVffFile()` asserted entry-by-entry byte-identical to Python's `create_vff()` across 5 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ (classic) and vs Python (2021+ VFF; **0** masked bytes when seeded) |
 | 🎯 **Dart** | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s and Python's writer output, byte-for-byte + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) | **0** non-GUID/timestamp bytes vs C++ |
-| 🦀 **Rust** *(unpublished)* | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
+| 🦀 **Rust** | SketchUp's C library (`SketchUpAPI` on RGBA opacity) + C++'s writer output, byte-for-byte (`tests/create_reference_test.rs`) + self round-trip test suite | Asserted byte-identical to C++ across all 7 scenarios in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) and `ci-rust.yml` | **0** non-GUID/timestamp bytes vs C++ |
 
 *Floating-point trigonometry note:* `sin` and `cos` (used when writing circles, arcs, and rotations) come from each language runtime's math library (for example C's `glibc` or Windows UCRT `libm` vs JavaScript V8's FDLIBM) and can therefore differ in the last bit (`1` ULP of an IEEE-754 `double`) on some angles across languages or platforms. The cross-writer parity check in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) allows for this by choosing rotation angles and curve segment counts whose `sin`/`cos` values round identically across the tested math libraries, so every non-random byte in the parity scenarios is still compared bit-for-bit without masking geometry floats.
 

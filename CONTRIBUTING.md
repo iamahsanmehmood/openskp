@@ -401,7 +401,7 @@ after creating it; it is shown only once.
 
 Use the [Bug Report](https://github.com/iamahsanmehmood/openskp/issues/new?template=bug_report.md) issue template. Please include:
 
-- OpenSKP version and platform (Python / TypeScript / .NET / Dart / C++, or unpublished Rust)
+- OpenSKP version and platform (Python / TypeScript / .NET / Dart / C++ / Rust)
 - Operating system
 - SketchUp version that created the `.skp` file
 - Minimal reproduction steps

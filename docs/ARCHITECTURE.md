@@ -2,8 +2,8 @@
 
 ## Design principles
 
-1. **Reverse-engineered specifications, five independent implementations.**
-   Python, TypeScript, .NET, Dart, and C++ (plus an unpublished Rust port) each
+1. **Reverse-engineered specifications, six independent implementations.**
+   Python, TypeScript, .NET, Dart, C++, and Rust each
    parse the binary formats from scratch in their own idiomatic style — not
    bindings around a shared native core. [BINARY_FORMAT.md](BINARY_FORMAT.md)
    documents the **2021+ VFF/TLV container** (`model.dat`), while the **classic
@@ -77,12 +77,11 @@ whole file's total node count.
 `FlatHeaders`) finds each **top-level** record's (offset, size) — O(sibling
 count), not O(total node count) — and `iter_top_level_lazy()` /
 `iterTopLevelLazy()` / `IterTopLevelLazy()` yields one top-level record's
-**fully-built** subtree at a time. In Python, TypeScript, and C++ (plus
-Rust), that pre-scan also unwraps the `F901 > 7017 > 7117` definition-list
-wrapper chain ([#264](https://github.com/iamahsanmehmood/openskp/issues/264)),
-so each `7C15` component definition is built and dropped individually; `.NET`
-and `Dart` currently unwrap `F401` top-level siblings only. Where definitions
-are streamed individually, peak **walk** memory is bounded by the single
+**fully-built** subtree at a time. That pre-scan also unwraps the
+`F901 > 7017 > 7117` definition-list wrapper chain
+([#264](https://github.com/iamahsanmehmood/openskp/issues/264)) in all six
+languages, so each `7C15` component definition is built and dropped
+individually. Peak **walk** memory is bounded by the single
 largest record rather than the file's total size (for TypeScript's final
 materialized `SkpModel` ceiling, see
 [#where-typescripts-fix-falls-short](#where-typescripts-fix-falls-short) below).
@@ -244,7 +243,7 @@ polygon — the *rendered result* is equivalent, not the internal triangle split
 
 ## Cross-platform dependency map
 
-| Component | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
+| Component | Python | TypeScript | .NET | Dart | C++ | Rust |
 |---|---|---|---|---|---|---|
 | ZIP / DEFLATE | `zipfile` / `zlib` | `fflate` (`^0.8.0`) | `System.IO.Compression` | `archive` (`^4.0.9`) | private `miniz` 3.1.2 | in-tree `inflate.rs` / `deflate.rs` / `zip.rs` (`std` only) |
 | XML parsing | `defusedxml` (`>=0.7.1`) | manual / DOM | `System.Xml` | `xml` (`^7.0.1`) | focused scanner | focused scanner |
