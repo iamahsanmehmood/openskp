@@ -338,11 +338,11 @@ TEST(Geometry, AttributeDictionariesLeaveUnrecognizedValueTagAsNull) {
 TEST(Geometry, ExtractsTheFromPositionOfAVffConstructionPoint) {
   using test::f64s;
   auto builder = geometry(concat({
-      tlv("9213", concat({tlv("6C42", concat({tlv("6D42", f64s({-10, 40, 0})), tlv("6E42", f64s({20, 25, 0})),
-                                              tlv("6F42", {1})})),
+      tlv("9213", concat({tlv("6C42", concat({tlv("6D42", f64s({-10, 40, 0})),
+                                              tlv("6E42", f64s({20, 25, 0})), tlv("6F42", {1})})),
                           // From the origin: a zero from position, but still drawn as a line.
-                          tlv("6C42", concat({tlv("6D42", f64s({-10, 25, 0})), tlv("6E42", f64s({0, 0, 0})),
-                                              tlv("6F42", {1})}))})),
+                          tlv("6C42", concat({tlv("6D42", f64s({-10, 25, 0})),
+                                              tlv("6E42", f64s({0, 0, 0})), tlv("6F42", {1})}))})),
   }));
   ASSERT_EQ(builder.construction_points.size(), 2u);
   EXPECT_TRUE(builder.construction_points[0].display_as_line);

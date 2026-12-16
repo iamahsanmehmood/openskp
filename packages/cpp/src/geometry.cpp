@@ -447,7 +447,8 @@ void collect_geometry(const std::vector<TlvNode>& es, GeometryBuilder& b) {
         cp.persistent_id = entity_id(e).value_or(0);
         cp.position = {read_f64(p->payload, 0), read_f64(p->payload, 8), read_f64(p->payload, 16)};
         if (auto* from = find_node(e.children, "6E42"); from && from->payload.size() >= 24) {
-          cp.from_position = {read_f64(from->payload, 0), read_f64(from->payload, 8), read_f64(from->payload, 16)};
+          cp.from_position = {read_f64(from->payload, 0), read_f64(from->payload, 8),
+                              read_f64(from->payload, 16)};
         }
         if (auto* flag = find_node(e.children, "6F42"); flag && !flag->payload.empty()) {
           cp.display_as_line = flag->payload[0] != 0;
