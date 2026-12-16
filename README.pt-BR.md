@@ -17,6 +17,7 @@ Python · TypeScript · .NET · Dart · C++ · Rust
 [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?logo=nuget&logoColor=white)](https://www.nuget.org/packages/OpenSkp)
 [![Pub](https://img.shields.io/pub/v/openskp.svg?logo=dart&logoColor=white&label=pub.dev)](https://pub.dev/packages/openskp)
 [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&logo=cplusplus&logoColor=white&label=cpp)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-)
+[![crates.io](https://img.shields.io/crates/v/openskp.svg?logo=rust&logoColor=white&label=crates.io)](https://crates.io/crates/openskp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 <br>
 [![PyPI downloads](https://static.pepy.tech/badge/openskp/month)](https://pepy.tech/projects/openskp)
@@ -69,7 +70,7 @@ O OpenSKP é um kit de ferramentas open source para arquivos do SketchUp (`.skp`
 - **Limpe e verifique** arquivos: remova componentes, materiais e tags não usados com `purge` e conserte arquivos 2021+ danificados com `repair` (Python e TypeScript); gere um relatório de saúde do modelo, compare dois arquivos e levante quantitativos (Python). Veja [Purge](docs/PURGE.md), [Reparo](docs/REPAIR.md), [Saúde](docs/HEALTH.md), [Diff](docs/DIFF.md) e [Quantitativos](docs/QUANTITIES.md).
 - **Gere código** que reconstrói um modelo, por exemplo como ponto de partida para um agente de programação com IA ou para comparar dois modelos como texto. Veja [Gerando código a partir de um arquivo](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
 
-Python, TypeScript, .NET, Dart e C++ são pacotes publicados; o Rust está neste repositório (use-o pela tag do git) e ainda não está no crates.io. Nem todo recurso existe em todas as linguagens: veja a [tabela de recursos](#-recursos-por-linguagem).
+Os seis são pacotes publicados. Nem todo recurso existe em todas as linguagens: veja a [tabela de recursos](#-recursos-por-linguagem).
 
 > [!IMPORTANT]
 > Este projeto foi construído por engenharia reversa de um formato binário proprietário. Ele não é afiliado à Trimble Inc. nem ao SketchUp, e não é endossado por eles.
@@ -230,16 +231,17 @@ Ambos estão no início e em desenvolvimento ativo: bugs reais são encontrados 
 | 🚀 **.NET / C#** | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) | ✅ Disponível | `dotnet add package OpenSkp` |
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ Disponível | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ Pacote de código-fonte | `find_package(OpenSkp CONFIG REQUIRED)` |
+| 🦀 **Rust** | [![crates.io](https://img.shields.io/crates/v/openskp.svg?label=)](https://crates.io/crates/openskp) | ✅ Disponível | `cargo add openskp` |
 
-As cinco linguagens publicadas estão na versão **1.11.0**, a partir do lançamento sincronizado de 16/12/2026, e o pacote Rust deste repositório tem a mesma versão. O número de versão é o mesmo, e a capacidade, quase: o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+; o Python e o TypeScript têm uma linha de comando (`openskp info` / `convert`) e `purge` / `repair`; só o Python tem o relatório de saúde, o `diff`, o `quantities`, o `evaluate`, os grafos de faces e as nuvens de pontos, a exportação OpenUSD, o construtor de datasets, o relatório de proveniência e o `openskp scrub`. Algumas diferenças menores estão listadas abaixo. As cinco leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 3–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
+As seis linguagens estão na versão **1.11.0**, a partir do lançamento de 16/12/2026. O número de versão é o mesmo, e a capacidade, quase: o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+; o Python e o TypeScript têm uma linha de comando (`openskp info` / `convert`) e `purge` / `repair`; só o Python tem o relatório de saúde, o `diff`, o `quantities`, o `evaluate`, os grafos de faces e as nuvens de pontos, a exportação OpenUSD, o construtor de datasets, o relatório de proveniência e o `openskp scrub`. Algumas diferenças menores estão listadas abaixo. As seis leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 3–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
 
 ---
 
 ## 🔀 Recursos por linguagem
 
-Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.11.0, 🔶 parcial (veja a célula), ❌ ainda não portado. O Rust está neste repositório na mesma versão e é usado pela tag do git. O detalhamento completo está em **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)**; esta é a versão resumida.
+Os principais recursos nas seis linguagens: ✅ na 1.11.0, 🔶 parcial (veja a célula), ❌ ainda não portado. O detalhamento completo está em **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)**; esta é a versão resumida.
 
-| Recurso | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
+| Recurso | Python | TypeScript | .NET | Dart | C++ | Rust |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | Ler arquivos do SketchUp 2021+ (VFF) e clássicos do SketchUp 3 ao 2020 ([§4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Geometria, tags, materiais e texturas, componentes e grupos | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -581,7 +583,7 @@ openskp/
 │   │   ├── include/openskp/    # Public API (create.hpp, edit.hpp, fragments_export.hpp, ...)
 │   │   ├── src/                # Parser, scene, writer, and exporter implementation
 │   │   └── tests/
-│   └── rust/                  # 🦀 Pure-Rust implementation (std only; not on crates.io yet)
+│   └── rust/                  # 🦀 Pure-Rust implementation (std only; `openskp` on crates.io)
 │       ├── src/                # Parser, scene, writer, and exporters
 │       ├── tests/
 │       └── viewer/             # In-browser wasm32 + WebGL2 viewer

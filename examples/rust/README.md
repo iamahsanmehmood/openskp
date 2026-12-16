@@ -1,6 +1,6 @@
 # Read a SketchUp model and export GLB
 
-This example uses OpenSkp's Rust crate. It opens the chair-and-table sample from the web viewer, prints a summary, and writes a GLB next to the sample. The crate is not on crates.io yet, so the example depends on `packages/rust` by path.
+This example uses OpenSkp's Rust crate. It opens the chair-and-table sample from the web viewer, prints a summary, and writes a GLB next to the sample. The example depends on `packages/rust` by path; in your own project use `cargo add openskp`.
 
 From the repository root, with Rust 1.88 or newer:
 

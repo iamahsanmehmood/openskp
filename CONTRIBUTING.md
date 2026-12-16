@@ -354,6 +354,7 @@ tag exactly as below:
 | .NET | `packages/dotnet/OpenSkp/OpenSkp.csproj` + `packages/dotnet/OpenSkp.Fragments/OpenSkp.Fragments.csproj` (`<Version>`) | `nuget-vX.Y.Z` | NuGet |
 | Dart | `packages/dart/pubspec.yaml` | **`vX.Y.Z`** (bare — not `dart-vX.Y.Z`) | pub.dev |
 | C++ | `packages/cpp/CMakeLists.txt` (`project(OpenSkp VERSION ...)`) | `cpp-vX.Y.Z` | GitHub Releases |
+| Rust | `packages/rust/Cargo.toml` (+ `Cargo.lock`) | `rust-vX.Y.Z` | crates.io (trusted publishing, `release-rust.yml`) |
 
 The Dart entry is easy to get wrong: `release-dart.yml` listens for both
 `dart-v*` and bare `v*`, which looks like `dart-v0.3.0` should be the

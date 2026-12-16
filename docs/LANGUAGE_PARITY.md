@@ -16,9 +16,7 @@ cross-language porting backlog) and [`ROADMAP.md`](../ROADMAP.md).
 
 ## 1. Package versions
 
-All 5 published languages ship **1.11.0**, and the sixth package, Rust
-(`packages/rust`), carries **1.11.0** in the repository (depend on it by git tag or path; it
-is not published to crates.io yet). Same version number does not mean
+All 6 languages ship **1.11.0**. Same version number does not mean
 byte-for-byte identical capability — see [§2](#2-feature-matrix) and
 [§3](#3-whats-still-outstanding-after-1110) for the exact differences, and
 [CHANGELOG.md](../CHANGELOG.md) for what shipped in each release.
@@ -30,7 +28,7 @@ byte-for-byte identical capability — see [§2](#2-feature-matrix) and
 | 🚀 .NET | [NuGet](https://www.nuget.org/packages/OpenSkp) | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) |
 | 🎯 Dart | [pub.dev](https://pub.dev/packages/openskp) | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) |
 | ⚙️ C++ | [GitHub Releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) |
-| 🦀 Rust | `packages/rust` (git / path; not on crates.io) | `1.11.0` *(git tag `v1.11.0`)* |
+| 🦀 Rust | [crates.io](https://crates.io/crates/openskp) | [![crates.io](https://img.shields.io/crates/v/openskp.svg?label=)](https://crates.io/crates/openskp) |
 
 Each published language releases independently by pushing its own tag — see
 [CONTRIBUTING.md § Releasing](../CONTRIBUTING.md#releasing-maintainers) for
@@ -39,8 +37,7 @@ the exact tag format per language (Dart uses the bare `vX.Y.Z` tag rather than
 
 ## 2. Feature matrix
 
-Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.11.0**
-(for Rust, in `packages/rust` at the same version — not on crates.io yet).
+Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.11.0**.
 🔶 = partial, or in a separate unpublished package — see cell text. ❌ = not
 yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 
@@ -136,7 +133,7 @@ Both directions — exporting an `InstancedScene` to [ThatOpen's Fragments](http
 | 🚀 .NET | `dotnet add package OpenSkp.Fragments` (`OpenSkp.Fragments`) | `FragmentsExport.ToFragments()`, `ExportFragments()` | `FragmentsExport.FromFragments()`, `ReadFragments()` | ✅ On [NuGet](https://www.nuget.org/packages/OpenSkp.Fragments) (`1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | 🎯 Dart | Git / path dependency on `packages/dart_fragments` (`openskp_fragments`) | `toFragments()`, `exportFragments()` | `fromFragments()`, `readFragments()` | 🔶 On `main`, **not published to pub.dev** (`publish_to: none`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
-| 🦀 Rust | Git / path dependency on `packages/rust` (`openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | 🔶 In the repository (`1.11.0`), **not on crates.io** | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| 🦀 Rust | `cargo add openskp` (included in `openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | ✅ On [crates.io](https://crates.io/crates/openskp) (`1.11.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 
 ### Writer validation
 

@@ -43,8 +43,9 @@ others, that's stated plainly rather than smoothed over.
 | .NET / C# | `dotnet add package OpenSkp` | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) |
 | Dart / Flutter | `dart pub add openskp` | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) |
 | C++17 / CMake | build/install `packages/cpp`, then `find_package(OpenSkp CONFIG REQUIRED)` | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) |
+| Rust | `cargo add openskp` | [![crates.io](https://img.shields.io/crates/v/openskp.svg?label=)](https://crates.io/crates/openskp) |
 
-All five are independent packages sharing one reverse-engineered format
+All six are independent packages sharing one reverse-engineered format
 specification, not bindings around a shared native core — each is a
 from-scratch, idiomatic implementation in its own language, cross-validated
 against the others on the same real files.

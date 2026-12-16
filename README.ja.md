@@ -17,6 +17,7 @@ Python · TypeScript · .NET · Dart · C++ · Rust
 [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?logo=nuget&logoColor=white)](https://www.nuget.org/packages/OpenSkp)
 [![Pub](https://img.shields.io/pub/v/openskp.svg?logo=dart&logoColor=white&label=pub.dev)](https://pub.dev/packages/openskp)
 [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&logo=cplusplus&logoColor=white&label=cpp)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-)
+[![crates.io](https://img.shields.io/crates/v/openskp.svg?logo=rust&logoColor=white&label=crates.io)](https://crates.io/crates/openskp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 <br>
 [![PyPI downloads](https://static.pepy.tech/badge/openskp/month)](https://pepy.tech/projects/openskp)
@@ -69,7 +70,7 @@ OpenSKP は、SketchUp（`.skp`）ファイルのためのオープンソース�
 - **整理と点検**: `purge` で未使用のコンポーネント、マテリアル、タグを取り除き、`repair` で壊れた 2021 以降のファイルを直せます（Python と TypeScript）。モデルの健全性レポート、2 つのファイルの比較、数量の拾い出しもできます（Python）。[パージ](docs/PURGE.md)、[修復](docs/REPAIR.md)、[健全性](docs/HEALTH.md)、[差分](docs/DIFF.md)、[数量](docs/QUANTITIES.md)を参照してください。
 - **コード生成**: モデルを再構築するコードを生成できます。AI コーディングエージェントの出発点にしたり、2 つのモデルをテキストとして比較したりするのに使えます。[ファイルからのコード生成](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file)を参照してください。
 
-Python、TypeScript、.NET、Dart、C++ は公開済みのパッケージです。Rust はこのリポジトリ内にあり（git タグで利用）、まだ crates.io には公開されていません。すべての機能がすべての言語にあるわけではありません。[言語別の機能表](#-言語別の機能サポート)を参照してください。
+6 言語すべてが公開済みのパッケージです。すべての機能がすべての言語にあるわけではありません。[言語別の機能表](#-言語別の機能サポート)を参照してください。
 
 > [!IMPORTANT]
 > このプロジェクトは、プロプライエタリなバイナリ形式をリバースエンジニアリングして作られています。Trimble Inc. や SketchUp とは提携しておらず、承認も受けていません。
@@ -240,16 +241,17 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | 🚀 **.NET / C#** | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) | ✅ 公開中 | `dotnet add package OpenSkp` |
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ 公開中 | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ ソースパッケージ | `find_package(OpenSkp CONFIG REQUIRED)` |
+| 🦀 **Rust** | [![crates.io](https://img.shields.io/crates/v/openskp.svg?label=)](https://crates.io/crates/openskp) | ✅ 公開中 | `cargo add openskp` |
 
-公開済みの 5 言語はすべて、2026-12-16 の同時リリースで **1.11.0** になり、このリポジトリ内の Rust パッケージも同じバージョンです。バージョン番号は同じで、機能もほぼ同じです。Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出せます。Python と TypeScript にはコマンドライン（`openskp info` / `convert`）と `purge` / `repair` があります。健全性レポート、`diff`、`quantities`、`evaluate`、面のグラフと点群、OpenUSD エクスポート、データセットビルダー、来歴レポート、`openskp scrub` は Python だけにあります。細かな違いを以下に挙げます。5 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
+6 言語はすべて、2026-12-16 のリリースで **1.11.0** になりました。バージョン番号は同じで、機能もほぼ同じです。Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出せます。Python と TypeScript にはコマンドライン（`openskp info` / `convert`）と `purge` / `repair` があります。健全性レポート、`diff`、`quantities`、`evaluate`、面のグラフと点群、OpenUSD エクスポート、データセットビルダー、来歴レポート、`openskp scrub` は Python だけにあります。細かな違いを以下に挙げます。6 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
 
 ---
 
 ## 🔀 言語別の機能サポート
 
-公開済みの 5 言語と Rust における主要機能 — 1.11.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。Rust はこのリポジトリに同じバージョンであり、git タグで使います。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
+6 言語における主要機能 — 1.11.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
 
-| 機能 | Python | TypeScript | .NET | Dart | C++ | Rust *（git）* |
+| 機能 | Python | TypeScript | .NET | Dart | C++ | Rust |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
 | SketchUp 2021 以降のファイル（VFF）と、SketchUp 3〜2020 のクラシックファイルの読み込み（[§4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | ジオメトリ、タグ、マテリアルとテクスチャ、コンポーネントとグループ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -593,7 +595,7 @@ openskp/
 │   │   ├── include/openskp/    # Public API (create.hpp, edit.hpp, fragments_export.hpp, ...)
 │   │   ├── src/                # Parser, scene, writer, and exporter implementation
 │   │   └── tests/
-│   └── rust/                  # 🦀 Pure-Rust implementation (std only; not on crates.io yet)
+│   └── rust/                  # 🦀 Pure-Rust implementation (std only; `openskp` on crates.io)
 │       ├── src/                # Parser, scene, writer, and exporters
 │       ├── tests/
 │       └── viewer/             # In-browser wasm32 + WebGL2 viewer
