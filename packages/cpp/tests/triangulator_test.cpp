@@ -140,3 +140,114 @@ TEST(Triangulator, FallsBackToOuterLoopFanWhenEarcutYieldsNothing) {
   // Fewer than 3 vertices in the outer loop must still yield nothing.
   EXPECT_TRUE(triangulate_face_3d(v, {{0, 1}}, {0, 0, 1}).empty());
 }
+
+TEST(Triangulator, ConcaveAndMultiHoleFacesCoverExactArea) {
+  constexpr double kSqInPerSqM = 1.0 / (0.0254 * 0.0254);
+  const double s2 = 1.0 / std::sqrt(2.0);
+  const double s6 = 1.0 / std::sqrt(6.0);
+  auto tilted = [&](double x, double y) -> Vec3 {
+    return {150.0 + x * s2 + y * s6, 150.0 - x * s2 + y * s6, 30.0 - 2.0 * y * s6};
+  };
+
+  struct Case {
+    const char* name;
+    std::vector<Vec3> outer;
+    std::vector<std::vector<Vec3>> holes;
+    std::size_t expected_tris;
+    double expected_area;
+  };
+
+  const std::vector<Case> cases = {
+      {"L_shape",
+       {{0, 0, 0}, {20, 0, 0}, {20, 10, 0}, {10, 10, 0}, {10, 20, 0}, {0, 20, 0}},
+       {},
+       4,
+       300.0},
+      {"U_shape",
+       {{0, 0, 0},
+        {30, 0, 0},
+        {30, 20, 0},
+        {23, 20, 0},
+        {23, 5, 0},
+        {7, 5, 0},
+        {7, 20, 0},
+        {0, 20, 0}},
+       {},
+       6,
+       360.0},
+      {"Comb_5tooth",
+       {{0, 0, 0},   {54, 0, 0},  {54, 20, 0}, {48, 20, 0}, {48, 6, 0},  {42, 6, 0}, {42, 20, 0},
+        {36, 20, 0}, {36, 6, 0},  {30, 6, 0},  {30, 20, 0}, {24, 20, 0}, {24, 6, 0}, {18, 6, 0},
+        {18, 20, 0}, {12, 20, 0}, {12, 6, 0},  {6, 6, 0},   {6, 20, 0},  {0, 20, 0}},
+       {},
+       18,
+       744.0},
+      {"Rect_3holes",
+       {{0, 0, 0}, {100, 0, 0}, {100, 60, 0}, {0, 60, 0}},
+       {{{8, 8, 0}, {28, 8, 0}, {28, 23, 0}, {8, 23, 0}},
+        {{40, 12, 0}, {58, 12, 0}, {58, 32, 0}, {40, 32, 0}},
+        {{72, 38, 0}, {87, 38, 0}, {87, 50, 0}, {72, 50, 0}}},
+       20,
+       5160.0},
+      {"L_3holes",
+       {{0, 0, 0}, {100, 0, 0}, {100, 50, 0}, {50, 50, 0}, {50, 100, 0}, {0, 100, 0}},
+       {{{10, 10, 0}, {20, 10, 0}, {20, 20, 0}, {10, 20, 0}},
+        {{65, 15, 0}, {77, 15, 0}, {77, 23, 0}, {65, 23, 0}},
+        {{15, 65, 0}, {25, 65, 0}, {25, 77, 0}, {15, 77, 0}}},
+       22,
+       7184.0},
+      {"U_3holes",
+       {{0, 0, 0},
+        {100, 0, 0},
+        {100, 80, 0},
+        {70, 80, 0},
+        {70, 30, 0},
+        {30, 30, 0},
+        {30, 80, 0},
+        {0, 80, 0}},
+       {{{10, 45, 0}, {20, 45, 0}, {20, 65, 0}, {10, 65, 0}},
+        {{40, 10, 0}, {60, 10, 0}, {60, 20, 0}, {40, 20, 0}},
+        {{80, 45, 0}, {90, 45, 0}, {90, 65, 0}, {80, 65, 0}}},
+       24,
+       5400.0},
+      {"Tilted_U_hole",
+       {tilted(0, 0), tilted(40, 0), tilted(40, 30), tilted(28, 30), tilted(28, 12), tilted(12, 12),
+        tilted(12, 30), tilted(0, 30)},
+       {{tilted(4, 3), tilted(10, 3), tilted(10, 9), tilted(4, 9)}},
+       12,
+       876.0},
+  };
+
+  for (const auto& c : cases) {
+    SCOPED_TRACE(c.name);
+    auto builder = create();
+    FaceOptions opts;
+    opts.holes = c.holes;
+    builder->add_face(c.outer, opts);
+    auto scene = SkpFile::from_buffer(builder->to_bytes()).build_scene();
+
+    std::size_t tris = 0;
+    double area_m2 = 0.0;
+    for (const auto& prim : scene.surface_primitives()) {
+      tris += prim.indices.size() / 3;
+      for (std::size_t t = 0; t < prim.indices.size(); t += 3) {
+        const std::size_t ia = static_cast<std::size_t>(prim.indices[t]) * 3;
+        const std::size_t ib = static_cast<std::size_t>(prim.indices[t + 1]) * 3;
+        const std::size_t ic = static_cast<std::size_t>(prim.indices[t + 2]) * 3;
+        const double ux = prim.positions[ib] - prim.positions[ia];
+        const double uy = prim.positions[ib + 1] - prim.positions[ia + 1];
+        const double uz = prim.positions[ib + 2] - prim.positions[ia + 2];
+        const double vx = prim.positions[ic] - prim.positions[ia];
+        const double vy = prim.positions[ic + 1] - prim.positions[ia + 1];
+        const double vz = prim.positions[ic + 2] - prim.positions[ia + 2];
+        const double cx = uy * vz - uz * vy;
+        const double cy = uz * vx - ux * vz;
+        const double cz = ux * vy - uy * vx;
+        area_m2 += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
+      }
+    }
+
+    EXPECT_EQ(tris, c.expected_tris);
+    EXPECT_NEAR(area_m2 * kSqInPerSqM, c.expected_area, 1e-2);
+  }
+}

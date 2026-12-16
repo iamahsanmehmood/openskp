@@ -407,6 +407,25 @@ impl<'a> Baker<'a> {
                     if key.double_sided { "_ds" } else { "_ss" }
                 );
             }
+            let count = g.verts.len();
+            let mut world_pts = Vec::with_capacity(count);
+            let mut min = [f64::INFINITY; 3];
+            let mut max = [f64::NEG_INFINITY; 3];
+            for v in &g.verts {
+                let pt = transform_point(matrix, *v);
+                let w = [pt[0] * 0.0254, pt[2] * 0.0254, -pt[1] * 0.0254];
+                for k in 0..3 {
+                    if w[k] < min[k] {
+                        min[k] = w[k];
+                    }
+                    if w[k] > max[k] {
+                        max[k] = w[k];
+                    }
+                }
+                world_pts.push(w);
+            }
+            let origin = crate::scene::compute_mesh_origin_from_bounds(min, max);
+
             let meta = MeshMetadata {
                 name: if path == "ROOT" {
                     "ROOT".to_owned()
@@ -417,6 +436,7 @@ impl<'a> Baker<'a> {
                 layer: mesh_layer.to_owned(),
                 path: path.to_owned(),
                 position_mm: position_mm(matrix),
+                origin,
                 ..Default::default()
             };
             self.scene.mesh_index.insert(geom.clone(), meta);
@@ -425,6 +445,7 @@ impl<'a> Baker<'a> {
                 geom_name: geom,
                 back_triangles: g.back_triangles.clone(),
                 unpainted_back: key.unpainted_back,
+                origin,
                 ..Default::default()
             };
             let mirrored = transform_determinant(matrix) < 0.0;
@@ -434,15 +455,13 @@ impl<'a> Baker<'a> {
                 prim.indices.push(t[if mirrored { 2 } else { 1 }] as u32);
                 prim.indices.push(t[if mirrored { 1 } else { 2 }] as u32);
             }
-            let count = g.verts.len();
             prim.positions = vec![0.0; count * 3];
             prim.normals = vec![0.0; count * 3];
             prim.uvs = vec![0.0; count * 2];
             for i in 0..count {
-                let pt = transform_point(matrix, g.verts[i]);
-                prim.positions[i * 3] = (pt[0] * 0.0254) as f32;
-                prim.positions[i * 3 + 1] = (pt[2] * 0.0254) as f32;
-                prim.positions[i * 3 + 2] = (-pt[1] * 0.0254) as f32;
+                prim.positions[i * 3] = (world_pts[i][0] - origin[0]) as f32;
+                prim.positions[i * 3 + 1] = (world_pts[i][1] - origin[1]) as f32;
+                prim.positions[i * 3 + 2] = (world_pts[i][2] - origin[2]) as f32;
                 prim.uvs[i * 2] = g.uvs[i][0];
                 prim.uvs[i * 2 + 1] = g.uvs[i][1];
                 let mut n = g.normals[i];
@@ -605,10 +624,11 @@ impl<'a> Baker<'a> {
         path: &str,
     ) {
         let p = self.p;
+        let include_hidden = self.o.include_hidden;
         let prepared = self
             .prepared_curves
             .entry(defid)
-            .or_insert_with(|| prepare_def_curves(p, b));
+            .or_insert_with(|| prepare_def_curves(p, b, include_hidden));
         if prepared.runs.is_empty() {
             return;
         }

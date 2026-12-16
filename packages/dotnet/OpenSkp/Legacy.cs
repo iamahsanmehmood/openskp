@@ -78,7 +78,7 @@ namespace OpenSkp
         /// the big-tag escape (0x7FFF followed by a u32 of 0x80000000|slot).</summary>
         public static bool IsClassRef(byte[] data, int p, int slot)
         {
-            if (slot <= 0x7FFF)
+            if (slot < 0x7FFF)
             {
                 return p + 2 <= data.Length && Tlv.ReadU16(data, p) == (0x8000 | slot);
             }
@@ -378,6 +378,7 @@ namespace OpenSkp
         public int? CurrentLoop;
         public bool InEntityList;
         public bool SeenLineStyle;
+        public HashSet<int> LayerSlots = new HashSet<int>();
         // Burned store-map indices (see ReadEdgeUse): the writer maps an
         // annotation's connection points into the store map WITHOUT writing
         // bytes, so file back-references beyond each burn run ahead of the
@@ -539,7 +540,15 @@ namespace OpenSkp
             {
                 return true;
             }
-            return unmatchedClassRef && (tag & 0x8000) != 0 && tag != 0xFFFF;
+            if (unmatchedClassRef)
+            {
+                if ((tag & 0x8000) != 0 && tag != 0xFFFF) return true;
+                if (tag == 0x7FFF && at + 6 <= Data.Length)
+                {
+                    return (Tlv.ReadU32(Data, at + 2) & 0x80000000u) != 0;
+                }
+            }
+            return false;
         }
 
         // A tag may point at a line style right after its 21-byte tail: nothing
@@ -559,6 +568,30 @@ namespace OpenSkp
             ushort tag = r.PeekU16();
             const string cls = "CCustomLineStyle";
             bool probing = WalkBase >= (1 << 20);
+            bool MatchesClsSlot(int refSlot)
+            {
+                if (!ClassSlot.TryGetValue(cls, out int cs)) return false;
+                if (probing
+                    && FirstClassSlot.TryGetValue(cls, out int cs0)
+                    && cs == cs0
+                    && ClassSlot.TryGetValue("CLayer", out int lay)
+                    && FirstClassSlot.TryGetValue("CLayer", out int lay0))
+                {
+                    cs += lay - lay0;
+                }
+                return cs == refSlot;
+            }
+            bool MatchesObjSlot(int objSlot)
+            {
+                if (probing) return SeenLineStyle;
+                int? slot = Burns.Count > 0 && objSlot >= Burns[0].Start
+                    ? TranslateRef(objSlot)
+                    : objSlot;
+                return slot.HasValue
+                    && Slots.TryGetValue(slot.Value, out var ent)
+                    && ent.Kind == "obj"
+                    && ent.Name == cls;
+            }
             if (tag == 0xFFFF)
             {
                 int at = r.Pos + 4;
@@ -569,30 +602,30 @@ namespace OpenSkp
                     return "";
                 }
             }
-            else if ((tag & 0x8000) != 0)
-            {
-                if (!ClassSlot.TryGetValue(cls, out int cs)) return "";
-                if (ClassSlot.TryGetValue("CLayer", out int lay)
-                    && FirstClassSlot.TryGetValue("CLayer", out int lay0))
-                {
-                    cs += lay - lay0;
-                }
-                if (cs != (tag & 0x7FFF)) return "";
-            }
-            else if (tag == 0 || tag == 0x7FFF)
+            else if (tag == 0)
             {
                 return "";
             }
-            else if (probing)
+            else if (tag == 0x7FFF)
             {
-                if (!SeenLineStyle) return "";
-            }
-            else
-            {
-                if (!Slots.TryGetValue(tag, out var ent) || ent.Kind != "obj" || ent.Name != cls)
+                if (r.Pos + 6 > Data.Length) return "";
+                uint big = Tlv.ReadU32(Data, r.Pos + 2);
+                if ((big & 0x80000000u) != 0)
+                {
+                    if (!MatchesClsSlot((int)(big & 0x7FFFFFFFu))) return "";
+                }
+                else if (!MatchesObjSlot((int)big))
                 {
                     return "";
                 }
+            }
+            else if ((tag & 0x8000) != 0)
+            {
+                if (!MatchesClsSlot(tag & 0x7FFF)) return "";
+            }
+            else if (!MatchesObjSlot(tag))
+            {
+                return "";
             }
             var (_, _, val) = ReadObject(r, cls);
             return val is LineStyleRec ls ? ls.Name : "";
@@ -992,7 +1025,7 @@ namespace OpenSkp
             bool haveLayCls = ar.ClassSlot.TryGetValue("CLayer", out int layCls);
             ushort tag = r.PeekU16();
             int layer;
-            if (haveLayCls && tag == (0x8000 | layCls))
+            if (haveLayCls && LegacyBytes.IsClassRef(r.Data, r.Pos, layCls))
             {
                 ar.ReadObject(r, "CLayer");
                 layer = 0;                   // by-object layer: keep the default id
@@ -1005,7 +1038,11 @@ namespace OpenSkp
                 {
                     throw new LegacyParseError($"drawbase layer: unexpected class {r.Ctx()}");
                 }
-                layer = 0;                   // by-object layer (back-ref)
+                int bigInt = (int)big;
+                int? slot = ar.Burns.Count > 0 && bigInt >= ar.Burns[0].Start
+                    ? ar.TranslateRef(bigInt)
+                    : bigInt;
+                layer = slot.HasValue && ar.LayerSlots.Contains(slot.Value) ? slot.Value : 0;
             }
             else
             {
@@ -2666,6 +2703,16 @@ namespace OpenSkp
             boot.R.Pos = matHdr;
             boot.ReadObject(boot.R, "CMaterial");
             ushort tag = boot.R.PeekU16();
+            if (tag == 0x7FFF)
+            {
+                boot.R.U16();
+                uint big = boot.R.U32();
+                if ((big & 0x80000000u) == 0)
+                {
+                    throw new LegacyParseError("cannot bootstrap the slot base");
+                }
+                return (int)(big & 0x7FFFFFFFu);
+            }
             if (tag == 0xFFFF || (tag & 0x8000) == 0)
             {
                 throw new LegacyParseError("cannot bootstrap the slot base");
@@ -2810,8 +2857,9 @@ namespace OpenSkp
         }
 
         /// <summary>True when the bytes at <paramref name="at"/> begin a
-        /// CComponentDefinition record: its first-use class declaration, or a
-        /// class-ref to its known slot.</summary>
+        /// CComponentDefinition entry: its first-use class declaration, a
+        /// class-ref to its known slot, or an object back-reference to a
+        /// CComponentDefinition already in the store map.</summary>
         internal static bool DefinitionStartsAt(Archive ar, byte[] data, int at)
         {
             if (at + 26 <= data.Length && data[at] == 0xFF && data[at + 1] == 0xFF
@@ -2819,8 +2867,36 @@ namespace OpenSkp
             {
                 return true;
             }
-            return ar.ClassSlot.TryGetValue("CComponentDefinition", out int defCls)
-                && LegacyBytes.IsClassRef(data, at, defCls);
+            if (ar.ClassSlot.TryGetValue("CComponentDefinition", out int defCls)
+                && LegacyBytes.IsClassRef(data, at, defCls))
+            {
+                return true;
+            }
+            if (at + 2 > data.Length) return false;
+            int tag = Tlv.ReadU16(data, at);
+            int slot;
+            if (tag == 0x7FFF)
+            {
+                if (at + 6 > data.Length) return false;
+                uint big = Tlv.ReadU32(data, at + 2);
+                if ((big & 0x80000000u) != 0) return false;
+                slot = (int)big;
+            }
+            else if (tag == 0 || (tag & 0x8000) != 0)
+            {
+                return false;
+            }
+            else
+            {
+                slot = tag;
+            }
+            int? walker = ar.Burns.Count > 0 && slot >= ar.Burns[0].Start
+                ? ar.TranslateRef(slot)
+                : slot;
+            return walker.HasValue
+                && ar.Slots.TryGetValue(walker.Value, out var ent)
+                && ent.Kind == "obj"
+                && ent.Name == "CComponentDefinition";
         }
 
         private static WalkResult WalkModel(byte[] data, int ver, int start, uint matCount, int baseSlot)
@@ -2871,7 +2947,11 @@ namespace OpenSkp
                 }
                 if (tag != 0xFFFF && (tag & 0x8000) == 0)
                 {
-                    break;
+                    if (!(tag == 0x7FFF && r.Pos + 6 <= data.Length
+                        && (Tlv.ReadU32(data, r.Pos + 2) & 0x80000000u) != 0))
+                    {
+                        break;
+                    }
                 }
                 var (s, _, v) = ar.ReadObject(r, "CLayer");
                 if (v == null) continue;
@@ -2879,6 +2959,8 @@ namespace OpenSkp
             }
             // trailing separators (and any layer records past the declared count)
             ar.CollectTrailingLayers(null, layers);
+            ar.LayerSlots.Clear();
+            foreach (var (ls, _) in layers) ar.LayerSlots.Add(ls);
 
             var (_, dn, _) = ar.ReadObject(r);
             if (dn != "CLayer")
@@ -3305,6 +3387,9 @@ namespace OpenSkp
                                 face.UvTransformBack = (double[])ftc.Back.Clone();
                                 face.UvProjected = ftc.FrontProjected;
                                 face.UvProjectedBack = ftc.BackProjected;
+                                // SketchUp (and our 2021+ reader) uses the first
+                                // CFaceTextureCoords record when a face carries more than one.
+                                break;
                             }
                         }
                         face.AttributeDicts = LegacyReaders.ExtractLegacyAttributeDictionaries(attrs);

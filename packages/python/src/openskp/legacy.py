@@ -156,6 +156,7 @@ class _Archive:
         self.in_entity_list = False
         self._as_item = False
         self.seen_line_style = False  # a CCustomLineStyle has been read
+        self.layer_slots: set = set()  # slots of CLayer records in the layer table
         # Burned store-map indices (see _read_edgeuse): the writer maps an
         # annotation's connection points into the store map WITHOUT writing
         # bytes, so file back-references beyond each burn run ahead of the
@@ -318,7 +319,12 @@ class _Archive:
         lay_cs = self.class_slot.get('CLayer')
         if lay_cs is not None and _is_class_ref(self.data, at, lay_cs):
             return True
-        return unmatched_class_ref and (tag & 0x8000) != 0 and tag != 0xFFFF
+        if unmatched_class_ref:
+            if (tag & 0x8000) != 0 and tag != 0xFFFF:
+                return True
+            if tag == 0x7FFF and at + 6 <= len(self.data):
+                return (struct.unpack_from('<I', self.data, at + 2)[0] & 0x80000000) != 0
+        return False
 
     # A tag may point at a line style right after its 21-byte tail: nothing
     # (u16 0) for a plain tag, the style written in full on first use (a new
@@ -337,27 +343,51 @@ class _Archive:
         tag = r.peek_u16()
         cls = 'CCustomLineStyle'
         probing = self.walk_base >= (1 << 20)
+
+        def _matches_cls_slot(ref_slot: int) -> bool:
+            cs = self.class_slot.get(cls)
+            if cs is None:
+                return False
+            if probing:
+                cs0 = self.first_class_slot.get(cls)
+                lay = self.class_slot.get('CLayer')
+                lay0 = self.first_class_slot.get('CLayer')
+                if cs0 is not None and cs == cs0 and lay is not None and lay0 is not None:
+                    cs += lay - lay0
+            return cs == ref_slot
+
+        def _matches_obj_slot(obj_slot: int) -> bool:
+            if probing:
+                return self.seen_line_style
+            slot = (self._translate_ref(obj_slot)
+                    if self.burns and obj_slot >= self.burns[0][0]
+                    else obj_slot)
+            if slot is None:
+                return False
+            ent = self.slots.get(slot)
+            return ent is not None and ent[0] == 'obj' and ent[1] == cls
+
         if tag == 0xFFFF:
             at = r.pos + 4
             if (self.data[at:at + 2] != struct.pack('<H', len(cls))
                     or self.data[at + 2:at + 2 + len(cls)] != cls.encode('ascii')):
                 return ''
-        elif tag & 0x8000:
-            cs = self.class_slot.get(cls)
-            lay, lay0 = self.class_slot.get('CLayer'), self.first_class_slot.get('CLayer')
-            if cs is not None and lay is not None and lay0 is not None:
-                cs += lay - lay0
-            if cs != (tag & 0x7FFF):
-                return ''
-        elif tag == 0 or tag == 0x7FFF:
+        elif tag == 0:
             return ''
-        elif probing:
-            if not self.seen_line_style:
+        elif tag == 0x7FFF:
+            if r.pos + 6 > len(self.data):
                 return ''
-        else:
-            ent = self.slots.get(tag)
-            if ent is None or ent[0] != 'obj' or ent[1] != cls:
+            big = struct.unpack_from('<I', self.data, r.pos + 2)[0]
+            if big & 0x80000000:
+                if not _matches_cls_slot(big & 0x7FFFFFFF):
+                    return ''
+            elif not _matches_obj_slot(big):
                 return ''
+        elif tag & 0x8000:
+            if not _matches_cls_slot(tag & 0x7FFF):
+                return ''
+        elif not _matches_obj_slot(tag):
+            return ''
         _, _, val = self.read_object(r, expect=cls)
         return val['name'] if isinstance(val, dict) and val.get('name') else ''
 
@@ -614,7 +644,7 @@ def _drawbase(ar, r):
     # refs escape anyway.)
     lay_cls = ar.class_slot.get('CLayer')
     tag = r.peek_u16()
-    if lay_cls is not None and tag == (0x8000 | lay_cls):
+    if lay_cls is not None and _is_class_ref(r.data, r.pos, lay_cls):
         ar.read_object(r, expect='CLayer')
         layer = 0                    # by-object layer: keep the default id
     elif tag == 0x7FFF:
@@ -622,7 +652,13 @@ def _drawbase(ar, r):
         big = r.u32()
         if big & 0x80000000:
             raise LegacyParseError(f"drawbase layer: unexpected class {r.ctx()}")
-        layer = 0                    # by-object layer (back-ref)
+        slot = (ar._translate_ref(big)
+                if ar.burns and big >= ar.burns[0][0]
+                else big)
+        # Escaped back-ref to a layer-table CLayer (slots >= 0x7FFF) keeps its
+        # slot id so entities stay on their tag; a back-ref to an inline
+        # by-object CLayer stays 0 (default layer).
+        layer = slot if (slot is not None and slot in ar.layer_slots) else 0
     else:
         layer = r.u16()
     if ar.ver < _FIRST_V4:
@@ -1076,10 +1112,32 @@ def _read_ftc(ar, r):
     back_pins = [r.f64s(4) for _ in range(r.u32())]
     fflags = r.u32()
     bflags = r.u32()
+    front_projected = bool(fflags & 2)
+    back_projected = bool(bflags & 2)
+    fp_raw = tuple(ks[9:12])
+    bp_raw = tuple(ks[21:24])
+    front_projection = (
+        fp_raw
+        if (
+            front_projected
+            and (fp_raw[0] * fp_raw[0] + fp_raw[1] * fp_raw[1] + fp_raw[2] * fp_raw[2]) > 1e-18
+        )
+        else None
+    )
+    back_projection = (
+        bp_raw
+        if (
+            back_projected
+            and (bp_raw[0] * bp_raw[0] + bp_raw[1] * bp_raw[1] + bp_raw[2] * bp_raw[2]) > 1e-18
+        )
+        else None
+    )
     return {'k': 'ftc', 'front': ks[0:9], 'back': ks[12:21],
             'front_pins': front_pins, 'back_pins': back_pins,
-            'front_projected': bool(fflags & 2),
-            'back_projected': bool(bflags & 2)}
+            'front_projected': front_projected,
+            'back_projected': back_projected,
+            'front_projection': front_projection,
+            'back_projection': back_projection}
 
 
 def _read_camera(ar, r):
@@ -1776,7 +1834,7 @@ def _read_dimlinear(ar, r):
            'connect': (c1, c2), 'connections': (conn1, conn2),
            'paths': (path1, path2),
            'offset': offset, 'plane_x': plane_x, 'normal': normal,
-           'offset_vector': offset_vector}
+           'offset_vector': offset_vector, 'axis': axis}
     if a is not None:
         out['a'] = a
     if b is not None:
@@ -2344,6 +2402,12 @@ def _bootstrap_two_materials(data: bytes, ver: int, mat_hdr: int) -> int:
     boot.r.pos = mat_hdr
     boot.read_object(boot.r, expect='CMaterial')
     tag = boot.r.peek_u16()
+    if tag == 0x7FFF:
+        boot.r.u16()
+        big = boot.r.u32()
+        if not (big & 0x80000000):
+            raise LegacyParseError("cannot bootstrap the slot base")
+        return big & 0x7FFFFFFF
     if tag == 0xFFFF or not (tag & 0x8000):
         raise LegacyParseError("cannot bootstrap the slot base")
     return tag & 0x7FFF
@@ -2399,13 +2463,36 @@ def _probe_layer_anchor_bases(data: bytes, ver: int, start: int,
 
 
 def _definition_starts_at(ar, at: int) -> bool:
-    """True when the bytes at *at* begin a CComponentDefinition record: its
-    first-use class declaration, or a class-ref to its known slot."""
+    """True when the bytes at *at* begin a CComponentDefinition entry: its
+    first-use class declaration, a class-ref to its known slot, or an object
+    back-reference to a CComponentDefinition already in the store map."""
     data = ar.data
     if data[at:at + 2] == bytes([0xFF, 0xFF]) and data[at + 6:at + 26] == b'CComponentDefinition':
         return True
     def_cls = ar.class_slot.get('CComponentDefinition')
-    return def_cls is not None and _is_class_ref(data, at, def_cls)
+    if def_cls is not None and _is_class_ref(data, at, def_cls):
+        return True
+    if at + 2 > len(data):
+        return False
+    tag = struct.unpack_from('<H', data, at)[0]
+    if tag == 0x7FFF:
+        if at + 6 > len(data):
+            return False
+        big = struct.unpack_from('<I', data, at + 2)[0]
+        if big & 0x80000000:
+            return False
+        slot = big
+    elif tag == 0 or (tag & 0x8000):
+        return False
+    else:
+        slot = tag
+    walker = (ar._translate_ref(slot)
+              if ar.burns and slot >= ar.burns[0][0]
+              else slot)
+    if walker is None:
+        return False
+    ent = ar.slots.get(walker)
+    return ent is not None and ent[0] == 'obj' and ent[1] == 'CComponentDefinition'
 
 
 def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
@@ -2450,13 +2537,16 @@ def _walk_model(data: bytes, ver: int, start: int, mat_count: int,
             r.pos += 2
             continue
         if tag != 0xFFFF and not (tag & 0x8000):
-            break
+            if not (tag == 0x7FFF and r.pos + 6 <= len(data)
+                    and (struct.unpack_from('<I', data, r.pos + 2)[0] & 0x80000000)):
+                break
         s, _, v = ar.read_object(r, expect='CLayer')
         if v is None:
             continue
         layers.append((s, v))
     # trailing separators (and any layer records past the declared count)
     ar._collect_trailing_layers(r, layers_out=layers)
+    ar.layer_slots = {s for s, _ in layers}
 
     # definition list: object pointer to the ACTIVE layer, then count
     _, dn, _ = ar.read_object(r)
@@ -2616,6 +2706,7 @@ class _Builder:
         self.section_planes = []
         self.texts = []
         self.dimensions = []
+        self.unresolved_dimension_count = 0
         self.construction_lines = []
         self.construction_points = []
         self.used_material_ids = set()
@@ -2878,6 +2969,12 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                         face['uv_transform_back'] = list(cv['back'])
                         face['uv_projected'] = cv.get('front_projected', False)
                         face['uv_projected_back'] = cv.get('back_projected', False)
+                        face['uv_projection'] = cv.get('front_projection')
+                        face['uv_projection_back'] = cv.get('back_projection')
+                        # SketchUp (and our 2021+ reader) uses the first
+                        # CFaceTextureCoords record when a face carries more
+                        # than one; ignore any trailing duplicates.
+                        break
             builder.faces[s] = face
         elif k == 'instance':
             attr_dicts = _extract_legacy_attribute_dictionaries(v.get('attrs'))
@@ -2926,6 +3023,7 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'label': v.get('label', ''),
                 'hidden': bool(v.get('db', {}).get('hidden', False)),
                 'layer_id': v.get('db', {}).get('layer') or None,
+                'id': pids.get(s) if pids else None,
             })
         elif k == 'text':
             pt = v.get('p')
@@ -2975,8 +3073,11 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'plane_x': v.get('plane_x'),
                 'normal': v.get('normal'),
                 'offset_vector': v.get('offset_vector'),
+                'axis': v.get('axis', 0),
             }
             builder.dimensions.append(dim)
+            if pts[0] is None or pts[1] is None:
+                builder.unresolved_dimension_count += 1
         elif k == 'cline':
             db = v.get('db') or {}
             if db.get('mat'):

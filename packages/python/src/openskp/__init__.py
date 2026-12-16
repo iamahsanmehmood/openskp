@@ -41,6 +41,14 @@ from .diff import (
 )
 from .edit import open_existing
 from .errors import SkpParseError
+from .evaluate import (
+    ComponentReuseSummary,
+    EvaluationReport,
+    ModelMetrics,
+    ReferenceComparison,
+    evaluate_model,
+)
+from .face_graph import FaceEdge, FaceGraph, FaceNode, build_face_graph
 from .health import (
     AttributeDictionarySizeItem,
     BadCrcEntry,
@@ -68,6 +76,7 @@ from .instanced_scene import (
     SceneBounds,
 )
 from .model import ArcCurve, Page, SkpFile, SkpModel, Style, StyleItem, ViewCamera, loose_edge_runs
+from .point_cloud import LabelledPointCloud, sample_point_cloud
 from .provenance import (
     DerivedPathSummary,
     ProvenanceItem,
@@ -76,6 +85,13 @@ from .provenance import (
     provenance_report,
 )
 from .purge import PurgeResult, purge
+from .quantities import (
+    GROUP_BY_CHOICES,
+    QuantitiesReport,
+    QuantityRow,
+    SkippedNonSolid,
+    quantities,
+)
 from .repair import RepairResult, repair
 from .scene import Scene, InstanceNode, MeshMetadata, GlbPrimitive, SceneTexture
 from .scrub import (
@@ -86,6 +102,11 @@ from .scrub import (
     ScrubActionItem,
     ScrubResult,
     scrub,
+)
+from .transforms import (
+    compute_face_uv,
+    face_uv_basis,
+    instance_matrix_to_4x4,
 )
 
 logging.getLogger("openskp").addHandler(logging.NullHandler())
@@ -133,6 +154,11 @@ __all__: list[str] = [
     "DerivedPathSummary",
     "purge",
     "PurgeResult",
+    "quantities",
+    "QuantitiesReport",
+    "QuantityRow",
+    "SkippedNonSolid",
+    "GROUP_BY_CHOICES",
     "repair",
     "RepairResult",
     "scrub",
@@ -157,6 +183,17 @@ __all__: list[str] = [
     "MaterialChange",
     "TagSummary",
     "TagChange",
+    "build_face_graph",
+    "FaceGraph",
+    "FaceNode",
+    "FaceEdge",
+    "sample_point_cloud",
+    "LabelledPointCloud",
+    "evaluate_model",
+    "EvaluationReport",
+    "ModelMetrics",
+    "ComponentReuseSummary",
+    "ReferenceComparison",
     "health_report",
     "ModelHealthReport",
     "DefinitionHealth",
@@ -172,6 +209,9 @@ __all__: list[str] = [
     "WrongSizeWord",
     "DamageReport",
     "BrokenReference",
+    "face_uv_basis",
+    "compute_face_uv",
+    "instance_matrix_to_4x4",
     "__version__",
 ]
 

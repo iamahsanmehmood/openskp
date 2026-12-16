@@ -239,7 +239,7 @@ function toHex(data: Uint8Array): string {
  */
 export function isClassRef(data: Uint8Array, p: number, slot: number): boolean {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  if (slot <= 0x7fff) {
+  if (slot < 0x7fff) {
     return p + 2 <= data.length && view.getUint16(p, true) === (0x8000 | slot);
   }
   return (
@@ -370,6 +370,7 @@ export class Archive {
   currentLoop: number | null = null;
   inEntityList = false;
   seenLineStyle = false;
+  layerSlots = new Set<number>();
 
   // Burned store-map indices (see readEdgeUse): the writer maps an
   // annotation's connection points into the store map WITHOUT writing
@@ -520,7 +521,13 @@ export class Archive {
     }
     const layCs = this.classSlot.get('CLayer');
     if (layCs !== undefined && isClassRef(this.data, at, layCs)) return true;
-    return unmatchedClassRef && (tag & 0x8000) !== 0 && tag !== 0xffff;
+    if (unmatchedClassRef) {
+      if ((tag & 0x8000) !== 0 && tag !== 0xffff) return true;
+      if (tag === 0x7fff && at + 6 <= this.data.length) {
+        return (this.data[at + 5] & 0x80) !== 0;
+      }
+    }
+    return false;
   }
 
   // A tag may point at a line style right after its 21-byte tail: nothing
@@ -539,6 +546,29 @@ export class Archive {
     const tag = r.peekU16();
     const cls = 'CCustomLineStyle';
     const probing = this.walkBase >= (1 << 20);
+    const matchesClsSlot = (refSlot: number): boolean => {
+      let cs = this.classSlot.get(cls);
+      if (cs === undefined) return false;
+      if (probing) {
+        const cs0 = this.firstClassSlot.get(cls);
+        const lay = this.classSlot.get('CLayer');
+        const lay0 = this.firstClassSlot.get('CLayer');
+        if (cs0 !== undefined && cs === cs0 && lay !== undefined && lay0 !== undefined) {
+          cs += lay - lay0;
+        }
+      }
+      return cs === refSlot;
+    };
+    const matchesObjSlot = (objSlot: number): boolean => {
+      if (probing) return this.seenLineStyle;
+      const slot =
+        this.burns.length > 0 && objSlot >= this.burns[0][0]
+          ? this.translateRef(objSlot)
+          : objSlot;
+      if (slot === null) return false;
+      const ent = this.slots.get(slot);
+      return ent !== undefined && ent[0] === 'obj' && ent[1] === cls;
+    };
     if (tag === 0xffff) {
       const at = r.pos + 4;
       if (
@@ -548,21 +578,26 @@ export class Archive {
       ) {
         return '';
       }
-    } else if (tag & 0x8000) {
-      let cs = this.classSlot.get(cls);
-      const lay = this.classSlot.get('CLayer');
-      const lay0 = this.firstClassSlot.get('CLayer');
-      if (cs !== undefined && lay !== undefined && lay0 !== undefined) {
-        cs += lay - lay0;
-      }
-      if (cs !== (tag & 0x7fff)) return '';
-    } else if (tag === 0 || tag === 0x7fff) {
+    } else if (tag === 0) {
       return '';
-    } else if (probing) {
-      if (!this.seenLineStyle) return '';
-    } else {
-      const ent = this.slots.get(tag);
-      if (ent === undefined || ent[0] !== 'obj' || ent[1] !== cls) return '';
+    } else if (tag === 0x7fff) {
+      if (r.pos + 6 > this.data.length) return '';
+      const p = r.pos + 2;
+      const big =
+        (this.data[p] |
+          (this.data[p + 1] << 8) |
+          (this.data[p + 2] << 16) |
+          (this.data[p + 3] << 24)) >>>
+        0;
+      if ((big & 0x80000000) !== 0) {
+        if (!matchesClsSlot((big & 0x7fffffff) >>> 0)) return '';
+      } else if (!matchesObjSlot(big)) {
+        return '';
+      }
+    } else if (tag & 0x8000) {
+      if (!matchesClsSlot(tag & 0x7fff)) return '';
+    } else if (!matchesObjSlot(tag)) {
+      return '';
     }
     const [, , val] = this.readObject(r, cls);
     return val && typeof val.name === 'string' ? val.name : '';
@@ -767,7 +802,7 @@ function drawbase(
   const layCls = ar.classSlot.get('CLayer');
   const tag = r.peekU16();
   let layer: number;
-  if (layCls !== undefined && tag === (0x8000 | layCls)) {
+  if (layCls !== undefined && isClassRef(r.data, r.pos, layCls)) {
     ar.readObject(r, 'CLayer');
     layer = 0; // by-object layer: keep the default id
   } else if (tag === 0x7fff) {
@@ -776,7 +811,8 @@ function drawbase(
     if (big & 0x80000000) {
       throw new LegacyParseError(`drawbase layer: unexpected class ${r.ctx()}`);
     }
-    layer = 0; // by-object layer (back-ref)
+    const slot = ar.burns.length > 0 && big >= ar.burns[0][0] ? ar.translateRef(big) : big;
+    layer = slot !== null && ar.layerSlots.has(slot) ? slot : 0;
   } else {
     layer = r.u16();
   }
@@ -2271,6 +2307,14 @@ function bootstrapTwoMaterials(data: Uint8Array, ver: number, matHdr: number): n
   boot.r.pos = matHdr;
   boot.readObject(boot.r, 'CMaterial');
   const tag = boot.r.peekU16();
+  if (tag === 0x7fff) {
+    boot.r.u16();
+    const big = boot.r.u32();
+    if ((big & 0x80000000) === 0) {
+      throw new LegacyParseError('cannot bootstrap the slot base');
+    }
+    return (big & 0x7fffffff) >>> 0;
+  }
   if (tag === 0xffff || !(tag & 0x8000)) {
     throw new LegacyParseError('cannot bootstrap the slot base');
   }
@@ -2424,8 +2468,9 @@ function buildAndReleaseDefinition(ar: Archive, slot: number, def: any): void {
   }
 }
 
-/** True when the bytes at `at` begin a CComponentDefinition record: its
- * first-use class declaration, or a class-ref to its known slot. */
+/** True when the bytes at `at` begin a CComponentDefinition entry: its
+ * first-use class declaration, a class-ref to its known slot, or an object
+ * back-reference to a CComponentDefinition already in the store map. */
 function definitionStartsAt(ar: Archive, data: Uint8Array, at: number): boolean {
   if (
     at + 26 <= data.length &&
@@ -2436,7 +2481,32 @@ function definitionStartsAt(ar: Archive, data: Uint8Array, at: number): boolean 
     return true;
   }
   const defCls = ar.classSlot.get('CComponentDefinition');
-  return defCls !== undefined && isClassRef(data, at, defCls);
+  if (defCls !== undefined && isClassRef(data, at, defCls)) {
+    return true;
+  }
+  if (at + 2 > data.length) return false;
+  const tag = data[at] | (data[at + 1] << 8);
+  let slot: number;
+  if (tag === 0x7fff) {
+    if (at + 6 > data.length) return false;
+    const big =
+      (data[at + 2] |
+        (data[at + 3] << 8) |
+        (data[at + 4] << 16) |
+        (data[at + 5] << 24)) >>>
+      0;
+    if ((big & 0x80000000) !== 0) return false;
+    slot = big;
+  } else if (tag === 0 || (tag & 0x8000) !== 0) {
+    return false;
+  } else {
+    slot = tag;
+  }
+  const walker =
+    ar.burns.length > 0 && slot >= ar.burns[0][0] ? ar.translateRef(slot) : slot;
+  if (walker === null) return false;
+  const ent = ar.slots.get(walker);
+  return ent !== undefined && ent[0] === 'obj' && ent[1] === 'CComponentDefinition';
 }
 
 function walkModel(data: Uint8Array, ver: number, start: number, matCount: number, base: number): WalkResult {
@@ -2482,7 +2552,9 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
       continue;
     }
     if (tag !== 0xffff && !(tag & 0x8000)) {
-      break;
+      if (!(tag === 0x7fff && r.pos + 6 <= data.length && (data[r.pos + 5] & 0x80) !== 0)) {
+        break;
+      }
     }
     const [s, , v] = ar.readObject(r, 'CLayer');
     if (v === null) continue;
@@ -2490,6 +2562,7 @@ function walkModel(data: Uint8Array, ver: number, start: number, matCount: numbe
   }
   // trailing separators (and any layer records past the declared count)
   ar.collectTrailingLayers(null, layers);
+  ar.layerSlots = new Set(layers.map(([s]) => s));
 
   // definition list: object pointer to the ACTIVE layer, then count
   const [, dn] = ar.readObject(r);
@@ -3653,6 +3726,9 @@ function fillBuilder(
             face.uvTransformBack = [...cv.back];
             face.uvProjected = cv.front_projected;
             face.uvProjectedBack = cv.back_projected;
+            // SketchUp (and our 2021+ reader) uses the first
+            // CFaceTextureCoords record when a face carries more than one.
+            break;
           }
         }
       }

@@ -336,7 +336,7 @@ using Entry = LegacySlotEntry;
 // and, for slots past 0x7fff, the big-tag escape (0x7fff followed by a u32
 // of 0x80000000|slot).
 bool is_class_ref(const ByteBuffer& d, size_t p, uint64_t slot) {
-  if (slot <= 0x7fff) {
+  if (slot < 0x7fff) {
     return p + 2 <= d.size() && read_u16(d, p) == (0x8000 | slot);
   }
   return p + 6 <= d.size() && read_u16(d, p) == 0x7fff &&
@@ -380,6 +380,7 @@ struct Archive {
   uint64_t current_loop{};
   bool in_entity_list{};
   bool seen_line_style{};
+  std::unordered_set<uint64_t> layer_slots;
   std::unordered_map<uint64_t, Entry> slots;
   std::unordered_map<std::string, uint64_t> class_slot;
   std::unordered_map<std::string, uint64_t> first_class_slot;
@@ -696,14 +697,17 @@ struct Archive {
     // 0x7fff, so both object forms are unambiguous.
     auto lay_cs = class_slot.find("CLayer");
     auto tag = read_u16(r.d, r.p);
-    if (lay_cs != class_slot.end() && tag == (0x8000 | lay_cs->second)) {
+    if (lay_cs != class_slot.end() && is_class_ref(r.d, r.p, lay_cs->second)) {
       object("CLayer");
       v.layer = 0;  // by-object layer: keep the default id
     } else if (tag == 0x7fff) {
       r.u16();
       auto big = r.u32();
       if (big & 0x80000000) throw std::runtime_error("drawbase layer: unexpected class");
-      v.layer = 0;  // by-object layer (back-ref)
+      std::optional<uint64_t> slot = (!burns.empty() && big >= burns[0].first)
+                                         ? translate_ref(big)
+                                         : std::optional<uint64_t>(big);
+      v.layer = (slot && layer_slots.count(*slot)) ? int(*slot) : 0;
     } else {
       v.layer = r.u16();
     }
@@ -721,7 +725,13 @@ struct Archive {
       return true;
     auto lay_cs = class_slot.find("CLayer");
     if (lay_cs != class_slot.end() && is_class_ref(r.d, at, lay_cs->second)) return true;
-    return unmatched_class_ref && (tag & 0x8000) && tag != 0xffff;
+    if (unmatched_class_ref) {
+      if ((tag & 0x8000) && tag != 0xffff) return true;
+      if (tag == 0x7fff && at + 6 <= r.d.size()) {
+        return (read_u32(r.d, at + 2) & 0x80000000u) != 0;
+      }
+    }
+    return false;
   }
 
   // A tag may point at a line style right after its 21-byte tail: nothing
@@ -740,29 +750,50 @@ struct Archive {
     auto tag = read_u16(r.d, r.p);
     constexpr std::string_view kCls = "CCustomLineStyle";
     bool probing = base >= (uint64_t(1) << 20);
+    auto matches_cls_slot = [&](int64_t ref_slot) -> bool {
+      auto cs_it = class_slot.find(std::string(kCls));
+      if (cs_it == class_slot.end()) return false;
+      int64_t cs = int64_t(cs_it->second);
+      if (probing) {
+        auto cs0_it = first_class_slot.find(std::string(kCls));
+        auto lay_it = class_slot.find("CLayer");
+        auto lay0_it = first_class_slot.find("CLayer");
+        if (cs0_it != first_class_slot.end() && cs_it->second == cs0_it->second &&
+            lay_it != class_slot.end() && lay0_it != first_class_slot.end()) {
+          cs += int64_t(lay_it->second) - int64_t(lay0_it->second);
+        }
+      }
+      return cs == ref_slot;
+    };
+    auto matches_obj_slot = [&](uint64_t obj_slot) -> bool {
+      if (probing) return seen_line_style;
+      std::optional<uint64_t> slot = (!burns.empty() && obj_slot >= burns[0].first)
+                                         ? translate_ref(obj_slot)
+                                         : std::optional<uint64_t>(obj_slot);
+      if (!slot) return false;
+      auto it = slots.find(*slot);
+      return it != slots.end() && !it->second.cls && it->second.name == kCls;
+    };
     if (tag == 0xffff) {
       size_t at = r.p + 4;
       if (at + 2 + kCls.size() > r.d.size() || read_u16(r.d, at) != kCls.size() ||
           !std::equal(kCls.begin(), kCls.end(), r.d.begin() + at + 2)) {
         return {};
       }
-    } else if (tag & 0x8000) {
-      auto cs_it = class_slot.find(std::string(kCls));
-      if (cs_it == class_slot.end()) return {};
-      int64_t cs = int64_t(cs_it->second);
-      auto lay_it = class_slot.find("CLayer");
-      auto lay0_it = first_class_slot.find("CLayer");
-      if (lay_it != class_slot.end() && lay0_it != first_class_slot.end()) {
-        cs += int64_t(lay_it->second) - int64_t(lay0_it->second);
-      }
-      if (cs != int64_t(tag & 0x7fff)) return {};
-    } else if (tag == 0 || tag == 0x7fff) {
+    } else if (tag == 0) {
       return {};
-    } else if (probing) {
-      if (!seen_line_style) return {};
-    } else {
-      auto it = slots.find(tag);
-      if (it == slots.end() || it->second.cls || it->second.name != kCls) return {};
+    } else if (tag == 0x7fff) {
+      if (r.p + 6 > r.d.size()) return {};
+      uint32_t big = read_u32(r.d, r.p + 2);
+      if (big & 0x80000000u) {
+        if (!matches_cls_slot(int64_t(big & 0x7fffffffu))) return {};
+      } else if (!matches_obj_slot(uint64_t(big))) {
+        return {};
+      }
+    } else if (tag & 0x8000) {
+      if (!matches_cls_slot(int64_t(tag & 0x7fff))) return {};
+    } else if (!matches_obj_slot(uint64_t(tag))) {
+      return {};
     }
     auto q = object(std::string(kCls));
     return std::get<2>(q) ? std::get<2>(q)->name : std::string{};
@@ -782,15 +813,34 @@ struct Archive {
     if (clayer_record_at(r.p + kExt, true)) r.p += kExt;
   }
 
-  // True when the bytes at `at` begin a CComponentDefinition record: its
-  // first-use class declaration, or a class-ref to its known slot.
+  // True when the bytes at `at` begin a CComponentDefinition entry: its
+  // first-use class declaration, a class-ref to its known slot, or an object
+  // back-reference to a CComponentDefinition already in the store map.
   bool definition_starts_at(size_t at) const {
     if (at + 26 <= r.d.size() && r.d[at] == 0xff && r.d[at + 1] == 0xff &&
         std::equal(r.d.begin() + at + 6, r.d.begin() + at + 26, "CComponentDefinition")) {
       return true;
     }
     auto cs = class_slot.find("CComponentDefinition");
-    return cs != class_slot.end() && is_class_ref(r.d, at, cs->second);
+    if (cs != class_slot.end() && is_class_ref(r.d, at, cs->second)) {
+      return true;
+    }
+    if (at + 2 > r.d.size()) return false;
+    uint64_t slot = read_u16(r.d, at);
+    if (slot == 0x7fff) {
+      if (at + 6 > r.d.size()) return false;
+      uint32_t big = read_u32(r.d, at + 2);
+      if (big & 0x80000000u) return false;
+      slot = big;
+    } else if (!slot || (slot & 0x8000)) {
+      return false;
+    }
+    std::optional<uint64_t> walker = (!burns.empty() && slot >= burns[0].first)
+                                         ? translate_ref(slot)
+                                         : std::optional<uint64_t>(slot);
+    if (!walker) return false;
+    auto it = slots.find(*walker);
+    return it != slots.end() && !it->second.cls && it->second.name == "CComponentDefinition";
   }
 
   // v18 template Layer0 after a custom tag: <parent u16><active u16><dc u32>.
@@ -1841,6 +1891,12 @@ uint64_t bootstrap_two_materials(const ByteBuffer& data, int ver, size_t mat_hdr
   boot.r.p = mat_hdr;
   boot.object("CMaterial");
   auto tag = read_u16(data, boot.r.p);
+  if (tag == 0x7fff) {
+    boot.r.u16();
+    auto big = boot.r.u32();
+    if (!(big & 0x80000000u)) throw std::runtime_error("cannot bootstrap the slot base");
+    return big & 0x7fffffffu;
+  }
   if (tag == 0xffff || !(tag & 0x8000)) throw std::runtime_error("cannot bootstrap the slot base");
   return tag & 0x7fff;
 }
@@ -1929,8 +1985,9 @@ WalkResult walk_with_bases(const ByteBuffer& data, int ver, size_t start, uint32
   throw std::runtime_error("no viable slot base candidate");
 }
 
-// True when the bytes at `at` begin a CComponentDefinition record: its
-// first-use class declaration, or a class-ref to its known slot.
+// True when the bytes at `at` begin a CComponentDefinition entry: its
+// first-use class declaration, a class-ref to its known slot, or an object
+// back-reference to a CComponentDefinition already in the store map.
 bool definition_starts_at(Archive& ar, size_t at) { return ar.definition_starts_at(at); }
 
 // The walk proper, on a caller-owned archive so walk_model can report how far
@@ -1964,13 +2021,20 @@ WalkResult walk_model_on(Archive& ar, const ByteBuffer& data, int ver, size_t st
       ar.r.p += 2;
       continue;
     }
-    if (tag != 0xffff && !(tag & 0x8000)) break;
+    if (tag != 0xffff && !(tag & 0x8000)) {
+      if (!(tag == 0x7fff && ar.r.p + 6 <= data.size() &&
+            (read_u32(data, ar.r.p + 2) & 0x80000000u) != 0)) {
+        break;
+      }
+    }
     auto q = ar.object("CLayer");
     if (!std::get<2>(q)) continue;
     layers.push_back({std::get<0>(q), std::get<2>(q)});
   }
   // trailing separators (and any layer records past the declared count)
   ar.collect_trailing_layers(nullptr, &layers);
+  ar.layer_slots.clear();
+  for (const auto& l : layers) ar.layer_slots.insert(l.first);
   auto anchor = ar.object();
   if (std::get<1>(anchor) != "CLayer") throw std::runtime_error("definition anchor is not a layer");
   auto dc = ar.r.u32();
@@ -2375,6 +2439,9 @@ void fill(GeometryBuilder& b,
             }
             f.uv_projected = ev->front_projected;
             f.uv_projected_back = ev->back_projected;
+            // SketchUp (and our 2021+ reader) uses the first
+            // CFaceTextureCoords record when a face carries more than one.
+            break;
           }
         }
       }

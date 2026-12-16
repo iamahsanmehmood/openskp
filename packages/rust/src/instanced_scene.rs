@@ -11,6 +11,9 @@ use crate::scene::{CurveArc, GltfMaterial, SceneTexture};
 /// Y-up). Normal transformation is deferred to the consumer's node transform.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LocalPrimitive {
+    /// Flat `[x, y, z, ...]` positions in definition-local metres, Y-up,
+    /// relative to the owning [`InstancedMeshResource::origin`] (already folded
+    /// into placing nodes' matrices).
     pub positions: Vec<f32>,
     pub normals: Vec<f32>,
     pub uvs: Vec<f32>,
@@ -36,6 +39,9 @@ pub struct InstancedMeshResource {
     pub definition_name: String,
     pub variant_key: String,
     pub primitives: Vec<LocalPrimitive>,
+    /// Per-mesh origin in definition-local metres (Y-up, float64) that this
+    /// resource's stored float32 positions are relative to. Zero near the origin.
+    pub origin: [f64; 3],
 }
 
 /// One loose-edge run in definition-local space (Python port extension).
@@ -57,6 +63,10 @@ pub struct InstancedCurveResource {
     pub definition_id: Option<EntityId>,
     pub definition_name: String,
     pub curves: Vec<LocalCurve>,
+    /// Metres, Y-up: the offset the points (and arc points) are relative to.
+    /// Always [`InstancedMeshResource::origin`] of the same definition's mesh
+    /// resource, because both are placed by one node matrix, which includes it.
+    pub origin: [f64; 3],
 }
 
 /// The glTF identity matrix.
@@ -94,6 +104,10 @@ pub struct InstancedNode {
     pub mesh_resource_id: Option<String>,
     /// Python port extension: the loose-edge resource this node places.
     pub curve_resource_id: Option<String>,
+    /// Per-mesh origin (metres, Y-up, float64) that the referenced resource's
+    /// stored positions are relative to. Already folded into `matrix` and
+    /// undone on direct `children`.
+    pub mesh_origin: [f64; 3],
     pub children: Vec<InstancedNode>,
 }
 
@@ -112,6 +126,7 @@ impl Default for InstancedNode {
             hidden: None,
             mesh_resource_id: None,
             curve_resource_id: None,
+            mesh_origin: [0.0; 3],
             children: Vec::new(),
         }
     }

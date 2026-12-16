@@ -522,6 +522,11 @@ pub struct Layer {
     pub parsed_dictionaries: ParsedAttrDictionaries,
     /// Ordered typed attribute dictionaries preserving all 13 classic value types.
     pub typed_attribute_dictionaries: OrderedAttributeDictList,
+    /// The layer (tag) id that [`Face::layer_id`], [`Edge::layer_id`] and
+    /// the other entities' layer ids name, or `None` when no id resolves to
+    /// this layer (Python's `Layer.id`). When several ids name the same
+    /// layer, the first one; [`SkpModel::layers_by_id`] has them all.
+    pub id: Option<EntityId>,
 }
 
 impl Default for Layer {
@@ -534,6 +539,7 @@ impl Default for Layer {
             attribute_dictionaries: BTreeMap::new(),
             parsed_dictionaries: BTreeMap::new(),
             typed_attribute_dictionaries: Vec::new(),
+            id: None,
         }
     }
 }
@@ -684,11 +690,21 @@ pub struct Instance {
 /// Section plane entity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SectionPlane {
+    /// `[a, b, c, d]` of the plane `a*x + b*y + c*z + d = 0`, in the owner's
+    /// local inches.
     pub plane: [f64; 4],
     pub name: String,
+    /// The plane's short symbol, shown on its tag.
     pub label: String,
     pub layer: String,
+    /// Whether the plane itself is hidden. A hidden plane can still be the
+    /// active cut.
     pub hidden: bool,
+    /// The plane's persistent entity id, or `None` when the reader found
+    /// none. [`Definition::active_section_plane_id`] and
+    /// [`Page::active_section_plane_id`] refer to planes by this id, and
+    /// [`Page::hidden_entity_ids`] lists it when a scene hides the plane.
+    pub id: Option<EntityId>,
 }
 
 impl Default for SectionPlane {
@@ -699,6 +715,7 @@ impl Default for SectionPlane {
             label: String::new(),
             layer: String::new(),
             hidden: false,
+            id: None,
         }
     }
 }
@@ -884,6 +901,12 @@ pub struct Page {
     /// Which properties the scene saves ("Properties to save" in SketchUp's
     /// Scenes panel), as the u32 the file stores, or `None` when unknown.
     pub capture_flags: Option<u32>,
+    /// The [`SectionPlane::id`] of the plane this scene makes the active cut,
+    /// or `None` when it makes none (or the reader found none: 2021+ files
+    /// store it as tag 7151 of the scene's 7148 record; classic files are not
+    /// read yet). It only applies when the scene saves its section planes
+    /// ([`Page::use_section_planes`]).
+    pub active_section_plane_id: Option<EntityId>,
 }
 
 impl Default for Page {
@@ -900,6 +923,7 @@ impl Default for Page {
             hidden_entity_ids: Vec::new(),
             selected: false,
             capture_flags: None,
+            active_section_plane_id: None,
         }
     }
 }
@@ -1005,6 +1029,10 @@ pub struct Definition {
     pub faces: BTreeMap<EntityId, Face>,
     pub instances: Vec<Instance>,
     pub section_planes: Vec<SectionPlane>,
+    /// The [`SectionPlane::id`] of the plane that cuts these entities (2021+
+    /// tag 1394 next to the 1393 plane pool), or `None`. Classic files are not
+    /// read yet.
+    pub active_section_plane_id: Option<EntityId>,
     pub texts: Vec<TextEntity>,
     pub dimensions: Vec<Dimension>,
     pub construction_lines: Vec<ConstructionLine>,
@@ -1263,5 +1291,27 @@ impl SkpModel {
             .iter()
             .map(|(&id, &i)| (id, &self.materials[i]))
             .collect()
+    }
+
+    /// Every layer (tag) keyed by each id that names it, the ids that
+    /// [`Face::layer_id`], [`Edge::layer_id`] and the other entities' layer
+    /// ids hold (Python's `SkpModel.layers_by_id`). Several ids may name one
+    /// layer.
+    pub fn layers_by_id(&self) -> BTreeMap<EntityId, &Layer> {
+        self.layer_names
+            .iter()
+            .filter_map(|(&id, name)| {
+                self.layers
+                    .iter()
+                    .find(|l| &l.name == name)
+                    .map(|l| (id, l))
+            })
+            .collect()
+    }
+
+    /// The layer (tag) a layer id names, or `None` when it names none.
+    pub fn layer_by_id(&self, id: EntityId) -> Option<&Layer> {
+        let name = self.layer_names.get(&id)?;
+        self.layers.iter().find(|l| &l.name == name)
     }
 }

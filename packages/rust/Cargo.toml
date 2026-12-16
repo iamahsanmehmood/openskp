@@ -1,6 +1,6 @@
 [package]
 name = "openskp"
-version = "1.8.0"
+version = "1.11.0"
 edition = "2021"
 # Oldest toolchain supported; CI tests it (`msrv` job in ci-rust.yml).
 rust-version = "1.88"
@@ -10,7 +10,7 @@ readme = "README.md"
 homepage = "https://openskp.com"
 repository = "https://github.com/iamahsanmehmood/openskp"
 documentation = "https://iamahsanmehmood.github.io/openskp/docs/"
-exclude = ["tests/fixtures/"]
+exclude = ["tests/fixtures/", "src/unit_tests/"]
 
 [dependencies]
 

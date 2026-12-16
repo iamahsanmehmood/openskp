@@ -167,6 +167,10 @@ export type {
   AddSceneOptions,
 } from './create-vff';
 export { openExisting } from './edit';
+export { purge, purgeFile, formatPurgeResult } from './purge';
+export type { PurgeOptions, PurgeResult, PurgeFileResult } from './purge';
+export { repair, repairFile, formatRepairResult } from './repair';
+export type { RepairOptions, RepairResult, RepairFileResult } from './repair';
 
 declare const process: any;
 
@@ -894,10 +898,36 @@ export function toGLB(scene: SkpScene, options?: GlbOptions): Uint8Array {
   }
 
   const gltfMeshes: any[] = [];
+  const gltfNodes: any[] = [];
+  const rootNodeIndices: number[] = [];
   if (gltfPrimitives.length > 0) {
-    gltfMeshes.push({
-      primitives: gltfPrimitives,
-    });
+    // Group primitives by their per-mesh origin (preserving encounter order).
+    // When every primitive sits near the world origin ([0, 0, 0]), this emits
+    // the exact single mesh + single untranslated node as before so near-origin
+    // GLB output stays byte-identical (openskp#834).
+    const groupIdxByKey = new Map<string, number>();
+    const groups: { origin: [number, number, number]; primitives: any[] }[] = [];
+    for (let i = 0; i < gltfPrimitives.length; i++) {
+      const orig = prims[i].origin ?? [0, 0, 0];
+      const key = `${orig[0]},${orig[1]},${orig[2]}`;
+      let gIdx = groupIdxByKey.get(key);
+      if (gIdx === undefined) {
+        gIdx = groups.length;
+        groupIdxByKey.set(key, gIdx);
+        groups.push({ origin: [orig[0], orig[1], orig[2]], primitives: [] });
+      }
+      groups[gIdx].primitives.push(gltfPrimitives[i]);
+    }
+    for (let g = 0; g < groups.length; g++) {
+      const grp = groups[g];
+      gltfMeshes.push({ primitives: grp.primitives });
+      const node: any = { mesh: g };
+      if (grp.origin[0] !== 0 || grp.origin[1] !== 0 || grp.origin[2] !== 0) {
+        node.translation = grp.origin;
+      }
+      gltfNodes.push(node);
+      rootNodeIndices.push(g);
+    }
   }
 
   const gltfJson = {
@@ -908,14 +938,10 @@ export function toGLB(scene: SkpScene, options?: GlbOptions): Uint8Array {
     scene: 0,
     scenes: [
       {
-        nodes: gltfMeshes.length > 0 ? [0] : [],
+        nodes: rootNodeIndices,
       },
     ],
-    nodes: gltfMeshes.length > 0 ? [
-      {
-        mesh: 0,
-      },
-    ] : [],
+    nodes: gltfNodes,
     meshes: gltfMeshes,
     materials,
     buffers: [

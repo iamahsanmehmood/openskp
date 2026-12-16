@@ -80,13 +80,14 @@ pub struct ParseOptions {
     /// Bake loose edges (edges no face uses) into `Scene::curve_sets` and
     /// `InstancedScene::curve_resources`. Defaults to `true`.
     pub include_curve_sets: bool,
-    /// Also emit faces and (in `build_scene`) group/component placements
-    /// carrying SketchUp's own "Hide" flag. Off by default: SketchUp does not
-    /// draw them. In `build_instanced_scene`, hidden placements always remain
-    /// in `InstancedScene::scene_hierarchy` with `InstancedNode::hidden` set to
-    /// `Some(true)`, while hidden faces inside mesh resources are omitted
-    /// unless `include_hidden` is `true`. Tag (layer) visibility is separate
-    /// and unchanged (`Scene::layer_hidden`).
+    /// Also emit faces, loose edges, and (in `build_scene`) group/component
+    /// placements carrying SketchUp's own "Hide" flag. Off by default:
+    /// SketchUp does not draw them. In `build_instanced_scene`, hidden
+    /// placements always remain in `InstancedScene::scene_hierarchy` with
+    /// `InstancedNode::hidden` set to `Some(true)`, while hidden faces inside
+    /// mesh resources and hidden loose edges inside curve resources are
+    /// omitted unless `include_hidden` is `true`. Tag (layer) visibility is
+    /// separate and unchanged (`Scene::layer_hidden`).
     pub include_hidden: bool,
     /// Optional synchronous codec used to decode and re-encode colorized JPEG
     /// textures during scene building (colorized PNG textures are baked

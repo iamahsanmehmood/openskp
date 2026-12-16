@@ -1,4 +1,4 @@
-import { SkpScene, GlbPrimitive, getSurfacePrimitives } from './model';
+import { SkpScene, GlbPrimitive, getSurfacePrimitives, worldPositions } from './model';
 import { round6 } from './curves';
 import { ifcAttrCount } from './ifc-attr-counts';
 import { nodeFs, nodePath } from './node-builtins';
@@ -140,7 +140,7 @@ function getPrimRgb(scene: SkpScene, primMatIdx: number): [number, number, numbe
 }
 
 function weldVertices(
-  positions: Float32Array,
+  positions: Float32Array | Float64Array,
   vCount: number
 ): { remap: Uint32Array; uCount: number } {
   let bucketCount = 16;
@@ -196,7 +196,7 @@ function weldVertices(
 }
 
 export function meshIsClosed(prim: GlbPrimitive): boolean {
-  const positions = prim.positions;
+  const positions = worldPositions(prim);
   const indices = prim.indices;
   const vCount = Math.floor(positions.length / 3);
   const triCount = Math.floor(indices.length / 3);
@@ -691,7 +691,7 @@ export function toIFC(
     const pathName = meta && meta.path ? meta.path : '';
     const [stepType] = classify(rawName, classifyLayer, pathName);
 
-    const positions = prim.positions;
+    const positions = worldPositions(prim);
     const ptCoords = new Array<string>(vCount);
     for (let i = 0; i < vCount; i++) {
       const base = i * 3;

@@ -1633,11 +1633,10 @@ class ArchiveWriter {
     };
 
     std::vector<std::optional<SegCurveSpec>> curve_for_seg(static_cast<std::size_t>(pair_count));
-    if (curve_params || polyline_num_edges) {
+    if ((curve_params || polyline_num_edges) && pair_count >= 2) {
       std::map<Point3, int> temp_slots;
       int next_temp = -1;
-      std::set<std::pair<int, int>> sim_edges;
-      for (const auto& kv : edge_registry) sim_edges.insert(kv.first);
+      std::set<std::pair<int, int>> added_edges;
       std::vector<bool> seg_is_new(static_cast<std::size_t>(pair_count), false);
       for (int i = 0; i < pair_count; ++i) {
         const auto& p1 = points[static_cast<std::size_t>(i)];
@@ -1654,7 +1653,8 @@ class ArchiveWriter {
         };
         int s1 = resolve_sim(p1);
         int s2 = resolve_sim(p2);
-        if (sim_edges.insert(std::minmax(s1, s2)).second) {
+        const auto ek = std::minmax(s1, s2);
+        if (edge_registry.find(ek) == edge_registry.end() && added_edges.insert(ek).second) {
           seg_is_new[static_cast<std::size_t>(i)] = true;
         }
       }
@@ -2486,14 +2486,17 @@ struct SkpBuilder::Impl {
       const std::uint8_t* style_ptr = patched_tail.data() + doc.style_object_tail_rel;
       const std::size_t style_len = doc.style_tail_refs[0] - doc.style_object_tail_rel;
 
-      // Minimal valid 1x1 light-gray RGB PNG (211, 211, 211); SketchUp re-renders
-      // scene thumbnails itself.
-      static constexpr std::uint8_t kSceneThumbPng[69] = {
-          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
-          0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
-          0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x78,
-          0xDA, 0x63, 0xB8, 0x7C, 0xF9, 0x32, 0x00, 0x04, 0xF6, 0x02, 0x7A, 0xB3, 0x00, 0x43,
-          0x2A, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
+      // 64x32 plain light-grey RGB PNG matching Python's create._scene_thumbnail_png().
+      // SketchUp re-renders scene thumbnails itself; it only needs a valid PNG here.
+      static constexpr std::uint8_t kSceneThumbPng[120] = {
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+          0x52, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0x2D,
+          0xFF, 0xE9, 0xD3, 0x00, 0x00, 0x00, 0x3F, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0xED, 0xCF,
+          0x31, 0x0D, 0x00, 0x30, 0x0C, 0xC0, 0xB0, 0xF2, 0x47, 0x36, 0x58, 0x05, 0xB1, 0xC3, 0xAA,
+          0x14, 0x23, 0x48, 0xE6, 0x1D, 0x37, 0x3A, 0xE0, 0x57, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A,
+          0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03,
+          0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0xDA, 0x02, 0x59, 0x77, 0xC1, 0x0F, 0xFB,
+          0x62, 0x1F, 0x32, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82};
 
       const int first_slot = doc.scaffold_next_slot + total_tail_shift;
       detail::ArchiveWriter sw(first_slot, {}, geometry_writer->next_pid, doc.attr_container_slot,
@@ -2987,6 +2990,9 @@ void SkpBuilder::set_camera(const CameraOptions& options) {
 
 void SkpBuilder::add_scene(const std::string& name, const SceneOptions& options) {
   if (name.empty()) throw SkpWriteError("a scene needs a name");
+  if (detail::utf8_to_utf16(name).size() >= 0xFFu) {
+    throw SkpWriteError("scene name too long to encode (255 char limit)");
+  }
   for (const auto& existing : impl_->scenes) {
     if (existing.name == name) throw SkpWriteError("a scene named '" + name + "' already exists");
   }
@@ -3003,8 +3009,11 @@ void SkpBuilder::add_scene(const std::string& name, const SceneOptions& options)
   sc.ortho_height = cp.ortho_height;
   std::set<int> seen_layers;
   for (int lh : options.hidden_layers) {
+    if (lh <= 0) {
+      throw SkpWriteError("hidden_layers has handles add_layer never returned");
+    }
     detail::check_layer_handle(*this, lh, "hidden_layers");
-    if (lh > 0 && seen_layers.insert(lh).second) {
+    if (seen_layers.insert(lh).second) {
       sc.hidden_layers.push_back(lh);
     }
   }

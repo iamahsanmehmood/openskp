@@ -277,7 +277,7 @@ namespace OpenSkp
                     groups[prim.MaterialIndex] = group;
                 }
                 long baseVert = group.Pos.Count / 3;
-                float[] pos = prim.Positions!;
+                double[] pos = Scene.WorldPositions(prim);
                 float[]? nor = prim.Normals;
                 float[]? uv = prim.Uvs;
                 bool hasNor = nor != null && nor.Length == pos.Length;

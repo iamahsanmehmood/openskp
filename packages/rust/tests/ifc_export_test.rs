@@ -36,6 +36,7 @@ fn prim(
         geom_name: geom_name.to_string(),
         back_triangles: Vec::new(),
         unpainted_back: false,
+        origin: [0.0; 3],
     }
 }
 
@@ -1402,21 +1403,29 @@ mod curve_annotations {
     // test_a_reader_actually_parses_the_whole_file needs ifcopenshell; its
     // writer-side half is assert_step_well_formed above.
 
-    // capilla's 20 loose-edge runs: 5 at the model root, 15 inside the
-    // "puerta" component. None of them is a proven arc, so they stay
-    // polylines.
+    // capilla's 20 loose-edge runs: 5 at the model root (1 hidden, 4 visible),
+    // 15 inside the "puerta" component. Default build_scene omits the hidden
+    // loose edge (19); include_hidden restores all 20.
     #[test]
     fn a_real_files_curve_sets_arrive_intact() {
-        let scene = openskp::SkpFile::open(common::fixture("capilla_quiroz_v17.skp"))
-            .unwrap()
-            .build_scene(&openskp::ParseOptions::default())
-            .unwrap();
+        let skp = openskp::SkpFile::open(common::fixture("capilla_quiroz_v17.skp")).unwrap();
+        let scene = skp.build_scene(&openskp::ParseOptions::default()).unwrap();
         let text = ifc(&scene);
         assert_ids_are_dense(&text);
         assert_step_well_formed(&text);
-        assert_eq!(text.matches("IFCANNOTATION(").count(), 20);
-        assert_eq!(text.matches("IFCPOLYLINE(").count(), 20);
+        assert_eq!(text.matches("IFCANNOTATION(").count(), 19);
+        assert_eq!(text.matches("IFCPOLYLINE(").count(), 19);
         assert!(!text.contains("IFCINDEXEDPOLYCURVE("));
+
+        let scene_all = skp
+            .build_scene(&openskp::ParseOptions::new().with_include_hidden(true))
+            .unwrap();
+        let text_all = ifc(&scene_all);
+        assert_ids_are_dense(&text_all);
+        assert_step_well_formed(&text_all);
+        assert_eq!(text_all.matches("IFCANNOTATION(").count(), 20);
+        assert_eq!(text_all.matches("IFCPOLYLINE(").count(), 20);
+        assert!(!text_all.contains("IFCINDEXEDPOLYCURVE("));
     }
 }
 

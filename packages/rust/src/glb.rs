@@ -5,6 +5,7 @@
 //! accessors, buffer views, materials and key layout) - see
 //! `json_writer::Flavor::Gltf` for the JSON formatting rules it mirrors.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -240,6 +241,9 @@ fn validate_scene(scene: &Scene) -> GlbResult<()> {
             p.material_index,
             scene.gltf_materials.len(),
         )?;
+        for &v in &p.origin {
+            check_finite(v, &format!("{prefix}origin"))?;
+        }
         for len in [
             p.positions.len(),
             p.normals.len(),
@@ -650,15 +654,27 @@ pub fn to_glb(scene: &Scene, options: &GlbOptions) -> GlbResult<Vec<u8>> {
         return write_glb(&doc, &binary);
     }
 
-    let mut primitives = JsonValue::array();
+    let mut group_idx_by_key: HashMap<[u64; 3], usize> = HashMap::new();
+    let mut groups: Vec<([f64; 3], JsonValue)> = Vec::new();
     for p in &scene.glb_primitives {
-        primitives.push(builder.add_primitive(
+        let gltf_prim = builder.add_primitive(
             &p.positions,
             &p.normals,
             &p.uvs,
             &p.indices,
             p.material_index,
-        )?);
+        )?;
+        let key = [
+            (p.origin[0] + 0.0).to_bits(),
+            (p.origin[1] + 0.0).to_bits(),
+            (p.origin[2] + 0.0).to_bits(),
+        ];
+        let g_idx = *group_idx_by_key.entry(key).or_insert_with(|| {
+            let idx = groups.len();
+            groups.push((p.origin, JsonValue::array()));
+            idx
+        });
+        groups[g_idx].1.push(gltf_prim);
     }
     let textures = if !resolved.images.is_empty() {
         Some(builder.add_textures(&resolved.images)?)
@@ -666,13 +682,40 @@ pub fn to_glb(scene: &Scene, options: &GlbOptions) -> GlbResult<Vec<u8>> {
         None
     };
 
-    let mut mesh = JsonValue::object();
-    mesh.set("name", "OpenSKP Mesh");
-    mesh.set("primitives", primitives);
-    let mut node = JsonValue::object();
-    node.set("name", "OpenSKP Scene");
-    node.set("mesh", 0);
-    gltf_scene.set("nodes", vec![JsonValue::Int(0)]);
+    let mut meshes = Vec::with_capacity(groups.len());
+    let mut nodes = Vec::with_capacity(groups.len());
+    let mut root_nodes = Vec::with_capacity(groups.len());
+    for (g_idx, (origin, primitives)) in groups.into_iter().enumerate() {
+        let mut mesh = JsonValue::object();
+        if g_idx == 0 {
+            mesh.set("name", "OpenSKP Mesh");
+        } else {
+            mesh.set("name", format!("OpenSKP Mesh {g_idx}"));
+        }
+        mesh.set("primitives", primitives);
+        meshes.push(mesh);
+
+        let mut node = JsonValue::object();
+        if g_idx == 0 {
+            node.set("name", "OpenSKP Scene");
+        } else {
+            node.set("name", format!("OpenSKP Scene {g_idx}"));
+        }
+        node.set("mesh", g_idx as i64);
+        if crate::scene::is_non_zero_origin(origin) {
+            node.set(
+                "translation",
+                vec![
+                    JsonValue::Double(origin[0]),
+                    JsonValue::Double(origin[1]),
+                    JsonValue::Double(origin[2]),
+                ],
+            );
+        }
+        nodes.push(node);
+        root_nodes.push(JsonValue::Int(g_idx as i64));
+    }
+    gltf_scene.set("nodes", root_nodes);
 
     let len = builder.binary.len();
     let (doc, binary) = document(
@@ -680,8 +723,8 @@ pub fn to_glb(scene: &Scene, options: &GlbOptions) -> GlbResult<Vec<u8>> {
         builder,
         Some(len),
         materials,
-        vec![mesh],
-        vec![node],
+        meshes,
+        nodes,
         gltf_scene,
         textures,
     );

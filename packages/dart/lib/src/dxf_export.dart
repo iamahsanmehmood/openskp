@@ -538,8 +538,9 @@ String toDxf(
         throw ArgumentError('DXF mesh index is outside the vertex array');
       }
     }
-    for (int i = 0; i < prim.positions.length; i++) {
-      if (!(prim.positions[i] * scale).isFinite) {
+    final worldPos = worldPositions(prim);
+    for (int i = 0; i < worldPos.length; i++) {
+      if (!(worldPos[i] * scale).isFinite) {
         throw ArgumentError('DXF mesh coordinates must be finite');
       }
     }
@@ -606,7 +607,8 @@ String toDxf(
 
     // Polyface counts (71/72) and vertex indices (71-74) are signed
     // 16-bit fields. Larger meshes use independent 3DFACE triangles.
-    final vCount = prim.positions.length ~/ 3;
+    final positions = worldPositions(prim);
+    final vCount = positions.length ~/ 3;
     if (mode == 'polyface' && vCount <= 32767 && triCount <= 32767) {
       // Structure verified against real ezdxf's own render_polyface()
       // output byte-for-byte, not guessed: face-record VERTEX entries
@@ -624,9 +626,9 @@ String toDxf(
         ' 70', '64', ' 71', vCount.toString(), ' 72', triCount.toString()
       ]);
       for (int i = 0; i < vCount; i++) {
-        final vx = (prim.positions[i * 3] * scale).toStringAsFixed(6);
-        final vy = (prim.positions[i * 3 + 1] * scale).toStringAsFixed(6);
-        final vz = (prim.positions[i * 3 + 2] * scale).toStringAsFixed(6);
+        final vx = (positions[i * 3] * scale).toStringAsFixed(6);
+        final vy = (positions[i * 3 + 1] * scale).toStringAsFixed(6);
+        final vz = (positions[i * 3 + 2] * scale).toStringAsFixed(6);
         lines.addAll([
           '  0', 'VERTEX', '  5', nextHandle(), '330', '17', '100', 'AcDbEntity', '  8', layerName,
           '100', 'AcDbVertex', '100', 'AcDbPolyFaceMeshVertex',
@@ -651,17 +653,17 @@ String toDxf(
         final i1 = prim.indices[i * 3 + 1];
         final i2 = prim.indices[i * 3 + 2];
 
-        final v0x = (prim.positions[i0 * 3] * scale).toStringAsFixed(6);
-        final v0y = (prim.positions[i0 * 3 + 1] * scale).toStringAsFixed(6);
-        final v0z = (prim.positions[i0 * 3 + 2] * scale).toStringAsFixed(6);
+        final v0x = (positions[i0 * 3] * scale).toStringAsFixed(6);
+        final v0y = (positions[i0 * 3 + 1] * scale).toStringAsFixed(6);
+        final v0z = (positions[i0 * 3 + 2] * scale).toStringAsFixed(6);
 
-        final v1x = (prim.positions[i1 * 3] * scale).toStringAsFixed(6);
-        final v1y = (prim.positions[i1 * 3 + 1] * scale).toStringAsFixed(6);
-        final v1z = (prim.positions[i1 * 3 + 2] * scale).toStringAsFixed(6);
+        final v1x = (positions[i1 * 3] * scale).toStringAsFixed(6);
+        final v1y = (positions[i1 * 3 + 1] * scale).toStringAsFixed(6);
+        final v1z = (positions[i1 * 3 + 2] * scale).toStringAsFixed(6);
 
-        final v2x = (prim.positions[i2 * 3] * scale).toStringAsFixed(6);
-        final v2y = (prim.positions[i2 * 3 + 1] * scale).toStringAsFixed(6);
-        final v2z = (prim.positions[i2 * 3 + 2] * scale).toStringAsFixed(6);
+        final v2x = (positions[i2 * 3] * scale).toStringAsFixed(6);
+        final v2y = (positions[i2 * 3 + 1] * scale).toStringAsFixed(6);
+        final v2z = (positions[i2 * 3 + 2] * scale).toStringAsFixed(6);
 
         lines.addAll([
           '  0', '3DFACE', '  5', nextHandle(), '330', '17', '100', 'AcDbEntity', '  8', layerName,

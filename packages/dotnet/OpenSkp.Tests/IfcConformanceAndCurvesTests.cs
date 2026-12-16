@@ -231,9 +231,15 @@ namespace OpenSkp.Tests
             Assert.Contains("IFCARCINDEX((1,2,3))", arcText);
             Assert.DoesNotMatch(@"^#\d+=IFCARCINDEX\(", arcText);
 
-            string capillaIfc = IfcExport.ToIfc(SkpFile.BuildScene(FixturePath("capilla_quiroz_v17.skp")));
+            var capillaPath = FixturePath("capilla_quiroz_v17.skp");
+            string capillaIfc = IfcExport.ToIfc(SkpFile.BuildScene(capillaPath));
             AssertIdsAreDense(capillaIfc);
-            Assert.Equal(20, Regex.Matches(capillaIfc, @"=IFCANNOTATION\(").Count);
+            Assert.Equal(19, Regex.Matches(capillaIfc, @"=IFCANNOTATION\(").Count);
+
+            string capillaIfcAll = IfcExport.ToIfc(
+                SkpFile.BuildScene(capillaPath, new SkpParseOptions { IncludeHidden = true }));
+            AssertIdsAreDense(capillaIfcAll);
+            Assert.Equal(20, Regex.Matches(capillaIfcAll, @"=IFCANNOTATION\(").Count);
 
             string arcsIfc = IfcExport.ToIfc(SkpFile.BuildScene(FixturePath("arcs_2021.skp")));
             AssertIdsAreDense(arcsIfc);

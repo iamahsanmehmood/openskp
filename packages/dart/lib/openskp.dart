@@ -5,7 +5,15 @@ library openskp;
 export 'src/model.dart';
 export 'src/curves.dart' show LooseEdgeRun, CurveArc, looseEdgeRuns;
 export 'src/parser.dart' show SkpFile;
-export 'src/scene.dart' show Scene, InstanceNode, MeshMetadata, GlbPrimitive, CurveSetMetadata;
+export 'src/scene.dart'
+    show
+        Scene,
+        InstanceNode,
+        MeshMetadata,
+        GlbPrimitive,
+        CurveSetMetadata,
+        meshOriginThresholdM,
+        worldPositions;
 export 'src/instanced_scene.dart'
     show
         InstancedScene,
@@ -60,5 +68,15 @@ export 'src/create.dart'
         Rotation,
         CurveParams,
         rotationMatrix3x3;
+export 'src/blank_document_vff.dart' show BlankDocumentVff, buildBlankVff;
+export 'src/create_vff.dart'
+    show
+        createVff,
+        VffBuilder,
+        VffComponentDefinitionBuilder,
+        VffGroupBuilder,
+        computeIntegrityWord,
+        readStoredIntegrityWord,
+        checkIntegrity;
 export 'src/edit.dart' show openExisting, OpenExistingResult;
 export 'src/codegen.dart' show toDartCode;

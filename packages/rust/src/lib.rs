@@ -45,22 +45,19 @@ pub mod zip;
 // documented by its own inner docs.
 pub mod flatbuffers;
 
-#[doc(hidden)]
-pub mod curves;
-#[doc(hidden)]
-pub mod earcut;
-#[doc(hidden)]
-pub mod face_groups;
-#[doc(hidden)]
-pub mod glb_textures;
-#[doc(hidden)]
-pub mod instanced_scene_build;
-#[doc(hidden)]
-pub mod internal;
-#[doc(hidden)]
-pub mod legacy;
-#[doc(hidden)]
-pub mod scene_build;
+pub(crate) mod curves;
+pub(crate) mod earcut;
+pub(crate) mod face_groups;
+pub(crate) mod glb_textures;
+pub(crate) mod instanced_scene_build;
+pub(crate) mod internal;
+pub(crate) mod legacy;
+pub(crate) mod scene_build;
+
+#[cfg(test)]
+extern crate self as openskp;
+#[cfg(test)]
+mod unit_tests;
 
 pub use codegen::to_rust_code;
 pub use dae_export::{
@@ -106,8 +103,8 @@ pub use observability::{
 pub use parser::{build_instanced_scene, build_scene, parse_skp, SkpFile};
 pub use ply_export::{export_ply, to_ply_ascii, to_ply_binary};
 pub use scene::{
-    CurveArc, CurveSetMetadata, GlbPrimitive, GltfMaterial, InstanceNode, MeshMetadata,
-    PbrMetallicRoughness, Scene, SceneTexture,
+    world_positions, CurveArc, CurveSetMetadata, GlbPrimitive, GltfMaterial, InstanceNode,
+    MeshMetadata, PbrMetallicRoughness, Scene, SceneTexture, MESH_ORIGIN_THRESHOLD_M,
 };
 pub use stl_export::{export_stl, to_stl_ascii, to_stl_binary};
 pub use triangulator::{compute_face_normal, triangulate_face_3d};
@@ -116,6 +113,6 @@ pub use create::{
     create, create_with_model_attributes, ArcOptions, AttributeDict, AttributeValue, CircleOptions,
     ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions, DimensionOptions,
     DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
-    InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SectionPlaneOptions,
-    SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
+    InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SceneOptions,
+    SectionPlaneOptions, SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
 };

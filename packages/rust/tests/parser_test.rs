@@ -560,9 +560,12 @@ fn streaming_definitions_preserves_hierarchy() {
         .flat_map(|r| &r.primitives)
         .map(|p| p.indices.len() / 3)
         .sum();
-    // 16883: the post-openskp#285 overlapping-hole triangulation count.
-    assert_eq!(surface_faces, 16883);
-    assert_eq!(total_faces, 33766);
+    // 18636 surface triangles (matching TypeScript, .NET, Dart, and C++):
+    // replacing the hand-rolled ear-clipper with Mapbox Earcut recovered
+    // 1,753 dropped triangles on multi-hole stud faces while preserving the
+    // overlapping-hole filter path.
+    assert_eq!(surface_faces, 18636);
+    assert_eq!(total_faces, 37272);
 }
 
 #[test]
@@ -641,6 +644,68 @@ fn component_guid_matches_across_classic_and_vff_containers() {
                 model.root().instances[0].guid,
                 "0BFF75653E97458E9B7238A6E9CF1A99"
             );
+        }
+    }
+}
+
+#[test]
+fn legacy_dual_face_texture_coords_uses_first_record() {
+    let model = parse("legacy_attribute_dictionaries_2017.skp");
+    let sree = model
+        .definitions
+        .values()
+        .find(|d| d.name == "Sree")
+        .expect("Sree definition");
+
+    let face12 = sree
+        .faces
+        .values()
+        .find(|f| f.persistent_id == 44886)
+        .expect("12-corner dual-FTC face");
+    let face4 = sree
+        .faces
+        .values()
+        .find(|f| f.persistent_id == 45773)
+        .expect("4-corner dual-FTC face");
+
+    assert_eq!(face12.loops.len(), 1);
+    assert_eq!(face12.loops[0].len(), 12);
+    assert_eq!(face4.loops.len(), 1);
+    assert_eq!(face4.loops[0].len(), 4);
+    for face in [face12, face4] {
+        let n = face.normal.expect("face normal");
+        assert_near(n[0], 0.0, 1e-6);
+        assert_near(n[1], -1.0, 1e-6);
+        assert_near(n[2], 0.0, 1e-6);
+    }
+
+    // 12-corner face: first record starts ~(0, -0.834765), not ~(0, -0.95).
+    let f12_front = face12.uv_transform.expect("face12 front uv");
+    let f12_back = face12.uv_transform_back.expect("face12 back uv");
+    assert_near(f12_front[0], 0.0, 1e-6);
+    assert_near(f12_front[1], -0.834765, 1e-5);
+    assert_near(f12_back[0], 0.0, 1e-6);
+    assert_near(f12_back[1], -0.834765, 1e-5);
+    assert!(face12.uv_projected);
+    assert!(face12.uv_projected_back);
+
+    // 4-corner face: first record has identity front (unprojected) and ~(0, -0.834765) back.
+    let f4_front = face4.uv_transform.expect("face4 front uv");
+    let f4_back = face4.uv_transform_back.expect("face4 back uv");
+    assert_near(f4_front[0], 1.0, 1e-6);
+    assert_near(f4_front[1], 0.0, 1e-6);
+    assert_near(f4_front[4], 1.0, 1e-6);
+    assert_near(f4_back[0], 0.0, 1e-6);
+    assert_near(f4_back[1], -0.834765, 1e-5);
+    assert!(!face4.uv_projected);
+    assert!(face4.uv_projected_back);
+
+    for face in sree.faces.values() {
+        for mat in [face.uv_transform, face.uv_transform_back]
+            .into_iter()
+            .flatten()
+        {
+            assert!(!(mat[0].abs() < 1e-3 && (mat[1] + 0.95).abs() < 0.02));
         }
     }
 }

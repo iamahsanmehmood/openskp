@@ -9,7 +9,13 @@ import 'glb_textures.dart' show bakeSceneTextures;
 import 'model.dart' show Page;
 import 'observability.dart';
 import 'parser.dart' show buildPagesFromRaw;
-import 'scene.dart' show SceneTexture, createByteContentKeyer, createTextureIndexFor;
+import 'scene.dart'
+    show
+        SceneTexture,
+        computeMeshOriginFromBounds,
+        createByteContentKeyer,
+        createTextureIndexFor,
+        isNonZeroOrigin;
 import 'tlv.dart';
 import 'transforms.dart';
 
@@ -24,6 +30,9 @@ import 'transforms.dart';
 /// which is what keeps mirrored/non-uniform-scale placements correct
 /// without a per-instance normal copy.
 class LocalPrimitive {
+  /// Flat [x, y, z, ...] positions in definition-local metres, Y-up, relative
+  /// to the owning [InstancedMeshResource.origin] (already folded into placing
+  /// nodes' matrices).
   final List<double> positions;
   final List<double> normals;
   final List<double> uvs;
@@ -62,12 +71,17 @@ class InstancedMeshResource {
   final String variantKey;
   final List<LocalPrimitive> primitives;
 
+  /// Per-mesh origin in definition-local metres (Y-up, float64) that this
+  /// resource's stored positions are relative to. Zero near the local origin.
+  final (double, double, double) origin;
+
   InstancedMeshResource({
     required this.id,
     required this.definitionId,
     required this.definitionName,
     required this.variantKey,
     required this.primitives,
+    this.origin = (0.0, 0.0, 0.0),
   });
 }
 
@@ -94,11 +108,17 @@ class InstancedCurveResource {
   final String definitionName;
   final List<LocalCurve> curves;
 
+  /// Metres, Y-up: the offset the points (and arc points) are relative to.
+  /// Always the [InstancedMeshResource.origin] of the same definition's mesh
+  /// resource, because both are placed by one node matrix, which includes it.
+  final (double, double, double) origin;
+
   InstancedCurveResource({
     required this.id,
     required this.definitionId,
     required this.definitionName,
     required this.curves,
+    this.origin = (0.0, 0.0, 0.0),
   });
 }
 
@@ -158,6 +178,12 @@ class InstancedNode {
 
   String? meshResourceId;
   String? curveResourceId;
+
+  /// Per-mesh origin (metres, Y-up, float64) that the referenced resource's
+  /// stored positions are relative to. Already folded into [matrix] and
+  /// undone on direct [children].
+  (double, double, double) meshOrigin;
+
   List<InstancedNode> children;
 
   InstancedNode({
@@ -173,6 +199,7 @@ class InstancedNode {
     this.hidden,
     this.meshResourceId,
     this.curveResourceId,
+    this.meshOrigin = (0.0, 0.0, 0.0),
     List<InstancedNode>? children,
   })  : matrix = matrix ?? identityGltf,
         properties = properties ?? {},
@@ -367,6 +394,7 @@ class InstancedSceneBuilder {
 
     final meshResources = <InstancedMeshResource>[];
     final resourceIdByKey = <String, String>{};
+    final resourceOriginById = <String, (double, double, double)>{};
     final byteContentKey = createByteContentKeyer();
     final curveResources = <InstancedCurveResource>[];
     final curveResourceIdByKey = <String, String?>{};
@@ -394,11 +422,14 @@ class InstancedSceneBuilder {
       return summary;
     }
 
+    // meshOrigin is the origin of the definition's mesh resource. It depends only
+    // on the definition, so it isn't part of the cache key.
     String? curveResourceForBuilder(
       GeometryBuilder builder,
       String defName,
       int? defId,
       String layer,
+      (double, double, double) meshOrigin,
     ) {
       if (!includeCurveSets) return null;
       final effectiveLayer =
@@ -411,7 +442,11 @@ class InstancedSceneBuilder {
       final prepKey = defId ?? -1;
       var prepared = preparedCurvesCache[prepKey];
       if (prepared == null) {
-        prepared = prepareDefinitionCurves(builder, layerIdToName);
+        prepared = prepareDefinitionCurves(
+          builder,
+          layerIdToName,
+          includeHidden: options?.includeHidden ?? false,
+        );
         preparedCurvesCache[prepKey] = prepared;
       }
       if (prepared.runs.isEmpty) {
@@ -419,6 +454,15 @@ class InstancedSceneBuilder {
         return null;
       }
 
+      List<(double, double, double)> relative(List<(double, double, double)> points) => [
+            for (final p in points)
+              (
+                round6(p.$1 - meshOrigin.$1),
+                round6(p.$2 - meshOrigin.$2),
+                round6(p.$3 - meshOrigin.$3),
+              ),
+          ];
+      final shifted = isNonZeroOrigin(meshOrigin);
       final localCurves = <LocalCurve>[];
       for (final run in prepared.runs) {
         final pts = <(double, double, double)>[
@@ -430,18 +474,21 @@ class InstancedSceneBuilder {
             ),
         ];
         final runLayer = run.explicitLayer ?? effectiveLayer;
+        final arc = solveRunArc(
+          builder,
+          run.edgeIds,
+          null,
+          pts,
+          closed: run.closed,
+          curveEdgeCounts: prepared.curveEdgeCounts,
+        );
         localCurves.add(LocalCurve(
-          pointsM: pts,
+          pointsM: shifted ? relative(pts) : pts,
           closed: run.closed,
           layer: runLayer,
-          arc: solveRunArc(
-            builder,
-            run.edgeIds,
-            null,
-            pts,
-            closed: run.closed,
-            curveEdgeCounts: prepared.curveEdgeCounts,
-          ),
+          arc: shifted && arc != null
+              ? CurveArc(points: relative(arc.points), segments: arc.segments)
+              : arc,
         ));
       }
       if (localCurves.isEmpty) {
@@ -455,6 +502,7 @@ class InstancedSceneBuilder {
         definitionId: defId,
         definitionName: defName,
         curves: localCurves,
+        origin: meshOrigin,
       ));
       curveResourceIdByKey[key] = resourceId;
       return resourceId;
@@ -534,6 +582,22 @@ class InstancedSceneBuilder {
         ),
       );
 
+      var rMinX = double.infinity, rMinY = double.infinity, rMinZ = double.infinity;
+      var rMaxX = double.negativeInfinity, rMaxY = double.negativeInfinity, rMaxZ = double.negativeInfinity;
+      for (final groupEntry in faceGroups.entries) {
+        final group = groupEntry.value;
+        if (group.localFaces.isEmpty) continue;
+        for (final v in group.localVerts) {
+          final lx = v.$1 * _inchesToM;
+          final ly = v.$3 * _inchesToM;
+          final lz = -v.$2 * _inchesToM;
+          if (lx < rMinX) rMinX = lx; if (lx > rMaxX) rMaxX = lx;
+          if (ly < rMinY) rMinY = ly; if (ly > rMaxY) rMaxY = ly;
+          if (lz < rMinZ) rMinZ = lz; if (lz > rMaxZ) rMaxZ = lz;
+        }
+      }
+      final resourceOrigin = computeMeshOriginFromBounds(rMinX, rMaxX, rMinY, rMaxY, rMinZ, rMaxZ);
+
       final primitives = <LocalPrimitive>[];
       for (final groupEntry in faceGroups.entries) {
         final (
@@ -558,11 +622,12 @@ class InstancedSceneBuilder {
         for (int i = 0; i < vertCount; i++) {
           final v = group.localVerts[i];
           // Local space, so no instance matrix is applied - only the
-          // inches->metres scale and SketchUp Z-up -> glTF Y-up axis
-          // swap, the same fixed conventions the baked path applies.
-          positions[i * 3] = v.$1 * _inchesToM;
-          positions[i * 3 + 1] = v.$3 * _inchesToM;
-          positions[i * 3 + 2] = -v.$2 * _inchesToM;
+          // inches->metres scale, SketchUp Z-up -> glTF Y-up axis swap, and
+          // the definition's per-mesh origin shift when geometry sits far
+          // from its local origin.
+          positions[i * 3] = v.$1 * _inchesToM - resourceOrigin.$1;
+          positions[i * 3 + 1] = v.$3 * _inchesToM - resourceOrigin.$2;
+          positions[i * 3 + 2] = -v.$2 * _inchesToM - resourceOrigin.$3;
 
           uvs[i * 2] = group.localUvs[i].$1;
           uvs[i * 2 + 1] = group.localUvs[i].$2;
@@ -624,8 +689,10 @@ class InstancedSceneBuilder {
         definitionName: defName,
         variantKey: key,
         primitives: primitives,
+        origin: resourceOrigin,
       ));
       resourceIdByKey[key] = resourceId;
+      resourceOriginById[resourceId] = resourceOrigin;
       return resourceId;
     }
 
@@ -661,6 +728,25 @@ class InstancedSceneBuilder {
         tx * _inchesToM, tz * _inchesToM, -ty * _inchesToM, 1,
       ];
     }
+
+    List<double> mul4(List<double> a, List<double> b) {
+      final out = List<double>.filled(16, 0.0);
+      for (var col = 0; col < 4; col++) {
+        for (var row = 0; row < 4; row++) {
+          var s = 0.0;
+          for (var k = 0; k < 4; k++) s += a[k * 4 + row] * b[col * 4 + k];
+          out[col * 4 + row] = s;
+        }
+      }
+      return out;
+    }
+
+    List<double> translation4((double, double, double) t) => [
+      1.0, 0.0, 0.0, 0.0,
+      0.0, 1.0, 0.0, 0.0,
+      0.0, 0.0, 1.0, 0.0,
+      t.$1, t.$2, t.$3, 1.0,
+    ];
 
     /// Walk a definition's placed instances, emitting one node each.
     /// currentMatrix is the accumulated SketchUp-space matrix and is used
@@ -805,35 +891,56 @@ class InstancedSceneBuilder {
                 ? (getFaceLayerSummary(refIdx, childDef.builder).$1 ?? lName)
                 : lName;
 
+        final meshRid = (refIdx != null && childDef != null)
+            ? meshResourceForBuilder(
+                childDef.builder,
+                childDef.name ?? '',
+                refIdx,
+                instColor,
+                lName,
+                instMaterial,
+              )
+            : null;
+        final meshOrigin = meshRid != null
+            ? (resourceOriginById[meshRid] ?? (0.0, 0.0, 0.0))
+            : (0.0, 0.0, 0.0);
+        var nodeMatrix = toGltfMatrix(inst.matrix);
+        if (isNonZeroOrigin(meshOrigin)) {
+          // The resource's positions are relative to meshOrigin, so the node
+          // translates by it before its own placement transform. Children
+          // inherit nodeMatrix, so undo that shift on each direct child first
+          // so nested components stay in place (openskp#903).
+          nodeMatrix = mul4(nodeMatrix, translation4(meshOrigin));
+          if (children.isNotEmpty) {
+            final undo = translation4((-meshOrigin.$1, -meshOrigin.$2, -meshOrigin.$3));
+            for (final child in children) {
+              child.matrix = mul4(undo, child.matrix);
+            }
+          }
+        }
+
         nodes.add(InstancedNode(
           name: displayName,
           nameIsGenerated: nameIsGenerated,
           definitionName: childDefName,
           layer: nodeLayer,
-          matrix: toGltfMatrix(inst.matrix),
+          matrix: nodeMatrix,
           positionMm: (_round2(itx), _round2(ity), _round2(itz)),
           properties: properties,
           attributeDictionaries: attributeDictionaries,
           guid: inst.refGuid ?? '',
           hidden: inst.hidden,
-          meshResourceId: (refIdx != null && childDef != null)
-              ? meshResourceForBuilder(
-                  childDef.builder,
-                  childDef.name ?? '',
-                  refIdx,
-                  instColor,
-                  lName,
-                  instMaterial,
-                )
-              : null,
+          meshResourceId: meshRid,
           curveResourceId: (refIdx != null && childDef != null)
               ? curveResourceForBuilder(
                   childDef.builder,
                   childDef.name ?? '',
                   refIdx,
                   lName,
+                  meshOrigin,
                 )
               : null,
+          meshOrigin: meshOrigin,
           children: children,
         ));
       }
@@ -847,17 +954,32 @@ class InstancedSceneBuilder {
     // component/group) is kept, as the baked path keeps it: it becomes
     // the root node's own mesh resource.
     final rootMeshResourceId = meshResourceForBuilder(parsed.root.builder, 'ROOT_MODEL', null, null, 'Layer0');
-    final rootCurveResourceId = curveResourceForBuilder(parsed.root.builder, 'ROOT_MODEL', null, 'Layer0');
+    final rootMeshOrigin = rootMeshResourceId != null
+        ? (resourceOriginById[rootMeshResourceId] ?? (0.0, 0.0, 0.0))
+        : (0.0, 0.0, 0.0);
+    final rootCurveResourceId =
+        curveResourceForBuilder(parsed.root.builder, 'ROOT_MODEL', null, 'Layer0', rootMeshOrigin);
+    var rootMatrix = List<double>.from(identityGltf);
+    if (isNonZeroOrigin(rootMeshOrigin)) {
+      rootMatrix = translation4(rootMeshOrigin);
+      if (rootChildren.isNotEmpty) {
+        final undo = translation4((-rootMeshOrigin.$1, -rootMeshOrigin.$2, -rootMeshOrigin.$3));
+        for (final child in rootChildren) {
+          child.matrix = mul4(undo, child.matrix);
+        }
+      }
+    }
 
     final sceneHierarchy = InstancedNode(
       name: 'ROOT',
       definitionName: 'ROOT_MODEL',
       layer: 'Layer0',
-      matrix: List<double>.from(identityGltf),
+      matrix: rootMatrix,
       positionMm: (0.0, 0.0, 0.0),
       hidden: false,
       meshResourceId: rootMeshResourceId,
       curveResourceId: rootCurveResourceId,
+      meshOrigin: rootMeshOrigin,
       children: rootChildren,
     );
 
@@ -890,18 +1012,6 @@ class InstancedSceneBuilder {
       }
       localBoxCache[resourceId] = box;
       return box;
-    }
-
-    List<double> mul4(List<double> a, List<double> b) {
-      final out = List<double>.filled(16, 0.0);
-      for (var col = 0; col < 4; col++) {
-        for (var row = 0; row < 4; row++) {
-          var s = 0.0;
-          for (var k = 0; k < 4; k++) s += a[k * 4 + row] * b[col * 4 + k];
-          out[col * 4 + row] = s;
-        }
-      }
-      return out;
     }
 
     final bMin = [double.infinity, double.infinity, double.infinity];

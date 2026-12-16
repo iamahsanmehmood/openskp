@@ -204,6 +204,59 @@ const SKFONT_SCHEMA = 1;
 const TEXT_SCHEMA = 9;
 const CONSTRUCTIONLINE_SCHEMA = 1;
 const CONSTRUCTIONPOINT_SCHEMA = 0;
+const VIEW_PAGE_SCHEMA = 13;
+const PAGE_CAPTURE_ALL = 0x7f;
+
+// 64x32 plain light-grey RGB PNG matching Python's create._scene_thumbnail_png().
+// SketchUp re-renders scene thumbnails itself; it only needs a valid PNG here.
+const SCENE_THUMBNAIL_PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0x2d, 0xff, 0xe9,
+  0xd3, 0x00, 0x00, 0x00, 0x3f, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0xed, 0xcf, 0x31, 0x0d, 0x00,
+  0x30, 0x0c, 0xc0, 0xb0, 0xf2, 0x47, 0x36, 0x58, 0x05, 0xb1, 0xc3, 0xaa, 0x14, 0x23, 0x48, 0xe6,
+  0x1d, 0x37, 0x3a, 0xe0, 0x57, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03,
+  0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03, 0x5a, 0x03,
+  0x5a, 0x03, 0xda, 0x02, 0x59, 0x77, 0xc1, 0x0f, 0xfb, 0x62, 0x1f, 0x32, 0x00, 0x00, 0x00, 0x00,
+  0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+const SCENE_AXES_HEADER = new Uint8Array([
+  0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x01, 0, 0, 0, 0, 0,
+]);
+const SCENE_AXES_DOUBLES: readonly number[] = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+const SCENE_TAIL_FLAGS = new Uint8Array([0x00, 0x00, 0x01, 0x01, 0x01]);
+const STYLE_DECL_PREFIX = [0xff, 0xff, 0x02, 0x00, 0x09, 0x00, 0x43, 0x53, 0x6b, 0x70, 0x53, 0x74, 0x79, 0x6c, 0x65];
+
+export interface SetCameraOptions {
+  up?: Point3;
+  perspective?: boolean;
+  fov?: number;
+  orthoHeight?: number;
+}
+
+export interface AddSceneOptions extends SetCameraOptions {
+  hiddenLayers?: Iterable<number>;
+}
+
+interface StoredScene {
+  name: string;
+  eye: Point3;
+  target: Point3;
+  up: Point3;
+  perspective: boolean;
+  fov: number;
+  orthoHeight: number;
+  hiddenLayers: number[];
+}
+
+interface SceneBlock {
+  data: Uint8Array;
+  slotsUsed: number;
+  firstSceneSlot: number;
+  styleSlot: number;
+  styleClassSlot: number;
+  nextPid: number;
+}
 
 const DEFAULT_DIM_FONT_PAYLOAD = packSkFontBody();
 
@@ -585,6 +638,47 @@ function shiftRef(buf: number[], pos: number, shift: number): number {
   const val = tagBit ? (0x80000000 | newSlot) >>> 0 : newSlot;
   buf.splice(pos, 2, 0xff, 0x7f, ...u32Bytes(val));
   return 4;
+}
+
+function backrefBytes(slot: number): Uint8Array {
+  if (slot < 0x7fff) {
+    return new Uint8Array([slot & 0xff, (slot >> 8) & 0xff]);
+  }
+  const b = u32Bytes(slot);
+  return new Uint8Array([0xff, 0x7f, b[0], b[1], b[2], b[3]]);
+}
+
+function defaultSceneUp(eye: Point3, target: Point3): Point3 {
+  const dx = target[0] - eye[0];
+  const dy = target[1] - eye[1];
+  const dz = target[2] - eye[2];
+  const len = Math.hypot(dx, dy, dz);
+  if (len === 0 || !Number.isFinite(len)) {
+    throw new SkpWriteError('scene camera eye and target coincide');
+  }
+  const nx = dx / len;
+  const ny = dy / len;
+  const nz = dz / len;
+  const ux = -nz * nx;
+  const uy = -nz * ny;
+  const uz = 1.0 - nz * nz;
+  const ulen = Math.hypot(ux, uy, uz);
+  if (ulen < 1e-9) return [0.0, 1.0, 0.0];
+  return [ux / ulen, uy / ulen, uz / ulen];
+}
+
+function checkNoUnpairedSurrogateText(text: string, label: string): void {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= text.length || text.charCodeAt(i + 1) < 0xdc00 || text.charCodeAt(i + 1) > 0xdfff) {
+        throw new SkpWriteError(`${label} is not valid text: unpaired UTF-16 surrogate`);
+      }
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new SkpWriteError(`${label} is not valid text: unpaired UTF-16 surrogate`);
+    }
+  }
 }
 
 function randomGuidBytes(): number[] {
@@ -1345,6 +1439,67 @@ class ArchiveWriter {
     this.pushF64(d);
   }
 
+  writeScenes(
+    scenes: readonly StoredScene[],
+    ccameraSlot: number,
+    rendering: ArrayLike<number>,
+    shadow: ArrayLike<number>,
+    styleObject: ArrayLike<number>
+  ): { firstSceneSlot: number; styleSlot: number; styleClassSlot: number } {
+    let firstSceneSlot = 0;
+    let styleSlot = 0;
+    let styleClassSlot = 0;
+    for (let i = 0; i < scenes.length; i++) {
+      const scene = scenes[i];
+      const sceneSlot = this.newOfKnownClass('CViewPage', VIEW_PAGE_SCHEMA);
+      if (i === 0) firstSceneSlot = sceneSlot;
+      this.preamble();
+      this.writeStr(scene.name);
+      this.writeStr('');
+      this.pushU32(PAGE_CAPTURE_ALL);
+      this.pushU16(0x8000 | ccameraSlot);
+      this.alloc();
+      this.pushBytes(
+        packCameraBody({
+          eye: scene.eye,
+          target: scene.target,
+          up: scene.up,
+          clipNear: 1.0,
+          clipFar: 1000.0,
+          perspective: scene.perspective,
+          fov: scene.fov,
+          orthoHeight: scene.orthoHeight,
+        })
+      );
+      this.writeNull(); // no thumbnail CDib
+      this.pushU8(0);
+      this.pushBytes(rendering);
+      if (i === 0) {
+        this.pushBytes(styleObject);
+        styleClassSlot = this.alloc();
+        styleSlot = this.alloc();
+      } else {
+        this.writeBackref(styleSlot);
+      }
+      this.pushZeros(3);
+      this.pushBytes(shadow);
+      this.pushBytes(SCENE_AXES_HEADER);
+      for (const v of SCENE_AXES_DOUBLES) this.pushF64(v);
+      this.pushU8(0);
+      this.pushU32(0); // no hidden entities
+      this.pushU32(scene.hiddenLayers.length);
+      for (const handle of scene.hiddenLayers) this.writeBackref(handle);
+      this.pushU32(0); // no section planes
+      this.pushU8(0x01);
+      this.pushF64(-1.0);
+      this.pushF64(-1.0);
+      this.pushBytes(SCENE_TAIL_FLAGS);
+      this.pushU32(SCENE_THUMBNAIL_PNG.length);
+      this.pushBytes(SCENE_THUMBNAIL_PNG);
+    }
+    return { firstSceneSlot, styleSlot, styleClassSlot };
+  }
+
   /** Write one solid-color CMaterial record and return its slot. */
   writeMaterial(
     name: string,
@@ -1682,10 +1837,10 @@ class ArchiveWriter {
     const pairCount = closed ? n : n - 1;
     type SegCurve = { kind: 'arc'; params: CurveParams; runId: number } | { kind: 'poly'; numEdges: number; runId: number };
     const curveForSeg: Array<SegCurve | undefined> = new Array(pairCount).fill(undefined);
-    if (curveParams !== undefined || polylineNumEdges !== undefined) {
+    if ((curveParams !== undefined || polylineNumEdges !== undefined) && pairCount >= 2) {
       const tempSlots = new Map<string, number>();
       let nextTemp = -1;
-      const simEdges = new Set<string>(edgeRegistry.keys());
+      const addedEdges = new Set<string>();
       const segIsNew = new Array<boolean>(pairCount).fill(false);
       for (let i = 0; i < pairCount; i++) {
         const k1 = vertexKey(points[i]);
@@ -1708,9 +1863,9 @@ class ArchiveWriter {
           }
         }
         const ek = edgeKey(s1, s2);
-        if (!simEdges.has(ek)) {
+        if (!edgeRegistry.has(ek) && !addedEdges.has(ek)) {
           segIsNew[i] = true;
-          simEdges.add(ek);
+          addedEdges.add(ek);
         }
       }
       let runs: number[][] = [];
@@ -2824,6 +2979,7 @@ export class SkpBuilder {
   /** Every layer registered so far, by name - populated by addLayer. */
   readonly layersByName = new Map<string, number>();
   private layerCount = 0;
+  private scenes: StoredScene[] = [];
 
   private definitionWriterInstance: ArchiveWriter | null = null;
   private definitionWriterStart: number | null = null;
@@ -3648,6 +3804,135 @@ export class SkpBuilder {
     this.faceCount += 1; // reuses the "at least one root entity" check in toBytes
   }
 
+  /**
+   * Add a scene (SketchUp's Scenes tabs; a "page" in the SDK): a named camera
+   * plus the layers (tags) it hides. Captures everything (flags `0x7F`), keeps
+   * insertion order, and selects the first scene without changing the model
+   * start camera.
+   */
+  addScene(
+    name: string,
+    eye: Point3,
+    target: Point3,
+    upOrOptions?: Point3 | AddSceneOptions,
+    maybeOptions?: AddSceneOptions
+  ): void {
+    let upArg: Point3 | undefined;
+    let opts: AddSceneOptions = {};
+    if (Array.isArray(upOrOptions)) {
+      upArg = upOrOptions as Point3;
+      opts = maybeOptions ?? {};
+    } else if (upOrOptions !== undefined) {
+      opts = upOrOptions as AddSceneOptions;
+      upArg = opts.up;
+    }
+    if (typeof name !== 'string' || name.length === 0) {
+      throw new SkpWriteError('a scene needs a name');
+    }
+    checkNoUnpairedSurrogateText(name, 'scene name');
+    if (name.length >= 0xff) {
+      throw new SkpWriteError('scene name too long to encode (255 char limit)');
+    }
+    if (this.scenes.some((s) => s.name === name)) {
+      throw new SkpWriteError(`a scene named ${JSON.stringify(name)} already exists`);
+    }
+    const known = new Set(this.layersByName.values());
+    const seen = new Set<number>();
+    const hidden: number[] = [];
+    const unknown: number[] = [];
+    if (opts.hiddenLayers !== undefined) {
+      for (const h of opts.hiddenLayers) {
+        if (!Number.isInteger(h) || !known.has(h)) {
+          unknown.push(h);
+        } else if (!seen.has(h)) {
+          seen.add(h);
+          hidden.push(h);
+        }
+      }
+    }
+    if (unknown.length > 0) {
+      throw new SkpWriteError(`hidden_layers has handles addLayer never returned: ${JSON.stringify(unknown)}`);
+    }
+    const eyePt = toPoint3(eye);
+    const targetPt = toPoint3(target);
+    const fov = opts.fov !== undefined ? Number(opts.fov) : 35.0;
+    const orthoHeight = opts.orthoHeight !== undefined ? Number(opts.orthoHeight) : 200.0;
+    const perspective = opts.perspective ?? true;
+    const upPtRaw = upArg !== undefined ? toPoint3(upArg) : undefined;
+    const nums = [...eyePt, ...targetPt, fov, orthoHeight, ...(upPtRaw ?? [])];
+    if (!nums.every((v) => Number.isFinite(v))) {
+      throw new SkpWriteError('scene camera values must be finite numbers');
+    }
+    const dx = targetPt[0] - eyePt[0];
+    const dy = targetPt[1] - eyePt[1];
+    const dz = targetPt[2] - eyePt[2];
+    const dlen = Math.hypot(dx, dy, dz);
+    if (dlen === 0 || !Number.isFinite(dlen)) {
+      throw new SkpWriteError('scene camera eye and target coincide');
+    }
+    const upPt = upPtRaw ?? defaultSceneUp(eyePt, targetPt);
+    const cx = dy * upPt[2] - dz * upPt[1];
+    const cy = dz * upPt[0] - dx * upPt[2];
+    const cz = dx * upPt[1] - dy * upPt[0];
+    if (Math.hypot(cx, cy, cz) <= 1e-9 * dlen * Math.max(Math.hypot(upPt[0], upPt[1], upPt[2]), 1e-300)) {
+      throw new SkpWriteError('scene up vector is zero or parallel to the view direction');
+    }
+    if (!(fov > 0 && fov < 180)) {
+      throw new SkpWriteError('scene field of view must be between 0 and 180 degrees');
+    }
+    if (!(orthoHeight > 0)) {
+      throw new SkpWriteError('scene ortho_height must be positive');
+    }
+    this.scenes.push({
+      name,
+      eye: eyePt,
+      target: targetPt,
+      up: upPt,
+      perspective,
+      fov,
+      orthoHeight,
+      hiddenLayers: hidden,
+    });
+  }
+
+  private serializeScenes(
+    firstSlot: number,
+    nextPid: number,
+    patchedPrefix: readonly number[],
+    patchedTail: readonly number[]
+  ): SceneBlock {
+    const doc = this.doc;
+    const roOff = doc.renderingOptionsOffset;
+    const roLen = doc.renderingOptionsLen;
+    const rendering = patchedPrefix.slice(roOff, roOff + roLen);
+    const shOff = doc.shadowInfoTailRel;
+    const shLen = doc.shadowInfoLen;
+    const shadow = patchedTail.slice(shOff, shOff + shLen);
+    const styleObject = patchedTail.slice(doc.styleObjectTailRel, doc.styleTailRefs[0]);
+    const styleOk =
+      styleObject.length >= STYLE_DECL_PREFIX.length &&
+      STYLE_DECL_PREFIX.every((b, idx) => styleObject[idx] === b);
+    if (rendering.length !== roLen || shadow.length !== shLen || !styleOk) {
+      throw new SkpWriteError('scaffold layout not as expected for scenes');
+    }
+    const sw = new ArchiveWriter(firstSlot, {}, nextPid, this.dimFontPayload);
+    const { firstSceneSlot, styleSlot, styleClassSlot } = sw.writeScenes(
+      this.scenes,
+      doc.ccameraSlot,
+      rendering,
+      shadow,
+      styleObject
+    );
+    return {
+      data: sw.bytes.view(),
+      slotsUsed: sw.nextSlot - firstSlot,
+      firstSceneSlot,
+      styleSlot,
+      styleClassSlot,
+      nextPid: sw.nextPid,
+    };
+  }
+
   /** Return the finished file's bytes. */
   toBytes(): Uint8Array {
     if (this.pendingGroups.length > 0) {
@@ -3663,6 +3948,7 @@ export class SkpBuilder {
     const geometryInitialSlot = this.scaffoldNextSlot + materialShift + layerShift + definitionShift;
     const geometryShift = (this.geometryWriter as ArchiveWriter).nextSlot - geometryInitialSlot;
     const newRootCount = this.origRootCount + this.newEntityCount;
+    const totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
 
     // Collect the archive's pieces and assemble them into one exact-size
     // buffer at the end: no intermediate number[] of the whole file.
@@ -3686,9 +3972,26 @@ export class SkpBuilder {
     if (this.documentOptions !== null) {
       patchDocumentPrefix(prefix, this.documentOptions, doc);
     }
+
+    const tail = Array.from(this.data.subarray(this.tailPos));
+    if (this.documentOptions !== null) {
+      patchStyleItems(tail, doc.savedStyleItemsTailRel, this.documentOptions, doc);
+      patchStyleItems(tail, doc.workingStyleItemsTailRel, this.documentOptions, doc);
+    }
+
+    let sceneBlock: SceneBlock | null = null;
+    if (this.scenes.length > 0) {
+      sceneBlock = this.serializeScenes(
+        this.scaffoldNextSlot + totalTailShift,
+        this.nextPid(),
+        prefix,
+        tail
+      );
+    }
+
     // The model's 64-bit next-persistent-ID counter: the next unused pid
     // after every section has allocated its entities.
-    writeU64At(prefix, doc.pidCounterOffset, this.nextPid());
+    writeU64At(prefix, doc.pidCounterOffset, sceneBlock ? sceneBlock.nextPid : this.nextPid());
     out.push(prefix);
     out.push(u32Bytes(this.materialCount));
     out.push(this.materialWriter.bytes.view());
@@ -3720,18 +4023,54 @@ export class SkpBuilder {
     out.push(this.data.subarray(this.rootCountPos + 4, this.tailPos));
     out.push((this.geometryWriter as ArchiveWriter).bytes.view());
 
-    const tail = Array.from(this.data.subarray(this.tailPos));
-    if (this.documentOptions !== null) {
-      patchStyleItems(tail, doc.savedStyleItemsTailRel, this.documentOptions, doc);
-      patchStyleItems(tail, doc.workingStyleItemsTailRel, this.documentOptions, doc);
-    }
-    const totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
     const tailRefs = [...doc.tailRefPositions].sort((a, b) => a - b);
-    let growth = 0;
-    for (const pos of tailRefs) {
-      growth += shiftRef(tail, pos + growth, totalTailShift);
+    const shifts = new Map<number, number>();
+    for (const pos of tailRefs) shifts.set(pos, totalTailShift);
+    if (sceneBlock !== null) {
+      for (const pos of doc.fontTailRefs) {
+        shifts.set(pos, (shifts.get(pos) ?? totalTailShift) + sceneBlock.slotsUsed);
+      }
+      const scaffoldStyle = readU16(tail, doc.styleTailRefs[0]);
+      const scaffoldClass = readU16(tail, doc.styleTailRefs[1]) & 0x7fff;
+      shifts.set(doc.styleTailRefs[0], sceneBlock.styleSlot - scaffoldStyle);
+      shifts.set(doc.styleTailRefs[1], sceneBlock.styleClassSlot - scaffoldClass);
     }
-    out.push(tail);
+    let growth = 0;
+    let styleStart = doc.styleObjectTailRel;
+    let styleEnd = 0;
+    for (const pos of tailRefs) {
+      const here = pos + growth;
+      if (pos === doc.styleTailRefs[0]) styleEnd = here;
+      growth += shiftRef(tail, here, shifts.get(pos)!);
+      if (pos < doc.styleObjectTailRel) styleStart = doc.styleObjectTailRel + growth;
+    }
+    if (sceneBlock !== null) {
+      const countPos = doc.pageListTailRel + 4;
+      if (
+        !(
+          countPos + 6 <= styleStart &&
+          styleStart < styleEnd &&
+          tail[styleStart] === 0xff &&
+          tail[styleStart + 1] === 0xff
+        )
+      ) {
+        throw new SkpWriteError('scaffold style object not where expected');
+      }
+      for (let i = 0; i < 6; i++) {
+        if (tail[countPos + i] !== 0) {
+          throw new SkpWriteError('scaffold scene list is not empty where expected');
+        }
+      }
+      out.push(tail.slice(0, countPos));
+      out.push(u32Bytes(this.scenes.length));
+      out.push(sceneBlock.data);
+      out.push(backrefBytes(sceneBlock.firstSceneSlot));
+      out.push(tail.slice(countPos + 6, styleStart));
+      out.push(backrefBytes(sceneBlock.styleSlot));
+      out.push(tail.slice(styleEnd));
+    } else {
+      out.push(tail);
+    }
     let total = 0;
     for (const part of parts) total += part.length;
     const result = new Uint8Array(total);

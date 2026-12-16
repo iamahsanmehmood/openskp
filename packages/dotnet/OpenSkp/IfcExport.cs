@@ -185,17 +185,17 @@ namespace OpenSkp
 
         private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
-        private static long WeldKey(float v)
+        private static long WeldKey(double v)
         {
-            double r = Curves.Round6((double)v);
+            double r = Curves.Round6(v);
             if (r == 0.0) r = 0.0;
             return BitConverter.DoubleToInt64Bits(r);
         }
 
-        private static bool MeshIsClosed(GlbPrimitive prim)
+        private static bool MeshIsClosed(GlbPrimitive prim, double[] positions)
         {
-            if (prim.Positions == null || prim.Indices == null) return false;
-            int vCount = prim.Positions.Length / 3;
+            if (positions == null || prim.Indices == null) return false;
+            int vCount = positions.Length / 3;
             int triCount = prim.Indices.Length / 3;
             if (vCount == 0 || triCount == 0) return false;
 
@@ -204,9 +204,9 @@ namespace OpenSkp
             for (int i = 0; i < vCount; i++)
             {
                 var key = (
-                    WeldKey(prim.Positions[i * 3]),
-                    WeldKey(prim.Positions[i * 3 + 1]),
-                    WeldKey(prim.Positions[i * 3 + 2]));
+                    WeldKey(positions[i * 3]),
+                    WeldKey(positions[i * 3 + 1]),
+                    WeldKey(positions[i * 3 + 2]));
                 if (!weld.TryGetValue(key, out int id))
                 {
                     id = weld.Count;
@@ -669,8 +669,9 @@ namespace OpenSkp
 
             foreach (var prim in scene.SurfacePrimitives)
             {
+                double[] positions = Scene.WorldPositions(prim);
                 int triCount = prim.Indices.Length / 3;
-                int vCount = prim.Positions.Length / 3;
+                int vCount = positions.Length / 3;
                 if (triCount == 0 || vCount == 0) continue;
 
                 MeshMetadata? meta = null;
@@ -694,9 +695,9 @@ namespace OpenSkp
                 for (int i = 0; i < vCount; i++)
                 {
                     ptCoords.Add(IfcCoord(
-                        prim.Positions[i * 3],
-                        prim.Positions[i * 3 + 1],
-                        prim.Positions[i * 3 + 2],
+                        positions[i * 3],
+                        positions[i * 3 + 1],
+                        positions[i * 3 + 2],
                         scale));
                 }
 
@@ -716,7 +717,7 @@ namespace OpenSkp
                         faceIndices.Add($"({idx0.ToString(CultureInfo.InvariantCulture)},{idx1.ToString(CultureInfo.InvariantCulture)},{idx2.ToString(CultureInfo.InvariantCulture)})");
                     }
 
-                    string closed = MeshIsClosed(prim) ? ".T." : ".F.";
+                    string closed = MeshIsClosed(prim, positions) ? ".T." : ".F.";
                     faceSetId = NextId();
                     lines.Add($"#{faceSetId}=IFCTRIANGULATEDFACESET(#{ptListId},$,{closed},({string.Join(",", faceIndices)}),$);");
                     bodyRepType = "Tessellation";

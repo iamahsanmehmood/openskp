@@ -81,14 +81,15 @@ namespace OpenSkp
         /// default because glTF carries only PNG and JPEG.</summary>
         public bool OriginalTextures { get; set; }
 
-        /// <summary>Also emit faces and (in <see cref="SkpFile.BuildScene(byte[], SkpParseOptions?)"/>)
+        /// <summary>Also emit faces, loose edges, and (in <see cref="SkpFile.BuildScene(byte[], SkpParseOptions?)"/>)
         /// group/component placements carrying SketchUp's own "Hide" flag. Off by
         /// default: SketchUp does not draw them. In
         /// <see cref="SkpFile.BuildInstancedScene(byte[], SkpParseOptions?)"/>,
         /// hidden placements always remain in
         /// <see cref="InstancedScene.SceneHierarchy"/> with
         /// <see cref="InstancedNode.Hidden"/> set to <c>true</c>, while hidden
-        /// faces inside mesh resources are omitted unless
+        /// faces inside mesh resources and hidden loose edges inside curve
+        /// resources are omitted unless
         /// <see cref="IncludeHidden"/> is <c>true</c>. Tag (layer) visibility is
         /// separate and unchanged (<see cref="Scene.LayerHidden"/>).</summary>
         public bool IncludeHidden { get; set; }

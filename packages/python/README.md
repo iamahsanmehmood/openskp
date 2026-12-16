@@ -22,7 +22,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/iamahsanmehm
 OpenSKP is an open-source, cross-platform parser for SketchUp
 binary files — reverse-engineered from both the modern **VFF container**
 (SketchUp 2021+) and the classic **MFC `CArchive`** container (SketchUp
-4–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry, materials,
+3–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry, materials,
 components, layers, and metadata, with no SketchUp installation and no
 proprietary SDK required. The same parser and export API also ship as
 first-class packages for TypeScript, .NET, Dart, and C++ — see the
@@ -40,7 +40,7 @@ and C++ (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob
   coordinates, nested component hierarchies, layers/tags, materials,
   textures, styles, and dynamic-component attributes.
 - **Both SketchUp file generations** — modern VFF (2021+) and classic MFC
-  (SketchUp 4–2020) containers, transparently, behind one `parse()` call.
+  (SketchUp 3–2020) containers, transparently, behind one `parse()` call.
 - **Scene baking** — an opt-in `build_scene()` pass resolves the full placed
   scene graph to world-space, triangulated, export-ready geometry.
 - **Native multi-format conversion** — glTF (GLB), Wavefront OBJ/MTL, STL,
@@ -48,7 +48,7 @@ and C++ (see [Writer validation](https://github.com/iamahsanmehmood/openskp/blob
   and JSON — all written from scratch, no third-party CAD/BIM SDK involved.
   The DXF writer is verified against real desktop AutoCAD, not just lenient
   DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ, placed on
-  the globe from the model's own SketchUp geo-location.
+  the globe from the model's own SketchUp geo-location, and OpenUSD (`.usda`).
 - **Streaming / low-memory parsing** — peak memory is bounded by the
   largest single definition, not the whole file.
 - **Structured observability** — opt-in progress reporting and
@@ -104,6 +104,8 @@ for inst in scene.scene_hierarchy.children:
     print(f"  {inst.name} [{inst.layer}] @ {inst.position_mm}")
 ```
 
+When reading or drawing `GlbPrimitive.positions` directly, add `prim.origin` (or call `openskp.scene.world_positions(prim)`) — meshes further than 100 m from the origin store float32 `positions` relative to a float64 `origin`.
+
 ## Exporting
 
 ```python
@@ -111,8 +113,11 @@ from openskp.export import glb, obj, stl, ply, dxf, ifc, json_export
 
 # Export to GLB (glTF 2.0 binary) - takes the SkpFile itself. units="m" writes
 # metres, glTF's own unit; the default is still "mm" and changes to "m" in a
-# later release.
+# later release. Pass single_surface=True for path tracers such as Blender
+# Cycles to write each face once, double-sided, with the front's paint (where
+# front and back have different paint, the front wins).
 glb.export(skp, "output.glb", units="m")
+glb.export(skp, "output_cycles.glb", units="m", textures=True, single_surface=True)
 
 # Export to Wavefront OBJ (+ companion .mtl) - takes a built Scene
 obj.export(scene, "output.obj")
@@ -148,7 +153,11 @@ json_export.export(model, "output.json", scene=scene)
 STL contains only the front winding of each SketchUp face, including faces
 painted differently on each side; STL does not carry colour. GLB and the
 colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
-painted sides.
+painted sides by default. For GLB, pass `single_surface=True` (or
+`--single-surface` on `openskp convert`) to emit each face once with the
+front's paint and `doubleSided: true` (preventing overlapping coplanar back
+faces in path tracers such as Blender Cycles); where front and back have
+different paint or texture placement, the front side wins.
 
 ### Colorized textures in scenes and GLB
 
@@ -195,15 +204,29 @@ openskp repair broken.skp --dry-run
 openskp repair broken.skp fixed.skp
 openskp repair broken.skp fixed.skp --json
 
+# List what changed between two files, matched by content rather than internal IDs
+openskp diff before.skp after.skp
+openskp diff before.skp after.skp --json
+
+# Quantity takeoff: areas, volumes, lengths and counts per tag, component or material
+openskp quantities model.skp --by tag --output quantities.csv
+openskp quantities model.skp --by material --json
+
+# Check a generated model by itself, or against a reference
+openskp evaluate generated.skp
+openskp evaluate generated.skp --reference truth.skp --json
+
 # Build deterministic JSONL + per-model .npz arrays (+ models.parquet if openskp[parquet] is installed)
 openskp dataset build ./skp_models ./out_dataset
 openskp dataset build ./skp_models ./out_dataset --workers 4 --timeout 180 --no-parquet
 
-# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, or .kmz (inferred from extension)
+# Convert to .glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, .kmz, or .usda (inferred from extension)
 openskp convert model.skp output.glb                           # metres, glTF's own unit
 openskp convert model.skp output.glb --textures --instanced    # embed textures, share component meshes
+openskp convert model.skp output.glb --textures --single-surface  # one double-sided mesh per face (front paint wins; for Cycles)
 openskp convert model.skp output.obj
 openskp convert model.skp output.ifc
+openskp convert model.skp output.usda           # OpenUSD, components as shared prototypes
 openskp convert model.skp output.kmz            # geo-located model
 openskp convert model.skp output.kmz --latitude 48.8584 --longitude 2.2945
 ```
@@ -217,6 +240,12 @@ For machine-learning corpora, `openskp.dataset.build("./skp_models", "./out_data
 `openskp.purge("model.skp", "model_purged.skp", dry_run=False)` returns a `PurgeResult` and writes a copy of a SketchUp 2021+ (VFF) `.skp` file without unreachable component/group definitions (including nested definitions placed only inside unused definitions), unused paint materials and their embedded image files (keeping the selected `30D6` material, omitting dangling `30D6` tags, and preserving kept layer/image materials and shared texture folders), unused tags/layers (keeping `Layer0` and every tag on hidden, nested, edge, or instance entities, resetting an unused active tag `3A9A` to `Layer0`, cleaning scene `7150` hidden-tag lists, and dropping unreferenced `materials/Layer_*` folders), empty tag folders (including folders emptied by removing unused tags or subfolders, cleaning scene `7159` hidden-folder lists), unused styles and their `styles/<folder>/...` archive entries (keeping the active `697A` style, its `697B` working copy, every scene `714C` style, and any shared style asset folder), or thumbnails referenced only by removed definitions. `model.dat` is streamed one definition at a time (reading 64-bit `0063` container sizes so files over 4 GiB can be purged in bounded memory), every kept record and archive entry is copied verbatim, and the input file is never modified — see [docs/PURGE.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/PURGE.md).
 
 `openskp.repair("broken.skp", "fixed.skp", dry_run=False)` returns a `RepairResult` and writes a repaired copy of a damaged SketchUp 2021+ (VFF) `.skp` file without modifying the input: rebuilding a missing or cut ZIP archive directory from verified intact local entries (omitting damaged non-essential entries and reporting them), recomputing wrong `F401`, `F901`, `7017`, and `7117` container sizes and `0063` upper-32-bit size words in `model.dat` after walking exact top-level record boundaries, and recomputing the VFF header integrity word. Unrepairable damage (cut or corrupt `model.dat`/`meta/meta.dat`, child TLV records overrunning their definition, missing styles, dangling definition/material references, or missing `material.xml`) is reported in `unrepaired` instead of guessed over — see [docs/REPAIR.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/REPAIR.md).
+
+`openskp.diff("before.skp", "after.skp")` returns a `DiffReport` listing added, removed and changed definitions, placements, materials and tags. It matches them by content, not by internal IDs, so two saves of the same model compare cleanly even after a resave to another SketchUp version — see [docs/DIFF.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/DIFF.md).
+
+`openskp.quantities("model.skp", by="tag")` returns a `QuantitiesReport` with world-space face areas (matching SketchUp's own), volumes of closed solids, instance counts and edge lengths per tag, component or material, written as CSV or JSON; every placement it could not treat as a solid is listed with the reason — see [docs/QUANTITIES.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/QUANTITIES.md).
+
+`openskp.evaluate_model("generated.skp", reference="truth.skp")` returns an `EvaluationReport`: whether the file opens, closed solids, area, volume, size and component reuse, and against a reference the box overlap and surface distances — see [docs/EVALUATION.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/EVALUATION.md). `openskp.build_face_graph` and `openskp.sample_point_cloud` give NumPy-ready face graphs and labelled point clouds — see [docs/FACE_GRAPH_AND_POINT_CLOUDS.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/FACE_GRAPH_AND_POINT_CLOUDS.md). OpenUSD export is `openskp.export.usd` — see [docs/USD.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/USD.md).
 
 ## Writing
 
@@ -341,8 +370,8 @@ This version covers the container/template and integrity word, faces (holes,
 edge flags, `auto_triangulate`, `front_uv`/`back_uv`), solid and image-textured
 materials, tags, component definitions and instances, (nested) groups,
 attribute dictionaries on faces/definitions/instances/groups (plus the
-VFF-only `set_model_attributes`), and polyline/circle/arc curves. Texts,
-dimensions, guides, section planes and scenes are follow-up work;
+VFF-only `set_model_attributes`), polyline/circle/arc curves, texts,
+dimensions, guides, section planes, scenes and the start camera.
 `open_existing()` does not yet extend VFF sources, and `add_image` is not
 implemented. `set_guid` and the default `set_document_options` are supported;
 non-default document display settings are not encoded yet.
@@ -404,7 +433,7 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.materials` | Material and layer XML parsing |
 | `openskp.metadata` | Dynamic properties and scene hierarchy |
 | `openskp.transforms` | 3D matrix transforms and coordinate conversion |
-| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, JSON, COLLADA, and KMZ exporters |
+| `openskp.export` | GLB, OBJ/MTL, STL, PLY, DXF, IFC4, JSON, COLLADA, KMZ, and OpenUSD exporters |
 | `openskp.create` | Writer — build new `.skp` files from scratch |
 | `openskp.create_vff` | Writer — build new VFF (SketchUp 2021+) files |
 | `openskp.edit` | Load an existing legacy `.skp` file and rebuild it as a new writer |
@@ -412,6 +441,12 @@ starting code, or for a diffable, reviewable text representation of a
 | `openskp.scrub` | Write a copy of a `.skp` file with selected provenance traces edited in place (`scrub`) |
 | `openskp.dataset` | Build deterministic JSONL, NumPy `.npz` arrays, and optional Parquet datasets (`dataset.build`) |
 | `openskp.health` | Inspect geometry health, size breakdown, damage, broken references, and verdict (`health_report`) |
+| `openskp.purge` | Write a copy of a 2021+ file without unused definitions, materials, tags, tag folders, styles and thumbnails (`purge`) |
+| `openskp.repair` | Write a repaired copy of a damaged 2021+ file and report what could not be fixed (`repair`) |
+| `openskp.diff` | Compare two models by content (`diff`, `DiffReport`) |
+| `openskp.quantities` | Areas, volumes, lengths and counts per tag, component or material (`quantities`, `QuantitiesReport`) |
+| `openskp.build_face_graph`, `openskp.sample_point_cloud` | Face adjacency graphs and seeded, labelled point clouds |
+| `openskp.evaluate_model` | Measure a generated model by itself or against a reference (`EvaluationReport`) |
 
 ## Requirements
 

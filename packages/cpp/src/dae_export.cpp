@@ -341,10 +341,11 @@ DaeDocument to_dae(const Scene& scene, const DaeOptions& options) {
     const bool has_nor = prim.normals.size() == prim.positions.size();
     const bool has_uv = prim.uvs.size() == 2 * count;
 
+    const auto positions = world_positions(prim);
     for (std::size_t i = 0; i < count; ++i) {
-      const double x = static_cast<double>(prim.positions[3 * i]);
-      const double y = static_cast<double>(prim.positions[3 * i + 1]);
-      const double z = static_cast<double>(prim.positions[3 * i + 2]);
+      const double x = positions[3 * i];
+      const double y = positions[3 * i + 1];
+      const double z = positions[3 * i + 2];
       group.pos.push_back(x);
       group.pos.push_back(-z);
       group.pos.push_back(y);

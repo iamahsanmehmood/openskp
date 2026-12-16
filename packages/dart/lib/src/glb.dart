@@ -225,19 +225,44 @@ Uint8List toGlb(
   }
 
   final gltfMeshes = <Map<String, dynamic>>[];
+  final gltfNodes = <Map<String, dynamic>>[];
+  final rootNodeIndices = <int>[];
   if (gltfPrimitives.isNotEmpty) {
-    gltfMeshes.add({'primitives': gltfPrimitives});
+    // Group primitives by their per-mesh origin (preserving encounter order).
+    // When every primitive sits near the world origin ((0, 0, 0)), this emits
+    // the exact single mesh + single untranslated node as before so near-origin
+    // GLB output stays byte-identical (openskp#834).
+    final groupIdxByOrigin = <(double, double, double), int>{};
+    final groups = <((double, double, double), List<Map<String, dynamic>>)>[];
+    for (var i = 0; i < gltfPrimitives.length; i++) {
+      final orig = prims[i].origin;
+      var gIdx = groupIdxByOrigin[orig];
+      if (gIdx == null) {
+        gIdx = groups.length;
+        groupIdxByOrigin[orig] = gIdx;
+        groups.add((orig, <Map<String, dynamic>>[]));
+      }
+      groups[gIdx].$2.add(gltfPrimitives[i]);
+    }
+    for (var g = 0; g < groups.length; g++) {
+      final (orig, groupPrims) = groups[g];
+      gltfMeshes.add({'primitives': groupPrims});
+      final node = <String, dynamic>{'mesh': g};
+      if (orig.$1 != 0.0 || orig.$2 != 0.0 || orig.$3 != 0.0) {
+        node['translation'] = [orig.$1, orig.$2, orig.$3];
+      }
+      gltfNodes.add(node);
+      rootNodeIndices.add(g);
+    }
   }
 
   final gltfJson = {
     'asset': {'version': '2.0', 'generator': 'OpenSKP Dart Exporter'},
     'scene': 0,
     'scenes': [
-      {'nodes': gltfMeshes.isNotEmpty ? [0] : <int>[]},
+      {'nodes': rootNodeIndices},
     ],
-    'nodes': gltfMeshes.isNotEmpty ? [
-      {'mesh': 0},
-    ] : <Map<String, dynamic>>[],
+    'nodes': gltfNodes,
     'meshes': gltfMeshes,
     'materials': materials,
     'buffers': [

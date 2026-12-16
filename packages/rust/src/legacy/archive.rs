@@ -2,7 +2,7 @@
 //! readers and `walk_model`).
 
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::reader::R;
@@ -27,7 +27,7 @@ pub(crate) const MAX_LEGACY_DEPTH: usize = 64;
 // and, for slots past 0x7fff, the big-tag escape (0x7fff followed by a u32 of
 // 0x80000000|slot).
 pub(crate) fn is_class_ref(d: &[u8], p: usize, slot: u64) -> bool {
-    if slot <= 0x7fff {
+    if slot < 0x7fff {
         return p + 2 <= d.len()
             && u64::from(u16::from_le_bytes([d[p], d[p + 1]])) == (0x8000 | slot);
     }
@@ -50,6 +50,7 @@ pub(crate) struct Archive<'a> {
     pub class_slot: HashMap<String, u64>,
     first_class_slot: HashMap<String, u64>,
     seen_line_style: bool,
+    layer_slots: HashSet<u64>,
 
     // Burned store-map indices (see the CEdgeUse branch of read()): the
     // writer maps an annotation's connection points into the store map
@@ -92,6 +93,7 @@ impl<'a> Archive<'a> {
             class_slot: HashMap::new(),
             first_class_slot: HashMap::new(),
             seen_line_style: false,
+            layer_slots: HashSet::new(),
             burns: Vec::new(),
             cum_delta: 0,
             annot_watermark: None,
@@ -509,7 +511,7 @@ impl<'a> Archive<'a> {
         // 0x7fff, so both object forms are unambiguous.
         let lay_cs = self.class_slot.get("CLayer").copied();
         let tag = read_u16(self.r.d, self.r.p)?;
-        if lay_cs.is_some_and(|cs| u64::from(tag) == (0x8000 | cs)) {
+        if lay_cs.is_some_and(|cs| is_class_ref(self.r.d, self.r.p, cs)) {
             self.object(Some("CLayer"))?;
             v.layer = 0; // by-object layer: keep the default id
         } else if tag == 0x7fff {
@@ -518,7 +520,16 @@ impl<'a> Archive<'a> {
             if big & 0x8000_0000 != 0 {
                 return Err(Error::runtime("drawbase layer: unexpected class"));
             }
-            v.layer = 0; // by-object layer (back-ref)
+            let big64 = u64::from(big);
+            let slot = if !self.burns.is_empty() && big64 >= self.burns[0].0 {
+                self.translate_ref(big64)
+            } else {
+                Some(big64)
+            };
+            v.layer = match slot {
+                Some(s) if self.layer_slots.contains(&s) => s as i32,
+                _ => 0,
+            };
         } else {
             v.layer = i32::from(self.r.u16()?);
         }
@@ -547,7 +558,16 @@ impl<'a> Archive<'a> {
                 return true;
             }
         }
-        unmatched_class_ref && tag & 0x8000 != 0 && tag != 0xffff
+        if unmatched_class_ref {
+            if tag & 0x8000 != 0 && tag != 0xffff {
+                return true;
+            }
+            if tag == 0x7fff && at + 6 <= d.len() {
+                let big = u32::from_le_bytes([d[at + 2], d[at + 3], d[at + 4], d[at + 5]]);
+                return big & 0x8000_0000 != 0;
+            }
+        }
+        false
     }
 
     // A tag may point at a line style right after its 21-byte tail: nothing
@@ -569,6 +589,41 @@ impl<'a> Archive<'a> {
         }
         let tag = u16::from_le_bytes([d[self.r.p], d[self.r.p + 1]]);
         let probing = self.base >= (1 << 20);
+        let matches_cls_slot = |ar: &Archive, ref_slot: i64| -> bool {
+            let Some(&cs_cur) = ar.class_slot.get("CCustomLineStyle") else {
+                return false;
+            };
+            let mut cs = cs_cur as i64;
+            if probing {
+                if let (Some(&cs0), Some(&lay), Some(&lay0)) = (
+                    ar.first_class_slot.get("CCustomLineStyle"),
+                    ar.class_slot.get("CLayer"),
+                    ar.first_class_slot.get("CLayer"),
+                ) {
+                    if cs_cur == cs0 {
+                        cs += lay as i64 - lay0 as i64;
+                    }
+                }
+            }
+            cs == ref_slot
+        };
+        let matches_obj_slot = |ar: &Archive, obj_slot: u64| -> bool {
+            if probing {
+                return ar.seen_line_style;
+            }
+            let slot = if !ar.burns.is_empty() && obj_slot >= ar.burns[0].0 {
+                ar.translate_ref(obj_slot)
+            } else {
+                Some(obj_slot)
+            };
+            let Some(s) = slot else {
+                return false;
+            };
+            let Some(ent) = ar.slots.get(&s) else {
+                return false;
+            };
+            !ent.cls && &*ent.name == "CCustomLineStyle"
+        };
         if tag == 0xffff {
             let at = self.r.p + 4;
             if at + 2 + CLS.len() > d.len()
@@ -577,33 +632,27 @@ impl<'a> Archive<'a> {
             {
                 return Ok(String::new());
             }
-        } else if tag & 0x8000 != 0 {
-            let Some(&cs0) = self.class_slot.get("CCustomLineStyle") else {
-                return Ok(String::new());
-            };
-            let mut cs = cs0 as i64;
-            if let (Some(&lay), Some(&lay0)) = (
-                self.class_slot.get("CLayer"),
-                self.first_class_slot.get("CLayer"),
-            ) {
-                cs += lay as i64 - lay0 as i64;
-            }
-            if cs != i64::from(tag & 0x7fff) {
-                return Ok(String::new());
-            }
-        } else if tag == 0 || tag == 0x7fff {
+        } else if tag == 0 {
             return Ok(String::new());
-        } else if probing {
-            if !self.seen_line_style {
+        } else if tag == 0x7fff {
+            if self.r.p + 6 > d.len() {
                 return Ok(String::new());
             }
-        } else {
-            let Some(ent) = self.slots.get(&u64::from(tag)) else {
-                return Ok(String::new());
-            };
-            if ent.cls || &*ent.name != "CCustomLineStyle" {
+            let p = self.r.p + 2;
+            let big = u32::from_le_bytes([d[p], d[p + 1], d[p + 2], d[p + 3]]);
+            if big & 0x8000_0000 != 0 {
+                if !matches_cls_slot(self, i64::from(big & 0x7fff_ffff)) {
+                    return Ok(String::new());
+                }
+            } else if !matches_obj_slot(self, u64::from(big)) {
                 return Ok(String::new());
             }
+        } else if tag & 0x8000 != 0 {
+            if !matches_cls_slot(self, i64::from(tag & 0x7fff)) {
+                return Ok(String::new());
+            }
+        } else if !matches_obj_slot(self, u64::from(tag)) {
+            return Ok(String::new());
         }
         let q = self.object(Some("CCustomLineStyle"))?;
         Ok(q.v.map(|v| v.name.clone()).unwrap_or_default())
@@ -1801,6 +1850,14 @@ pub(crate) fn bootstrap_two_materials(data: &[u8], ver: i32, mat_hdr: usize) -> 
     boot.r.p = mat_hdr;
     boot.object(Some("CMaterial"))?;
     let tag = read_u16(data, boot.r.p)?;
+    if tag == 0x7fff {
+        boot.r.u16()?;
+        let big = boot.r.u32()?;
+        if big & 0x8000_0000 == 0 {
+            return Err(Error::runtime("cannot bootstrap the slot base"));
+        }
+        return Ok(u64::from(big & 0x7fff_ffff));
+    }
     if tag == 0xffff || tag & 0x8000 == 0 {
         return Err(Error::runtime("cannot bootstrap the slot base"));
     }
@@ -1914,8 +1971,9 @@ pub(crate) fn walk_with_bases<'a>(
     ))
 }
 
-// True when the bytes at `at` begin a CComponentDefinition record: its
-// first-use class declaration, or a class-ref to its known slot.
+// True when the bytes at `at` begin a CComponentDefinition entry: its
+// first-use class declaration, a class-ref to its known slot, or an object
+// back-reference to a CComponentDefinition already in the store map.
 fn definition_starts_at(ar: &Archive, at: usize) -> bool {
     let d = ar.r.d;
     if at + 26 <= d.len()
@@ -1925,9 +1983,40 @@ fn definition_starts_at(ar: &Archive, at: usize) -> bool {
     {
         return true;
     }
-    ar.class_slot
+    if ar
+        .class_slot
         .get("CComponentDefinition")
         .is_some_and(|&cs| is_class_ref(d, at, cs))
+    {
+        return true;
+    }
+    if at + 2 > d.len() {
+        return false;
+    }
+    let tag = u16::from_le_bytes([d[at], d[at + 1]]);
+    let mut slot: u64 = if tag == 0x7fff {
+        if at + 6 > d.len() {
+            return false;
+        }
+        let big = u32::from_le_bytes([d[at + 2], d[at + 3], d[at + 4], d[at + 5]]);
+        if big & 0x8000_0000 != 0 {
+            return false;
+        }
+        u64::from(big)
+    } else if tag == 0 || tag & 0x8000 != 0 {
+        return false;
+    } else {
+        u64::from(tag)
+    };
+    if !ar.burns.is_empty() && slot >= ar.burns[0].0 {
+        let Some(w) = ar.translate_ref(slot) else {
+            return false;
+        };
+        slot = w;
+    }
+    ar.slots
+        .get(&slot)
+        .is_some_and(|e| !e.cls && &*e.name == "CComponentDefinition")
 }
 
 type Walked = (
@@ -1981,7 +2070,12 @@ fn walk_model_on(
             ar.r.p += 2;
             continue;
         }
-        if tag != 0xffff && tag & 0x8000 == 0 {
+        if tag != 0xffff
+            && tag & 0x8000 == 0
+            && !(tag == 0x7fff
+                && ar.r.p + 6 <= data.len()
+                && read_u32(data, ar.r.p + 2)? & 0x8000_0000 != 0)
+        {
             break;
         }
         let q = ar.object(Some("CLayer"))?;
@@ -1990,6 +2084,7 @@ fn walk_model_on(
     }
     // trailing separators (and any layer records past the declared count)
     ar.collect_trailing_layers(None, Some(&mut layers), false)?;
+    ar.layer_slots = layers.iter().map(|(s, _)| *s).collect();
     let anchor = ar.object(None)?;
     if &*anchor.name != "CLayer" {
         return Err(Error::runtime("definition anchor is not a layer"));

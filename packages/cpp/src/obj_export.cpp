@@ -111,10 +111,11 @@ std::string to_obj(const Scene& scene, const std::string& mtl_filename) {
     if (prim.unpainted_back) continue;
     ss << "o " << prim.geom_name << "\n";
 
-    std::size_t vert_count = prim.positions.size() / 3;
+    const auto positions = world_positions(prim);
+    std::size_t vert_count = positions.size() / 3;
     for (std::size_t i = 0; i < vert_count; ++i) {
-      ss << "v " << std::fixed << std::setprecision(6) << prim.positions[i * 3] << " "
-         << prim.positions[i * 3 + 1] << " " << prim.positions[i * 3 + 2] << "\n";
+      ss << "v " << std::fixed << std::setprecision(6) << positions[i * 3] << " "
+         << positions[i * 3 + 1] << " " << positions[i * 3 + 2] << "\n";
     }
 
     std::size_t uv_count = prim.uvs.size() / 2;

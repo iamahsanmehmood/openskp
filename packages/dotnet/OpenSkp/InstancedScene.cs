@@ -17,7 +17,7 @@ namespace OpenSkp
     /// scale placements correct without a per-instance normal copy.</summary>
     public sealed class LocalPrimitive
     {
-        /// <summary>Flat <c>[x, y, z, ...]</c> vertex positions in definition-local metres (glTF Y-up).</summary>
+        /// <summary>Flat <c>[x, y, z, ...]</c> vertex positions in definition-local metres (glTF Y-up), relative to the owning <see cref="InstancedMeshResource.Origin"/> (already folded into placing nodes' matrices).</summary>
         public float[] Positions { get; set; } = Array.Empty<float>();
         /// <summary>Flat <c>[nx, ny, nz, ...]</c> local vertex normals matching <see cref="Positions"/> 1:1.</summary>
         public float[] Normals { get; set; } = Array.Empty<float>();
@@ -56,6 +56,10 @@ namespace OpenSkp
         public string VariantKey { get; set; } = "";
         /// <summary>Definition-local triangulated primitives grouped by resolved material.</summary>
         public List<LocalPrimitive> Primitives { get; set; } = new List<LocalPrimitive>();
+        /// <summary>Per-mesh origin in definition-local metres (Y-up, float64)
+        /// that this resource's stored float32 positions are relative to. Zero
+        /// when the definition's geometry sits near its own origin.</summary>
+        public (double X, double Y, double Z) Origin { get; set; }
     }
 
     /// <summary>One loose-edge run in definition-local space (metres, glTF Y-up).</summary>
@@ -84,6 +88,10 @@ namespace OpenSkp
         public string DefinitionName { get; set; } = "";
         /// <summary>Definition-local loose-edge runs belonging to this resource.</summary>
         public List<LocalCurve> Curves { get; set; } = new List<LocalCurve>();
+        /// <summary>The offset, in metres (Y-up), the points and arc points are relative to. Always the
+        /// <see cref="InstancedMeshResource.Origin"/> of the same definition's mesh resource, because both are
+        /// placed by one node matrix, which includes it.</summary>
+        public (double X, double Y, double Z) Origin { get; set; }
     }
 
     /// <summary>One placed node in the instanced scene graph.
@@ -147,6 +155,11 @@ namespace OpenSkp
         public string? MeshResourceId { get; set; }
         /// <summary>ID of the <see cref="InstancedCurveResource"/> placed by this node, or <c>null</c> when it places no loose edges.</summary>
         public string? CurveResourceId { get; set; }
+        /// <summary>Per-mesh origin (metres, Y-up, float64) that the referenced
+        /// <see cref="InstancedMeshResource"/>'s stored positions are relative to.
+        /// Already folded into <see cref="Matrix"/> and undone on direct
+        /// <see cref="Children"/>.</summary>
+        public (double X, double Y, double Z) MeshOrigin { get; set; }
         /// <summary>Child nodes nested inside this placement.</summary>
         public List<InstancedNode> Children { get; set; } = new List<InstancedNode>();
     }
@@ -292,6 +305,15 @@ namespace OpenSkp
             return outM;
         }
 
+        private static double[] Translation4(double tx, double ty, double tz) =>
+            new double[]
+            {
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                tx, ty, tz, 1,
+            };
+
         public static InstancedScene Build(Core.RawParsed parsed, SkpParseOptions? options = null)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -397,6 +419,7 @@ namespace OpenSkp
 
             var meshResources = new List<InstancedMeshResource>();
             var resourceIdByKey = new Dictionary<string, string>();
+            var resourceOriginById = new Dictionary<string, (double X, double Y, double Z)>();
             var byteContentKey = FaceGroups.CreateByteContentKeyer();
             var curveResources = new List<InstancedCurveResource>();
             var curveResourceIdByKey = new Dictionary<string, string?>();
@@ -422,7 +445,25 @@ namespace OpenSkp
                 return hit;
             }
 
-            string? CurveResourceForBuilder(GeometryBuilder builder, string defName, long? defId, string layer)
+            static List<(double X, double Y, double Z)> RelativeTo(
+                List<(double X, double Y, double Z)> points, (double X, double Y, double Z) origin)
+            {
+                var result = new List<(double X, double Y, double Z)>(points.Count);
+                foreach (var p in points)
+                {
+                    result.Add((
+                        Curves.Round6(p.X - origin.X),
+                        Curves.Round6(p.Y - origin.Y),
+                        Curves.Round6(p.Z - origin.Z)));
+                }
+                return result;
+            }
+
+            // meshOrigin is the origin of the definition's mesh resource. It depends
+            // only on the definition, so it isn't part of the cache key.
+            string? CurveResourceForBuilder(
+                GeometryBuilder builder, string defName, long? defId, string layer,
+                (double X, double Y, double Z) meshOrigin)
             {
                 if (!includeCurveSets)
                 {
@@ -440,7 +481,8 @@ namespace OpenSkp
                 long prepKey = defId ?? -1L;
                 if (!preparedCurvesCache.TryGetValue(prepKey, out var prepared))
                 {
-                    prepared = Curves.PrepareDefinitionCurves(builder, layerIdToName);
+                    prepared = Curves.PrepareDefinitionCurves(
+                        builder, layerIdToName, includeHidden: options?.IncludeHidden == true);
                     preparedCurvesCache[prepKey] = prepared;
                 }
                 if (prepared.Runs.Count == 0)
@@ -461,13 +503,23 @@ namespace OpenSkp
                             Curves.Round6(-v.Y * Curves.InchesToM)));
                     }
 
+                    var arc = Curves.SolveRunArc(builder, run.EdgeIds, null, pts, run.Closed, prepared.CurveEdgeCounts);
+                    if (SceneBuilder.IsNonZeroOrigin(meshOrigin))
+                    {
+                        pts = RelativeTo(pts, meshOrigin);
+                        if (arc != null)
+                        {
+                            arc = new CurveArc { Points = RelativeTo(arc.Points, meshOrigin), Segments = arc.Segments };
+                        }
+                    }
+
                     string runLayer = run.ExplicitLayer ?? effectiveLayer;
                     localCurves.Add(new LocalCurve
                     {
                         PointsM = pts,
                         Closed = run.Closed,
                         Layer = runLayer,
-                        Arc = Curves.SolveRunArc(builder, run.EdgeIds, null, pts, run.Closed, prepared.CurveEdgeCounts),
+                        Arc = arc,
                     });
                 }
                 if (localCurves.Count == 0)
@@ -483,18 +535,19 @@ namespace OpenSkp
                     DefinitionId = defId,
                     DefinitionName = defName ?? "",
                     Curves = localCurves,
+                    Origin = meshOrigin,
                 });
                 curveResourceIdByKey[key] = id;
                 return id;
             }
 
-            string? CurveResourceFor(long defId, string layer)
+            string? CurveResourceFor(long defId, string layer, (double X, double Y, double Z) meshOrigin)
             {
                 if (!defsDict.TryGetValue(defId, out var d))
                 {
                     return null;
                 }
-                return CurveResourceForBuilder(d.Builder, d.Name ?? "", defId, layer);
+                return CurveResourceForBuilder(d.Builder, d.Name ?? "", defId, layer, meshOrigin);
             }
 
             // Identity of a mesh resource: (definition, effective fallback
@@ -592,6 +645,24 @@ namespace OpenSkp
                     IncludeHidden = options?.IncludeHidden == true,
                 });
 
+                double rMinX = double.PositiveInfinity, rMinY = double.PositiveInfinity, rMinZ = double.PositiveInfinity;
+                double rMaxX = double.NegativeInfinity, rMaxY = double.NegativeInfinity, rMaxZ = double.NegativeInfinity;
+                foreach (var groupKv in faceGroups)
+                {
+                    var group = groupKv.Value;
+                    if (group.LocalFaces.Count == 0) continue;
+                    foreach (var v in group.LocalVerts)
+                    {
+                        double lx = v.X * InchesToM;
+                        double ly = v.Z * InchesToM;
+                        double lz = -v.Y * InchesToM;
+                        if (lx < rMinX) rMinX = lx; if (lx > rMaxX) rMaxX = lx;
+                        if (ly < rMinY) rMinY = ly; if (ly > rMaxY) rMaxY = ly;
+                        if (lz < rMinZ) rMinZ = lz; if (lz > rMaxZ) rMaxZ = lz;
+                    }
+                }
+                var resourceOrigin = SceneBuilder.ComputeMeshOriginFromBounds(rMinX, rMaxX, rMinY, rMaxY, rMinZ, rMaxZ);
+
                 var primitives = new List<LocalPrimitive>();
                 foreach (var groupKv in faceGroups)
                 {
@@ -610,12 +681,12 @@ namespace OpenSkp
                     {
                         var v = group.LocalVerts[i];
                         // Local space, so no instance matrix is applied -
-                        // only the inches->metres scale and SketchUp Z-up
-                        // -> glTF Y-up axis swap, the same fixed
-                        // conventions the baked path applies.
-                        positions[i * 3] = (float)(v.X * InchesToM);
-                        positions[i * 3 + 1] = (float)(v.Z * InchesToM);
-                        positions[i * 3 + 2] = (float)(-v.Y * InchesToM);
+                        // only the inches->metres scale, SketchUp Z-up -> glTF
+                        // Y-up axis swap, and the definition's per-mesh origin
+                        // shift when geometry sits far from the local origin.
+                        positions[i * 3] = (float)(v.X * InchesToM - resourceOrigin.X);
+                        positions[i * 3 + 1] = (float)(v.Z * InchesToM - resourceOrigin.Y);
+                        positions[i * 3 + 2] = (float)(-v.Y * InchesToM - resourceOrigin.Z);
 
                         uvs[i * 2] = (float)group.LocalUvs[i].U;
                         uvs[i * 2 + 1] = (float)group.LocalUvs[i].V;
@@ -679,8 +750,10 @@ namespace OpenSkp
                     DefinitionName = defName,
                     VariantKey = key,
                     Primitives = primitives,
+                    Origin = resourceOrigin,
                 });
                 resourceIdByKey[key] = resourceId;
+                resourceOriginById[resourceId] = resourceOrigin;
                 return resourceId;
             }
 
@@ -850,20 +923,42 @@ namespace OpenSkp
                         nodeLayer = GetFaceLayerSummary(refIdx.Value, leafDef.Builder).UniformLayer ?? lName;
                     }
 
+                    string? meshRid = refIdx.HasValue ? MeshResourceFor(refIdx.Value, instColor, lName, instMaterial) : null;
+                    (double X, double Y, double Z) meshOrigin = (meshRid != null && resourceOriginById.TryGetValue(meshRid, out var mo)) ? mo : (0.0, 0.0, 0.0);
+                    var nodeMatrix = ToGltfMatrix(inst.Matrix);
+                    if (SceneBuilder.IsNonZeroOrigin(meshOrigin))
+                    {
+                        // The resource's positions are relative to meshOrigin, so the
+                        // node translates by it before its own placement transform.
+                        // Children inherit nodeMatrix, so undo that shift on each
+                        // direct child first so nested components stay in place
+                        // (openskp#903).
+                        nodeMatrix = Mul4(nodeMatrix, Translation4(meshOrigin.X, meshOrigin.Y, meshOrigin.Z));
+                        if (children.Count > 0)
+                        {
+                            var undo = Translation4(-meshOrigin.X, -meshOrigin.Y, -meshOrigin.Z);
+                            foreach (var child in children)
+                            {
+                                child.Matrix = Mul4(undo, child.Matrix);
+                            }
+                        }
+                    }
+
                     nodes.Add(new InstancedNode
                     {
                         Name = displayName,
                         NameIsGenerated = nameIsGenerated,
                         DefinitionName = childDefName,
                         Layer = nodeLayer,
-                        Matrix = ToGltfMatrix(inst.Matrix),
+                        Matrix = nodeMatrix,
                         PositionMm = (Math.Round(itx, 2), Math.Round(ity, 2), Math.Round(itz, 2)),
                         Properties = properties,
                         AttributeDictionaries = attributeDictionaries,
                         Guid = inst.RefGuid ?? "",
                         Hidden = inst.Hidden,
-                        MeshResourceId = refIdx.HasValue ? MeshResourceFor(refIdx.Value, instColor, lName, instMaterial) : null,
-                        CurveResourceId = refIdx.HasValue ? CurveResourceFor(refIdx.Value, lName) : null,
+                        MeshResourceId = meshRid,
+                        CurveResourceId = refIdx.HasValue ? CurveResourceFor(refIdx.Value, lName, meshOrigin) : null,
+                        MeshOrigin = meshOrigin,
                         Children = children,
                     });
                 }
@@ -877,19 +972,36 @@ namespace OpenSkp
             // component/group) is kept, as the baked path keeps it: it
             // becomes the root node's own mesh resource.
             var rootMeshResourceId = MeshResourceForBuilder(parsed.Root.Builder, "ROOT_MODEL", null, null, "Layer0");
-            var rootCurveResourceId = CurveResourceForBuilder(parsed.Root.Builder, "ROOT_MODEL", null, "Layer0");
+            (double X, double Y, double Z) rootMeshOrigin = (rootMeshResourceId != null && resourceOriginById.TryGetValue(rootMeshResourceId, out var rmo))
+                ? rmo
+                : (0.0, 0.0, 0.0);
+            var rootCurveResourceId = CurveResourceForBuilder(parsed.Root.Builder, "ROOT_MODEL", null, "Layer0", rootMeshOrigin);
+            var rootMatrix = (double[])IdentityGltf.Clone();
+            if (SceneBuilder.IsNonZeroOrigin(rootMeshOrigin))
+            {
+                rootMatrix = Translation4(rootMeshOrigin.X, rootMeshOrigin.Y, rootMeshOrigin.Z);
+                if (rootChildren.Count > 0)
+                {
+                    var undo = Translation4(-rootMeshOrigin.X, -rootMeshOrigin.Y, -rootMeshOrigin.Z);
+                    foreach (var child in rootChildren)
+                    {
+                        child.Matrix = Mul4(undo, child.Matrix);
+                    }
+                }
+            }
 
             var sceneHierarchy = new InstancedNode
             {
                 Name = "ROOT",
                 DefinitionName = "ROOT_MODEL",
                 Layer = "Layer0",
-                Matrix = (double[])IdentityGltf.Clone(),
+                Matrix = rootMatrix,
                 PositionMm = (0, 0, 0),
                 Properties = new Dictionary<string, string>(),
                 Hidden = false,
                 MeshResourceId = rootMeshResourceId,
                 CurveResourceId = rootCurveResourceId,
+                MeshOrigin = rootMeshOrigin,
                 Children = rootChildren,
             };
 

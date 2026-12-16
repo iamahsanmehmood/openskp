@@ -614,9 +614,10 @@ namespace OpenSkp
                         throw new ArgumentException("DXF mesh index is outside the vertex array");
                     }
                 }
-                foreach (float coordinate in prim.Positions)
+                double[] worldPos = Scene.WorldPositions(prim);
+                foreach (double coordinate in worldPos)
                 {
-                    if (!IsFinite((double)coordinate * scale))
+                    if (!IsFinite(coordinate * scale))
                     {
                         throw new ArgumentException("DXF mesh coordinates must be finite");
                     }
@@ -692,7 +693,8 @@ namespace OpenSkp
 
                 // Polyface counts (71/72) and vertex indices (71-74) are signed
                 // 16-bit fields. Larger meshes use independent 3DFACE triangles.
-                int vCount = prim.Positions.Length / 3;
+                double[] positions = Scene.WorldPositions(prim);
+                int vCount = positions.Length / 3;
                 if (string.Equals(mode, "polyface", StringComparison.OrdinalIgnoreCase) && vCount <= 32767 && triCount <= 32767)
                 {
                     // Structure verified against real ezdxf's own
@@ -716,9 +718,9 @@ namespace OpenSkp
 
                     for (int i = 0; i < vCount; i++)
                     {
-                        string vx = ((double)prim.Positions[i * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string vy = ((double)prim.Positions[i * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string vz = ((double)prim.Positions[i * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string vx = (positions[i * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string vy = (positions[i * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string vz = (positions[i * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
                         lines.AddRange(new[]
                         {
                             "  0", "VERTEX", "  5", NextHandle(), "330", "17", "100", "AcDbEntity", "  8", lName,
@@ -754,17 +756,17 @@ namespace OpenSkp
                         int i1 = (int)prim.Indices[i * 3 + 1];
                         int i2 = (int)prim.Indices[i * 3 + 2];
 
-                        string v0x = ((double)prim.Positions[i0 * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string v0y = ((double)prim.Positions[i0 * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string v0z = ((double)prim.Positions[i0 * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v0x = (positions[i0 * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v0y = (positions[i0 * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v0z = (positions[i0 * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
 
-                        string v1x = ((double)prim.Positions[i1 * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string v1y = ((double)prim.Positions[i1 * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string v1z = ((double)prim.Positions[i1 * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v1x = (positions[i1 * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v1y = (positions[i1 * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v1z = (positions[i1 * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
 
-                        string v2x = ((double)prim.Positions[i2 * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string v2y = ((double)prim.Positions[i2 * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
-                        string v2z = ((double)prim.Positions[i2 * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v2x = (positions[i2 * 3] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v2y = (positions[i2 * 3 + 1] * scale).ToString("F6", CultureInfo.InvariantCulture);
+                        string v2z = (positions[i2 * 3 + 2] * scale).ToString("F6", CultureInfo.InvariantCulture);
 
                         lines.AddRange(new[]
                         {

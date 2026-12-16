@@ -12,7 +12,7 @@ Not on crates.io yet; depend on it by path or by git:
 
 ```toml
 [dependencies]
-openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.8.0" }
+openskp = { git = "https://github.com/iamahsanmehmood/openskp", tag = "v1.11.0" }
 ```
 
 Requires **Rust 1.88 or newer** (2021 edition; tested on `1.88` and `stable` in CI).
@@ -28,21 +28,35 @@ println!("{} {} definitions", model.version, model.definitions.len());
 
 Both containers are read: VFF (SketchUp 2021+) and the classic MFC `CArchive` (SketchUp 3–2020; see [docs/LANGUAGE_PARITY.md](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)).
 
+Section planes are in `Definition::section_planes`; `Definition::active_section_plane_id` and
+`Page::active_section_plane_id` name the one that cuts, for the model and for each scene (2021+ files).
+
+`Layer::id` is the id that `Face::layer_id`, `Edge::layer_id` and the other entities' layer ids name;
+`SkpModel::layer_by_id(id)` and `layers_by_id()` turn such an id into its layer.
+
 ## Writing, editing and code generation
 
-- `openskp::create()` returns an `SkpBuilder` for a new SketchUp 2017 (`{17.0.1}`) classic-format file from scratch.
+- `openskp::create()` returns an `SkpBuilder` for a new SketchUp 2017 (`{17.0.1}`) classic-format file from scratch,
+  scenes included (`SkpBuilder::add_scene`: camera and hidden layers).
+- `openskp::create_vff::create_vff(VffCreateOptions::default())` returns `Result<VffBuilder, SkpWriteError>` for a new SketchUp 2021+ file: faces, materials and
+  textures, tags, components, groups, curves, attribute dictionaries, texts, dimensions, guides,
+  section planes and scenes. Its empty document is built in code, and CI checks its output byte for
+  byte against Python's `create_vff()`.
 - `openskp::open_existing()` loads a classic-format file to extend it.
 - `openskp::to_rust_code()` turns a parsed model into Rust source that rebuilds it.
 
 ## Converting
 
 `to_glb` / `export_glb`, `to_instanced_glb`, `to_obj` + `to_mtl`, `to_stl_ascii` / `to_stl_binary`,
-`to_ply_ascii` / `to_ply_binary`, `to_dxf`, `to_ifc`, `to_json`, and `to_fragments`. `read_fragments`
-reads a `.frag` file back.
+`to_ply_ascii` / `to_ply_binary`, `to_dxf`, `to_ifc`, `to_json`, `to_dae` / `export_dae` (COLLADA 1.4.1),
+`to_kmz_bytes` / `export_kmz` (Google Earth KMZ, placed from the model's geo-location or a
+`GeoLocation` you pass), and `to_fragments`. `read_fragments` reads a `.frag` file back.
 
 STL contains only the front winding of each SketchUp face, including faces painted differently on
 each side; STL does not carry colour. GLB and the colour-capable OBJ, PLY, DXF, IFC and Fragments
-exports retain separately painted sides.
+exports retain separately painted sides. When drawing or reading `GlbPrimitive::positions` directly,
+add `prim.origin` (or call `openskp::world_positions(&prim)`) because meshes further than 100 m
+from the origin store `f32` positions relative to an `f64` `origin`.
 
 `build_scene` / `build_instanced_scene`, as well as `GlbOptions::new().with_textures(true)` and
 `InstancedGlbOptions::new().with_textures(true)`, bake colorized PNG textures in-tree on top of

@@ -21,7 +21,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/iamahsanmehm
 OpenSKP is an open-source, cross-platform parser for
 SketchUp binary files — reverse-engineered from both the modern **VFF
 container** (SketchUp 2021+) and the classic **MFC `CArchive`** container
-(SketchUp 4–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry,
+(SketchUp 3–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives you full programmatic access to geometry,
 materials, components, layers, and metadata, with no SketchUp installation
 and no proprietary SDK required. The same parser and export API also ship
 as first-class packages for Python, TypeScript, .NET, and Dart — see the
@@ -39,7 +39,7 @@ existing ones, checked against SketchUp's C library via
   coordinates, nested component hierarchies, layers/tags, materials,
   textures, styles, and dynamic-component attributes.
 - **Both SketchUp file generations** — modern VFF (2021+) and classic MFC
-  (SketchUp 4–2020) containers, transparently, behind one `parse()` call.
+  (SketchUp 3–2020) containers, transparently, behind one `parse()` call.
 - **Scene baking** — an opt-in `build_scene()` pass resolves the full
   placed scene graph to world-space, triangulated, export-ready geometry.
 - **Native multi-format conversion** — glTF (GLB), Wavefront OBJ/MTL, STL,
@@ -48,7 +48,8 @@ existing ones, checked against SketchUp's C library via
   privately-bundled dependencies below (miniz for ZIP, TinyGLTF for GLB,
   FlatBuffers for Fragments).
   The DXF writer is verified against real desktop AutoCAD, not just
-  lenient DXF readers.
+  lenient DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ,
+  placed on the globe from the model's own SketchUp geo-location.
 - **Write support** — build new legacy-format `.skp` files from scratch:
   geometry (including true, editable circular/arc curves, freeform
   polylines, faces with holes cut out, and non-planar auto-triangulation),
@@ -147,12 +148,22 @@ openskp::export_dxf(scene, "model.dxf");
 // IFC4 / BIM export (ISO 10303-21 STEP format)
 auto ifc_str = openskp::to_ifc(scene);
 openskp::export_ifc(scene, "model.ifc");
+
+// COLLADA 1.4.1, with textures written beside the .dae
+openskp::export_dae(scene, "model.dae");
+
+// Google Earth KMZ: placed from the model's own geo-location, or pass one
+openskp::KmzOptions kmz;
+kmz.location = openskp::GeoLocation(48.8584, 2.2945);
+openskp::export_kmz(file, "model.kmz", kmz);
 ```
 
 STL contains only the front winding of each SketchUp face, including faces
 painted differently on each side; STL does not carry colour. GLB and the
 colour-capable OBJ, PLY, DXF, IFC and Fragments exports retain separately
-painted sides.
+painted sides. When drawing or reading `GlbPrimitive::positions` directly, add
+`prim.origin` (or call `openskp::world_positions(prim)`) because meshes further
+than 100 m from the origin store float32 positions relative to a float64 `origin`.
 
 `to_glb()` returns the complete binary asset as a `ByteBuffer`.
 `export_glb()` writes those bytes to disk. `build_scene()` and

@@ -2976,7 +2976,8 @@ std::string to_dxf(const Scene& scene, double scale, const std::string& mode) {
       if (index >= prim.positions.size() / 3)
         throw std::invalid_argument("DXF mesh index is outside the vertex array");
     }
-    for (auto coordinate : prim.positions) {
+    const auto world_pos = world_positions(prim);
+    for (auto coordinate : world_pos) {
       if (!std::isfinite(coordinate * scale))
         throw std::invalid_argument("DXF mesh coordinates must be finite");
     }
@@ -3069,7 +3070,8 @@ std::string to_dxf(const Scene& scene, double scale, const std::string& mode) {
 
     // Polyface counts (71/72) and vertex indices (71-74) are signed
     // 16-bit fields. Larger meshes use independent 3DFACE triangles.
-    const size_t vert_count = prim.positions.size() / 3;
+    const auto positions = world_positions(prim);
+    const size_t vert_count = positions.size() / 3;
     if (mode == "polyface" && vert_count <= 32767 && tri_count <= 32767) {
       // Structure verified against real ezdxf's own render_polyface()
       // output byte-for-byte, not guessed: face-record VERTEX entries
@@ -3111,9 +3113,9 @@ std::string to_dxf(const Scene& scene, double scale, const std::string& mode) {
       lines.push_back(std::to_string(tri_count));
 
       for (std::size_t i = 0; i < vert_count; ++i) {
-        double vx = prim.positions[i * 3] * scale;
-        double vy = prim.positions[i * 3 + 1] * scale;
-        double vz = prim.positions[i * 3 + 2] * scale;
+        double vx = positions[i * 3] * scale;
+        double vy = positions[i * 3 + 1] * scale;
+        double vz = positions[i * 3 + 2] * scale;
         lines.push_back("  0");
         lines.push_back("VERTEX");
         lines.push_back("  5");
@@ -3190,17 +3192,17 @@ std::string to_dxf(const Scene& scene, double scale, const std::string& mode) {
       size_t i1 = prim.indices[i * 3 + 1];
       size_t i2 = prim.indices[i * 3 + 2];
 
-      std::string v0x = fmt6(prim.positions[i0 * 3] * scale);
-      std::string v0y = fmt6(prim.positions[i0 * 3 + 1] * scale);
-      std::string v0z = fmt6(prim.positions[i0 * 3 + 2] * scale);
+      std::string v0x = fmt6(positions[i0 * 3] * scale);
+      std::string v0y = fmt6(positions[i0 * 3 + 1] * scale);
+      std::string v0z = fmt6(positions[i0 * 3 + 2] * scale);
 
-      std::string v1x = fmt6(prim.positions[i1 * 3] * scale);
-      std::string v1y = fmt6(prim.positions[i1 * 3 + 1] * scale);
-      std::string v1z = fmt6(prim.positions[i1 * 3 + 2] * scale);
+      std::string v1x = fmt6(positions[i1 * 3] * scale);
+      std::string v1y = fmt6(positions[i1 * 3 + 1] * scale);
+      std::string v1z = fmt6(positions[i1 * 3 + 2] * scale);
 
-      std::string v2x = fmt6(prim.positions[i2 * 3] * scale);
-      std::string v2y = fmt6(prim.positions[i2 * 3 + 1] * scale);
-      std::string v2z = fmt6(prim.positions[i2 * 3 + 2] * scale);
+      std::string v2x = fmt6(positions[i2 * 3] * scale);
+      std::string v2y = fmt6(positions[i2 * 3 + 1] * scale);
+      std::string v2z = fmt6(positions[i2 * 3 + 2] * scale);
 
       lines.push_back("  0");
       lines.push_back("3DFACE");

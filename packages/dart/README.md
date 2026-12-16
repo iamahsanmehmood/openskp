@@ -23,7 +23,7 @@ Questions and ideas are welcome in [Discussions](https://github.com/iamahsanmehm
 OpenSKP is an open-source, cross-platform parser for
 SketchUp binary files — reverse-engineered from both the modern **VFF
 container** (SketchUp 2021+) and the classic **MFC `CArchive`** container
-(SketchUp 4–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives Dart and Flutter developers full
+(SketchUp 3–2020; see [version support](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)). It gives Dart and Flutter developers full
 programmatic access to geometry, materials, components, layers, and
 metadata, with no SketchUp installation and no proprietary SDK required.
 The same parser and export API also ship as first-class packages for
@@ -58,21 +58,23 @@ Enable mobile (iOS/Android), desktop, and web developers to parse and build 3D S
   coordinates, nested component hierarchies, layers/tags, materials,
   textures, styles, and dynamic-component attributes.
 - **Both SketchUp file generations**: modern VFF (2021+) and classic MFC
-  (SketchUp 4–2020) containers, transparently, behind one `parse()` call.
+  (SketchUp 3–2020) containers, transparently, behind one `parse()` call.
 - **Scene baking**: an opt-in `buildScene()` pass resolves the full placed
   scene graph to world-space, triangulated, export-ready geometry.
 - **Native multi-format conversion**: glTF (GLB), Wavefront OBJ/MTL, STL,
   PLY, AutoCAD DXF (3DFACE and Polyface Mesh), IFC4 (BIM/ISO 10303-21
   STEP), and JSON — all written from scratch, no third-party CAD/BIM SDK involved.
   The DXF writer is verified against real desktop AutoCAD, not just
-  lenient DXF readers.
-- **Write support**: build new legacy-format `.skp` files from scratch:
+  lenient DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ,
+  placed on the globe from the model's own SketchUp geo-location.
+- **Write support**: build new classic-format `.skp` files from scratch:
   geometry (including true, editable circular/arc curves, freeform
   polylines, faces with holes cut out, and non-planar auto-triangulation),
   materials (solid + PNG/JPEG textures), layers, nested component
-  definitions and groups, instance rotation/visibility, and custom
+  definitions and groups, instance rotation/visibility, scenes, and custom
   attribute dictionaries — or load and extend an existing file with
-  `openExisting()`. No SDK at runtime; checked byte-for-byte in CI against
+  `openExisting()`. `createVff()` writes SketchUp 2021+ files (faces, solid
+  materials, tags, components and groups so far). No SDK at runtime; checked byte-for-byte in CI against
   the SDK-validated Python writer (see
   [Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)
   and [Writing](#-writing) below).
@@ -180,6 +182,13 @@ void main() async {
   // Export to IFC4 / BIM (ISO 10303-21 STEP format)
   final ifcText = toIfc(scene);
   exportIfc(scene, 'my_model.ifc');
+
+  // Export to COLLADA 1.4.1, with textures written beside the .dae
+  exportDae(scene, 'my_model.dae');
+
+  // Export to a Google Earth KMZ - takes the SkpFile. A model geo-located in
+  // SketchUp is placed from its own location; otherwise pass one.
+  exportKmz(skpFile, 'my_model.kmz', location: GeoLocation(48.8584, 2.2945));
 }
 ```
 
@@ -241,8 +250,9 @@ component definitions with multiple instances, groups, nested
 definitions and nested group instances, per-instance rotation and
 visibility, explicit per-side texture positioning, custom key/value
 attribute dictionaries, circular faces and partial arcs, freeform
-polyline curves, faces with holes cut out, and non-planar
-auto-triangulation. `openExisting()` loads an *existing* legacy-format
+polyline curves, faces with holes cut out, non-planar
+auto-triangulation, and scenes (`addScene`: a camera and the layers it
+hides). `openExisting()` loads an *existing* legacy-format
 file and rebuilds it as a new builder, so more geometry can be added
 before saving. See [`lib/src/create.dart`](https://github.com/iamahsanmehmood/openskp/blob/main/packages/dart/lib/src/create.dart) for the
 full scope notes.
@@ -272,6 +282,29 @@ void main() {
   );
 
   builder.save('output.skp');
+}
+```
+
+### SketchUp 2021+ files
+
+`createVff()` writes the modern format instead. It covers faces and holes,
+solid materials, tags, component definitions and instances, and groups;
+textures, curves, attributes, texts, dimensions, guides, section planes and
+scenes are not in it yet, so use `create()` for those.
+
+```dart
+import 'dart:io';
+import 'package:openskp/openskp.dart';
+
+void main() {
+  final builder = createVff();
+  final red = builder.addMaterial('Red', [255, 0, 0]);
+  final roof = builder.addLayer('Roof', color: [180, 60, 40]);
+  builder.addFace(
+    [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 100.0, 0.0), (0.0, 100.0, 0.0)],
+    material: red, layer: roof,
+  );
+  File('output_2025.skp').writeAsBytesSync(builder.toBytes());
 }
 ```
 
@@ -327,7 +360,7 @@ data model (the same shape the C# port also follows):
 
 ### `Scene` & GLB Export
 - `Scene buildScene()` — Opt-in scene graph flattener; resolves nested instance transforms into world-space meshes.
-- `List<GlbPrimitive> glbPrimitives` — Triangulated mesh primitives ready for GPU upload or GLB packaging.
+- `List<GlbPrimitive> glbPrimitives` — Triangulated mesh primitives ready for GPU upload or GLB packaging. `positions` are stored in metres (Y-up) relative to `origin` (zero within 100 m); add `origin` or call `worldPositions(prim)` when drawing or reading raw positions.
 - `Map<String, MeshMetadata> meshIndex` — Metadata map describing each baked mesh primitive, keyed by the matching `GlbPrimitive.geomName`.
 - `Uint8List toGlb(Scene scene)` — Serializes a baked scene into binary glTF 2.0 (GLB) bytes.
 - `void exportGlb(Scene scene, String path)` — Exports a baked scene directly to a `.glb` file on disk.

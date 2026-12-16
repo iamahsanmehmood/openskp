@@ -635,6 +635,9 @@ export interface MeshMetadata {
   definitionName: string;
   layer: string;
   positionMm: [number, number, number];
+  /** Metres, Y-up, float64: the offset this mesh's stored positions are
+   * relative to. Add it back to get world space. See {@link GlbPrimitive.origin}. */
+  origin?: [number, number, number];
   properties: Record<string, string>;
   /** See InstanceNode.attributeDictionaries. */
   attributeDictionaries: Record<string, Record<string, string>>;
@@ -646,7 +649,8 @@ export interface MeshMetadata {
  * sharing a single resolved color from one flattened scene-graph position.
  * Ready to hand straight to a GLB/glTF exporter or any other renderer. */
 export interface GlbPrimitive {
-  /** Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up. */
+  /** Flat [x, y, z, x, y, z, ...] vertex positions, in metres, Y-up, relative to {@link origin}.
+   * Add `origin` (or call {@link worldPositions}) for world coordinates. */
   positions: Float32Array;
   /** Flat [x, y, z, ...] vertex normals, matching `positions` 1:1. */
   normals: Float32Array;
@@ -675,6 +679,67 @@ export interface GlbPrimitive {
    * front copies sit in another primitive). They exist only to show the
    * model's back face colour from behind; see {@link SkpScene.surfacePrimitives}. */
   unpaintedBack?: boolean;
+  /** Metres, Y-up, float64: the offset {@link positions} is stored relative to.
+   * Non-zero only for meshes whose bounds centre sits further than
+   * {@link MESH_ORIGIN_THRESHOLD_M} from the world origin (openskp#834). */
+  origin?: [number, number, number];
+}
+
+/** Threshold (metres) beyond which meshes are stored relative to a per-mesh
+ * float64 origin so float32 vertex buffers keep millimetre precision (openskp#834). */
+export const MESH_ORIGIN_THRESHOLD_M = 100.0;
+
+/** Round to nearest integer with ties-to-even (matching Python's `round()`), normalizing -0 to 0. */
+export function roundHalfEven(v: number): number {
+  const f = Math.floor(v);
+  const diff = v - f;
+  let r: number;
+  if (diff < 0.5) r = f;
+  else if (diff > 0.5) r = f + 1;
+  else r = f % 2 === 0 ? f : f + 1;
+  return r === 0 ? 0 : r;
+}
+
+/** Compute the float64 per-mesh origin (Y-up metres) from float64 Y-up metre vertices. */
+export function computeMeshOrigin(
+  worldVerts: readonly [number, number, number][]
+): [number, number, number] {
+  if (worldVerts.length === 0) return [0, 0, 0];
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < worldVerts.length; i++) {
+    const v = worldVerts[i];
+    if (v[0] < minX) minX = v[0];
+    if (v[0] > maxX) maxX = v[0];
+    if (v[1] < minY) minY = v[1];
+    if (v[1] > maxY) maxY = v[1];
+    if (v[2] < minZ) minZ = v[2];
+    if (v[2] > maxZ) maxZ = v[2];
+  }
+  const cx = (minX + maxX) / 2.0;
+  const cy = (minY + maxY) / 2.0;
+  const cz = (minZ + maxZ) / 2.0;
+  if (Math.max(Math.abs(cx), Math.abs(cy), Math.abs(cz)) <= MESH_ORIGIN_THRESHOLD_M) {
+    return [0, 0, 0];
+  }
+  return [roundHalfEven(cx), roundHalfEven(cy), roundHalfEven(cz)];
+}
+
+/** Return *prim*'s vertex positions with its per-mesh origin added back (float64
+ * when non-zero; returns `prim.positions` unchanged when the origin is zero). */
+export function worldPositions(prim: GlbPrimitive): Float32Array | Float64Array {
+  const origin = prim.origin;
+  if (!origin || (origin[0] === 0 && origin[1] === 0 && origin[2] === 0)) {
+    return prim.positions;
+  }
+  const [ox, oy, oz] = origin;
+  const world = new Float64Array(prim.positions.length);
+  for (let i = 0; i < prim.positions.length; i += 3) {
+    world[i] = prim.positions[i] + ox;
+    world[i + 1] = prim.positions[i + 1] + oy;
+    world[i + 2] = prim.positions[i + 2] + oz;
+  }
+  return world;
 }
 
 /**
@@ -791,18 +856,18 @@ export interface SceneOptions {
    * {@link InstancedScene.curveResources}. Face-bounding edges are already
    * represented by face triangles and are not emitted as curves regardless.
    *
-   * Off by default. Hidden faces and hidden placements are omitted by default
-   * regardless of this flag; see {@link includeHidden}.
+   * Off by default. Hidden faces, hidden loose edges, and hidden placements
+   * are omitted by default regardless of this flag; see {@link includeHidden}.
    */
   respectEdgeVisibility?: boolean;
   /**
-   * Also emit faces and (in {@link buildScene}) group/component placements
-   * carrying SketchUp's own "Hide" flag. Off by default: SketchUp does not
-   * draw them. In {@link buildInstancedScene}, hidden placements always stay
-   * in {@link InstancedScene.sceneHierarchy} with `hidden: true`, while
-   * hidden faces inside mesh resources are omitted unless `includeHidden` is
-   * `true`. Tag (layer) visibility is separate and unchanged
-   * ({@link SkpScene.layerHidden}).
+   * Also emit faces, loose edges, and (in {@link buildScene}) group/component
+   * placements carrying SketchUp's own "Hide" flag. Off by default: SketchUp
+   * does not draw them. In {@link buildInstancedScene}, hidden placements
+   * always stay in {@link InstancedScene.sceneHierarchy} with `hidden: true`,
+   * while hidden faces inside mesh resources and hidden loose edges inside
+   * curve resources are omitted unless `includeHidden` is `true`. Tag (layer)
+   * visibility is separate and unchanged ({@link SkpScene.layerHidden}).
    */
   includeHidden?: boolean;
   /**
@@ -1509,25 +1574,39 @@ export function buildSceneFromParsed(
         };
 
         const scale = 0.0254;
+        const worldVerts: [number, number, number][] = new Array(group.localVerts.length);
+        for (let i = 0; i < group.localVerts.length; i++) {
+          const pt = transformPoint(currentMatrix, group.localVerts[i]);
+          worldVerts[i] = [pt[0] * scale, pt[2] * scale, -pt[1] * scale];
+        }
+        const origin = computeMeshOrigin(worldVerts);
+        meshIndex[geomName].origin = origin;
+        const [ox, oy, oz] = origin;
+
         const positions = new Float32Array(group.localVerts.length * 3);
         const normals = new Float32Array(group.localVerts.length * 3);
         const uvs = new Float32Array(group.localVerts.length * 2);
         const vertexNormalsAccum = group.normalsAccum;
 
-        for (let i = 0; i < group.localVerts.length; i++) {
-          const v = group.localVerts[i];
-          const pt = transformPoint(currentMatrix, v);
-          positions[i * 3] = pt[0] * scale;
-          positions[i * 3 + 1] = pt[2] * scale;
-          positions[i * 3 + 2] = -pt[1] * scale;
+        const m0 = currentMatrix[0], m1 = currentMatrix[1], m2 = currentMatrix[2];
+        const m3 = currentMatrix[3], m4 = currentMatrix[4], m5 = currentMatrix[5];
+        const m6 = currentMatrix[6], m7 = currentMatrix[7], m8 = currentMatrix[8];
+        const matDet = m0 * (m4 * m8 - m5 * m7) - m1 * (m3 * m8 - m5 * m6) + m2 * (m3 * m7 - m4 * m6);
+        const mirrored = matDet < 0;
+        const normSign = mirrored ? -1 : 1;
 
-          // Read back out of the Float32Array rather than using the float64
-          // values above: bounds must describe the vertex data as STORED, so
-          // that a consumer sweeping `positions` itself gets the identical
-          // answer rather than one off by a float32 ulp.
-          const wx = positions[i * 3];
-          const wy = positions[i * 3 + 1];
-          const wz = positions[i * 3 + 2];
+        for (let i = 0; i < group.localVerts.length; i++) {
+          const w = worldVerts[i];
+          positions[i * 3] = w[0] - ox;
+          positions[i * 3 + 1] = w[1] - oy;
+          positions[i * 3 + 2] = w[2] - oz;
+
+          // Read back out of the Float32Array and add the float64 origin back:
+          // when origin is zero this is the exact Float32Array value; when
+          // non-zero it yields accurate world-space bounds.
+          const wx = positions[i * 3] + ox;
+          const wy = positions[i * 3 + 1] + oy;
+          const wz = positions[i * 3 + 2] + oz;
 
           if (wx < boundsMin[0]) boundsMin[0] = wx;
           if (wy < boundsMin[1]) boundsMin[1] = wy;
@@ -1543,9 +1622,19 @@ export function buildSceneFromParsed(
           const normLen = Math.sqrt(rawNorm[0] ** 2 + rawNorm[1] ** 2 + rawNorm[2] ** 2);
           const n = normLen > 1e-6 ? [rawNorm[0] / normLen, rawNorm[1] / normLen, rawNorm[2] / normLen] : [0, 0, 1];
 
-          const nx = currentMatrix[0] * n[0] + currentMatrix[1] * n[1] + currentMatrix[2] * n[2];
-          const ny = currentMatrix[3] * n[0] + currentMatrix[4] * n[1] + currentMatrix[5] * n[2];
-          const nz = currentMatrix[6] * n[0] + currentMatrix[7] * n[1] + currentMatrix[8] * n[2];
+          // Use the cofactor matrix signed by det(M) (inverse-transpose, matching
+          // C++ scene.cpp / Rust scene_build.rs) so non-uniformly scaled and
+          // mirrored components keep outward surface normals.
+          let nx: number, ny: number, nz: number;
+          if (matDet !== 0) {
+            nx = normSign * ((m4 * m8 - m5 * m7) * n[0] + (m5 * m6 - m3 * m8) * n[1] + (m3 * m7 - m4 * m6) * n[2]);
+            ny = normSign * ((m2 * m7 - m1 * m8) * n[0] + (m0 * m8 - m2 * m6) * n[1] + (m1 * m6 - m0 * m7) * n[2]);
+            nz = normSign * ((m1 * m5 - m2 * m4) * n[0] + (m2 * m3 - m0 * m5) * n[1] + (m0 * m4 - m1 * m3) * n[2]);
+          } else {
+            nx = m0 * n[0] + m1 * n[1] + m2 * n[2];
+            ny = m3 * n[0] + m4 * n[1] + m5 * n[2];
+            nz = m6 * n[0] + m7 * n[1] + m8 * n[2];
+          }
 
           const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
           if (l > 1e-6) {
@@ -1559,11 +1648,13 @@ export function buildSceneFromParsed(
           }
         }
 
+        // Flip triangle winding for mirrored instances (det < 0) so single-sided
+        // front faces stay CCW-outward after the transform is baked away.
         const indices = new Uint32Array(group.localFaces.length * 3);
         for (let i = 0; i < group.localFaces.length; i++) {
           indices[i * 3] = group.localFaces[i][0];
-          indices[i * 3 + 1] = group.localFaces[i][1];
-          indices[i * 3 + 2] = group.localFaces[i][2];
+          indices[i * 3 + 1] = group.localFaces[i][mirrored ? 2 : 1];
+          indices[i * 3 + 2] = group.localFaces[i][mirrored ? 1 : 2];
         }
 
         const materialIndex = getMaterialIndex(
@@ -1586,6 +1677,7 @@ export function buildSceneFromParsed(
           materialIndex,
           geomName,
           unpaintedBack: group.unpaintedBack,
+          origin,
         });
       }
     }
@@ -1593,7 +1685,7 @@ export function buildSceneFromParsed(
     if (includeCurveSets) {
       let prepared = preparedCurvesCache.get(defId);
       if (prepared === undefined) {
-        prepared = prepareDefinitionCurves(builder, layerIdToName, respectEdgeVis);
+        prepared = prepareDefinitionCurves(builder, layerIdToName, respectEdgeVis, includeHidden);
         preparedCurvesCache.set(defId, prepared);
       }
       if (prepared.runs.length > 0) {

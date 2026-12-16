@@ -1,4 +1,4 @@
-"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
+"""Command-line interface for OpenSKP (``openskp info``, ``openskp convert``, ``openskp diff``, ``openskp quantities``, ``openskp evaluate``, ``openskp scrub``, ``openskp purge``, ``openskp repair``, and ``openskp dataset``)."""
 
 from __future__ import annotations
 
@@ -14,12 +14,17 @@ from . import (
     __version__,
     dataset,
     diff,
+    evaluate_model,
     health_report,
     provenance_report,
     purge,
+    quantities,
     repair,
     scrub,
 )
+from .diff import _fmt_name
+from .face_graph import UNIT_CHOICES
+from .quantities import GROUP_BY_CHOICES
 from .scrub import ALL_SCRUB_CATEGORIES, DEFAULT_SCRUB_CATEGORIES, OPTIONAL_SCRUB_CATEGORIES
 
 SUPPORTED_FORMATS: tuple[str, ...] = (
@@ -32,6 +37,7 @@ SUPPORTED_FORMATS: tuple[str, ...] = (
     ".json",
     ".dae",
     ".kmz",
+    ".usda",
 )
 
 
@@ -99,6 +105,15 @@ def _cmd_info(args: argparse.Namespace) -> int:
         )
         return 0
 
+    # Names come from the file, so they are escaped before they reach the
+    # terminal: one holding a newline would forge an extra row in this table,
+    # and one holding an ANSI escape would drive the terminal. `diff` escapes
+    # the names it prints the same way.
+    tag_list = ", ".join(_fmt_name(name) for name in tag_names) if tag_names else "(none)"
+    material_list = (
+        ", ".join(_fmt_name(name) for name in material_names) if material_names else "(none)"
+    )
+
     rows = [
         ("File:", str(src)),
         ("Version:", model.version.strip("{}")),
@@ -108,8 +123,8 @@ def _cmd_info(args: argparse.Namespace) -> int:
         ("Faces:", str(faces_count)),
         ("Tags:", str(tags_count)),
         ("Materials:", str(materials_count)),
-        ("Tag list:", ", ".join(tag_names) if tag_names else "(none)"),
-        ("Material list:", ", ".join(material_names) if material_names else "(none)"),
+        ("Tag list:", tag_list),
+        ("Material list:", material_list),
     ]
     for label, value in rows:
         print(f"{label:<15} {value}")
@@ -142,8 +157,11 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     if ext != ".kmz" and (any(v is not None for v in geo_args) or args.heading is not None):
         print("Error: --latitude/--longitude/--heading only apply to .kmz output", file=sys.stderr)
         return 1
-    if ext != ".glb" and (args.textures or args.instanced):
-        print("Error: --textures/--instanced only apply to .glb output", file=sys.stderr)
+    if ext != ".glb" and (args.textures or args.instanced or args.single_surface):
+        print(
+            "Error: --textures/--instanced/--single-surface only apply to .glb output",
+            file=sys.stderr,
+        )
         return 1
     if (args.latitude is None) != (args.longitude is None):
         print("Error: pass both --latitude and --longitude", file=sys.stderr)
@@ -164,6 +182,10 @@ def _cmd_convert(args: argparse.Namespace) -> int:
             from .export import dae
 
             dae.export(SkpFile.open(src).build_scene(), dst)
+        elif ext == ".usda":
+            from .export import usd
+
+            usd.export(SkpFile.open(src), dst)
         elif ext == ".glb":
             from .export import glb, instanced_glb
 
@@ -172,7 +194,13 @@ def _cmd_convert(args: argparse.Namespace) -> int:
             # Metres, glTF's own unit, so any glTF reader opens the model at
             # the right size (openskp#817). The API default is still "mm".
             exporter = instanced_glb if args.instanced else glb
-            exporter.export(skp, str(dst), units="m", textures=args.textures)
+            exporter.export(
+                skp,
+                str(dst),
+                units="m",
+                textures=args.textures,
+                single_surface=args.single_surface,
+            )
         elif ext == ".json":
             from .export import json_export
 
@@ -209,6 +237,58 @@ def _cmd_diff(args: argparse.Namespace) -> int:
             args.before,
             args.after,
             tolerance=float(getattr(args, "tolerance", 1e-6)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(report.format_text())
+    return 0
+
+
+def _cmd_quantities(args: argparse.Namespace) -> int:
+    """Report face areas, solid volumes, instance counts, and edge lengths as CSV or JSON."""
+    try:
+        report = quantities(
+            args.file,
+            by=args.by,
+            include_hidden=bool(getattr(args, "include_hidden", False)),
+        )
+    except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if getattr(args, "json", False):
+        text = json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    else:
+        text = report.to_csv()
+
+    output = getattr(args, "output", None)
+    if output:
+        try:
+            pathlib.Path(output).write_text(text, encoding="utf-8", newline="")
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def _cmd_evaluate(args: argparse.Namespace) -> int:
+    """Evaluate a generated ``.skp`` model against quality checks and an optional reference."""
+    try:
+        report = evaluate_model(
+            args.file,
+            reference=getattr(args, "reference", None),
+            num_points=int(getattr(args, "points", 2048)),
+            seed=int(getattr(args, "seed", 0)),
+            include_hidden=bool(getattr(args, "include_hidden", False)),
+            units=str(getattr(args, "units", "m")),
+            f_score_threshold=getattr(args, "f_threshold", None),
         )
     except (FileNotFoundError, PermissionError, ValueError, SkpParseError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -391,6 +471,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Store each component's mesh once and place it with transforms, "
         "instead of a copy for every placement",
     )
+    gltf.add_argument(
+        "--single-surface", action="store_true",
+        help="Write each face once with the front's paint, double-sided "
+        "(front wins where front and back differ; avoids overlapping back faces in path tracers such as Blender Cycles)",
+    )
     convert_parser.set_defaults(func=_cmd_convert)
 
     diff_parser = subparsers.add_parser(
@@ -414,6 +499,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Format output as JSON",
     )
     diff_parser.set_defaults(func=_cmd_diff)
+
+    qty_parser = subparsers.add_parser(
+        "quantities",
+        help=(
+            "Compute face area, solid volume for closed groups/components, "
+            "instance counts, and edge length as CSV or JSON"
+        ),
+    )
+    qty_parser.add_argument("file", help="Path to the input .skp file")
+    qty_parser.add_argument(
+        "--by",
+        choices=GROUP_BY_CHOICES,
+        default="component",
+        help="Group quantities by tag, component, or material (default: component)",
+    )
+    qty_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON (default output is CSV)",
+    )
+    qty_parser.add_argument(
+        "-o",
+        "--output",
+        help="Optional output file path (prints to stdout when omitted)",
+    )
+    qty_parser.add_argument(
+        "--include-hidden",
+        action="store_true",
+        help="Include hidden faces, edges, and placements",
+    )
+    qty_parser.set_defaults(func=_cmd_quantities)
 
     scrub_parser = subparsers.add_parser(
         "scrub",
@@ -559,6 +675,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ds_build_parser.set_defaults(func=_cmd_dataset_build)
 
+    eval_parser = subparsers.add_parser(
+        "evaluate",
+        help=(
+            "Evaluate a generated .skp model (openability, solid counts, "
+            "component reuse, and optional reference geometry/point-cloud closeness)"
+        ),
+    )
+    eval_parser.add_argument("file", help="Path to the candidate .skp file to evaluate")
+    eval_parser.add_argument(
+        "--reference",
+        "-r",
+        default=None,
+        help="Optional path to a reference .skp file for geometry and point-cloud comparison",
+    )
+    eval_parser.add_argument(
+        "--units",
+        choices=UNIT_CHOICES,
+        default="m",
+        help="Output length unit: m (default) or in",
+    )
+    eval_parser.add_argument(
+        "--points",
+        type=int,
+        default=2048,
+        help="Point-cloud samples per model when --reference is given (default: 2048; 0 disables)",
+    )
+    eval_parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="Deterministic random seed for point-cloud sampling (default: 0)",
+    )
+    eval_parser.add_argument(
+        "--f-threshold",
+        type=float,
+        default=None,
+        help="Point-cloud F-score distance threshold in --units (default: 2%% of reference diagonal)",
+    )
+    eval_parser.add_argument(
+        "--include-hidden",
+        action="store_true",
+        help="Include faces and component/group placements marked hidden",
+    )
+    eval_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Format output as JSON",
+    )
+    eval_parser.set_defaults(func=_cmd_evaluate)
+
     return parser
 
 
@@ -571,7 +737,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         len(args_list) == 1
         and not args_list[0].startswith("-")
-        and args_list[0] not in ("info", "convert", "diff", "scrub", "purge", "repair", "dataset")
+        and args_list[0]
+        not in ("info", "convert", "diff", "quantities", "evaluate", "scrub", "purge", "repair", "dataset")
     ):
         args_list = ["info", args_list[0]]
 

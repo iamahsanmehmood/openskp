@@ -236,10 +236,11 @@ pub fn to_dae(scene: &Scene, options: &DaeOptions<'_>) -> DaeDocument {
         let has_nor = prim.normals.len() == prim.positions.len();
         let has_uv = prim.uvs.len() == 2 * count;
 
+        let positions = crate::scene::world_positions(prim);
         for i in 0..count {
-            let x = f64::from(prim.positions[3 * i]);
-            let y = f64::from(prim.positions[3 * i + 1]);
-            let z = f64::from(prim.positions[3 * i + 2]);
+            let x = positions[3 * i];
+            let y = positions[3 * i + 1];
+            let z = positions[3 * i + 2];
             group.pos.extend_from_slice(&[x, -z, y]);
 
             if has_nor {

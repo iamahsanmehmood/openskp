@@ -10,7 +10,7 @@ use super::{
 };
 use crate::model::{
     stringify_attr_dict, CoEdge, ConstructionLine, ConstructionPoint, EntityId, ParsedAttrDict,
-    ParsedAttrDictionaries, ParsedAttribute,
+    ParsedAttrDictionaries, ParsedAttribute, SectionPlane,
 };
 
 /// Depth-first search for the first node tagged `t`.
@@ -490,6 +490,35 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
                     });
                 }
             }
+        } else if tag == "5C44" {
+            // VFF CSectionPlane (pool 9313): 5D44 plane (4xf64), 5E44 name and
+            // 5F44 symbol (UTF-8), D007 drawing-element base (D307 hidden
+            // flag, D207 layer id) and its DC05 > DE05 entity id.
+            let mut sp = SectionPlane::default();
+            if let Some(p) = find_node(&e.children, "5D44") {
+                if p.payload.len() == 32 {
+                    for (i, v) in sp.plane.iter_mut().enumerate() {
+                        *v = read_f64(&p.payload, i * 8)?;
+                    }
+                }
+            }
+            if let Some(n) = find_node(&e.children, "5E44") {
+                sp.name = String::from_utf8_lossy(&n.payload).into_owned();
+            }
+            if let Some(n) = find_node(&e.children, "5F44") {
+                sp.label = String::from_utf8_lossy(&n.payload).into_owned();
+            }
+            let (layer, hidden) = guide_drawbase(e)?;
+            sp.layer = layer;
+            sp.hidden = hidden;
+            sp.id = entity_id(e)?;
+            b.section_planes.push(sp);
+        } else if tag == "9413" {
+            // The active section plane of these entities: the var-int entity
+            // id of one 5C44 plane (the VFF writer's T_ACTIVE_SECTION).
+            if !e.payload.is_empty() && e.payload.len() <= 8 {
+                b.active_section_plane_id = Some(varint_all(&e.payload)? as EntityId);
+            }
         } else if !e.children.is_empty() {
             collect_geometry(&e.children, b)?;
         }
@@ -498,6 +527,7 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
 }
 
 /// Layer ids -> names and visibility from every 993A layer-manager list.
+#[cfg(test)]
 pub fn collect_layers(
     ns: &[TlvNode],
     out: &mut BTreeMap<EntityId, String>,

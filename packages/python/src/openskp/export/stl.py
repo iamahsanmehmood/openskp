@@ -15,7 +15,7 @@ import pathlib
 import struct
 from typing import Union
 
-from ..scene import Scene
+from ..scene import Scene, world_positions
 
 
 def _calculate_normal(
@@ -51,6 +51,7 @@ def to_stl_ascii(scene: Scene, scale: float = 1.0) -> str:
     lines: list[str] = ["solid OpenSKP_Model"]
 
     for prim in scene.surface_primitives:
+        positions = world_positions(prim)
         tri_count = len(prim.indices) // 3
         back_triangles = set(prim.back_triangles)
         for i in range(tri_count):
@@ -61,19 +62,19 @@ def to_stl_ascii(scene: Scene, scale: float = 1.0) -> str:
             i2 = prim.indices[i * 3 + 2]
 
             v0 = (
-                prim.positions[i0 * 3] * scale,
-                prim.positions[i0 * 3 + 1] * scale,
-                prim.positions[i0 * 3 + 2] * scale,
+                positions[i0 * 3] * scale,
+                positions[i0 * 3 + 1] * scale,
+                positions[i0 * 3 + 2] * scale,
             )
             v1 = (
-                prim.positions[i1 * 3] * scale,
-                prim.positions[i1 * 3 + 1] * scale,
-                prim.positions[i1 * 3 + 2] * scale,
+                positions[i1 * 3] * scale,
+                positions[i1 * 3 + 1] * scale,
+                positions[i1 * 3 + 2] * scale,
             )
             v2 = (
-                prim.positions[i2 * 3] * scale,
-                prim.positions[i2 * 3 + 1] * scale,
-                prim.positions[i2 * 3 + 2] * scale,
+                positions[i2 * 3] * scale,
+                positions[i2 * 3 + 1] * scale,
+                positions[i2 * 3 + 2] * scale,
             )
 
             nx, ny, nz = _calculate_normal(v0, v1, v2)
@@ -112,6 +113,7 @@ def to_stl_binary(scene: Scene, scale: float = 1.0) -> bytes:
     chunks: list[bytes] = [header, struct.pack("<I", total_triangles)]
 
     for prim in scene.surface_primitives:
+        positions = world_positions(prim)
         tri_count = len(prim.indices) // 3
         back_triangles = set(prim.back_triangles)
         for i in range(tri_count):
@@ -122,19 +124,19 @@ def to_stl_binary(scene: Scene, scale: float = 1.0) -> bytes:
             i2 = prim.indices[i * 3 + 2]
 
             v0 = (
-                prim.positions[i0 * 3] * scale,
-                prim.positions[i0 * 3 + 1] * scale,
-                prim.positions[i0 * 3 + 2] * scale,
+                positions[i0 * 3] * scale,
+                positions[i0 * 3 + 1] * scale,
+                positions[i0 * 3 + 2] * scale,
             )
             v1 = (
-                prim.positions[i1 * 3] * scale,
-                prim.positions[i1 * 3 + 1] * scale,
-                prim.positions[i1 * 3 + 2] * scale,
+                positions[i1 * 3] * scale,
+                positions[i1 * 3 + 1] * scale,
+                positions[i1 * 3 + 2] * scale,
             )
             v2 = (
-                prim.positions[i2 * 3] * scale,
-                prim.positions[i2 * 3 + 1] * scale,
-                prim.positions[i2 * 3 + 2] * scale,
+                positions[i2 * 3] * scale,
+                positions[i2 * 3 + 1] * scale,
+                positions[i2 * 3 + 2] * scale,
             )
 
             nx, ny, nz = _calculate_normal(v0, v1, v2)

@@ -545,6 +545,9 @@ SkpModel build_model(RawParsed&&, const ParseOptions& = {});
 std::vector<Page> build_pages(const RawParsed&);
 bool is_generic_definition_name(const std::string& name);
 bool omitted_from_scene(const std::string& dict_name);
+bool is_non_zero_origin(const std::array<double, 3>& origin);
+std::array<double, 3> compute_mesh_origin_from_bounds(double min_x, double max_x, double min_y,
+                                                      double max_y, double min_z, double max_z);
 Scene build_scene_raw(RawParsed&&, const ParseOptions&);
 InstancedScene build_instanced_scene_raw(RawParsed&&, const ParseOptions&);
 std::vector<double> fold_scale(const std::vector<double>&);

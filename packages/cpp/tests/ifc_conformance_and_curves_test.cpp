@@ -217,10 +217,16 @@ TEST(IfcConformanceAndCurves, CurveSetsExportAsIfcAnnotationAndInlineIfcArcIndex
   EXPECT_NE(arc_text.find("IFCARCINDEX((1,2,3))"), std::string::npos);
   EXPECT_EQ(arc_text.find("=IFCARCINDEX("), std::string::npos);
 
-  const std::string capilla_ifc =
-      to_ifc(SkpFile::open(test::fixture("capilla_quiroz_v17.skp")).build_scene());
+  const auto capilla_skp = SkpFile::open(test::fixture("capilla_quiroz_v17.skp"));
+  const std::string capilla_ifc = to_ifc(capilla_skp.build_scene());
   assert_ids_are_dense(capilla_ifc);
-  EXPECT_EQ(count_occurrences(capilla_ifc, "=IFCANNOTATION("), 20u);
+  EXPECT_EQ(count_occurrences(capilla_ifc, "=IFCANNOTATION("), 19u);
+
+  ParseOptions capilla_inc_hidden;
+  capilla_inc_hidden.include_hidden = true;
+  const std::string capilla_ifc_all = to_ifc(capilla_skp.build_scene(capilla_inc_hidden));
+  assert_ids_are_dense(capilla_ifc_all);
+  EXPECT_EQ(count_occurrences(capilla_ifc_all, "=IFCANNOTATION("), 20u);
 
   const std::string arcs_ifc = to_ifc(SkpFile::open(test::fixture("arcs_2021.skp")).build_scene());
   assert_ids_are_dense(arcs_ifc);

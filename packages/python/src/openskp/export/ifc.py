@@ -20,7 +20,7 @@ import pathlib
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from ..scene import Scene
+from ..scene import Scene, world_positions
 
 # 1 metre = 39.37007874015748 inches (SketchUp native unit) - kept for
 # callers that want inch-scaled coordinates explicitly, but NOT the
@@ -811,8 +811,9 @@ def to_ifc(
         product_ids.append(ann_id)
 
     for prim in scene.surface_primitives:
+        positions = world_positions(prim)
         tri_count = len(prim.indices) // 3
-        v_count = len(prim.positions) // 3
+        v_count = len(positions) // 3
         if tri_count == 0 or v_count == 0:
             continue
 
@@ -844,9 +845,9 @@ def to_ifc(
         # out rotated ~90 degrees and mirrored.
         pt_coords: List[str] = []
         for i in range(v_count):
-            px = prim.positions[i * 3]
-            py = prim.positions[i * 3 + 1]
-            pz = prim.positions[i * 3 + 2]
+            px = positions[i * 3]
+            py = positions[i * 3 + 1]
+            pz = positions[i * 3 + 2]
             if not (math.isfinite(px) and math.isfinite(py) and math.isfinite(pz)):
                 raise ValueError("IFC coordinates must be finite")
             vx = _step_real(px * scale)
@@ -869,9 +870,9 @@ def to_ifc(
             _weld: Dict[Tuple[float, float, float], int] = {}
             _remap = [0] * v_count
             for i in range(v_count):
-                _key = (round(prim.positions[i * 3], 6),
-                        round(prim.positions[i * 3 + 1], 6),
-                        round(prim.positions[i * 3 + 2], 6))
+                _key = (round(positions[i * 3], 6),
+                        round(positions[i * 3 + 1], 6),
+                        round(positions[i * 3 + 2], 6))
                 _remap[i] = _weld.setdefault(_key, len(_weld))
             _edge_use: Dict[Tuple[int, int], int] = {}
             for i in range(tri_count):

@@ -32,6 +32,7 @@ set(
   legacy_text_arrows_test.cpp
   legacy_textured_colorize_test.cpp
   legacy_empty_model_test.cpp
+  legacy_def_backref_test.cpp
   legacy_image_guid_and_def_count_test.cpp
   scene_without_camera_test.cpp
   scene_capture_flags_test.cpp
@@ -71,7 +72,9 @@ set(
   pages_dimensions_test.cpp
   parser_limits_test.cpp
   parser_test.cpp
+  per_mesh_origin_test.cpp
   ply_export_test.cpp
+  polyline_speed_test.cpp
   scene_test.cpp
   stl_export_test.cpp
   text_label_leaders_test.cpp

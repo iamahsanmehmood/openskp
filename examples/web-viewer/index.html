@@ -52,6 +52,11 @@
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" class="btn-icon"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
           Upload SKP
         </button>
+
+        <button id="btn-check-clean" class="btn btn-secondary" title="Check file health, purge unused data, or repair damaged 2021+ .skp files locally in your browser">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" class="btn-icon"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+          <span>Check &amp; Clean</span>
+        </button>
         
         <!-- Export Multi-Format Dropdown -->
         <div class="dropdown" id="export-dropdown">
@@ -264,6 +269,39 @@
         <button id="btn-size-cancel" class="btn btn-secondary">Cancel</button>
         <button id="btn-size-proceed" class="btn btn-secondary">Load anyway (full features)</button>
         <button id="btn-size-wasm" class="btn btn-primary">Load fast preview (WASM)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Check & Clean Overlay (100% client-side, nothing leaves the browser) -->
+  <div id="check-clean-overlay" class="hidden" role="dialog" aria-modal="true" aria-labelledby="cc-title">
+    <div class="check-clean-modal" id="cc-modal">
+      <div class="cc-header">
+        <div>
+          <h2 id="cc-title">Check &amp; Clean</h2>
+          <p class="cc-subtitle">Runs entirely in your browser — nothing is uploaded. Small &amp; medium SketchUp 2021+ files up to <strong>50 MiB</strong>; for larger files (including &gt;4 GiB), use <code>openskp purge</code> / <code>openskp repair</code> on the command line.</p>
+        </div>
+        <button class="cc-close" id="btn-cc-close" aria-label="Close Check and Clean">
+          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+
+      <div class="cc-dropbar" id="cc-dropbar">
+        <span id="cc-file-label">No file selected yet — drop a .skp here or choose a file.</span>
+        <button id="btn-cc-pick" class="btn btn-secondary btn-sm">Choose .skp</button>
+        <input type="file" id="cc-file-input" accept=".skp" style="display: none;">
+      </div>
+
+      <div id="cc-report" class="cc-report scrollable">
+        <div class="cc-empty">Drop a SketchUp 2021+ (.skp) file to inspect archive health, repair damage, or purge unused definitions, materials, tags, folders, and styles.</div>
+      </div>
+
+      <div id="cc-feedback" class="cc-feedback hidden"></div>
+
+      <div class="cc-actions">
+        <button id="btn-cc-repair" class="btn btn-primary" disabled>Repair &amp; Download</button>
+        <button id="btn-cc-purge" class="btn btn-primary" disabled>Purge &amp; Download</button>
+        <button id="btn-cc-done" class="btn btn-secondary">Close</button>
       </div>
     </div>
   </div>

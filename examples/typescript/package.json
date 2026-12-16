@@ -10,6 +10,6 @@
     "write-vff": "node write-vff.ts"
   },
   "dependencies": {
-    "openskp": "1.8.0"
+    "openskp": "1.10.0"
   }
 }

@@ -18,6 +18,7 @@ use crate::scene::CurveArc;
 
 /// Inches to metres.
 pub const INCHES_TO_M: f64 = 0.0254;
+const EDGE_HIDDEN: i32 = 0x01;
 
 /// One chained run of loose edges: its edges in walk order, the vertex ids
 /// along it, and whether it returns to its first vertex (which is then NOT
@@ -242,13 +243,24 @@ fn order_curve(b: &GeometryBuilder, eids: &[EntityId]) -> Vec<LooseRun> {
     runs
 }
 
-/// Turns a definition's *loose* edges into polyline runs.
+/// Turns a definition's *loose* edges into polyline runs, omitting edges
+/// carrying SketchUp's own "Hide" flag.
 ///
 /// Grouping comes from the file (`edge_curves`, SketchUp's own `Edge#curve`),
 /// not from vertex adjacency: an edge with no curve is its own two-point run,
 /// and two curves touching at a vertex stay two runs. Ungrouped edges come
 /// first (in edge order), then each curve in first-seen order.
+#[cfg(test)]
 pub fn chain_loose_edges(b: &GeometryBuilder) -> Vec<LooseRun> {
+    chain_loose_edges_with_hidden(b, false)
+}
+
+/// Turns a definition's *loose* edges into polyline runs, optionally including
+/// edges carrying SketchUp's own "Hide" flag.
+pub(crate) fn chain_loose_edges_with_hidden(
+    b: &GeometryBuilder,
+    include_hidden: bool,
+) -> Vec<LooseRun> {
     let used: HashSet<EntityId> = b
         .faces
         .values()
@@ -263,6 +275,9 @@ pub fn chain_loose_edges(b: &GeometryBuilder) -> Vec<LooseRun> {
         }
         let (Some(a), Some(c)) = *pair else { continue };
         if a == c {
+            continue;
+        }
+        if !include_hidden && (b.edge_flags.get(&eid).copied().unwrap_or(0) & EDGE_HIDDEN) != 0 {
             continue;
         }
         match b.edge_curves.get(&eid).copied().filter(|&cid| cid != 0) {
@@ -290,8 +305,12 @@ pub(crate) fn index_edge_curves(b: &GeometryBuilder) -> HashMap<EntityId, usize>
     counts
 }
 
-pub(crate) fn prepare_def_curves(p: &RawParsed, b: &GeometryBuilder) -> PreparedDefCurves {
-    let raw_runs = chain_loose_edges(b);
+pub(crate) fn prepare_def_curves(
+    p: &RawParsed,
+    b: &GeometryBuilder,
+    include_hidden: bool,
+) -> PreparedDefCurves {
+    let raw_runs = chain_loose_edges_with_hidden(b, include_hidden);
     if raw_runs.is_empty() {
         return PreparedDefCurves::default();
     }
@@ -371,6 +390,7 @@ fn dist(p: &Vec3, q: &Vec3) -> f64 {
 /// run's points as the caller produced them (metres, glTF Y-up, rounded to 6
 /// places) after transforming by `matrix` (`None` = local space); the result
 /// is in the same frame. A full turn comes back as two half-turn segments.
+#[cfg(test)]
 pub fn solve_run_arc(
     b: &GeometryBuilder,
     eids: &[EntityId],

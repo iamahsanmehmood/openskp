@@ -1,5 +1,5 @@
 import { round6 } from './curves';
-import { GlbPrimitive, MeshMetadata, SkpScene } from './model';
+import { GlbPrimitive, MeshMetadata, SkpScene, worldPositions } from './model';
 import { nodeFs, nodePath } from './node-builtins';
 
 declare const process: any;
@@ -194,7 +194,8 @@ export function toDAE(scene: SkpScene, options?: DaeOptions): DaeDocument {
     if (include && !include(prim, meshIndex[prim.geomName])) {
       continue;
     }
-    const count = Math.floor(prim.positions.length / 3);
+    const pos = worldPositions(prim);
+    const count = Math.floor(pos.length / 3);
     if (!prim.indices || prim.indices.length === 0 || count === 0) {
       continue;
     }
@@ -204,7 +205,7 @@ export function toDAE(scene: SkpScene, options?: DaeOptions): DaeDocument {
       groups.set(prim.materialIndex, group);
     }
     const base = Math.floor(group.pos.length / 3);
-    const { positions: pos, normals: nor, uvs: uv } = prim;
+    const { normals: nor, uvs: uv } = prim;
     const hasNor = nor && nor.length === pos.length;
     const hasUv = uv && uv.length === 2 * count;
     for (let i = 0; i < count; i++) {

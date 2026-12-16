@@ -13,6 +13,7 @@ fn cube_scene() -> Scene {
         indices: vec![0, 1, 2],
         back_triangles: Vec::new(),
         unpainted_back: false,
+        origin: [0.0; 3],
     });
     scene
 }

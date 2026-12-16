@@ -150,6 +150,63 @@ namespace OpenSkp.Tests
             var bytes = File.ReadAllBytes(FixturePath("capilla_quiroz_v17.skp"));
             Assert.True(Legacy.IsLegacy(bytes));
         }
+
+        [Fact]
+        public void DualFaceTextureCoordsUsesFirstRecord()
+        {
+            var dualPath = Path.GetFullPath(Path.Combine(
+                AppContext.BaseDirectory, "..", "..", "..", "..", "..",
+                "python", "tests", "fixtures", "legacy_attribute_dictionaries_2017.skp"));
+            var model = SkpFile.Open(dualPath);
+            var sree = model.Definitions.Values.Single(d => d.Name == "Sree");
+
+            var face12 = sree.Faces.Values.Single(f => f.PersistentId == 44886);
+            var face4 = sree.Faces.Values.Single(f => f.PersistentId == 45773);
+
+            Assert.Single(face12.Loops);
+            Assert.Equal(12, face12.Loops[0].Count);
+            Assert.Single(face4.Loops);
+            Assert.Equal(4, face4.Loops[0].Count);
+            foreach (var face in new[] { face12, face4 })
+            {
+                Assert.True(face.Normal.HasValue);
+                Assert.InRange(Math.Abs(face.Normal!.Value.Nx), 0.0, 1e-6);
+                Assert.InRange(Math.Abs(face.Normal.Value.Ny + 1.0), 0.0, 1e-6);
+                Assert.InRange(Math.Abs(face.Normal.Value.Nz), 0.0, 1e-6);
+            }
+
+            // 12-corner face: first record starts ~(0, -0.834765), not ~(0, -0.95).
+            Assert.NotNull(face12.UvTransform);
+            Assert.NotNull(face12.UvTransformBack);
+            Assert.InRange(Math.Abs(face12.UvTransform![0]), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(face12.UvTransform[1] + 0.834765), 0.0, 1e-5);
+            Assert.InRange(Math.Abs(face12.UvTransformBack![0]), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(face12.UvTransformBack[1] + 0.834765), 0.0, 1e-5);
+            Assert.True(face12.UvProjected);
+            Assert.True(face12.UvProjectedBack);
+
+            // 4-corner face: first record has identity front (unprojected) and ~(0, -0.834765) back.
+            Assert.NotNull(face4.UvTransform);
+            Assert.NotNull(face4.UvTransformBack);
+            Assert.InRange(Math.Abs(face4.UvTransform![0] - 1.0), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(face4.UvTransform[1]), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(face4.UvTransform[4] - 1.0), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(face4.UvTransformBack![0]), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(face4.UvTransformBack[1] + 0.834765), 0.0, 1e-5);
+            Assert.False(face4.UvProjected);
+            Assert.True(face4.UvProjectedBack);
+
+            foreach (var face in sree.Faces.Values)
+            {
+                foreach (var mat in new[] { face.UvTransform, face.UvTransformBack })
+                {
+                    if (mat != null)
+                    {
+                        Assert.False(Math.Abs(mat[0]) < 1e-3 && Math.Abs(mat[1] + 0.95) < 0.02);
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>

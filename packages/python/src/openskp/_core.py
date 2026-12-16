@@ -34,6 +34,7 @@ from defusedxml.common import DefusedXmlException
 import numpy as np
 
 from .errors import SkpParseError
+from ._earcut import earcut as _pure_earcut
 from ._vff_records import decode_record as _decode_geometry_record
 from ._packed_geometry import PackedVertices, PackedEdges, PackedFaces, _PackedTable
 
@@ -43,11 +44,9 @@ except ImportError:
     # A declared dependency, but a compiled one: hosts that embed their own
     # Python (FreeCAD's bundled interpreter, for one) often can't install
     # it, and a hard top-level import made `import openskp` itself fail
-    # there - even for callers that never triangulate a face. Only
-    # triangulate_face_3d (the scene/mesh path) needs it; parsing, the
-    # loop/edge data, the writer and editor all work without. That path
-    # degrades to fan triangulation and says so once (see
-    # _warn_earcut_missing).
+    # there - even for callers that never triangulate a face. When missing,
+    # triangulate_face_3d uses the bundled pure-Python Mapbox Earcut port
+    # (openskp._earcut), keeping concave and multi-hole faces accurate.
     mapbox_earcut = None
 
 # Silent by default (standard library convention: a library never installs
@@ -1504,23 +1503,6 @@ def _merge_overlapping_hole_loops(loops, v_id_to_2d, vertices_3d, normal, u_axis
     return [loops[0]] + new_hole_loops
 
 
-_earcut_warned = False
-
-
-def _warn_earcut_missing() -> None:
-    """Say, once, that concave and holed faces are being fan-triangulated
-    because mapbox_earcut isn't importable - a fan is only correct for a
-    convex outline, so the mesh path's output quietly degrades otherwise."""
-    global _earcut_warned
-    if not _earcut_warned:
-        _earcut_warned = True
-        logger.warning(
-            "mapbox_earcut is not installed: concave and holed faces fall back to fan "
-            "triangulation, which is only correct for convex outlines. "
-            "Install it (pip install mapbox_earcut) for correct meshes."
-        )
-
-
 def _split_quad_along_02(vertices_3d, quad) -> bool:
     """Whether to split the quad along its 0-2 diagonal. A concave quad whose
     reflex corner is 1 or 3 has that diagonal outside it: triangles (0,1,2)
@@ -1640,18 +1622,25 @@ def triangulate_face_3d(vertices_3d, loops, normal):
         ring_ends = []
         for loop in loops:
             ring = loop[:-1] if len(loop) >= 2 and loop[0] == loop[-1] else loop
+            if not ring:
+                continue
             flat_v_ids.extend(ring)
             ring_ends.append(len(flat_v_ids))
 
         if len(flat_v_ids) < 3:
             return []
 
-        if mapbox_earcut is None:
-            _warn_earcut_missing()
-            raise ImportError("mapbox_earcut is not installed")
-
-        flat_coords = np.array([v_id_to_2d[v_id] for v_id in flat_v_ids], dtype=np.float64)
-        tri_indices = mapbox_earcut.triangulate_float64(flat_coords, np.array(ring_ends, dtype=np.uint32))
+        if mapbox_earcut is not None:
+            flat_coords = np.array([v_id_to_2d[v_id] for v_id in flat_v_ids], dtype=np.float64)
+            tri_indices = mapbox_earcut.triangulate_float64(
+                flat_coords, np.array(ring_ends, dtype=np.uint32)
+            )
+        else:
+            coords_2d = [
+                (float(v_id_to_2d[v_id][0]), float(v_id_to_2d[v_id][1]))
+                for v_id in flat_v_ids
+            ]
+            tri_indices = _pure_earcut(coords_2d, ring_ends[:-1])
 
         earcut_triangles = [
             [flat_v_ids[tri_indices[i]], flat_v_ids[tri_indices[i + 1]], flat_v_ids[tri_indices[i + 2]]]
@@ -1659,8 +1648,6 @@ def triangulate_face_3d(vertices_3d, loops, normal):
         ]
         if earcut_triangles:
             return earcut_triangles
-    except ImportError:
-        pass  # mapbox_earcut missing; already warned once - fan fallback below
     except Exception:
         logger.debug("earcut triangulation failed for face, falling back to fan triangulation", exc_info=True)
 
@@ -1740,8 +1727,12 @@ class _GeometryBuilder:
         self.faces = {}
         self.instances = []
         self.section_planes = []
+        # Entity id of the section plane that cuts these entities (tag 1394
+        # beside the 1393 plane pool), or None.
+        self.active_section_plane_id = None
         self.texts = []
         self.dimensions = []
+        self.unresolved_dimension_count = 0
         self.construction_lines = []
         self.construction_points = []
         self.used_material_ids = set()
@@ -1933,10 +1924,15 @@ def _parse_one_5bcc(model_dat, view, j, id2pos, inst_world):
                   if normal and len(normal) == 24 else None)
     offset_val = (struct.unpack('<d', off)[0]
                   if off and len(off) == 8 else 0.0)
+    axis_val = (
+        struct.unpack('<I', axis_bytes)[0]
+        if axis_bytes and len(axis_bytes) == 4
+        else 0
+    )
     offset_vector = None
     if (axis_bytes and len(axis_bytes) == 4
             and plane_x_val is not None and normal_val is not None):
-        axis = struct.unpack('<I', axis_bytes)[0]
+        axis = axis_val
         p_norm = plane_x_val
         p_x = normal_val
         if axis == 1:
@@ -1957,6 +1953,7 @@ def _parse_one_5bcc(model_dat, view, j, id2pos, inst_world):
         'normal': normal_val,
         'offset': offset_val,
         'offset_vector': offset_vector,
+        'axis': axis_val,
         'layer': layer,
         'material_id': material_id,
         'hidden': hidden,
@@ -2488,9 +2485,20 @@ def _vff_face_uv_point(builder, face_id, c0, c1, c2):
 
 
 _ANNOTATION_TAG_RE = re.compile(rb'\xcc\x5b|\xf0\x55')
+_UNRESOLVED_DIMENSION = object()
 
 
-def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallback_owner=None):
+def _parse_one_5bcc_resolved(
+    model_dat,
+    view,
+    j,
+    id2pos,
+    resolver,
+    owner,
+    fallback_owner=None,
+    *,
+    mark_unresolved=False,
+):
     n = len(model_dat)
     if j + 6 > n:
         return None
@@ -2508,7 +2516,7 @@ def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallba
     a = resolver.connection_point(_tlv_find(body, 0x5BCD), id2pos, owner, fallback_owner)
     b = resolver.connection_point(_tlv_find(body, 0x5BCE), id2pos, owner, fallback_owner)
     if a is None or b is None:
-        return None
+        return _UNRESOLVED_DIMENSION if mark_unresolved else None
     layer = ""
     hidden = False
     material_id = None
@@ -2539,10 +2547,15 @@ def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallba
                   if normal and len(normal) == 24 else None)
     offset_val = (struct.unpack('<d', off)[0]
                   if off and len(off) == 8 else 0.0)
+    axis_val = (
+        struct.unpack('<I', axis_bytes)[0]
+        if axis_bytes and len(axis_bytes) == 4
+        else 0
+    )
     offset_vector = None
     if (axis_bytes and len(axis_bytes) == 4
             and plane_x_val is not None and normal_val is not None):
-        axis = struct.unpack('<I', axis_bytes)[0]
+        axis = axis_val
         p_norm = plane_x_val
         p_x = normal_val
         if axis == 1:
@@ -2563,6 +2576,7 @@ def _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner, fallba
         'normal': normal_val,
         'offset': offset_val,
         'offset_vector': offset_vector,
+        'axis': axis_val,
         'layer': layer,
         'material_id': material_id,
         'hidden': hidden,
@@ -2689,8 +2703,13 @@ def _resolve_vff_annotations(
             if txt is not None:
                 target_builder.texts.append(txt)
         else:
-            dim = _parse_one_5bcc_resolved(raw, view, 0, id2pos, resolver, owner)
-            if dim is not None:
+            dim = _parse_one_5bcc_resolved(
+                raw, view, 0, id2pos, resolver, owner, mark_unresolved=True
+            )
+            if dim is _UNRESOLVED_DIMENSION:
+                target_builder.unresolved_dimension_count += 1
+                dim = None
+            elif dim is not None:
                 target_builder.dimensions.append(dim)
             if world_dimensions is not None:
                 if owner is None or not _tlv_has_nonempty_tag(raw, 6, 6 + ln, 0x53FE):
@@ -2741,8 +2760,13 @@ def _assign_vff_annotations(
             if txt is not None:
                 target_builder.texts.append(txt)
         else:
-            dim = _parse_one_5bcc_resolved(model_dat, view, j, id2pos, resolver, owner)
-            if dim is not None:
+            dim = _parse_one_5bcc_resolved(
+                model_dat, view, j, id2pos, resolver, owner, mark_unresolved=True
+            )
+            if dim is _UNRESOLVED_DIMENSION:
+                target_builder.unresolved_dimension_count += 1
+                dim = None
+            elif dim is not None:
                 target_builder.dimensions.append(dim)
             if world_dimensions is not None:
                 if owner is None or not _tlv_has_nonempty_tag(model_dat, j + 6, j + 6 + ln, 0x53FE):
@@ -2869,6 +2893,8 @@ def _parse_pages(node):
       ``Page.capture_flags``)
     * 714B — entities hidden in this page, in the runs 7150 uses
     * 7150 — layers hidden in this page: (u8 length, var-int layer id) runs
+    * 7151 — the section plane this page makes the active cut, one run in
+      the same form (empty when it makes none)
 
     Each page's 6F54 also carries its entity id (DC05 > DE05), and 6D62 next to
     6D61 holds the id of the scene selected when the model was saved.
@@ -2943,6 +2969,8 @@ def _parse_pages(node):
                         page['ortho_height'] = struct.unpack('<d', height)[0]
                 page['hidden_layer_ids'] = parse_id_runs(sub(items, 0x7150))
                 page['hidden_entity_ids'] = parse_id_runs(sub(items, 0x714B))
+                active = parse_id_runs(sub(items, 0x7151))
+                page['active_section_plane_id'] = active[0] if active else None
                 style_id_raw = sub(items, 0x714C)
                 if style_id_raw:
                     page['style_id_bytes'] = style_id_raw
@@ -3025,19 +3053,22 @@ def _tlv_flat(payload):
     return out
 
 
-def _extract_uv_transforms(dc05_payload):
-    """Per-face texture-mapping matrices from a face's DC05 entity-info blob.
+def _extract_uv_mapping(dc05_payload):
+    """Per-face texture-mapping matrices, projection flags, and 3D projection vectors.
 
-    A positioned / photo-fitted texture stores its mapping per face under
-    ``DC05 -> DD05 -> B136 -> B236 -> 1027 -> 1127 (front) / 1227 (back)
-    -> 1327 -> 1527``: a 3x3 row-major matrix of f64 that maps
-    **texture space -> face plane**; consumers invert it to get UVs
-    (see the ``Face.uv_transform`` docs in model.py for the exact recipe).
+    A positioned / photo-fitted / projected texture stores its mapping per face under
+    ``DC05 -> DD05 -> B136 -> B236 -> 1027 -> 1127 (front) / 1227 (back) -> 1327``:
+
+    * ``1427``: u32 flags (bit 1 = texture projected)
+    * ``1527``: 3x3 row-major f64 matrix (**texture space -> face plane**)
+    * ``1627``: 3D f64 projection direction vector (active when ``flags & 2``)
 
     Returns:
-        ``(front, back)`` — each a 9-tuple of floats, or ``None`` when the
-        face carries no positioned mapping on that side.
+        ``(front_mat, back_mat, front_projected, back_projected, front_proj_vec, back_proj_vec)``
     """
+    if b'\x10\x27' not in dc05_payload:
+        return None, None, False, False, None, None
+
     def _find(seq, tag):
         for t, body in seq:
             if t == tag:
@@ -3046,29 +3077,59 @@ def _extract_uv_transforms(dc05_payload):
 
     dd05 = _find(_tlv_flat(dc05_payload), 'DD05')
     if dd05 is None:
-        return None, None
+        return None, None, False, False, None, None
     b136 = _find(_tlv_flat(dd05), 'B136')
     if b136 is None:
-        return None, None
+        return None, None, False, False, None, None
     b236 = _find(_tlv_flat(b136), 'B236')
     if b236 is None:
-        return None, None
+        return None, None, False, False, None, None
     t1027 = _find(_tlv_flat(b236), '1027')
     if t1027 is None:
-        return None, None
+        return None, None, False, False, None, None
     sides = _tlv_flat(t1027)
-    result = []
+    mats = []
+    projs = []
+    pvecs = []
     for side_tag in ('1127', '1227'):
         side = _find(sides, side_tag)
         mat = None
+        projected = False
+        pvec = None
         if side is not None:
             t1327 = _find(_tlv_flat(side), '1327')
             if t1327 is not None:
-                t1527 = _find(_tlv_flat(t1327), '1527')
+                sub = _tlv_flat(t1327)
+                t1527 = _find(sub, '1527')
                 if t1527 is not None and len(t1527) == 72:
                     mat = struct.unpack('<9d', t1527)
-        result.append(mat)
-    return result[0], result[1]
+                t1427 = _find(sub, '1427')
+                flags = (
+                    struct.unpack_from('<I', t1427, 0)[0]
+                    if t1427 is not None and len(t1427) >= 4
+                    else 0
+                )
+                projected = bool(flags & 2)
+                t1627 = _find(sub, '1627')
+                if projected and t1627 is not None and len(t1627) == 24:
+                    cand = struct.unpack('<3d', t1627)
+                    if cand[0] * cand[0] + cand[1] * cand[1] + cand[2] * cand[2] > 1e-18:
+                        pvec = cand
+        mats.append(mat)
+        projs.append(projected)
+        pvecs.append(pvec)
+    return mats[0], mats[1], projs[0], projs[1], pvecs[0], pvecs[1]
+
+
+def _extract_uv_transforms(dc05_payload):
+    """Per-face texture-mapping matrices from a face's DC05 entity-info blob.
+
+    Returns:
+        ``(front, back)`` — each a 9-tuple of floats, or ``None`` when the
+        face carries no positioned mapping on that side.
+    """
+    front, back, _, _, _, _ = _extract_uv_mapping(dc05_payload)
+    return front, back
 
 
 def _node_from_dict(d):
@@ -3237,6 +3298,8 @@ def _extract_geometry_nodes(elements, builder, offset_delta: int = 0):
                             loops.append(co_edges)
                 face_mat_id = None
                 uv_front = uv_back = None
+                uv_proj_front = uv_proj_back = False
+                uv_vec_front = uv_vec_back = None
                 face_hidden = False
                 face_layer_id = None
                 face_attribute_dicts = None
@@ -3263,7 +3326,14 @@ def _extract_geometry_nodes(elements, builder, offset_delta: int = 0):
                             d207.payload, 0, len(d207.payload))
                     dc05 = _direct_child(d007.children, 'DC05')
                     if dc05 is not None:
-                        uv_front, uv_back = _extract_uv_transforms(dc05.payload)
+                        (
+                            uv_front,
+                            uv_back,
+                            uv_proj_front,
+                            uv_proj_back,
+                            uv_vec_front,
+                            uv_vec_back,
+                        ) = _extract_uv_mapping(dc05.payload)
                         # Guard TLV sub-tree parsing on the B436 dictionary-name
                         # tag bytes so faces with only an entity id or UV
                         # transform pay no extra parse cost.
@@ -3295,6 +3365,14 @@ def _extract_geometry_nodes(elements, builder, offset_delta: int = 0):
                                # D207 comment above - matches the
                                # legacy walker's face['layer'].
                                'layer': face_layer_id}
+                if uv_proj_front:
+                    face_record['uv_projected'] = True
+                if uv_proj_back:
+                    face_record['uv_projected_back'] = True
+                if uv_vec_front is not None:
+                    face_record['uv_projection'] = uv_vec_front
+                if uv_vec_back is not None:
+                    face_record['uv_projection_back'] = uv_vec_back
                 if face_attribute_dicts:
                     face_record['attribute_dictionaries'] = face_attribute_dicts
                 faces[f_id] = face_record
@@ -3483,7 +3561,15 @@ def _extract_geometry_nodes(elements, builder, offset_delta: int = 0):
                          if symbol_node is not None else '',
                 'hidden': _drawing_hidden(el),
                 'layer_id': sp_layer_id,
+                'id': _entity_id(el),
             })
+
+        elif tag == '9413':
+            # The active section plane of these entities: the var-int entity
+            # id of one 5C44 plane (the writer's T_ACTIVE_SECTION).
+            if el.payload and len(el.payload) <= 8:
+                builder.active_section_plane_id = parse_var_int(
+                    el.payload, 0, len(el.payload))
 
         elif tag == '2C4C':
             # A Curve (384A: its entity id and edge count) and, when the curve

@@ -178,6 +178,7 @@ fn definition(
         })
         .collect();
     d.section_planes = b.section_planes;
+    d.active_section_plane_id = b.active_section_plane_id;
     d.texts = b.texts;
     d.dimensions = b.dimensions;
     d.construction_lines = b.construction_lines;
@@ -233,6 +234,45 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             attribute_dictionaries,
             parsed_dictionaries,
             typed_attribute_dictionaries,
+            id: None,
+        });
+    }
+    // Each layer id onto the layer it names, as Python's model does: the
+    // first id of a layer is its `id`, and a name that only the id table
+    // knows (no colour record) still becomes a layer.
+    let default_id = p.layer_default_id;
+    let ids = layer_names
+        .iter()
+        .filter(|(&id, _)| Some(id) != default_id)
+        .chain(layer_names.iter().filter(|(&id, _)| Some(id) == default_id));
+    for (&id, name) in ids {
+        if let Some(layer) = m.layers.iter_mut().find(|l| &l.name == name) {
+            if layer.id.is_none() {
+                layer.id = Some(id);
+            }
+            continue;
+        }
+        m.layers.push(Layer {
+            name: name.clone(),
+            hidden: p.layer_hidden.get(name).copied().unwrap_or(false),
+            line_style: p.layer_line_styles.get(name).cloned().unwrap_or_default(),
+            attribute_dictionaries: p
+                .layer_attribute_dictionaries
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+            parsed_dictionaries: p
+                .layer_parsed_dictionaries
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+            typed_attribute_dictionaries: p
+                .layer_typed_dictionaries
+                .get(name)
+                .cloned()
+                .unwrap_or_default(),
+            id: Some(id),
+            ..Default::default()
         });
     }
     // Pages (saved scenes): hidden layer ids resolve to names; unknown ids
@@ -347,6 +387,7 @@ pub fn build_pages(pages: &[RawPage], layer_names: &BTreeMap<EntityId, String>) 
             hidden_entity_ids: pg.hidden_entity_ids.clone(),
             selected: pg.selected,
             capture_flags: pg.capture_flags,
+            active_section_plane_id: pg.active_section_plane_id,
         })
         .collect()
 }

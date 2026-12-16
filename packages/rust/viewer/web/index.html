@@ -334,17 +334,19 @@ async function upload({ header, bin }) {
     makeTexture(new Uint8Array(bin, t.offset, t.length), t.mime).catch(() => null)));
 
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-  const grow = (arr) => {
+  const grow = (arr, off = [0, 0, 0]) => {
     for (let i = 0; i < arr.length; i += 3) for (let k = 0; k < 3; k++) {
-      if (arr[i + k] < min[k]) min[k] = arr[i + k];
-      if (arr[i + k] > max[k]) max[k] = arr[i + k];
+      const v = arr[i + k] + off[k];
+      if (v < min[k]) min[k] = v;
+      if (v > max[k]) max[k] = v;
     }
   };
 
   const draws = header.primitives.map(p => {
     const pos = f32(p.positions, p.vertexCount * 3);
     const idx = new Uint32Array(bin, p.indices, p.indexCount);
-    grow(pos);
+    const origin = p.origin || [0, 0, 0];
+    grow(pos, origin);
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const attr = (loc, data, size) => {
@@ -366,7 +368,7 @@ async function upload({ header, bin }) {
 
     const m = header.materials[p.material] || { color: [0.8, 0.8, 0.8, 1], texture: null };
     return { vao, edgeVao, edgeCount: edges.length / 3, count: p.indexCount, layer: p.layer,
-      color: m.color, texture: m.texture == null ? null : textures[m.texture],
+      origin, color: m.color, texture: m.texture == null ? null : textures[m.texture],
       transparent: m.color[3] < 0.999, doubleSided: !!m.doubleSided };
   });
 
@@ -433,14 +435,18 @@ function render() {
   const near = Math.max(cam.dist - radius * 2, cam.dist * 0.001, 0.001);
   const far = cam.dist + radius * 2;
   const up = Math.abs(Math.cos(cam.pitch)) < 1e-4 ? [0, 0, -1] : [0, 1, 0];
-  const mvp = mul(perspective(cam.fov * Math.PI / 180, w / h, near, far), lookAt(eye, cam.target, up));
+  const proj = perspective(cam.fov * Math.PI / 180, w / h, near, far);
+  const mvp = mul(proj, lookAt(eye, cam.target, up));
+  const localView = (o) => {
+    if (o[0] === 0 && o[1] === 0 && o[2] === 0) return [mvp, eye];
+    const localEye = V.sub(eye, o);
+    return [mul(proj, lookAt(localEye, V.sub(cam.target, o), up)), localEye];
+  };
 
   const xray = document.getElementById("xray").checked;
   gl.enable(gl.DEPTH_TEST);
   gl.disable(gl.CULL_FACE);
   gl.useProgram(meshProg.p);
-  gl.uniformMatrix4fv(meshProg.u.uMvp, false, mvp);
-  gl.uniform3fv(meshProg.u.uEye, eye);
   gl.uniform1i(meshProg.u.uSampler, 0);
   gl.enable(gl.POLYGON_OFFSET_FILL);
   gl.polygonOffset(1, 1);
@@ -456,6 +462,9 @@ function render() {
       // winding, so single-sided materials must cull or the two coplanar
       // sides z-fight. X-ray shows everything.
       if (d.doubleSided || xray) gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
+      const [drawMvp, drawEye] = localView(d.origin);
+      gl.uniformMatrix4fv(meshProg.u.uMvp, false, drawMvp);
+      gl.uniform3fv(meshProg.u.uEye, drawEye);
       gl.uniform4fv(meshProg.u.uColor, d.color);
       gl.uniform1i(meshProg.u.uTex, d.texture ? 1 : 0);
       if (d.texture) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, d.texture); }
@@ -468,17 +477,18 @@ function render() {
   gl.disable(gl.POLYGON_OFFSET_FILL);
 
   gl.useProgram(lineProg.p);
-  gl.uniformMatrix4fv(lineProg.u.uMvp, false, mvp);
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   gl.uniform4fv(lineProg.u.uColor, dark ? [0.05, 0.06, 0.08, 1] : [0.1, 0.11, 0.13, 1]);
   if (document.getElementById("showEdges").checked) {
     for (const d of visible) {
       if (!d.edgeCount) continue;
+      gl.uniformMatrix4fv(lineProg.u.uMvp, false, localView(d.origin)[0]);
       gl.bindVertexArray(d.edgeVao);
       gl.drawArrays(gl.LINES, 0, d.edgeCount);
     }
   }
   if (model.lines && document.getElementById("showLines").checked) {
+    gl.uniformMatrix4fv(lineProg.u.uMvp, false, mvp);
     gl.bindVertexArray(model.lines.vao);
     for (const r of model.lines.runs) if (!hiddenLayers.has(r.layer)) gl.drawArrays(gl.LINES, r.first, r.count);
   }

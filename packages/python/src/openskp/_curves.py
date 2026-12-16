@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import _core
 
 INCHES_TO_M = 0.0254
+_EDGE_HIDDEN = 0x01
 
 
 def _order_curve(edges: Dict[Any, Any], eids: List[Any]) -> List[Tuple[List[Any], List[Any], bool]]:
@@ -75,7 +76,10 @@ def _order_curve(edges: Dict[Any, Any], eids: List[Any]) -> List[Tuple[List[Any]
     return runs
 
 
-def _chain_loose_edges(builder: Any) -> List[Tuple[List[Any], List[Any], bool]]:
+def _chain_loose_edges(
+    builder: Any,
+    include_hidden: bool = False,
+) -> List[Tuple[List[Any], List[Any], bool]]:
     """Turn a definition's *loose* edges into polyline runs.
 
     Returns ``(edge_ids, vertex_keys, closed)`` triples - vertex keys, not
@@ -116,11 +120,14 @@ def _chain_loose_edges(builder: Any) -> List[Tuple[List[Any], List[Any], bool]]:
             for co in loop:
                 used.add(co[0])
 
+    edge_flags = getattr(builder, "edge_flags", None) or {}
     loose: List[Any] = []
     for eid, pair in edges.items():
         if eid in used:
             continue
         if pair[0] is None or pair[1] is None or pair[0] == pair[1]:
+            continue
+        if not include_hidden and (edge_flags.get(eid, 0) & _EDGE_HIDDEN):
             continue
         loose.append(eid)
 
@@ -151,10 +158,11 @@ def _index_edge_curves(builder: Any) -> Dict[Any, int]:
 def _prepare_definition_curves(
     builder: Any,
     layer_id_to_name: Dict[Any, str],
+    include_hidden: bool = False,
 ) -> Tuple[List[Tuple[List[Any], List[Any], bool, Optional[str]]], Optional[Dict[Any, int]]]:
     """Chain a definition's loose edges, resolve local vertices and explicit
     edge-layer overrides, and index curve edge counts once per definition."""
-    runs = _chain_loose_edges(builder)
+    runs = _chain_loose_edges(builder, include_hidden=include_hidden)
     if not runs:
         return [], None
 

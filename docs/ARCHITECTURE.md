@@ -39,7 +39,7 @@ handles both:
 graph TD
     A[".skp file bytes"] --> B{"Header + byte\npattern detection"}
     B -->|"2021+, VFF/ZIP"| C["VFF container walker"]
-    B -->|"4-2020, MFC CArchive"| D["Legacy walker"]
+    B -->|"3-2020, MFC CArchive"| D["Legacy walker"]
     C --> E["Shared raw-parse shape\n(defs, layers, materials, styles)"]
     D --> E
     E --> F["parse() -> SkpModel\n(light, no scene resolution)"]
@@ -59,7 +59,7 @@ locate the absolute slot base, since the pre-model region's classes are
 walked opaquely) and adapts its output to the *same* shape the VFF path
 produces, so everything downstream — `parse()`, `buildScene()`, error
 handling, observability — is identical regardless of which walker ran.
-See [DEVELOPER_GUIDE.md's legacy section](DEVELOPER_GUIDE.md#legacy-format-support-sketchup-42020)
+See [DEVELOPER_GUIDE.md's legacy section](DEVELOPER_GUIDE.md#legacy-format-support-sketchup-32020)
 for what's specific to this format, and [LANGUAGE_PARITY.md § 4](LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)
 for per-version reader support.
 
@@ -155,8 +155,9 @@ slots — including widening to the format's 6-byte "big-tag" escape form
 if a shift crosses the 0x7FFE short-reference ceiling, and cascading that
 growth through any later fixed position in the same buffer.
 
-Python's `create_vff` module and TypeScript's `createVff()` write the modern
-VFF container. They build an empty SketchUp 2025 document in code
+Python's `create_vff` module, TypeScript's `createVff()`, .NET's
+`SkpCreate.NewVffFile()`, Dart's `createVff()` and Rust's `create_vff()` write
+the modern VFF container. They build an empty SketchUp 2025 document in code
 (`build_blank_vff()` / `buildBlankVff()`; a template file can be passed
 instead), parse its `model.dat` record tree, append new records to the
 model's own pools, allocate ids above the next-id counter, and repack the archive
@@ -166,7 +167,8 @@ the same TLV tags the reader documents in
 methods mirror `create()`'s names, argument order, defaults and errors, so
 one model-building function can target either writer. It covers faces,
 materials and textures, tags, definitions, instances and groups, curves,
-attributes, texts, dimensions, guides, section planes and scenes.
+attributes, texts, dimensions, guides, section planes and scenes; Dart's has
+faces, solid materials, tags, definitions, instances and groups so far.
 
 `open_existing()` takes the complementary approach for a file that
 already has real content: rather than trying to patch or append to an
@@ -209,13 +211,13 @@ platform:
 | Geometry extraction | `_core.py` | `geometry.ts` | `Geometry.cs` | `geometry.dart` | `geometry.cpp` |
 | Public model | `model.py` | `model.ts` | `Model.cs` | `model.dart` | `model.cpp` |
 | Scene baking | `scene.py` | `model.ts` | `Scene.cs` | `scene.dart` | `scene.cpp` |
-| Exporters (GLB, OBJ, STL, PLY, DXF, IFC, JSON) | `export/` | `index.ts`, `instanced-glb.ts`, `obj.ts`, `stl.ts`, `ply.ts`, `dxf.ts`, `ifc.ts` | `Glb.cs`, `InstancedGlb.cs`, `ObjExport.cs`, `StlExport.cs`, `PlyExport.cs`, `DxfExport.cs`, `IfcExport.cs`, `JsonExport.cs` | `glb.dart`, `instanced_glb.dart`, `obj_export.dart`, `stl_export.dart`, `ply_export.dart`, `dxf_export.dart`, `ifc_export.dart`, `json_export.dart` | `glb.cpp`, `instanced_glb.cpp`, `obj_export.cpp`, `stl_export.cpp`, `ply_export.cpp`, `dxf_export.cpp`, `ifc_export.cpp`, `json_export.cpp` |
+| Exporters (GLB, OBJ, STL, PLY, DXF, IFC, JSON; COLLADA and KMZ in `dae` / `kmz` files in every language) | `export/` | `index.ts`, `instanced-glb.ts`, `obj.ts`, `stl.ts`, `ply.ts`, `dxf.ts`, `ifc.ts` | `Glb.cs`, `InstancedGlb.cs`, `ObjExport.cs`, `StlExport.cs`, `PlyExport.cs`, `DxfExport.cs`, `IfcExport.cs`, `JsonExport.cs` | `glb.dart`, `instanced_glb.dart`, `obj_export.dart`, `stl_export.dart`, `ply_export.dart`, `dxf_export.dart`, `ifc_export.dart`, `json_export.dart` | `glb.cpp`, `instanced_glb.cpp`, `obj_export.cpp`, `stl_export.cpp`, `ply_export.cpp`, `dxf_export.cpp`, `ifc_export.cpp`, `json_export.cpp` |
 | Triangulation | `triangulator.py` | `triangulator.ts` | `Triangulator.cs` + `Earcut.cs` | `triangulator.dart` + `earcut.dart` | `triangulator.cpp` + `earcut.cpp` |
 | Transform math | `transforms.py` | `transforms.ts` | `Transforms.cs` | `transforms.dart` | `transforms.cpp` |
 | Errors / observability | `errors.py` / logging | `errors.ts` / `observability.ts` | `Errors.cs` / `Observability.cs` | `errors.dart` / `observability.dart` | `errors.cpp` / `observability.cpp` |
 | Public entry point | `model.py` | `index.ts` | `Parser.cs` | `parser.dart` | `parser.cpp` |
 | Writer (create new files) | `create.py` | `create.ts` | `Create.cs` | `create.dart` | `create.hpp` / `create.cpp` |
-| Writer (create VFF 2021+ files) | `create_vff.py` + `_vff_writer/` | — | — | — | — |
+| Writer (create VFF 2021+ files) | `create_vff.py` + `_vff_writer/` | `create-vff.ts` | `CreateVff.cs` + `VffWriter/` | `create_vff.dart` + `vff_writer/` | — |
 | Writer (edit existing files) | `edit.py` | `edit.ts` | `Edit.cs` | `edit.dart` | `edit.hpp` / `edit.cpp` |
 | Writer (generate rebuild code) | `codegen.py` | `codegen.ts` | `Codegen.cs` | `codegen.dart` | `codegen.hpp` / `codegen.cpp` |
 

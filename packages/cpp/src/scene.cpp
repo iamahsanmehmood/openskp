@@ -42,6 +42,57 @@ bool omitted_from_scene(const std::string& dict_name) {
   return dict_name == "dynamic_attributes" || dict_name == "SU_InstanceSet";
 }
 
+bool is_non_zero_origin(const std::array<double, 3>& origin) {
+  return origin[0] != 0.0 || origin[1] != 0.0 || origin[2] != 0.0;
+}
+
+namespace {
+double round_half_even(double v) {
+  const double lo = std::floor(v);
+  const double diff = v - lo;
+  double rounded;
+  if (diff < 0.5) {
+    rounded = lo;
+  } else if (diff > 0.5) {
+    rounded = lo + 1.0;
+  } else {
+    const double half = lo * 0.5;
+    rounded = (half == std::floor(half)) ? lo : (lo + 1.0);
+  }
+  return rounded == 0.0 ? 0.0 : rounded;
+}
+}  // namespace
+
+std::array<double, 3> compute_mesh_origin_from_bounds(double min_x, double max_x, double min_y,
+                                                      double max_y, double min_z, double max_z) {
+  if (!std::isfinite(min_x)) return {0.0, 0.0, 0.0};
+  const double cx = (min_x + max_x) * 0.5;
+  const double cy = (min_y + max_y) * 0.5;
+  const double cz = (min_z + max_z) * 0.5;
+  const double m = std::max(std::abs(cx), std::max(std::abs(cy), std::abs(cz)));
+  if (m <= kMeshOriginThresholdM) return {0.0, 0.0, 0.0};
+  return {round_half_even(cx), round_half_even(cy), round_half_even(cz)};
+}
+
+std::vector<double> world_positions(const GlbPrimitive& prim) {
+  std::vector<double> out(prim.positions.size());
+  const double ox = prim.origin[0];
+  const double oy = prim.origin[1];
+  const double oz = prim.origin[2];
+  if (ox == 0.0 && oy == 0.0 && oz == 0.0) {
+    for (std::size_t i = 0; i < prim.positions.size(); ++i) {
+      out[i] = static_cast<double>(prim.positions[i]);
+    }
+    return out;
+  }
+  for (std::size_t i = 0; i + 2 < prim.positions.size(); i += 3) {
+    out[i] = static_cast<double>(prim.positions[i]) + ox;
+    out[i + 1] = static_cast<double>(prim.positions[i + 1]) + oy;
+    out[i + 2] = static_cast<double>(prim.positions[i + 2]) + oz;
+  }
+  return out;
+}
+
 Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
   const auto style_colors = unpainted_style_colors(p, o.unpainted_faces);
   Scene scene;
@@ -132,6 +183,28 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
       if (groups.size() > 1)
         geom += "_" + std::to_string(kv.first.color[0]) + "_" + std::to_string(kv.first.color[1]) +
                 "_" + std::to_string(kv.first.color[2]) + (kv.first.double_sided ? "_ds" : "_ss");
+      std::vector<std::array<double, 3>> world_pts(g.verts.size());
+      double min_x = std::numeric_limits<double>::infinity();
+      double min_y = std::numeric_limits<double>::infinity();
+      double min_z = std::numeric_limits<double>::infinity();
+      double max_x = -std::numeric_limits<double>::infinity();
+      double max_y = -std::numeric_limits<double>::infinity();
+      double max_z = -std::numeric_limits<double>::infinity();
+      for (auto& m : g.map) {
+        auto pt = transform_point(matrix, b.vertices.at(std::get<0>(m.first)));
+        const double wx = pt[0] * .0254;
+        const double wy = pt[2] * .0254;
+        const double wz = -pt[1] * .0254;
+        world_pts[m.second] = {wx, wy, wz};
+        if (wx < min_x) min_x = wx;
+        if (wx > max_x) max_x = wx;
+        if (wy < min_y) min_y = wy;
+        if (wy > max_y) max_y = wy;
+        if (wz < min_z) min_z = wz;
+        if (wz > max_z) max_z = wz;
+      }
+      const auto origin = compute_mesh_origin_from_bounds(min_x, max_x, min_y, max_y, min_z, max_z);
+
       MeshMetadata meta;
       meta.name =
           path == "ROOT"
@@ -143,26 +216,27 @@ Scene build_scene_raw(RawParsed&& p, const ParseOptions& o) {
       meta.position_mm = {matrix.size() > 9 ? matrix[9] * 25.4 : 0,
                           matrix.size() > 10 ? matrix[10] * 25.4 : 0,
                           matrix.size() > 11 ? matrix[11] * 25.4 : 0};
+      meta.origin = origin;
       scene.mesh_index[geom] = meta;
       GlbPrimitive prim;
       prim.geom_name = geom;
       prim.unpainted_back = kv.first.unpainted_back;
       prim.back_triangles = g.back_tris;
+      prim.origin = origin;
       const auto mirrored = transform_determinant(matrix) < 0.0;
       for (auto& triangle : g.tris) {
         prim.indices.push_back(static_cast<uint32_t>(triangle[0]));
         prim.indices.push_back(static_cast<uint32_t>(triangle[mirrored ? 2 : 1]));
         prim.indices.push_back(static_cast<uint32_t>(triangle[mirrored ? 1 : 2]));
       }
+      prim.positions.resize(g.verts.size() * 3);
+      prim.normals.resize(g.verts.size() * 3);
+      prim.uvs.resize(g.verts.size() * 2);
       for (auto& m : g.map) {
-        auto pt = transform_point(matrix, b.vertices.at(std::get<0>(m.first)));
-        prim.positions.resize(g.verts.size() * 3);
-        prim.normals.resize(g.verts.size() * 3);
-        prim.uvs.resize(g.verts.size() * 2);
         auto i = m.second;
-        prim.positions[i * 3] = float(pt[0] * .0254);
-        prim.positions[i * 3 + 1] = float(pt[2] * .0254);
-        prim.positions[i * 3 + 2] = float(-pt[1] * .0254);
+        prim.positions[i * 3] = static_cast<float>(world_pts[i][0] - origin[0]);
+        prim.positions[i * 3 + 1] = static_cast<float>(world_pts[i][1] - origin[1]);
+        prim.positions[i * 3 + 2] = static_cast<float>(world_pts[i][2] - origin[2]);
         prim.uvs[i * 2] = g.uvs[i][0];
         prim.uvs[i * 2 + 1] = g.uvs[i][1];
         auto n = g.normals[m.first];

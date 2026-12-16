@@ -224,6 +224,39 @@ namespace OpenSkp
         internal const int GroupSchema = 1;
         internal const int ImageSchema = 6;
         internal const int ThumbnailSchema = 1;
+        internal const int ViewPageSchema = 13;
+        internal const uint PageCaptureAll = 0x7Fu;
+
+        // 64x32 plain light-grey RGB PNG matching Python's create._scene_thumbnail_png().
+        internal static readonly byte[] SceneThumbnailPng = new byte[]
+        {
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0x2D, 0xFF, 0xE9,
+            0xD3, 0x00, 0x00, 0x00, 0x3F, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0xED, 0xCF, 0x31, 0x0D, 0x00,
+            0x30, 0x0C, 0xC0, 0xB0, 0xF2, 0x47, 0x36, 0x58, 0x05, 0xB1, 0xC3, 0xAA, 0x14, 0x23, 0x48, 0xE6,
+            0x1D, 0x37, 0x3A, 0xE0, 0x57, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03,
+            0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03,
+            0x5A, 0x03, 0xDA, 0x02, 0x59, 0x77, 0xC1, 0x0F, 0xFB, 0x62, 0x1F, 0x32, 0x00, 0x00, 0x00, 0x00,
+            0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        };
+
+        internal static readonly byte[] SceneAxesHeader = new byte[]
+        {
+            0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x01, 0, 0, 0, 0, 0,
+        };
+
+        internal static readonly double[] SceneAxesDoubles = new double[]
+        {
+            0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,
+        };
+
+        internal static readonly byte[] SceneTailFlags = new byte[] { 0x00, 0x00, 0x01, 0x01, 0x01 };
+
+        internal static readonly byte[] StyleDeclPrefix = new byte[]
+        {
+            0xFF, 0xFF, 0x02, 0x00, 0x09, 0x00,
+            (byte)'C', (byte)'S', (byte)'k', (byte)'p', (byte)'S', (byte)'t', (byte)'y', (byte)'l', (byte)'e',
+        };
 
         internal static readonly int CCameraSlot = BlankDoc.CCameraSlot;
         internal static readonly int AttrContainerSlot = BlankDoc.AttrContainerSlot;
@@ -778,6 +811,58 @@ namespace OpenSkp
             EndAngle = endAngle;
             Radius = radius;
             NumSegments = numSegments;
+        }
+    }
+
+    internal readonly struct StoredScene
+    {
+        public readonly string Name;
+        public readonly (double X, double Y, double Z) Eye;
+        public readonly (double X, double Y, double Z) Target;
+        public readonly (double X, double Y, double Z) Up;
+        public readonly bool Perspective;
+        public readonly double Fov;
+        public readonly double OrthoHeight;
+        public readonly IReadOnlyList<int> HiddenLayers;
+
+        public StoredScene(
+            string name,
+            (double X, double Y, double Z) eye,
+            (double X, double Y, double Z) target,
+            (double X, double Y, double Z) up,
+            bool perspective,
+            double fov,
+            double orthoHeight,
+            IReadOnlyList<int> hiddenLayers)
+        {
+            Name = name;
+            Eye = eye;
+            Target = target;
+            Up = up;
+            Perspective = perspective;
+            Fov = fov;
+            OrthoHeight = orthoHeight;
+            HiddenLayers = hiddenLayers;
+        }
+    }
+
+    internal readonly struct SceneBlock
+    {
+        public readonly byte[] Data;
+        public readonly int SlotsUsed;
+        public readonly int FirstSceneSlot;
+        public readonly int StyleSlot;
+        public readonly int StyleClassSlot;
+        public readonly long NextPid;
+
+        public SceneBlock(byte[] data, int slotsUsed, int firstSceneSlot, int styleSlot, int styleClassSlot, long nextPid)
+        {
+            Data = data;
+            SlotsUsed = slotsUsed;
+            FirstSceneSlot = firstSceneSlot;
+            StyleSlot = styleSlot;
+            StyleClassSlot = styleClassSlot;
+            NextPid = nextPid;
         }
     }
 
@@ -2153,11 +2238,11 @@ namespace OpenSkp
             int n = points.Count;
             int pairCount = closed ? n : n - 1;
             var curveForSeg = new (bool IsArc, ArcCurveParams Arc, int PolyEdges, int RunId)?[pairCount];
-            if (curveParams != null || polylineNumEdges.HasValue)
+            if ((curveParams != null || polylineNumEdges.HasValue) && pairCount >= 2)
             {
                 var tempSlots = new Dictionary<(double, double, double), int>();
                 int nextTemp = -1;
-                var simEdges = new HashSet<(int, int)>(edgeRegistry.Keys);
+                var addedEdges = new HashSet<(int, int)>();
                 var segIsNew = new bool[pairCount];
                 for (int i = 0; i < pairCount; i++)
                 {
@@ -2175,7 +2260,7 @@ namespace OpenSkp
                         tempSlots[p2] = s2;
                     }
                     var ek = EdgeKeyOf(s1, s2);
-                    if (simEdges.Add(ek))
+                    if (!edgeRegistry.ContainsKey(ek) && addedEdges.Add(ek))
                     {
                         segIsNew[i] = true;
                     }
@@ -2575,6 +2660,67 @@ namespace OpenSkp
             AddF64(b);
             AddF64(c);
             AddF64(d);
+        }
+
+        internal (int FirstSceneSlot, int StyleSlot, int StyleClassSlot) WriteScenes(
+            IReadOnlyList<StoredScene> scenes,
+            byte[] rendering,
+            byte[] shadow,
+            byte[] styleObject)
+        {
+            int firstSceneSlot = 0;
+            int styleSlot = 0;
+            int styleClassSlot = 0;
+            for (int i = 0; i < scenes.Count; i++)
+            {
+                var sc = scenes[i];
+                int sceneSlot = NewOfKnownClass("CViewPage", CreateConstants.ViewPageSchema);
+                if (i == 0) firstSceneSlot = sceneSlot;
+                Preamble();
+                WriteStr(sc.Name);
+                WriteStr("");
+                AddU32(CreateConstants.PageCaptureAll);
+                AddU16((ushort)(0x8000 | CCameraSlot));
+                Alloc();
+                AddRaw(BlankDocumentBuilder.PackCameraBody(
+                    eye: sc.Eye,
+                    target: sc.Target,
+                    up: sc.Up,
+                    clipNear: 1.0,
+                    clipFar: 1000.0,
+                    perspective: sc.Perspective,
+                    fov: sc.Fov,
+                    orthoHeight: sc.OrthoHeight));
+                Null_(); // no thumbnail CDib
+                Buf.Add(0);
+                AddRaw(rendering);
+                if (i == 0)
+                {
+                    AddRaw(styleObject);
+                    styleClassSlot = Alloc();
+                    styleSlot = Alloc();
+                }
+                else
+                {
+                    Backref(styleSlot);
+                }
+                AddZeros(3);
+                AddRaw(shadow);
+                AddRaw(CreateConstants.SceneAxesHeader);
+                foreach (double v in CreateConstants.SceneAxesDoubles) AddF64(v);
+                Buf.Add(0);
+                AddU32(0); // no hidden entities
+                AddU32((uint)sc.HiddenLayers.Count);
+                foreach (int h in sc.HiddenLayers) Backref(h);
+                AddU32(0); // no section planes
+                Buf.Add(0x01);
+                AddF64(-1.0);
+                AddF64(-1.0);
+                AddRaw(CreateConstants.SceneTailFlags);
+                AddU32((uint)CreateConstants.SceneThumbnailPng.Length);
+                AddRaw(CreateConstants.SceneThumbnailPng);
+            }
+            return (firstSceneSlot, styleSlot, styleClassSlot);
         }
 
         private static IReadOnlyList<((double, double, double), (double, double))> ToPairs(IReadOnlyList<UvCorrespondence> uv)
@@ -3402,6 +3548,7 @@ namespace OpenSkp
         /// as MaterialsByName, populated automatically by AddLayer.</summary>
         public Dictionary<string, int> LayersByName { get; } = new Dictionary<string, int>();
         private int _layerCount;
+        private readonly List<StoredScene> _scenes = new List<StoredScene>();
 
         // Deferred the same way as the layer writer: component
         // definitions splice in after layers, before root-level geometry,
@@ -4843,6 +4990,178 @@ namespace OpenSkp
             AddSectionPlane(point, normal, opts.Layer, opts.Hidden, opts.Locked);
         }
 
+        /// <summary>Add a saved scene (SketchUp's Scenes tabs; a "page" in the SDK): a named camera
+        /// plus the layers (tags) it hides. Captures everything (flags <c>0x7F</c>), preserves
+        /// insertion order, and selects the first scene without changing the model start camera.</summary>
+        public void AddScene(
+            string name,
+            (double X, double Y, double Z) eye,
+            (double X, double Y, double Z) target,
+            (double X, double Y, double Z)? up = null,
+            bool perspective = true,
+            double fov = 35.0,
+            double orthoHeight = 200.0,
+            IEnumerable<int>? hiddenLayers = null)
+        {
+            if (string.IsNullOrEmpty(name))
+            {
+                throw new SkpWriteException("a scene needs a name");
+            }
+            CheckNoUnpairedSurrogate(name, "scene name");
+            if (name.Length >= 0xFF)
+            {
+                throw new SkpWriteException("scene name too long to encode (255 char limit)");
+            }
+            for (int i = 0; i < _scenes.Count; i++)
+            {
+                if (string.Equals(_scenes[i].Name, name, StringComparison.Ordinal))
+                {
+                    throw new SkpWriteException($"a scene named \"{name}\" already exists");
+                }
+            }
+            var hidden = new List<int>();
+            if (hiddenLayers != null)
+            {
+                var known = new HashSet<int>(LayersByName.Values);
+                var seen = new HashSet<int>();
+                var unknown = new List<int>();
+                foreach (int h in hiddenLayers)
+                {
+                    if (!known.Contains(h))
+                    {
+                        unknown.Add(h);
+                    }
+                    else if (seen.Add(h))
+                    {
+                        hidden.Add(h);
+                    }
+                }
+                if (unknown.Count > 0)
+                {
+                    throw new SkpWriteException(
+                        $"hidden_layers has handles AddLayer never returned: [{string.Join(", ", unknown)}]");
+                }
+            }
+            if (!CreateMath.IsFinite(eye.X) || !CreateMath.IsFinite(eye.Y) || !CreateMath.IsFinite(eye.Z) ||
+                !CreateMath.IsFinite(target.X) || !CreateMath.IsFinite(target.Y) || !CreateMath.IsFinite(target.Z) ||
+                !CreateMath.IsFinite(fov) || !CreateMath.IsFinite(orthoHeight) ||
+                (up.HasValue && (!CreateMath.IsFinite(up.Value.X) || !CreateMath.IsFinite(up.Value.Y) || !CreateMath.IsFinite(up.Value.Z))))
+            {
+                throw new SkpWriteException("scene camera values must be finite numbers");
+            }
+            double dx = target.X - eye.X, dy = target.Y - eye.Y, dz = target.Z - eye.Z;
+            double dlen = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (!(dlen > 0.0) || !CreateMath.IsFinite(dlen))
+            {
+                throw new SkpWriteException("scene camera eye and target coincide");
+            }
+            var resolvedUp = up ?? DefaultSceneUp(eye, target);
+            double ulen = Math.Sqrt(resolvedUp.X * resolvedUp.X + resolvedUp.Y * resolvedUp.Y + resolvedUp.Z * resolvedUp.Z);
+            double cx = dy * resolvedUp.Z - dz * resolvedUp.Y;
+            double cy = dz * resolvedUp.X - dx * resolvedUp.Z;
+            double cz = dx * resolvedUp.Y - dy * resolvedUp.X;
+            double clen = Math.Sqrt(cx * cx + cy * cy + cz * cz);
+            if (clen <= 1e-9 * dlen * Math.Max(ulen, 1e-300))
+            {
+                throw new SkpWriteException("scene up vector is zero or parallel to the view direction");
+            }
+            if (!(fov > 0.0 && fov < 180.0))
+            {
+                throw new SkpWriteException("scene field of view must be between 0 and 180 degrees");
+            }
+            if (!(orthoHeight > 0.0))
+            {
+                throw new SkpWriteException("scene ortho_height must be positive");
+            }
+            _scenes.Add(new StoredScene(name, eye, target, resolvedUp, perspective, fov, orthoHeight, hidden));
+        }
+
+        private static (double X, double Y, double Z) DefaultSceneUp(
+            (double X, double Y, double Z) eye,
+            (double X, double Y, double Z) target)
+        {
+            double dx = target.X - eye.X, dy = target.Y - eye.Y, dz = target.Z - eye.Z;
+            double n = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (!(n > 0.0) || !CreateMath.IsFinite(n))
+            {
+                throw new SkpWriteException("scene camera eye and target coincide");
+            }
+            dx /= n; dy /= n; dz /= n;
+            double ux = -dz * dx, uy = -dz * dy, uz = 1.0 - dz * dz;
+            double un = Math.Sqrt(ux * ux + uy * uy + uz * uz);
+            if (un < 1e-9) return (0.0, 1.0, 0.0);
+            return (ux / un, uy / un, uz / un);
+        }
+
+        private static void CheckNoUnpairedSurrogate(string text, string label)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                char ch = text[i];
+                if (char.IsHighSurrogate(ch))
+                {
+                    if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1]))
+                    {
+                        throw new SkpWriteException($"{label} is not valid text: unpaired UTF-16 surrogate");
+                    }
+                    i++;
+                }
+                else if (char.IsLowSurrogate(ch))
+                {
+                    throw new SkpWriteException($"{label} is not valid text: unpaired UTF-16 surrogate");
+                }
+            }
+        }
+
+        private static byte[] BackrefBytes(int slot)
+        {
+            if (slot < 0x7FFF)
+            {
+                return new byte[] { (byte)(slot & 0xFF), (byte)((slot >> 8) & 0xFF) };
+            }
+            uint v = (uint)slot;
+            return new byte[]
+            {
+                0xFF, 0x7F,
+                (byte)(v & 0xFF), (byte)((v >> 8) & 0xFF), (byte)((v >> 16) & 0xFF), (byte)((v >> 24) & 0xFF),
+            };
+        }
+
+        private SceneBlock SerializeScenes(int firstSlot, long nextPid, byte[] patchedPrefix, List<byte> patchedTail)
+        {
+            int roOff = _doc.RenderingOptionsOffset;
+            int roLen = _doc.RenderingOptionsLen;
+            int shOff = _doc.ShadowInfoTailRel;
+            int shLen = _doc.ShadowInfoLen;
+            int styleLen = _doc.StyleTailRefs.SelectedRef - _doc.StyleObjectTailRel;
+            if (roOff + roLen > patchedPrefix.Length || shOff + shLen > patchedTail.Count || styleLen < CreateConstants.StyleDeclPrefix.Length)
+            {
+                throw new SkpWriteException("scaffold layout not as expected for scenes");
+            }
+            var rendering = new byte[roLen];
+            Array.Copy(patchedPrefix, roOff, rendering, 0, roLen);
+            var shadow = new byte[shLen];
+            patchedTail.CopyTo(shOff, shadow, 0, shLen);
+            var styleObject = new byte[styleLen];
+            patchedTail.CopyTo(_doc.StyleObjectTailRel, styleObject, 0, styleLen);
+            for (int i = 0; i < CreateConstants.StyleDeclPrefix.Length; i++)
+            {
+                if (styleObject[i] != CreateConstants.StyleDeclPrefix[i])
+                {
+                    throw new SkpWriteException("scaffold layout not as expected for scenes");
+                }
+            }
+            var sw = new ArchiveWriter(
+                firstSlot,
+                new Dictionary<string, int>(),
+                nextPid,
+                _doc.AttrContainerSlot,
+                _doc.AttributeNamedSlot,
+                _doc.CCameraSlot);
+            var (firstSceneSlot, styleSlot, styleClassSlot) = sw.WriteScenes(_scenes, rendering, shadow, styleObject);
+            return new SceneBlock(sw.Buf.ToArray(), sw.NextSlot - firstSlot, firstSceneSlot, styleSlot, styleClassSlot, sw.NextPid);
+        }
+
         /// <summary>Return the finished file's bytes.</summary>
         public byte[] ToBytes()
         {
@@ -4869,6 +5188,7 @@ namespace OpenSkp
             int geometryInitialSlot = _scaffoldNextSlot + materialShift + layerShift + definitionShift;
             int geometryShift = _geometryWriter!.NextSlot - geometryInitialSlot;
             int newRootCount = _origRootCount + _newEntityCount;
+            int totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
 
             var outBuf = new List<byte>(_data.Length + _materialWriter.Buf.Count + (DefinitionWriter?.Buf.Count ?? 0) + _geometryWriter.Buf.Count + 256);
 
@@ -4887,9 +5207,24 @@ namespace OpenSkp
             {
                 DocumentOptionsPatching.PatchDocumentPrefix(prefix, _doc, _documentOptions);
             }
+
+            var tail = new List<byte>(_data.Length - _tailPos);
+            for (int i = _tailPos; i < _data.Length; i++) tail.Add(_data[i]);
+            if (_documentOptions != null)
+            {
+                DocumentOptionsPatching.PatchStyleItems(tail, _doc.SavedStyleItemsTailRel, _doc.StyleItemCount, _documentOptions);
+                DocumentOptionsPatching.PatchStyleItems(tail, _doc.WorkingStyleItemsTailRel, _doc.StyleItemCount, _documentOptions);
+            }
+
+            SceneBlock? sceneBlock = null;
+            if (_scenes.Count > 0)
+            {
+                sceneBlock = SerializeScenes(_scaffoldNextSlot + totalTailShift, NextPid(), prefix, tail);
+            }
+
             // The model's 64-bit next-persistent-ID counter: the next unused
             // pid after every section has allocated its entities.
-            ulong nextPid = (ulong)NextPid();
+            ulong nextPid = (ulong)(sceneBlock.HasValue ? sceneBlock.Value.NextPid : NextPid());
             for (int i = 0; i < 8; i++)
             {
                 prefix[_doc.PidCounterOffset + i] = (byte)(nextPid >> (8 * i));
@@ -4935,21 +5270,61 @@ namespace OpenSkp
             for (int i = _rootCountPos + 4; i < _tailPos; i++) outBuf.Add(_data[i]);
             outBuf.AddRange(_geometryWriter.Buf);
 
-            var tail = new List<byte>(_data.Length - _tailPos);
-            for (int i = _tailPos; i < _data.Length; i++) tail.Add(_data[i]);
-            if (_documentOptions != null)
-            {
-                DocumentOptionsPatching.PatchStyleItems(tail, _doc.SavedStyleItemsTailRel, _doc.StyleItemCount, _documentOptions);
-                DocumentOptionsPatching.PatchStyleItems(tail, _doc.WorkingStyleItemsTailRel, _doc.StyleItemCount, _documentOptions);
-            }
-            int totalTailShift = materialShift + layerShift + definitionShift + geometryShift;
             var sortedRefs = _doc.TailRefPositions.OrderBy(p => p).ToArray();
+            var shifts = new Dictionary<int, int>(sortedRefs.Length);
+            foreach (int pos in sortedRefs) shifts[pos] = totalTailShift;
+            if (sceneBlock.HasValue)
+            {
+                var sb = sceneBlock.Value;
+                foreach (int pos in _doc.FontTailRefs)
+                {
+                    shifts[pos] = (shifts.TryGetValue(pos, out int cur) ? cur : totalTailShift) + sb.SlotsUsed;
+                }
+                int s0 = _doc.StyleTailRefs.SelectedRef;
+                int s1 = _doc.StyleTailRefs.WorkingRef;
+                int scaffoldStyle = _data[_tailPos + s0] | (_data[_tailPos + s0 + 1] << 8);
+                int scaffoldClass = (_data[_tailPos + s1] | (_data[_tailPos + s1 + 1] << 8)) & 0x7FFF;
+                shifts[s0] = sb.StyleSlot - scaffoldStyle;
+                shifts[s1] = sb.StyleClassSlot - scaffoldClass;
+            }
             int growth = 0;
+            int styleStart = _doc.StyleObjectTailRel;
+            int styleEnd = 0;
             foreach (int pos in sortedRefs)
             {
-                growth += ShiftRef(tail, pos + growth, totalTailShift);
+                int here = pos + growth;
+                if (pos == _doc.StyleTailRefs.SelectedRef) styleEnd = here;
+                growth += ShiftRef(tail, here, shifts[pos]);
+                if (pos < _doc.StyleObjectTailRel) styleStart = _doc.StyleObjectTailRel + growth;
             }
-            outBuf.AddRange(tail);
+            if (sceneBlock.HasValue)
+            {
+                var sb = sceneBlock.Value;
+                int countPos = _doc.PageListTailRel + 4;
+                if (!(countPos + 6 <= styleStart && styleStart < styleEnd &&
+                      tail[styleStart] == 0xFF && tail[styleStart + 1] == 0xFF))
+                {
+                    throw new SkpWriteException("scaffold style object not where expected");
+                }
+                for (int i = 0; i < 6; i++)
+                {
+                    if (tail[countPos + i] != 0)
+                    {
+                        throw new SkpWriteException("scaffold scene list is not empty where expected");
+                    }
+                }
+                for (int i = 0; i < countPos; i++) outBuf.Add(tail[i]);
+                AppendU32(outBuf, (uint)_scenes.Count);
+                outBuf.AddRange(sb.Data);
+                outBuf.AddRange(BackrefBytes(sb.FirstSceneSlot));
+                for (int i = countPos + 6; i < styleStart; i++) outBuf.Add(tail[i]);
+                outBuf.AddRange(BackrefBytes(sb.StyleSlot));
+                for (int i = styleEnd; i < tail.Count; i++) outBuf.Add(tail[i]);
+            }
+            else
+            {
+                outBuf.AddRange(tail);
+            }
             return outBuf.ToArray();
         }
 

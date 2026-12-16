@@ -1,4 +1,4 @@
-import { SkpScene, getSurfacePrimitives } from './model';
+import { SkpScene, getSurfacePrimitives, worldPositions } from './model';
 import { nodeFs, nodePath } from './node-builtins';
 
 declare const process: any;
@@ -42,6 +42,7 @@ export function toSTLAscii(scene: SkpScene, scale = 1.0): string {
   const lines: string[] = ['solid OpenSKP_Model'];
 
   for (const prim of getSurfacePrimitives(scene)) {
+    const positions = worldPositions(prim);
     const triCount = Math.floor(prim.indices.length / 3);
     const backTriangles =
       prim.backTriangles && prim.backTriangles.length > 0
@@ -54,19 +55,19 @@ export function toSTLAscii(scene: SkpScene, scale = 1.0): string {
       const i2 = prim.indices[i * 3 + 2];
 
       const v0: [number, number, number] = [
-        prim.positions[i0 * 3] * scale,
-        prim.positions[i0 * 3 + 1] * scale,
-        prim.positions[i0 * 3 + 2] * scale,
+        positions[i0 * 3] * scale,
+        positions[i0 * 3 + 1] * scale,
+        positions[i0 * 3 + 2] * scale,
       ];
       const v1: [number, number, number] = [
-        prim.positions[i1 * 3] * scale,
-        prim.positions[i1 * 3 + 1] * scale,
-        prim.positions[i1 * 3 + 2] * scale,
+        positions[i1 * 3] * scale,
+        positions[i1 * 3 + 1] * scale,
+        positions[i1 * 3 + 2] * scale,
       ];
       const v2: [number, number, number] = [
-        prim.positions[i2 * 3] * scale,
-        prim.positions[i2 * 3 + 1] * scale,
-        prim.positions[i2 * 3 + 2] * scale,
+        positions[i2 * 3] * scale,
+        positions[i2 * 3 + 1] * scale,
+        positions[i2 * 3 + 2] * scale,
       ];
 
       const [nx, ny, nz] = calculateNormal(v0, v1, v2);
@@ -141,6 +142,7 @@ export function toSTLBinary(scene: SkpScene, scale = 1.0): Uint8Array {
   let offset = 84;
   for (let pIdx = 0; pIdx < prims.length; pIdx++) {
     const prim = prims[pIdx];
+    const positions = worldPositions(prim);
     const backSet = backSets[pIdx];
     const triCount = Math.floor(prim.indices.length / 3);
     for (let i = 0; i < triCount; i++) {
@@ -150,19 +152,19 @@ export function toSTLBinary(scene: SkpScene, scale = 1.0): Uint8Array {
       const i2 = prim.indices[i * 3 + 2];
 
       const v0: [number, number, number] = [
-        prim.positions[i0 * 3] * scale,
-        prim.positions[i0 * 3 + 1] * scale,
-        prim.positions[i0 * 3 + 2] * scale,
+        positions[i0 * 3] * scale,
+        positions[i0 * 3 + 1] * scale,
+        positions[i0 * 3 + 2] * scale,
       ];
       const v1: [number, number, number] = [
-        prim.positions[i1 * 3] * scale,
-        prim.positions[i1 * 3 + 1] * scale,
-        prim.positions[i1 * 3 + 2] * scale,
+        positions[i1 * 3] * scale,
+        positions[i1 * 3 + 1] * scale,
+        positions[i1 * 3 + 2] * scale,
       ];
       const v2: [number, number, number] = [
-        prim.positions[i2 * 3] * scale,
-        prim.positions[i2 * 3 + 1] * scale,
-        prim.positions[i2 * 3 + 2] * scale,
+        positions[i2 * 3] * scale,
+        positions[i2 * 3 + 1] * scale,
+        positions[i2 * 3 + 2] * scale,
       ];
 
       const [nx, ny, nz] = calculateNormal(v0, v1, v2);

@@ -50,12 +50,13 @@ String toPlyAscii(Scene scene) {
   buffer.writeln('end_header');
 
   for (final prim in scene.surfacePrimitives) {
+    final positions = worldPositions(prim);
     final rgba = _getMaterialRgba(scene, prim.materialIndex);
-    final vertCount = prim.positions.length ~/ 3;
+    final vertCount = positions.length ~/ 3;
     for (var i = 0; i < vertCount; i++) {
-      final px = prim.positions[i * 3].toStringAsFixed(6);
-      final py = prim.positions[i * 3 + 1].toStringAsFixed(6);
-      final pz = prim.positions[i * 3 + 2].toStringAsFixed(6);
+      final px = positions[i * 3].toStringAsFixed(6);
+      final py = positions[i * 3 + 1].toStringAsFixed(6);
+      final pz = positions[i * 3 + 2].toStringAsFixed(6);
 
       final nx = (i * 3 < prim.normals.length ? prim.normals[i * 3] : 0.0).toStringAsFixed(6);
       final ny = (i * 3 + 1 < prim.normals.length ? prim.normals[i * 3 + 1] : 0.0).toStringAsFixed(6);
@@ -127,12 +128,13 @@ Uint8List toPlyBinary(Scene scene) {
   var offset = headerBytes.length;
 
   for (final prim in scene.surfacePrimitives) {
+    final positions = worldPositions(prim);
     final rgba = _getMaterialRgba(scene, prim.materialIndex);
-    final vertCount = prim.positions.length ~/ 3;
+    final vertCount = positions.length ~/ 3;
     for (var i = 0; i < vertCount; i++) {
-      final px = prim.positions[i * 3];
-      final py = prim.positions[i * 3 + 1];
-      final pz = prim.positions[i * 3 + 2];
+      final px = positions[i * 3];
+      final py = positions[i * 3 + 1];
+      final pz = positions[i * 3 + 2];
 
       final nx = i * 3 < prim.normals.length ? prim.normals[i * 3] : 0.0;
       final ny = i * 3 + 1 < prim.normals.length ? prim.normals[i * 3 + 1] : 0.0;
