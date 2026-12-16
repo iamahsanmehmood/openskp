@@ -1292,6 +1292,8 @@ fn parse_id_runs(runs: Option<&[u8]>) -> Result<Vec<EntityId>> {
 /// * 714A > 34BC - camera (see [`parse_camera`])
 /// * 714B - entities hidden in this page: (u8 length, var-int entity id) runs
 /// * 7150 - layers hidden in this page: (u8 length, var-int layer id) runs
+/// * 7151 - the section plane this page makes the active cut, one run in the
+///   same form (empty when it makes none)
 ///
 /// Each page's 6F54 also carries its entity id (DC05 > DE05), and 6D62 next to
 /// 6D61 holds the id of the scene selected when the model was saved.
@@ -1348,6 +1350,9 @@ pub fn parse_pages(node: Option<&TlvNode>) -> Result<Vec<RawPage>> {
                 }
                 page.hidden_layer_ids = parse_id_runs(tlv_find_int(&items, 0x7150))?;
                 page.hidden_entity_ids = parse_id_runs(tlv_find_int(&items, 0x714b))?;
+                page.active_section_plane_id = parse_id_runs(tlv_find_int(&items, 0x7151))?
+                    .first()
+                    .copied();
                 // A scene that doesn't save its camera is still a scene: it
                 // keeps its name and hidden layers, eye/target/up unset.
                 pages.push(page);

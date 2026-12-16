@@ -314,6 +314,8 @@ pub struct GeometryBuilder {
     pub face_order: Vec<EntityId>,
     pub instances: Vec<RawInstance>,
     pub section_planes: Vec<SectionPlane>,
+    /// Entity id of the section plane that cuts these entities (tag 1394).
+    pub active_section_plane_id: Option<EntityId>,
     pub texts: Vec<TextEntity>,
     pub dimensions: Vec<Dimension>,
     pub construction_lines: Vec<ConstructionLine>,
@@ -424,6 +426,7 @@ pub struct RawPage {
     pub hidden_entity_ids: Vec<EntityId>,
     pub selected: bool,
     pub capture_flags: Option<u32>,
+    pub active_section_plane_id: Option<EntityId>,
 }
 
 impl Default for RawPage {
@@ -440,6 +443,7 @@ impl Default for RawPage {
             hidden_entity_ids: Vec::new(),
             selected: false,
             capture_flags: None,
+            active_section_plane_id: None,
         }
     }
 }

@@ -886,3 +886,59 @@ fn vff_doubling_chain_composes_only_referenced_path_and_caps_visits() {
     assert_eq!(last_dim.a, [8.0, 0.0, 0.0]);
     assert_eq!(last_dim.b, [13.0, 0.0, 0.0]);
 }
+
+// 7151 names the section plane a page makes the active cut, in the same
+// (u8 length, var-int id) runs as 714B; empty when it makes none. One plan per
+// floor: each scene turns on one plane and hides the others (ids and layout
+// from a user's SketchUp 2027 file).
+#[test]
+fn parse_pages_active_section_plane() {
+    fn run(id: u64) -> Vec<u8> {
+        let raw = id.to_le_bytes();
+        let n = (8 - id.leading_zeros() as usize / 8).max(1);
+        let mut out = vec![n as u8];
+        out.extend_from_slice(&raw[..n]);
+        out
+    }
+    fn scene(name: &str, hidden: &[u64], active: Option<u64>) -> Vec<u8> {
+        let hidden: Vec<u8> = hidden.iter().flat_map(|&i| run(i)).collect();
+        tlv(
+            0x7148,
+            &concat(&[
+                &tlv(0x6f54, &tlv(0x6f55, name.as_bytes())),
+                &tlv(0x7149, &0x7ffu32.to_le_bytes()),
+                &tlv(0x714b, &hidden),
+                &tlv(0x7150, &[]),
+                &tlv(0x7151, &active.map(run).unwrap_or_default()),
+            ]),
+        )
+    }
+    let (plan_0, ground, level_1, level_2) = (3313705, 5155762, 5297928, 5297929);
+    let payload = tlv(
+        0x6d60,
+        &tlv(
+            0x6d61,
+            &concat(&[
+                &scene("Szene 1", &[plan_0, level_1, level_2], Some(ground)),
+                &scene("Szene 2", &[ground, level_1, level_2], Some(plan_0)),
+                &scene("Szene 3", &[ground, level_1], Some(level_2)),
+                &scene("No cut", &[], None),
+            ]),
+        ),
+    );
+    let pages = parse_pages(Some(&page_node(payload))).unwrap();
+    let active: Vec<_> = pages.iter().map(|p| p.active_section_plane_id).collect();
+    assert_eq!(
+        active,
+        vec![
+            Some(ground as i64),
+            Some(plan_0 as i64),
+            Some(level_2 as i64),
+            None
+        ]
+    );
+    assert_eq!(
+        pages[2].hidden_entity_ids,
+        vec![ground as i64, level_1 as i64]
+    );
+}

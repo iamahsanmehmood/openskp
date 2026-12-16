@@ -178,6 +178,7 @@ fn definition(
         })
         .collect();
     d.section_planes = b.section_planes;
+    d.active_section_plane_id = b.active_section_plane_id;
     d.texts = b.texts;
     d.dimensions = b.dimensions;
     d.construction_lines = b.construction_lines;
@@ -347,6 +348,7 @@ pub fn build_pages(pages: &[RawPage], layer_names: &BTreeMap<EntityId, String>) 
             hidden_entity_ids: pg.hidden_entity_ids.clone(),
             selected: pg.selected,
             capture_flags: pg.capture_flags,
+            active_section_plane_id: pg.active_section_plane_id,
         })
         .collect()
 }
