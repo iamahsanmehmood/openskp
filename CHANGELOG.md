@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Rust: the package is on crates.io
+
+- `cargo add openskp`. 1.11.0 is its first version there; it is the same code as the other 1.11.0 packages.
+  Versions 0.1 to 0.5 of that crate name were a different project, now called skpwright.
+
 ## [1.11.0] — 2026-12-16 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.10.0):

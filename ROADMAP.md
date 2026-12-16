@@ -14,8 +14,7 @@ currently supports).
 
 ## Where each language stands
 
-All 5 published languages ship **1.11.0**, and a sixth package, Rust
-(`packages/rust`), carries **1.11.0** in the repository (not on crates.io yet).
+All 6 languages ship **1.11.0**.
 See [CHANGELOG.md](CHANGELOG.md) for what shipped and
 [`docs/LANGUAGE_PARITY.md`](docs/LANGUAGE_PARITY.md) for the full six-language
 matrix.
@@ -27,7 +26,7 @@ matrix.
 | .NET | [1.11.0 on NuGet](https://www.nuget.org/packages/OpenSkp) | Full 1.11.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`SkpCreate.NewVffFile()`), except the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
 | Dart | [1.11.0 on pub.dev](https://pub.dev/packages/openskp) | Full 1.11.0 reader, scene, writer, and exporter parity plus the core of the 2021+ VFF writer (`createVff`) (`openskp_fragments` remains git/path-only) — see [Cross-language porting backlog](#cross-language-porting-backlog) |
 | C++ | [1.11.0 on GitHub releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | Full 1.11.0 reader, scene, writer, and exporter parity plus `Definition::no_scale_mask` and classic `set_camera`; missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
-| Rust | `1.11.0` in `packages/rust` *(not on crates.io)* | Full 1.11.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`create_vff()`) and `Definition::no_scale_mask`; missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
+| Rust | [1.11.0 on crates.io](https://crates.io/crates/openskp) | Full 1.11.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`create_vff()`) and `Definition::no_scale_mask`; missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
 
 Each published language is released independently — see
 [CONTRIBUTING.md § Releasing](CONTRIBUTING.md#releasing-maintainers) for
