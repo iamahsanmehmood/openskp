@@ -64,8 +64,8 @@ Python writer (see [Writing](#-writing) below and
   polylines, faces with holes cut out, and non-planar auto-triangulation),
   materials (solid + PNG/JPEG textures with positioned UVs), layers/tags, nested
   component definitions and groups, instance rotation/visibility, annotations
-  (texts, dimensions, construction lines/points, section planes), camera/scenes
-  (in VFF), and custom attribute dictionaries — or load and extend an existing
+  (texts, dimensions, construction lines/points, section planes), scenes,
+  the start camera (in VFF), and custom attribute dictionaries — or load and extend an existing
   classic file with `SkpEdit.OpenExisting()` or an existing 2021+ VFF file with
   `SkpCreate.NewVffFile(templatePath)`. No SDK at runtime; checked byte-for-byte
   in CI against the SDK-validated Python writer (see

@@ -69,8 +69,8 @@ Python writer (see [Writing](#writing) below and
   curves, freeform polylines, faces with holes cut out, and non-planar
   auto-triangulation), materials (solid + PNG/JPEG textures), layers/tags,
   nested component definitions and groups, instance rotation/visibility,
-  annotations (texts, linear dimensions, guides, and section planes), scenes
-  and camera (`createVff()`), and custom attribute dictionaries — or load and
+  annotations (texts, linear dimensions, guides, and section planes), scenes,
+  the start camera (`createVff()`), and custom attribute dictionaries — or load and
   extend an existing classic file with `openExisting()` or a 2021+ VFF file
   with `createVff(template)`. No SDK or bundled `.skp` template at runtime;
   checked byte-for-byte in CI against the SDK-validated C++ and Python writers
@@ -452,7 +452,7 @@ generations — with zero bundled `.skp` templates or native SDK dependencies:
   release, verified byte-identical to C++ and Python in CI.
 - **`createVff()`** builds a **SketchUp 2021+ (`{25.0.571}`)** modern VFF
   (ZIP + TLV) file in code (`buildBlankVff()`), supporting the same model-building
-  API plus `setCamera()`, `addScene()` (with `hiddenLayers`), built-in PNG and
+  API (`addScene()` with `hiddenLayers` included) plus `setCamera()`, built-in PNG and
   JPEG textured-material average colour decoding, section-plane `name`/`symbol`/`active`,
   extending an existing VFF `.skp` template (`createVff(template)`), and VFF
   header integrity verification (`checkIntegrity()`), verified entry-by-entry

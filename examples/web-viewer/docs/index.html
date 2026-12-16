@@ -603,7 +603,7 @@ with builder.add_component_definition("Chair", attributes={"sku": "CH-100", "pri
           <tr><td>Custom attributes on definitions/instances/faces</td><td><span class="yes">✓</span></td></tr>
           <tr><td>Attributes on groups</td><td><span class="yes">✓</span></td></tr>
           <tr><td>Texts, dimensions, section planes, construction lines and points</td><td><span class="yes">✓</span></td></tr>
-          <tr><td>SketchUp 2021+ format output</td><td><span class="yes">✓</span> <code>create_vff()</code> in Python and Rust, <code>createVff()</code> in TypeScript, <code>SkpCreate.NewVffFile()</code> in .NET; <code>create()</code> writes the classic format in every language</td></tr>
+          <tr><td>SketchUp 2021+ format output</td><td><span class="yes">✓</span> <code>create_vff()</code> in Python and Rust, <code>createVff()</code> in TypeScript, <code>SkpCreate.NewVffFile()</code> in .NET; Dart's <code>createVff()</code> has the core of it; <code>create()</code> writes the classic format in every language</td></tr>
         </tbody>
       </table>
       </div>
@@ -1138,12 +1138,12 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
       <table class="doc-table">
         <thead><tr><th>Language</th><th>Registry</th><th>Version</th></tr></thead>
         <tbody>
-          <tr><td>🐍 Python</td><td><a href="https://pypi.org/project/openskp/" target="_blank" rel="noopener">PyPI</a></td><td>1.10.0</td></tr>
-          <tr><td>📘 TypeScript</td><td><a href="https://www.npmjs.com/package/openskp" target="_blank" rel="noopener">npm</a></td><td>1.10.0</td></tr>
-          <tr><td>🚀 .NET</td><td><a href="https://www.nuget.org/packages/OpenSkp" target="_blank" rel="noopener">NuGet</a></td><td>1.10.0</td></tr>
-          <tr><td>🎯 Dart</td><td><a href="https://pub.dev/packages/openskp" target="_blank" rel="noopener">pub.dev</a></td><td>1.10.0</td></tr>
-          <tr><td>⚙️ C++</td><td><a href="https://github.com/iamahsanmehmood/openskp/releases?q=cpp-" target="_blank" rel="noopener">GitHub Releases</a></td><td>1.10.0</td></tr>
-          <tr><td>🦀 Rust</td><td><a href="https://github.com/iamahsanmehmood/openskp/tree/main/packages/rust" target="_blank" rel="noopener">git tag <code>v1.10.0</code></a> (not on crates.io yet)</td><td>1.10.0</td></tr>
+          <tr><td>🐍 Python</td><td><a href="https://pypi.org/project/openskp/" target="_blank" rel="noopener">PyPI</a></td><td>1.11.0</td></tr>
+          <tr><td>📘 TypeScript</td><td><a href="https://www.npmjs.com/package/openskp" target="_blank" rel="noopener">npm</a></td><td>1.11.0</td></tr>
+          <tr><td>🚀 .NET</td><td><a href="https://www.nuget.org/packages/OpenSkp" target="_blank" rel="noopener">NuGet</a></td><td>1.11.0</td></tr>
+          <tr><td>🎯 Dart</td><td><a href="https://pub.dev/packages/openskp" target="_blank" rel="noopener">pub.dev</a></td><td>1.11.0</td></tr>
+          <tr><td>⚙️ C++</td><td><a href="https://github.com/iamahsanmehmood/openskp/releases?q=cpp-" target="_blank" rel="noopener">GitHub Releases</a></td><td>1.11.0</td></tr>
+          <tr><td>🦀 Rust</td><td><a href="https://github.com/iamahsanmehmood/openskp/tree/main/packages/rust" target="_blank" rel="noopener">git tag <code>v1.11.0</code></a> (not on crates.io yet)</td><td>1.11.0</td></tr>
         </tbody>
       </table>
       </div>
@@ -1154,7 +1154,7 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
   <div class="fn-block">
     <div class="fn-head"><div><div class="fn-name">Full feature matrix</div></div></div>
     <div class="fn-body">
-      <div class="fn-desc">✅ in 1.10.0 &middot; 🔶 partial, see the cell &middot; ❌ not yet ported. Rust is in the repository at the same version and is used by git tag.</div>
+      <div class="fn-desc">✅ in 1.11.0 &middot; 🔶 partial, see the cell &middot; ❌ not yet ported. Rust is in the repository at the same version and is used by git tag.</div>
       <div class="tblwrap">
       <table class="doc-table">
         <thead><tr><th>Feature</th><th>Python</th><th>TypeScript</th><th>.NET</th><th>Dart</th><th>C++</th><th>Rust</th></tr></thead>
@@ -1171,8 +1171,8 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
           <tr><td>Loose-edge curves (structural framing)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Writer (<code>create()</code>): materials, tags, definitions, groups, faces, curves, images</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Writer: texts, dimensions, section planes, construction geometry</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
-          <tr><td>Writer for 2021+ files (<code>create_vff()</code> / <code>createVff()</code> / <code>NewVffFile()</code>), scenes included</td><td>✅</td><td>✅</td><td>✅</td><td>❌</td><td>❌</td><td>✅</td></tr>
-          <tr><td>Writer: scenes in classic files (<code>add_scene</code>: camera + hidden tags)</td><td>✅</td><td>❌</td><td>❌</td><td>❌</td><td>✅</td><td>❌</td></tr>
+          <tr><td>Writer for 2021+ files (<code>create_vff()</code> / <code>createVff()</code> / <code>NewVffFile()</code>), scenes included</td><td>✅</td><td>✅</td><td>✅</td><td>🔶 faces, solid materials, tags, components, groups</td><td>❌</td><td>✅</td></tr>
+          <tr><td>Writer: scenes in classic files (<code>add_scene</code>: camera + hidden tags)</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Editor (<code>open_existing()</code>), code generator</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
           <tr><td>IFC: units, tag visibility, property sets, classification; curves and arcs as annotations</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td><td>✅</td></tr>
@@ -1209,7 +1209,7 @@ auto data = openskp::to_fragments(scene, /*raw=*/true);  // or get the raw flatb
         </tbody>
       </table>
       </div>
-      <div class="callout callout-info">Writing: <code>create()</code> and <code>open_existing()</code> save a SketchUp 2017 file, which SketchUp 2017 and every later version opens. <code>create_vff()</code> in Python and Rust, <code>createVff()</code> in TypeScript and <code>SkpCreate.NewVffFile()</code> in .NET save the 2021+ format. The per-version table with the test files behind it is in <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support" target="_blank" rel="noopener">LANGUAGE_PARITY.md</a>. If a file of yours does not open, please <a href="https://github.com/iamahsanmehmood/openskp/issues" target="_blank" rel="noopener">report it</a>.</div>
+      <div class="callout callout-info">Writing: <code>create()</code> and <code>open_existing()</code> save a SketchUp 2017 file, which SketchUp 2017 and every later version opens. <code>create_vff()</code> in Python and Rust, <code>createVff()</code> in TypeScript and <code>SkpCreate.NewVffFile()</code> in .NET save the 2021+ format; Dart's <code>createVff()</code> does so for faces, solid materials, tags, components and groups. The per-version table with the test files behind it is in <a href="https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support" target="_blank" rel="noopener">LANGUAGE_PARITY.md</a>. If a file of yours does not open, please <a href="https://github.com/iamahsanmehmood/openskp/issues" target="_blank" rel="noopener">report it</a>.</div>
     </div>
   </div>
 </section>

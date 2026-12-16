@@ -643,15 +643,15 @@ Python's output in CI, C++ is checked against SketchUp via
 MSVC in CI, and the unpublished Rust port is checked byte-for-byte against
 C++. See [LANGUAGE_PARITY.md § Writer validation](LANGUAGE_PARITY.md#writer-validation)
 for exact per-language verification and feature differences (for example,
-scenes in new classic files are written only by Python and C++; every 2021+
-writer writes scenes).
+Dart's 2021+ writer has no textures, curves, annotations or scenes yet, and
+C++ writes classic files only).
 
 | Language | Write new `.skp` files | Start building | Edit an existing file | Write SketchUp 2021+ files |
 |---|---|---|---|---|
 | Python | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp.create()` | `openskp.open_existing()` | ✅ `openskp.create_vff()` |
 | TypeScript | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` | ✅ `createVff()` |
 | .NET | ✅ SketchUp 2017 classic (`{17.0.1}`) | `SkpCreate.NewFile()` | `SkpEdit.OpenExisting()` | ✅ `SkpCreate.NewVffFile()` |
-| Dart | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` | ❌ |
+| Dart | ✅ SketchUp 2017 classic (`{17.0.1}`) | `create()` | `openExisting()` | 🔶 `createVff()`: faces, solid materials, tags, components, groups |
 | C++ | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` | ❌ |
 | Rust *(git)* | ✅ SketchUp 2017 classic (`{17.0.1}`) | `openskp::create()` | `openskp::open_existing()` | ✅ `openskp::create_vff::create_vff()` |
 

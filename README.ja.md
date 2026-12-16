@@ -64,7 +64,7 @@ glb.export(skp, "house.glb")         # ... or OBJ, STL, PLY, DXF, IFC4 and JSON
 OpenSKP は、SketchUp（`.skp`）ファイルのためのオープンソースツールキットで、すべてリバースエンジニアリングによって作られています。各言語がそれぞれネイティブの実装を持ち、共通コアを包むバインディングではありません。
 
 - **読み込み**: SketchUp 2021 以降のファイルと、SketchUp 3〜2020 のクラシックなファイル（[既知の例外](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)）から、ジオメトリ、マテリアルとテクスチャ、コンポーネント、タグ、シーン、寸法、属性を読み取ります。
-- **書き込み**: 実物の編集可能なモデルをゼロから作ることも、`open_existing()` で既存ファイルを拡張することもできます。`create()` と `open_existing()` はどの言語でも SketchUp 2017 のクラシック形式で保存し、Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出します（`create_vff()`、`createVff()`、`SkpCreate.NewVffFile()`）。どのライターも SketchUp で作ったファイルを必要としません。空のドキュメントはコード内で組み立てられます。[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)と[各ライターの検証方法](docs/LANGUAGE_PARITY.md#writer-validation)を参照してください。
+- **書き込み**: 実物の編集可能なモデルをゼロから作ることも、`open_existing()` で既存ファイルを拡張することもできます。`create()` と `open_existing()` はどの言語でも SketchUp 2017 のクラシック形式で保存し、Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出します（`create_vff()`、`createVff()`、`SkpCreate.NewVffFile()`）。Dart の `createVff()` は基本部分に対応しています。どのライターも SketchUp で作ったファイルを必要としません。空のドキュメントはコード内で組み立てられます。[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)と[各ライターの検証方法](docs/LANGUAGE_PARITY.md#writer-validation)を参照してください。
 - **変換**: CAD や BIM の SDK なしで GLB、OBJ、STL、PLY、DXF、IFC4、COLLADA（`.dae`）、Google Earth KMZ、JSON に変換できます。Fragments（`.frag`）への変換と読み込みも可能です。[エクスポート機能](docs/DEVELOPER_GUIDE.md#export-capabilities)を参照してください。
 - **整理と点検**: `purge` で未使用のコンポーネント、マテリアル、タグを取り除き、`repair` で壊れた 2021 以降のファイルを直せます（Python と TypeScript）。モデルの健全性レポート、2 つのファイルの比較、数量の拾い出しもできます（Python）。[パージ](docs/PURGE.md)、[修復](docs/REPAIR.md)、[健全性](docs/HEALTH.md)、[差分](docs/DIFF.md)、[数量](docs/QUANTITIES.md)を参照してください。
 - **コード生成**: モデルを再構築するコードを生成できます。AI コーディングエージェントの出発点にしたり、2 つのモデルをテキストとして比較したりするのに使えます。[ファイルからのコード生成](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file)を参照してください。
@@ -83,16 +83,15 @@ Python、TypeScript、.NET、Dart、C++ は公開済みのパッケージです�
 - **モデルデータを扱う人** — モデルのフォルダから[機械学習データセット](docs/DATASET.md)を作ったり、共有する前にファイルがどこを経由してきたかを[検査してきれいに](docs/PROVENANCE.md)したりしたい人。
 - **AI コーディングエージェント** — [ライター API だけで](#-ai-でも作られている)本物の SketchUp モデルを組み立てられます。
 
-### 1.10.0 の新機能
+### 1.11.0 の新機能
 
-- **1.9.0 の不具合を修正**: 2021 より前のファイルの一部が開けない、またはモデルの大部分が欠けることがあり、原点から遠い位置で入れ子になったコンポーネントがずれることもありました。1.9.0 でクラシックファイルを読んでいる場合は更新してください。
-- **向きと精度が正しく**: 反転したコンポーネントがシーンとすべてのエクスポートで外側を向き、原点から遠いメッシュもミリ単位の精度を保ちます。6 言語すべてに対応しました。
-- **OpenUSD エクスポート**（Python）: `openskp convert model.skp out.usda`。コンポーネントは共有プロトタイプになります。
-- **機械学習と生成モデル向け**（Python）: 面のグラフ、ラベル付き点群、生成したモデルを評価する `openskp evaluate`。
-- **断面平面**: どの平面が切断しているかを、モデルとシーンごとに Python と Rust で取得できます。Rust は 2021 以降のファイルの断面平面も読めるようになりました。
-- **Web ビューア**: 「Check & Clean」が 2021 以降のファイルの破損と未使用の内容をブラウザ内で見つけます。
+- **単独エッジが正しい位置に**: インスタンスを保つシーンで、自身の原点から 100 m より遠くに描かれた部品の単独エッジが、再び面と同じ位置に来ます。6 言語すべてで修正しました。
+- **クラシックファイルのシーン**: すべての言語で書き出せるようになりました（`add_scene` / `addScene` / `AddScene` — カメラと非表示にするタグ）。
+- **Dart で SketchUp 2021 以降のファイルを書き出し**（`createVff()`）: 現在は面、単色マテリアル、タグ、コンポーネント、グループに対応しています。
+- **パストレーサー向けの GLB**（Python）: `openskp convert model.skp out.glb --single-surface` は各面を両面表示の 1 枚として書き出します。Blender Cycles などのレンダラー向けです。
+- **Rust のレイヤー ID**: `layer_by_id()` で、面やエッジのレイヤー ID からレイヤーを取得できます。
 
-アップグレード時の注意を含む全詳細: [CHANGELOG.md](CHANGELOG.md#1100--2026-12-16--all-5-languages) · [リリースノート](https://openskp.com/release-notes.html#v1-10-0)
+アップグレード時の注意を含む全詳細: [CHANGELOG.md](CHANGELOG.md#1110--2026-12-16--all-5-languages) · [リリースノート](https://openskp.com/release-notes.html#v1-11-0)
 
 ---
 
@@ -242,13 +241,13 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ 公開中 | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ ソースパッケージ | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-公開済みの 5 言語はすべて、2026-12-16 の同時リリースで **1.10.0** になり、このリポジトリ内の Rust パッケージも同じバージョンです。バージョン番号は同じで、機能もほぼ同じです。Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出せます。Python と TypeScript にはコマンドライン（`openskp info` / `convert`）と `purge` / `repair` があります。健全性レポート、`diff`、`quantities`、`evaluate`、面のグラフと点群、OpenUSD エクスポート、データセットビルダー、来歴レポート、`openskp scrub` は Python だけにあります。細かな違いを以下に挙げます。5 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
+公開済みの 5 言語はすべて、2026-12-16 の同時リリースで **1.11.0** になり、このリポジトリ内の Rust パッケージも同じバージョンです。バージョン番号は同じで、機能もほぼ同じです。Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出せます。Python と TypeScript にはコマンドライン（`openskp info` / `convert`）と `purge` / `repair` があります。健全性レポート、`diff`、`quantities`、`evaluate`、面のグラフと点群、OpenUSD エクスポート、データセットビルダー、来歴レポート、`openskp scrub` は Python だけにあります。細かな違いを以下に挙げます。5 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
 
 ---
 
 ## 🔀 言語別の機能サポート
 
-公開済みの 5 言語と Rust における主要機能 — 1.10.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。Rust はこのリポジトリに同じバージョンであり、git タグで使います。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
+公開済みの 5 言語と Rust における主要機能 — 1.11.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。Rust はこのリポジトリに同じバージョンであり、git タグで使います。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
 
 | 機能 | Python | TypeScript | .NET | Dart | C++ | Rust *（git）* |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -265,7 +264,7 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | ライター（`create()`）: マテリアル、タグ、定義、グループ、面、曲線、画像 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | ライター: テキスト、寸法、断面平面、作図ジオメトリ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 2021 以降のファイル用ライター（`create_vff()` / `createVff()` / `NewVffFile()`）、シーンを含む | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-| ライター: クラシックファイルのシーン（`add_scene` — カメラ + 非表示タグ） | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| ライター: クラシックファイルのシーン（`add_scene` — カメラ + 非表示タグ） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | エディター（`open_existing()`）、コード生成 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | エクスポート: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: 単位、タグの可視性、プロパティセット、分類。曲線と円弧は注記として | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -282,7 +281,7 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 
 ### 実際の SketchUp ファイルのバージョン対応
 
-**SketchUp 3〜2020** のクラシック MFC ファイルと、**SketchUp 2021 以降** のモダンな VFF ファイルを、5 言語すべてで読み込めます。既知の例外が 1 つあります（実在する SketchUp 5 のファイルが TypeScript で失敗する）。本物の SketchUp 3 のファイルは、1.8.0 以降どのリーダーでも読めます。書き込みでは、`create()` と `open_existing()` がすべての言語で **SketchUp 2017**（`{17.0.1}`）のクラシック MFC ファイルを出力し、SketchUp 2017 以降でそのまま開けます。Python の `create_vff()`、TypeScript の `createVff()`、.NET の `SkpCreate.NewVffFile()`、Rust の `create_vff()` は、SketchUp 2021 以降の VFF ファイル（SketchUp 2025 形式）も書き出します。どのライターも空のドキュメントをコード内で組み立てており、SketchUp で作ったファイルを同梱しているパッケージはありません。
+**SketchUp 3〜2020** のクラシック MFC ファイルと、**SketchUp 2021 以降** のモダンな VFF ファイルを、5 言語すべてで読み込めます。既知の例外が 1 つあります（実在する SketchUp 5 のファイルが TypeScript で失敗する）。本物の SketchUp 3 のファイルは、1.8.0 以降どのリーダーでも読めます。書き込みでは、`create()` と `open_existing()` がすべての言語で **SketchUp 2017**（`{17.0.1}`）のクラシック MFC ファイルを出力し、SketchUp 2017 以降でそのまま開けます。Python の `create_vff()`、TypeScript の `createVff()`、.NET の `SkpCreate.NewVffFile()`、Rust の `create_vff()` は、SketchUp 2021 以降の VFF ファイル（SketchUp 2025 形式）も書き出します。Dart の `createVff()` は、面、単色マテリアル、タグ、コンポーネント、グループに対応しています。どのライターも空のドキュメントをコード内で組み立てており、SketchUp で作ったファイルを同梱しているパッケージはありません。
 
 バージョン別・言語別の状態表とその根拠（合成フィクスチャ、SDK で書き出したファイル、実在する複数バージョンの一括テスト）: **[docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)**。
 
@@ -670,7 +669,7 @@ z_m = -y_inches × 0.0254
 
 ### 書き込み
 
-`create()` と `open_existing()` は、どの言語でも **SketchUp 2017（`{17.0.1}`）のクラシック MFC** コンテナを出力します。SketchUp 2017 以降でそのまま開けますし、このプロジェクトのクラシックライターとエディターがリバースエンジニアリングの対象とした形式でもあります。各言語のクラシックライターは、空の SketchUp 2017 ドキュメントを[コード内でフィールドごとに組み立て](packages/python/src/openskp/_blank_document.py)、そこに新しい class-ref/back-ref のオブジェクトグラフのエンティティを追加していきます。読み込みについて [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) が説明しているのと同じエンコーディングを、裏返して使う形です。SketchUp やその SDK で作ったファイルを同梱しているパッケージはありません。Python の [`create_vff()`](packages/python/src/openskp/create_vff.py)、TypeScript の `createVff()`、.NET の `SkpCreate.NewVffFile()`、Rust の `create_vff()` は、同じ方法でコード内で組み立てた空の SketchUp 2025 ドキュメントから、モダンな **SketchUp 2021 以降の VFF** ファイルを書き出します。API と挙動の全体は、開発者ガイドの[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)を参照してください。
+`create()` と `open_existing()` は、どの言語でも **SketchUp 2017（`{17.0.1}`）のクラシック MFC** コンテナを出力します。SketchUp 2017 以降でそのまま開けますし、このプロジェクトのクラシックライターとエディターがリバースエンジニアリングの対象とした形式でもあります。各言語のクラシックライターは、空の SketchUp 2017 ドキュメントを[コード内でフィールドごとに組み立て](packages/python/src/openskp/_blank_document.py)、そこに新しい class-ref/back-ref のオブジェクトグラフのエンティティを追加していきます。読み込みについて [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) が説明しているのと同じエンコーディングを、裏返して使う形です。SketchUp やその SDK で作ったファイルを同梱しているパッケージはありません。Python の [`create_vff()`](packages/python/src/openskp/create_vff.py)、TypeScript の `createVff()`、.NET の `SkpCreate.NewVffFile()`、Rust の `create_vff()` は、同じ方法でコード内で組み立てた空の SketchUp 2025 ドキュメントから、モダンな **SketchUp 2021 以降の VFF** ファイルを書き出します。Dart の `createVff()` は、面、単色マテリアル、タグ、コンポーネント、グループに対応しています。API と挙動の全体は、開発者ガイドの[書き込み機能](docs/DEVELOPER_GUIDE.md#write-capabilities)を参照してください。
 
 ### 変換
 

@@ -64,7 +64,7 @@ O mesmo em [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-da
 O OpenSKP é um kit de ferramentas open source para arquivos do SketchUp (`.skp`), construído inteiramente por engenharia reversa. Cada linguagem tem sua própria implementação nativa, e não um binding em torno de um núcleo compartilhado.
 
 - **Leia** arquivos do SketchUp 2021+ e os clássicos, do SketchUp 3 ao 2020 ([exceções conhecidas](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometria, materiais e texturas, componentes, tags, cenas, cotas e atributos.
-- **Escreva** modelos reais e editáveis do zero, ou estenda um arquivo existente com `open_existing()`: `create()` e `open_existing()` salvam os arquivos no formato clássico do SketchUp 2017 em todas as linguagens, e o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+ (`create_vff()`, `createVff()`, `SkpCreate.NewVffFile()`). Nenhum escritor precisa de um arquivo feito pelo SketchUp: o documento vazio é construído em código. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) e [como cada escritor é verificado](docs/LANGUAGE_PARITY.md#writer-validation).
+- **Escreva** modelos reais e editáveis do zero, ou estenda um arquivo existente com `open_existing()`: `create()` e `open_existing()` salvam os arquivos no formato clássico do SketchUp 2017 em todas as linguagens, e o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+ (`create_vff()`, `createVff()`, `SkpCreate.NewVffFile()`); o `createVff()` do Dart tem o essencial. Nenhum escritor precisa de um arquivo feito pelo SketchUp: o documento vazio é construído em código. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) e [como cada escritor é verificado](docs/LANGUAGE_PARITY.md#writer-validation).
 - **Converta** para GLB, OBJ, STL, PLY, DXF, IFC4, COLLADA (`.dae`), KMZ do Google Earth e JSON sem nenhum SDK de CAD ou BIM, e também de e para Fragments (`.frag`). Veja [Recursos de exportação](docs/DEVELOPER_GUIDE.md#export-capabilities).
 - **Limpe e verifique** arquivos: remova componentes, materiais e tags não usados com `purge` e conserte arquivos 2021+ danificados com `repair` (Python e TypeScript); gere um relatório de saúde do modelo, compare dois arquivos e levante quantitativos (Python). Veja [Purge](docs/PURGE.md), [Reparo](docs/REPAIR.md), [Saúde](docs/HEALTH.md), [Diff](docs/DIFF.md) e [Quantitativos](docs/QUANTITIES.md).
 - **Gere código** que reconstrói um modelo, por exemplo como ponto de partida para um agente de programação com IA ou para comparar dois modelos como texto. Veja [Gerando código a partir de um arquivo](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
@@ -74,16 +74,15 @@ Python, TypeScript, .NET, Dart e C++ são pacotes publicados; o Rust está neste
 > [!IMPORTANT]
 > Este projeto foi construído por engenharia reversa de um formato binário proprietário. Ele não é afiliado à Trimble Inc. nem ao SketchUp, e não é endossado por eles.
 
-### Novidades da 1.10.0
+### Novidades da 1.11.0
 
-- **Correções da 1.9.0**: alguns arquivos anteriores a 2021 não abriam ou perdiam a maior parte do modelo, e componentes aninhados longe da origem podiam ficar no lugar errado. Se você lê arquivos clássicos com a 1.9.0, atualize.
-- **Orientação e precisão corretas**: componentes espelhados ficam voltados para fora nas cenas e em todas as exportações, e malhas longe da origem mantêm os milímetros, agora nas seis linguagens.
-- **Exportação OpenUSD** (Python): `openskp convert model.skp out.usda`, com os componentes como protótipos compartilhados.
-- **Para aprendizado de máquina e modelos gerados** (Python): grafos de faces, nuvens de pontos rotuladas e `openskp evaluate` para medir um modelo gerado.
-- **Planos de corte**: Python e Rust dizem qual plano corta, no modelo e em cada cena; o Rust agora lê os planos dos arquivos 2021+.
-- **Visualizador web**: o "Check & Clean" encontra danos e conteúdo não usado em um arquivo 2021+, no próprio navegador.
+- **Arestas soltas no lugar certo**: nas cenas com instâncias, as arestas soltas de uma peça desenhada a mais de 100 m da própria origem voltam a coincidir com as faces, nas seis linguagens.
+- **Cenas em arquivos clássicos**: agora todas as linguagens podem escrevê-las (`add_scene` / `addScene` / `AddScene`: uma câmera e as tags que ela oculta).
+- **O Dart escreve arquivos do SketchUp 2021+** (`createVff()`): por enquanto faces, materiais de cor sólida, tags, componentes e grupos.
+- **GLB para renderizadores por traçado de raios** (Python): `openskp convert model.skp out.glb --single-surface` escreve cada face uma única vez, visível dos dois lados, para renderizadores como o Blender Cycles.
+- **Identificadores de camada no Rust**: `layer_by_id()` encontra a camada a partir do identificador de uma face ou aresta.
 
-Tudo, com as notas de atualização: [CHANGELOG.md](CHANGELOG.md#1100--2026-12-16--all-5-languages) · [notas de lançamento](https://openskp.com/release-notes.html#v1-10-0).
+Tudo, com as notas de atualização: [CHANGELOG.md](CHANGELOG.md#1110--2026-12-16--all-5-languages) · [notas de lançamento](https://openskp.com/release-notes.html#v1-11-0).
 
 ---
 
@@ -232,13 +231,13 @@ Ambos estão no início e em desenvolvimento ativo: bugs reais são encontrados 
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ Disponível | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ Pacote de código-fonte | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-As cinco linguagens publicadas estão na versão **1.10.0**, a partir do lançamento sincronizado de 16/12/2026, e o pacote Rust deste repositório tem a mesma versão. O número de versão é o mesmo, e a capacidade, quase: o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+; o Python e o TypeScript têm uma linha de comando (`openskp info` / `convert`) e `purge` / `repair`; só o Python tem o relatório de saúde, o `diff`, o `quantities`, o `evaluate`, os grafos de faces e as nuvens de pontos, a exportação OpenUSD, o construtor de datasets, o relatório de proveniência e o `openskp scrub`. Algumas diferenças menores estão listadas abaixo. As cinco leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 3–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
+As cinco linguagens publicadas estão na versão **1.11.0**, a partir do lançamento sincronizado de 16/12/2026, e o pacote Rust deste repositório tem a mesma versão. O número de versão é o mesmo, e a capacidade, quase: o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+; o Python e o TypeScript têm uma linha de comando (`openskp info` / `convert`) e `purge` / `repair`; só o Python tem o relatório de saúde, o `diff`, o `quantities`, o `evaluate`, os grafos de faces e as nuvens de pontos, a exportação OpenUSD, o construtor de datasets, o relatório de proveniência e o `openskp scrub`. Algumas diferenças menores estão listadas abaixo. As cinco leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 3–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
 
 ---
 
 ## 🔀 Recursos por linguagem
 
-Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.10.0, 🔶 parcial (veja a célula), ❌ ainda não portado. O Rust está neste repositório na mesma versão e é usado pela tag do git. O detalhamento completo está em **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)**; esta é a versão resumida.
+Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.11.0, 🔶 parcial (veja a célula), ❌ ainda não portado. O Rust está neste repositório na mesma versão e é usado pela tag do git. O detalhamento completo está em **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)**; esta é a versão resumida.
 
 | Recurso | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -254,8 +253,8 @@ Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.10.0,
 | Curvas de arestas soltas (estruturas) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Escritor (`create()`): materiais, tags, definições, grupos, faces, curvas, imagens | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Escritor: textos, cotas, planos de corte, geometria de construção | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Escritor de arquivos 2021+ (`create_vff()` / `createVff()` / `NewVffFile()`), com cenas | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-| Escritor: cenas em arquivos clássicos (`add_scene`: câmera + tags ocultas) | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Escritor de arquivos 2021+ (`create_vff()` / `createVff()` / `NewVffFile()`), com cenas | ✅ | ✅ | ✅ | 🔶 faces, materiais de cor sólida, tags, componentes, grupos | ❌ | ✅ |
+| Escritor: cenas em arquivos clássicos (`add_scene`: câmera + tags ocultas) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Editor (`open_existing()`), gerador de código | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Exportação: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: unidades, visibilidade de tags, conjuntos de propriedades, classificação; curvas e arcos como anotações | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -272,7 +271,7 @@ Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.10.0,
 
 ### Suporte a versões reais de arquivos do SketchUp
 
-Arquivos MFC clássicos do **SketchUp 3 ao 2020** e arquivos VFF modernos do **SketchUp 2021+** são lidos nas cinco linguagens, com uma exceção conhecida (um arquivo real do SketchUp 5 encontrado na prática falha no TypeScript); arquivos reais do SketchUp 3 são lidos em todos os leitores desde a 1.8.0. Na escrita, `create()` e `open_existing()` emitem um arquivo MFC clássico do **SketchUp 2017** (`{17.0.1}`) em todas as linguagens, que o SketchUp 2017 e posteriores abrem nativamente; o `create_vff()` do Python, o `createVff()` do TypeScript, o `SkpCreate.NewVffFile()` do .NET e o `create_vff()` do Rust também escrevem arquivos VFF do SketchUp 2021+ (formato do SketchUp 2025). Todo escritor constrói seu documento vazio em código; nenhum pacote contém um arquivo feito pelo SketchUp.
+Arquivos MFC clássicos do **SketchUp 3 ao 2020** e arquivos VFF modernos do **SketchUp 2021+** são lidos nas cinco linguagens, com uma exceção conhecida (um arquivo real do SketchUp 5 encontrado na prática falha no TypeScript); arquivos reais do SketchUp 3 são lidos em todos os leitores desde a 1.8.0. Na escrita, `create()` e `open_existing()` emitem um arquivo MFC clássico do **SketchUp 2017** (`{17.0.1}`) em todas as linguagens, que o SketchUp 2017 e posteriores abrem nativamente; o `create_vff()` do Python, o `createVff()` do TypeScript, o `SkpCreate.NewVffFile()` do .NET e o `create_vff()` do Rust também escrevem arquivos VFF do SketchUp 2021+ (formato do SketchUp 2025), e o `createVff()` do Dart faz isso com faces, materiais de cor sólida, tags, componentes e grupos. Todo escritor constrói seu documento vazio em código; nenhum pacote contém um arquivo feito pelo SketchUp.
 
 Tabela completa de status por versão e por linguagem, com as evidências (fixtures sintéticas, arquivos gravados pelo SDK e a varredura de várias versões com arquivos reais): **[docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)**.
 
@@ -652,7 +651,7 @@ Os campos `position_mm` do grafo de cena (`InstanceNode`/`MeshMetadata`) usam a 
 
 ### Escrita
 
-`create()` e `open_existing()` produzem um contêiner **MFC clássico do SketchUp 2017 (`{17.0.1}`)** em todas as linguagens: o SketchUp 2017 e posteriores o abrem nativamente, e foi com base nesse formato que o escritor e o editor clássicos deste projeto foram submetidos a engenharia reversa. O escritor clássico de cada linguagem [constrói em código o documento vazio do SketchUp 2017](packages/python/src/openskp/_blank_document.py), campo por campo, e insere nele novas entidades do grafo de objetos class-ref/back-ref, a mesma codificação que [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) documenta para a leitura, só que invertida. Nenhum arquivo feito pelo SketchUp ou pelo seu SDK é incluído. O [`create_vff()`](packages/python/src/openskp/create_vff.py) do Python, o `createVff()` do TypeScript, o `SkpCreate.NewVffFile()` do .NET e o `create_vff()` do Rust escrevem arquivos modernos **VFF do SketchUp 2021+** da mesma forma, a partir de um documento vazio do SketchUp 2025 construído em código. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) no Guia do Desenvolvedor para a API completa e o comportamento.
+`create()` e `open_existing()` produzem um contêiner **MFC clássico do SketchUp 2017 (`{17.0.1}`)** em todas as linguagens: o SketchUp 2017 e posteriores o abrem nativamente, e foi com base nesse formato que o escritor e o editor clássicos deste projeto foram submetidos a engenharia reversa. O escritor clássico de cada linguagem [constrói em código o documento vazio do SketchUp 2017](packages/python/src/openskp/_blank_document.py), campo por campo, e insere nele novas entidades do grafo de objetos class-ref/back-ref, a mesma codificação que [docs/BINARY_FORMAT.md](docs/BINARY_FORMAT.md) documenta para a leitura, só que invertida. Nenhum arquivo feito pelo SketchUp ou pelo seu SDK é incluído. O [`create_vff()`](packages/python/src/openskp/create_vff.py) do Python, o `createVff()` do TypeScript, o `SkpCreate.NewVffFile()` do .NET e o `create_vff()` do Rust escrevem arquivos modernos **VFF do SketchUp 2021+** da mesma forma, a partir de um documento vazio do SketchUp 2025 construído em código; o `createVff()` do Dart faz isso com faces, materiais de cor sólida, tags, componentes e grupos. Veja [Recursos de escrita](docs/DEVELOPER_GUIDE.md#write-capabilities) no Guia do Desenvolvedor para a API completa e o comportamento.
 
 ### Conversão
 

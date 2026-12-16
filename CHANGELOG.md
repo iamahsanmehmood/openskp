@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] — 2026-12-16 — all 5 languages
+
+> **What most readers will notice**
+>
+> - **Loose edges far from the origin are back in place.** In instanced scenes, the loose edges of a part
+>   drawn more than 100 m from its own origin landed the whole distance away from its faces. All six
+>   languages are fixed (#834). If you draw `curve_resources` with 1.9.0 (Python) or 1.10.0, please update.
+> - **Scenes in classic files from every language.** The classic writer's `add_scene`, a saved camera with
+>   hidden tags, is now in TypeScript, .NET, Dart and Rust too, byte for byte the same as Python and C++
+>   (#285).
+> - **Dart writes SketchUp 2021+ files.** `createVff()` covers faces and holes, solid materials, tags,
+>   components and groups. Textures, curves, attributes, texts, dimensions, guides, section planes and
+>   scenes follow (#285).
+> - **GLB for path tracers (Python):** `single_surface=True`, or `--single-surface` on `openskp convert`,
+>   writes each face once, double-sided, so that renderers such as Blender Cycles do not hit two surfaces
+>   in the same place.
+> - **Layer ids in Rust:** `Layer.id`, `layers_by_id()` and `layer_by_id()` turn the layer id of a face or
+>   edge into its layer (@ultracat in #934). Thank you!
+>
+> **Upgrade notes.** Most code needs no change:
+>
+> - *Instanced scenes (all six languages):* the points in `curve_resources` of a definition more than
+>   100 m from its own origin are now relative to the new field `origin` (`Origin` in .NET), as its mesh
+>   already was. The node matrices include that offset, so code that places the points with the node's
+>   matrix is right without a change. Remove any correction you added for it. Everything nearer than
+>   100 m, and `build_scene()`, gives the same numbers as before.
+> - *Python:* the scene thumbnail inside classic files written with `add_scene` is now the same 120 bytes
+>   on every system; before, Python 3.14 on Windows wrote a shorter one.
+> - *Rust:* `Layer` and `InstancedCurveResource` have a new field each; code that builds them field by
+>   field has to name it. *C++ and .NET:* recompile.
+
 ### Fixed — All 6 languages: loose edges of parts drawn far from their own origin in the instanced scene (#834)
 
 - Since 1.9.0 in Python, and 1.10.0 in the other languages, the instanced scene stores the mesh of a definition more than 100 m from its own origin relative to an offset, and the matrix of the nodes that place it includes that offset. The loose edges of the same definition are placed by the same matrix but were still stored relative to the definition's own origin, so they landed the whole offset away from the faces. Their points, and the points of their arcs, are now relative to the same offset.

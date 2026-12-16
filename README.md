@@ -62,7 +62,7 @@ The same in [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 OpenSKP is an open-source toolkit for SketchUp (`.skp`) files, built entirely through reverse engineering. Each language has its own native implementation, not a binding around a shared core.
 
 - **Read** SketchUp 2021+ files and the classic ones from SketchUp 3 to 2020 ([known exceptions](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometry, materials and textures, components, tags, scenes, dimensions and attributes.
-- **Write** real, editable models from scratch, or extend an existing file with `open_existing()`: `create()` and `open_existing()` save files in the SketchUp 2017 classic format in every language, and Python, TypeScript, .NET and Rust also write SketchUp 2021+ files (`create_vff()`, `createVff()`, `SkpCreate.NewVffFile()`). No writer needs a file made by SketchUp: the empty document is built in code. See [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) and [how each writer is checked](docs/LANGUAGE_PARITY.md#writer-validation).
+- **Write** real, editable models from scratch, or extend an existing file with `open_existing()`: `create()` and `open_existing()` save files in the SketchUp 2017 classic format in every language, and Python, TypeScript, .NET and Rust also write SketchUp 2021+ files (`create_vff()`, `createVff()`, `SkpCreate.NewVffFile()`); Dart's `createVff()` has the core of it. No writer needs a file made by SketchUp: the empty document is built in code. See [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) and [how each writer is checked](docs/LANGUAGE_PARITY.md#writer-validation).
 - **Convert** to GLB, OBJ, STL, PLY, DXF, IFC4, COLLADA (`.dae`), Google Earth KMZ and JSON without a CAD or BIM SDK, and to OpenUSD (`.usda`) in Python; also to and from Fragments (`.frag`). See [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities).
 - **Clean up and check** files: remove unused components, materials and tags with `purge`, fix damaged 2021+ files with `repair` (Python and TypeScript); report a model's health, compare two files, and take off quantities (Python). See [Purge](docs/PURGE.md), [Repair](docs/REPAIR.md), [Health](docs/HEALTH.md), [Diff](docs/DIFF.md) and [Quantities](docs/QUANTITIES.md).
 - **Generate code** that rebuilds a model, for example as a start for an AI coding agent or to compare two models as text. See [Generating code from a file](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
@@ -81,16 +81,15 @@ Python, TypeScript, .NET, Dart and C++ are published packages; Rust is in this r
 - **People who work with model data**: build [machine-learning datasets](docs/DATASET.md) from folders of models, or [check and clean](docs/PROVENANCE.md) what a file says about where it has been before sharing it.
 - **AI coding agents**, which can build real SketchUp models [with nothing but the writer API](#-built-by-ai-too).
 
-### New in 1.10.0
+### New in 1.11.0
 
-- **Fixes for 1.9.0**: some files from before 2021 failed to open or lost most of their model, and components nested far from the origin could land in the wrong place. If you read classic files with 1.9.0, please update.
-- **Right way round, and exact**: mirrored components face outwards in scenes and every export, and meshes far from the origin keep their millimetres, now in all six languages.
-- **OpenUSD export** (Python): `openskp convert model.skp out.usda`, with components as shared prototypes.
-- **For machine learning and generated models** (Python): face graphs, labelled point clouds, and `openskp evaluate` to score a generated model.
-- **Section planes**: Python and Rust tell which plane cuts, for the model and for each scene; Rust now reads the planes of 2021+ files.
-- **Web viewer**: "Check & Clean" finds damage and unused content in a 2021+ file, right in the browser.
+- **Loose edges in the right place**: in instanced scenes, the loose edges of a part drawn more than 100 m from its own origin land on its faces again, in all six languages.
+- **Scenes in classic files**: every language can now write them (`add_scene` / `addScene` / `AddScene`: a camera and the tags it hides).
+- **Dart writes SketchUp 2021+ files** (`createVff()`): faces, solid materials, tags, components and groups so far.
+- **GLB for path tracers** (Python): `openskp convert model.skp out.glb --single-surface` writes each face once, double-sided, for renderers such as Blender Cycles.
+- **Layer ids in Rust**: `layer_by_id()` turns the layer id of a face or edge into its layer.
 
-Everything, with the upgrade notes: [CHANGELOG.md](CHANGELOG.md#1100--2026-12-16--all-5-languages) · [release notes](https://openskp.com/release-notes.html#v1-10-0).
+Everything, with the upgrade notes: [CHANGELOG.md](CHANGELOG.md#1110--2026-12-16--all-5-languages) · [release notes](https://openskp.com/release-notes.html#v1-11-0).
 
 ---
 
@@ -241,10 +240,10 @@ Each add-on has its own guide, changelog and issue tracker in its repository; pl
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ Available | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ Source package | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-All five published languages are on **1.10.0** as of the 2026-12-16 synchronized
+All five published languages are on **1.11.0** as of the 2026-12-16 synchronized
 release, and the Rust package in this repository carries the same version. The
 version number is the same, the capability nearly so: Python, TypeScript, .NET
-and Rust also write SketchUp 2021+ files; Python and TypeScript have a command
+and Rust also write SketchUp 2021+ files, and Dart has the core of that writer; Python and TypeScript have a command
 line (`openskp info` / `convert`) and `purge` / `repair`; Python alone has the
 health report, `diff`, `quantities`, `evaluate`, face graphs and point clouds,
 OpenUSD export, the dataset builder, the provenance report and `openskp scrub`. A few smaller differences are listed below. All five parse both the modern VFF (2021+)
@@ -257,7 +256,7 @@ actually parse today, is in the section right below.
 
 ## 🔀 Feature Support by Language
 
-The main features across the five published languages and Rust — ✅ in 1.10.0,
+The main features across the five published languages and Rust — ✅ in 1.11.0,
 🔶 partial (see the cell), ❌ not yet ported. Rust is in this repository at the
 same version and is used by git tag. Full detail in
 **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — this is the condensed
@@ -277,8 +276,8 @@ version.
 | Loose-edge curves (structural framing) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer (`create()`): materials, tags, definitions, groups, faces, curves, images | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: texts, dimensions, section planes, construction geometry | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`), scenes included | ✅ | ✅ | ✅ | ❌ | ❌ | ✅ |
-| Writer: scenes in classic files (`add_scene`: camera + hidden tags) | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`), scenes included | ✅ | ✅ | ✅ | 🔶 faces, solid materials, tags, components, groups | ❌ | ✅ |
+| Writer: scenes in classic files (`add_scene`: camera + hidden tags) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Editor (`open_existing()`), code generator | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Export: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: units, tag visibility, property sets, classification; curves and arcs as annotations | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -295,7 +294,7 @@ version.
 
 ### Real SketchUp file version support
 
-Classic MFC files from **SketchUp 3 through 2020** and modern VFF files from **SketchUp 2021+** are read across all five languages, with one known exception (a real SketchUp 5 file in the wild fails in TypeScript); real SketchUp 3 files read in every reader since 1.8.0. For writing, `create()` and `open_existing()` emit a **SketchUp 2017** (`{17.0.1}`) classic MFC file in every language that SketchUp 2017 and newer open natively; Python's `create_vff()`, TypeScript's `createVff()`, .NET's `SkpCreate.NewVffFile()` and Rust's `create_vff()` also write SketchUp 2021+ VFF files (SketchUp 2025 format). Every writer builds its empty document in code; no package holds a file made by SketchUp.
+Classic MFC files from **SketchUp 3 through 2020** and modern VFF files from **SketchUp 2021+** are read across all five languages, with one known exception (a real SketchUp 5 file in the wild fails in TypeScript); real SketchUp 3 files read in every reader since 1.8.0. For writing, `create()` and `open_existing()` emit a **SketchUp 2017** (`{17.0.1}`) classic MFC file in every language that SketchUp 2017 and newer open natively; Python's `create_vff()`, TypeScript's `createVff()`, .NET's `SkpCreate.NewVffFile()` and Rust's `create_vff()` also write SketchUp 2021+ VFF files (SketchUp 2025 format), and so does Dart's `createVff()` for faces, solid materials, tags, components and groups. Every writer builds its empty document in code; no package holds a file made by SketchUp.
 
 Full per-version, per-language status table and evidence (synthetic fixtures, SDK-written files, and the real-world multi-version sweep): **[docs/LANGUAGE_PARITY.md § 4](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)**.
 
@@ -738,7 +737,8 @@ reading, just inverted. No file made by SketchUp or its SDK is bundled. Python's
 [`create_vff()`](packages/python/src/openskp/create_vff.py), TypeScript's
 `createVff()`, .NET's `SkpCreate.NewVffFile()` and Rust's `create_vff()` write
 modern **SketchUp 2021+ VFF** files the same way, from an
-empty SketchUp 2025 document built in code. See
+empty SketchUp 2025 document built in code; Dart's `createVff()` does so for
+faces, solid materials, tags, components and groups. See
 [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) in the
 Developer Guide for the full API and behavior.
 
