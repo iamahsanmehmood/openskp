@@ -76,6 +76,15 @@ def _flatten_instanced(scene):
         if node.mesh_resource_id is not None:
             res = by_id.get(node.mesh_resource_id)
             if res:
+                # Column-major upper-left 3x3 determinant: a mirrored world
+                # transform reverses triangle winding in glTF, matching
+                # build_scene()'s baked flip.
+                world_det = (
+                    world[0] * (world[5] * world[10] - world[6] * world[9])
+                    - world[4] * (world[1] * world[10] - world[2] * world[9])
+                    + world[8] * (world[1] * world[6] - world[2] * world[5])
+                )
+                mirrored = world_det < 0.0
                 for prim in res.primitives:
                     for i in range(0, len(prim.indices), 3):
                         tri = []
@@ -86,7 +95,10 @@ def _flatten_instanced(scene):
                                 prim.positions[vi * 3 + 1],
                                 prim.positions[vi * 3 + 2],
                             )))
-                        out.append((tri[0], tri[1], tri[2], prim.material_index))
+                        if mirrored:
+                            out.append((tri[0], tri[2], tri[1], prim.material_index))
+                        else:
+                            out.append((tri[0], tri[1], tri[2], prim.material_index))
         for child in node.children:
             visit(child, world)
 

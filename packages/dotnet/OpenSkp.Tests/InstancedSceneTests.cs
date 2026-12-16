@@ -94,6 +94,14 @@ namespace OpenSkp.Tests
                 var world = Mul4(parent, node.Matrix);
                 if (node.MeshResourceId != null && byId.TryGetValue(node.MeshResourceId, out var res))
                 {
+                    // Column-major upper-left 3x3 determinant: a mirrored world
+                    // transform reverses triangle winding in glTF, matching
+                    // BuildScene()'s baked flip.
+                    double worldDet =
+                        world[0] * (world[5] * world[10] - world[6] * world[9]) -
+                        world[4] * (world[1] * world[10] - world[2] * world[9]) +
+                        world[8] * (world[1] * world[6] - world[2] * world[5]);
+                    bool mirrored = worldDet < 0.0;
                     foreach (var prim in res.Primitives)
                     {
                         for (var i = 0; i < prim.Indices.Length; i += 3)
@@ -104,7 +112,9 @@ namespace OpenSkp.Tests
                                 var vi = prim.Indices[i + k];
                                 tri[k] = ApplyMatrix(world, (prim.Positions[vi * 3], prim.Positions[vi * 3 + 1], prim.Positions[vi * 3 + 2]));
                             }
-                            outTris.Add(new FlatTriangle(tri[0], tri[1], tri[2], prim.MaterialIndex));
+                            outTris.Add(mirrored
+                                ? new FlatTriangle(tri[0], tri[2], tri[1], prim.MaterialIndex)
+                                : new FlatTriangle(tri[0], tri[1], tri[2], prim.MaterialIndex));
                         }
                     }
                 }
