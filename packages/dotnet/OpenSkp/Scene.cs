@@ -604,6 +604,13 @@ namespace OpenSkp
                         var uvs = new float[vertCount * 2];
                         var vertexNormalsAccum = group.NormalsAccum;
 
+                        double m0 = currentMatrix.Count > 0 ? currentMatrix[0] : 1, m1 = currentMatrix.Count > 1 ? currentMatrix[1] : 0, m2 = currentMatrix.Count > 2 ? currentMatrix[2] : 0;
+                        double m3 = currentMatrix.Count > 3 ? currentMatrix[3] : 0, m4 = currentMatrix.Count > 4 ? currentMatrix[4] : 1, m5 = currentMatrix.Count > 5 ? currentMatrix[5] : 0;
+                        double m6 = currentMatrix.Count > 6 ? currentMatrix[6] : 0, m7 = currentMatrix.Count > 7 ? currentMatrix[7] : 0, m8 = currentMatrix.Count > 8 ? currentMatrix[8] : 1;
+                        double matDet = m0 * (m4 * m8 - m5 * m7) - m1 * (m3 * m8 - m5 * m6) + m2 * (m3 * m7 - m4 * m6);
+                        bool mirrored = matDet < 0.0;
+                        double normSign = mirrored ? -1.0 : 1.0;
+
                         for (int i = 0; i < vertCount; i++)
                         {
                             positions[i * 3] = (float)(worldX[i] - origin.X);
@@ -625,13 +632,23 @@ namespace OpenSkp
                                 nx0 = 0; ny0 = 0; nz0 = 1;
                             }
 
-                            double m0 = currentMatrix.Count > 0 ? currentMatrix[0] : 1, m1 = currentMatrix.Count > 1 ? currentMatrix[1] : 0, m2 = currentMatrix.Count > 2 ? currentMatrix[2] : 0;
-                            double m3 = currentMatrix.Count > 3 ? currentMatrix[3] : 0, m4 = currentMatrix.Count > 4 ? currentMatrix[4] : 1, m5 = currentMatrix.Count > 5 ? currentMatrix[5] : 0;
-                            double m6 = currentMatrix.Count > 6 ? currentMatrix[6] : 0, m7 = currentMatrix.Count > 7 ? currentMatrix[7] : 0, m8 = currentMatrix.Count > 8 ? currentMatrix[8] : 1;
-
-                            double nx = m0 * nx0 + m1 * ny0 + m2 * nz0;
-                            double ny = m3 * nx0 + m4 * ny0 + m5 * nz0;
-                            double nz = m6 * nx0 + m7 * ny0 + m8 * nz0;
+                            // Use the cofactor matrix signed by det(M) (inverse-transpose,
+                            // matching C++ scene.cpp / Rust scene_build.rs / TypeScript
+                            // model.ts / Python scene.py) so non-uniformly scaled and
+                            // mirrored components keep outward surface normals.
+                            double nx, ny, nz;
+                            if (matDet != 0.0)
+                            {
+                                nx = normSign * ((m4 * m8 - m5 * m7) * nx0 + (m5 * m6 - m3 * m8) * ny0 + (m3 * m7 - m4 * m6) * nz0);
+                                ny = normSign * ((m2 * m7 - m1 * m8) * nx0 + (m0 * m8 - m2 * m6) * ny0 + (m1 * m6 - m0 * m7) * nz0);
+                                nz = normSign * ((m1 * m5 - m2 * m4) * nx0 + (m2 * m3 - m0 * m5) * ny0 + (m0 * m4 - m1 * m3) * nz0);
+                            }
+                            else
+                            {
+                                nx = m0 * nx0 + m1 * ny0 + m2 * nz0;
+                                ny = m3 * nx0 + m4 * ny0 + m5 * nz0;
+                                nz = m6 * nx0 + m7 * ny0 + m8 * nz0;
+                            }
                             double length = Math.Sqrt(nx * nx + ny * ny + nz * nz);
                             if (length > 1e-6)
                             {
@@ -645,12 +662,14 @@ namespace OpenSkp
                             }
                         }
 
+                        // Flip triangle winding for mirrored instances (det < 0) so
+                        // single-sided front faces stay CCW-outward after baking.
                         var indices = new uint[group.LocalFaces.Count * 3];
                         for (int i = 0; i < group.LocalFaces.Count; i++)
                         {
                             indices[i * 3] = (uint)group.LocalFaces[i][0];
-                            indices[i * 3 + 1] = (uint)group.LocalFaces[i][1];
-                            indices[i * 3 + 2] = (uint)group.LocalFaces[i][2];
+                            indices[i * 3 + 1] = (uint)group.LocalFaces[i][mirrored ? 2 : 1];
+                            indices[i * 3 + 2] = (uint)group.LocalFaces[i][mirrored ? 1 : 2];
                         }
 
                         int materialIndex = GetMaterialIndex(

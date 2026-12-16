@@ -80,6 +80,13 @@ List<_FlatTri> _flattenInstanced(InstancedScene scene) {
     final resId = node.meshResourceId;
     if (resId != null && byId.containsKey(resId)) {
       final res = byId[resId]!;
+      // Column-major upper-left 3x3 determinant: a mirrored world transform
+      // reverses triangle winding in glTF, matching buildScene()'s baked flip.
+      final worldDet =
+          world[0] * (world[5] * world[10] - world[6] * world[9]) -
+              world[4] * (world[1] * world[10] - world[2] * world[9]) +
+              world[8] * (world[1] * world[6] - world[2] * world[5]);
+      final mirrored = worldDet < 0.0;
       for (final prim in res.primitives) {
         for (var i = 0; i < prim.indices.length; i += 3) {
           final tri = <(double, double, double)>[];
@@ -88,7 +95,11 @@ List<_FlatTri> _flattenInstanced(InstancedScene scene) {
             tri.add(_applyMatrix(
                 world, (prim.positions[vi * 3], prim.positions[vi * 3 + 1], prim.positions[vi * 3 + 2])));
           }
-          out.add((tri[0], tri[1], tri[2], prim.materialIndex));
+          if (mirrored) {
+            out.add((tri[0], tri[2], tri[1], prim.materialIndex));
+          } else {
+            out.add((tri[0], tri[1], tri[2], prim.materialIndex));
+          }
         }
       }
     }

@@ -802,6 +802,22 @@ def build_scene(
                 uvs = array("f", [0.0]) * (len(local_verts) * 2)
                 vertex_normals_accum = group["normals_accum"]
 
+                if len(current_matrix) >= 9:
+                    m0, m1, m2 = current_matrix[0], current_matrix[1], current_matrix[2]
+                    m3, m4, m5 = current_matrix[3], current_matrix[4], current_matrix[5]
+                    m6, m7, m8 = current_matrix[6], current_matrix[7], current_matrix[8]
+                else:
+                    m0, m1, m2 = 1.0, 0.0, 0.0
+                    m3, m4, m5 = 0.0, 1.0, 0.0
+                    m6, m7, m8 = 0.0, 0.0, 1.0
+                mat_det = (
+                    m0 * (m4 * m8 - m5 * m7)
+                    - m1 * (m3 * m8 - m5 * m6)
+                    + m2 * (m3 * m7 - m4 * m6)
+                )
+                mirrored = mat_det < 0.0
+                norm_sign = -1.0 if mirrored else 1.0
+
                 for i, world in enumerate(world_verts):
                     positions[i * 3] = world[0] - ox
                     positions[i * 3 + 1] = world[1] - oy
@@ -817,9 +833,30 @@ def build_scene(
                     else:
                         n = (0.0, 0.0, 1.0)
 
-                    nx = current_matrix[0] * n[0] + current_matrix[1] * n[1] + current_matrix[2] * n[2]
-                    ny = current_matrix[3] * n[0] + current_matrix[4] * n[1] + current_matrix[5] * n[2]
-                    nz = current_matrix[6] * n[0] + current_matrix[7] * n[1] + current_matrix[8] * n[2]
+                    # Use the cofactor matrix signed by det(M) (inverse-transpose,
+                    # matching C++ scene.cpp / Rust scene_build.rs / TypeScript
+                    # model.ts) so non-uniformly scaled and mirrored components
+                    # keep outward surface normals.
+                    if mat_det != 0.0:
+                        nx = norm_sign * (
+                            (m4 * m8 - m5 * m7) * n[0]
+                            + (m5 * m6 - m3 * m8) * n[1]
+                            + (m3 * m7 - m4 * m6) * n[2]
+                        )
+                        ny = norm_sign * (
+                            (m2 * m7 - m1 * m8) * n[0]
+                            + (m0 * m8 - m2 * m6) * n[1]
+                            + (m1 * m6 - m0 * m7) * n[2]
+                        )
+                        nz = norm_sign * (
+                            (m1 * m5 - m2 * m4) * n[0]
+                            + (m2 * m3 - m0 * m5) * n[1]
+                            + (m0 * m4 - m1 * m3) * n[2]
+                        )
+                    else:
+                        nx = m0 * n[0] + m1 * n[1] + m2 * n[2]
+                        ny = m3 * n[0] + m4 * n[1] + m5 * n[2]
+                        nz = m6 * n[0] + m7 * n[1] + m8 * n[2]
                     length = (nx * nx + ny * ny + nz * nz) ** 0.5
                     if length > 1e-6:
                         normals[i * 3] = nx / length
@@ -830,11 +867,20 @@ def build_scene(
                         normals[i * 3 + 1] = 1.0
                         normals[i * 3 + 2] = 0.0
 
+                # Flip triangle winding for mirrored instances (det < 0) so
+                # single-sided front faces stay CCW-outward after the transform
+                # is baked away.
                 indices = array("I", [0]) * (len(local_faces) * 3)
-                for i, tri in enumerate(local_faces):
-                    indices[i * 3] = tri[0]
-                    indices[i * 3 + 1] = tri[1]
-                    indices[i * 3 + 2] = tri[2]
+                if mirrored:
+                    for i, tri in enumerate(local_faces):
+                        indices[i * 3] = tri[0]
+                        indices[i * 3 + 1] = tri[2]
+                        indices[i * 3 + 2] = tri[1]
+                else:
+                    for i, tri in enumerate(local_faces):
+                        indices[i * 3] = tri[0]
+                        indices[i * 3 + 1] = tri[1]
+                        indices[i * 3 + 2] = tri[2]
 
                 material_index = get_material_index(
                     face_color, double_sided, tex_index, transparency,
