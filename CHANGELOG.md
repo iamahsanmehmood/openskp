@@ -31,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `Dimension.axis` (linear-dimension axis constraint: VFF tag `5BD1` and classic `CDimensionLinear` axis word — `0` unconstrained, `1` plane X, `2` plane Y) and `Definition.unresolved_dimension_count` / `SkpModel.unresolved_dimension_count` tracking linear dimensions whose endpoints could not be resolved.
 - Kept all existing private helper symbols and `SkpFile._parsed` keys working unchanged for backwards compatibility with downstream add-ons.
 
+### Added — Python: which section plane cuts, for the model and for each scene (#920)
+
+- Added `SectionPlane.id`, the plane's persistent entity id: 2021+ VFF files keep it in the plane's `5C44` record (`D007 > DC05 > DE05`), classic files as the plane's persistent id. `Page.hidden_entity_ids` lists it when a scene hides the plane.
+- Added `Definition.active_section_plane_id`, the plane that cuts these entities, read from tag `1394` next to the `1393` plane pool (what the VFF writer writes as `T_ACTIVE_SECTION`). `None` in classic files for now.
+- Added `Page.active_section_plane_id`, the plane a scene makes the active cut, read from tag `7151` of the scene's `7148` record in the same (u8 length, var-int id) runs as `714B`; `None` when the scene turns on no plane, and in classic files for now.
+- Checked on SketchUp's own `genuine_annotations_2025.skp` ("Section A" active) and `genuine_scenes_2025.skp` (empty `7151`), and on a user's SketchUp 2027 file with one scene per floor, each turning on its own plane.
+
 ### Fixed — Python: prune empty subtrees and cycle-memoise DAG walks in `openskp.evaluate_model` (#731)
 
 - `_extract_world_triangles`, `_compute_world_bounds`, `_count_placed_instances_and_reuse`, `openskp.sample_point_cloud`, and `openskp.quantities` now prune subtrees with zero visible faces/triangles/vertices via `O(|defs| + |insts|)` reverse-graph reachability and memoise cyclic/diamond subgraphs cleanly (retaining `desc_visited` ancestor guards whenever any loop was blocked below a definition), preventing exponential slowdowns on deeply nested empty/hidden doubling chains while preserving exact ancestor-guarded results on looped component graphs.
