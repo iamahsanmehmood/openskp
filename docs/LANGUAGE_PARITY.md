@@ -1,8 +1,7 @@
 # Language Parity & Version Support
 
-OpenSKP ships as five published native ports — Python, TypeScript, .NET, Dart,
-and C++ — plus a sixth native Rust port (`packages/rust`) in the repository,
-not bindings around a shared core. Each one reverse-engineers and implements
+OpenSKP ships as six native packages — Python, TypeScript, .NET, Dart, C++
+and Rust — not bindings around a shared core. Each one reverse-engineers and implements
 the format on its own, cross-validated against the others on real files.
 Features don't always land in every language at the same time: most new
 capability is researched and ground-truthed in Python or C++ first, then ported
@@ -214,7 +213,7 @@ The real-world sweep consists of 16 saves of one 5 MB, 146-definition textured
 project across SketchUp 3 through 2025; its V5 save is a corrupted 0-byte file,
 leaving **15 usable files**. **14 of those 15 usable saves** (V4, V6, V7, V8,
 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, and 2025) parse in all
-five published readers with identical geometry and placement totals (32,982
+the Python, TypeScript, .NET, Dart and C++ readers with identical geometry and placement totals (32,982
 vertices, 40,925 edges, 9,652 faces, and 150 instances; full scene-build and
 export verification on that project was run in Python). The 15th, **V3**,
 reads in all six readers since 1.8.0 (#705), with the same totals. If you hit an unparsed classic file in

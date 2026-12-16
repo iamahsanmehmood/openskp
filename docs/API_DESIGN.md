@@ -6,9 +6,8 @@ memory behavior, observability, legacy format support, and the places
 where the five languages currently differ), see the
 [Developer Guide](DEVELOPER_GUIDE.md).
 
-All five published packages are available today (plus an unpublished Rust port
-in `packages/rust`) — Python and TypeScript landed first, followed by .NET,
-Dart, and C++, each implemented natively without shared bindings (see
+All six packages are available today — Python and TypeScript landed first,
+followed by .NET, Dart, C++ and Rust, each implemented natively without shared bindings (see
 [BINARY_FORMAT.md](BINARY_FORMAT.md) for the 2021+ VFF/TLV container and each
 port's `legacy.*` / `create.*` docstrings for the pre-2021 classic MFC
 container) and cross-validated against the other four ports on real files.

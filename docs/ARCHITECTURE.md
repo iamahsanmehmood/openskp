@@ -181,7 +181,7 @@ producing a brand-new file with equivalent content that more geometry can
 still be added to before saving. This is the "full-parse-and-replay, not
 byte-patching" design each language's `edit.*` module follows.
 
-Ported across all five published languages (plus Rust): Python and C++ are
+Ported across all six languages: Python and C++ are
 checked against SketchUp's C library, while TypeScript, .NET, and Dart are
 verified byte-for-byte against Python in CI (and Rust against C++) — see
 [LANGUAGE_PARITY.md § Writer validation](LANGUAGE_PARITY.md#writer-validation)
