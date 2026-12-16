@@ -73,6 +73,7 @@ set(
   parser_test.cpp
   per_mesh_origin_test.cpp
   ply_export_test.cpp
+  polyline_speed_test.cpp
   scene_test.cpp
   stl_export_test.cpp
   text_label_leaders_test.cpp

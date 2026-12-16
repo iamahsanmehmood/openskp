@@ -1392,11 +1392,11 @@ impl ArchiveWriter {
             Polyline(u32, usize),
         }
         let mut curve_for_seg = vec![None::<SegCurveSpec>; pair_count];
-        if !matches!(curve, ChainCurve::None) {
+        if !matches!(curve, ChainCurve::None) && pair_count >= 2 {
             let mut temp_slots = HashMap::<[u64; 3], i32>::new();
             let mut next_temp = -1i32;
-            let mut sim_edges: std::collections::HashSet<(i32, i32)> =
-                topo.edges.keys().copied().collect();
+            let mut added_edges: std::collections::HashSet<(i32, i32)> =
+                std::collections::HashSet::new();
             let mut seg_is_new = vec![false; pair_count];
             for (i, is_new) in seg_is_new.iter_mut().enumerate() {
                 let k1 = point_key(points[i]);
@@ -1418,7 +1418,8 @@ impl ArchiveWriter {
                         t
                     })
                 });
-                if sim_edges.insert((s1.min(s2), s1.max(s2))) {
+                let ek = (s1.min(s2), s1.max(s2));
+                if !topo.edges.contains_key(&ek) && added_edges.insert(ek) {
                     *is_new = true;
                 }
             }

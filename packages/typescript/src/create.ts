@@ -1682,10 +1682,10 @@ class ArchiveWriter {
     const pairCount = closed ? n : n - 1;
     type SegCurve = { kind: 'arc'; params: CurveParams; runId: number } | { kind: 'poly'; numEdges: number; runId: number };
     const curveForSeg: Array<SegCurve | undefined> = new Array(pairCount).fill(undefined);
-    if (curveParams !== undefined || polylineNumEdges !== undefined) {
+    if ((curveParams !== undefined || polylineNumEdges !== undefined) && pairCount >= 2) {
       const tempSlots = new Map<string, number>();
       let nextTemp = -1;
-      const simEdges = new Set<string>(edgeRegistry.keys());
+      const addedEdges = new Set<string>();
       const segIsNew = new Array<boolean>(pairCount).fill(false);
       for (let i = 0; i < pairCount; i++) {
         const k1 = vertexKey(points[i]);
@@ -1708,9 +1708,9 @@ class ArchiveWriter {
           }
         }
         const ek = edgeKey(s1, s2);
-        if (!simEdges.has(ek)) {
+        if (!edgeRegistry.has(ek) && !addedEdges.has(ek)) {
           segIsNew[i] = true;
-          simEdges.add(ek);
+          addedEdges.add(ek);
         }
       }
       let runs: number[][] = [];

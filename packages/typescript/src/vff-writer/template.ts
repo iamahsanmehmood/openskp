@@ -2548,6 +2548,20 @@ export class EntityEditor {
       Number(p[2]),
     ]);
     const count = closed ? coordinates.length : coordinates.length - 1;
+    if (count === 1) {
+      const startPt = coordinates[0];
+      const endPt = coordinates[1];
+      if (startPt[0] === endPt[0] && startPt[1] === endPt[1] && startPt[2] === endPt[2]) {
+        throw new Error('a curve has a repeated adjacent point');
+      }
+      const start = this.addVertex(startPt);
+      const end = this.addVertex(endPt);
+      const [edgeId] = this.addEdge(start, end, options.layer ?? null, {
+        flags: options.flags ?? 0x06,
+        curve: null,
+      });
+      return [0, [edgeId]];
+    }
     const tempIds = new Map<string, number>();
     let nextTemp = -1;
 
@@ -2564,7 +2578,7 @@ export class EntityEditor {
       return tmp;
     };
 
-    const simulated = new Set<string>(this.edges.keys());
+    const added = new Set<string>();
     const segNew: boolean[] = [];
     for (let i = 0; i < count; i++) {
       const start = coordinates[i % coordinates.length];
@@ -2573,10 +2587,10 @@ export class EntityEditor {
         throw new Error('a curve has a repeated adjacent point');
       }
       const key = edgeMapKey(vertexId(start), vertexId(end));
-      if (simulated.has(key)) {
+      if (this.edges.has(key) || added.has(key)) {
         segNew.push(false);
       } else {
-        simulated.add(key);
+        added.add(key);
         segNew.push(true);
       }
     }

@@ -1607,10 +1607,10 @@ class _ArchiveWriter:
         n = len(points)
         pair_count = n if closed else n - 1
         curve_for_seg: List[Optional[Tuple[str, object, int]]] = [None] * pair_count
-        if curve_params is not None or polyline_num_edges is not None:
+        if (curve_params is not None or polyline_num_edges is not None) and pair_count >= 2:
             temp_slots: Dict[Point3, int] = {}
             next_temp = -1
-            sim_edges = set(edge_registry.keys())
+            added_edges: set[FrozenSet[int]] = set()
             seg_is_new = [False] * pair_count
             for i in range(pair_count):
                 p1, p2 = points[i], points[(i + 1) % n]
@@ -1629,9 +1629,9 @@ class _ArchiveWriter:
                         next_temp -= 1
                     s2 = temp_slots[p2]
                 ek = frozenset((s1, s2))
-                if ek not in sim_edges:
+                if ek not in edge_registry and ek not in added_edges:
                     seg_is_new[i] = True
-                    sim_edges.add(ek)
+                    added_edges.add(ek)
             runs: List[List[int]] = []
             cur_run: List[int] = []
             for i in range(pair_count):

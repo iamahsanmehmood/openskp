@@ -1956,10 +1956,10 @@ class _ArchiveWriter {
     final n = points.length;
     final pairCount = closed ? n : n - 1;
     final curveForSeg = List<(CurveParams?, int, int)?>.filled(pairCount, null);
-    if (curveParams != null || polylineNumEdges != null) {
+    if ((curveParams != null || polylineNumEdges != null) && pairCount >= 2) {
       final tempSlots = <Point3, int>{};
       var nextTemp = -1;
-      final simEdges = <(int, int)>{...edgeRegistry.keys};
+      final addedEdges = <(int, int)>{};
       final segIsNew = List<bool>.filled(pairCount, false);
       for (var i = 0; i < pairCount; i++) {
         final p1 = points[i];
@@ -1967,7 +1967,8 @@ class _ArchiveWriter {
         if (p1 == p2) continue;
         final s1 = vertexSlots[p1] ?? tempSlots.putIfAbsent(p1, () => nextTemp--);
         final s2 = vertexSlots[p2] ?? tempSlots.putIfAbsent(p2, () => nextTemp--);
-        if (simEdges.add(_edgeKey(s1, s2))) {
+        final ek = _edgeKey(s1, s2);
+        if (!edgeRegistry.containsKey(ek) && addedEdges.add(ek)) {
           segIsNew[i] = true;
         }
       }

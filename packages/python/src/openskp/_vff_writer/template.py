@@ -2406,33 +2406,54 @@ class EntityEditor:
         """
         if len(points) < 2:
             raise ValueError("a curve needs at least two points")
-        coordinates = [tuple(float(c) for c in point) for point in points]
+        coordinates = [
+            (float(point[0]), float(point[1]), float(point[2]))
+            for point in points
+        ]
         count = len(coordinates) if closed else len(coordinates) - 1
+        if count == 1:
+            start_pt, end_pt = coordinates[0], coordinates[1]
+            if start_pt == end_pt:
+                raise ValueError("a curve has a repeated adjacent point")
+            start = self.add_vertex(start_pt)
+            end = self.add_vertex(end_pt)
+            edge_id, _forward = self.add_edge(
+                start, end, layer, flags=flags, curve=None
+            )
+            return 0, [edge_id]
+
         temp_ids: Dict[Tuple[float, float, float], int] = {}
         next_temp = -1
+        vertices = self.vertices
 
         def vertex_id(point: Tuple[float, float, float]) -> int:
             nonlocal next_temp
-            existing = self.vertices.get(point)
+            existing = vertices.get(point)
             if existing is not None:
                 return existing
-            if point not in temp_ids:
-                temp_ids[point] = next_temp
+            tmp = temp_ids.get(point)
+            if tmp is None:
+                tmp = next_temp
+                temp_ids[point] = tmp
                 next_temp -= 1
-            return temp_ids[point]
+            return tmp
 
-        simulated = {frozenset(key) for key in self.edges}
+        existing_edges = self.edges
+        added: set[Tuple[int, int]] = set()
         seg_new: List[bool] = []
+        n_coords = len(coordinates)
         for index in range(count):
-            start = coordinates[index % len(coordinates)]
-            end = coordinates[(index + 1) % len(coordinates)]
+            start = coordinates[index % n_coords]
+            end = coordinates[(index + 1) % n_coords]
             if start == end:
                 raise ValueError("a curve has a repeated adjacent point")
-            key = frozenset((vertex_id(start), vertex_id(end)))
-            if key in simulated:
+            a = vertex_id(start)
+            b = vertex_id(end)
+            key = (a, b) if a <= b else (b, a)
+            if key in existing_edges or key in added:
                 seg_new.append(False)
             else:
-                simulated.add(key)
+                added.add(key)
                 seg_new.append(True)
 
         runs: List[List[int]] = []
