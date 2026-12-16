@@ -51,7 +51,7 @@ The same in [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 
 **Want to help?** Start with a [good first issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), or ask in [Discussions](https://github.com/iamahsanmehmood/openskp/discussions).
 
-[Quick Start](#-quick-start) · [Features](#-features) · [Add-ons](#-add-ons-for-blender-and-freecad) · [Built by AI](#-built-by-ai-too) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
+[Quick Start](#-quick-start) · [Features](#-features) · [Add-ons](#-add-ons-for-blender-freecad-and-unreal) · [Built by AI](#-built-by-ai-too) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
 
 </div>
 
@@ -77,7 +77,7 @@ Python, TypeScript, .NET, Dart and C++ are published packages; Rust is in this r
 - **Developers of 3D, CAD and BIM software** who want their app to open or save `.skp` files on Windows, macOS, Linux or in the browser, without SketchUp's SDK. See [who already does](#-used-in-production).
 - **Web developers** who want a SketchUp model on a page: convert it to GLB on a server, or read it in the browser as the [web viewer](https://iamahsanmehmood.github.io/openskp/) does.
 - **BIM and construction teams** who need SketchUp models as IFC4, DXF or Fragments in a pipeline, on a server or in CI.
-- **Blender and FreeCAD users** who just want to open a `.skp`: install an [add-on](#-add-ons-for-blender-and-freecad), no code needed.
+- **Blender, FreeCAD and Unreal users** who just want to open a `.skp`: install an [add-on](#-add-ons-for-blender-freecad-and-unreal), no code needed.
 - **People who work with model data**: build [machine-learning datasets](docs/DATASET.md) from folders of models, or [check and clean](docs/PROVENANCE.md) what a file says about where it has been before sharing it.
 - **AI coding agents**, which can build real SketchUp models [with nothing but the writer API](#-built-by-ai-too).
 
@@ -217,16 +217,17 @@ Built something with OpenSKP that isn't here? [Open an issue](https://github.com
 
 ---
 
-## 🧩 Add-ons for Blender and FreeCAD
+## 🧩 Add-ons for Blender, FreeCAD and Unreal
 
-Open and save `.skp` files inside the tools you already use. Both add-ons are built on this project and carry everything they need: no Trimble SDK, no SketchUp install, no extra packages.
+Use `.skp` files inside the tools you already work with. All three add-ons are built on this project: no Trimble SDK, no SketchUp install.
 
 | Add-on | Latest | Works with | What it does | Get it |
 |:-------|:------:|:-----------|:-------------|:-------|
 | **[Blender](https://github.com/iamahsanmehmood/blender-openskp)** | [![release](https://img.shields.io/github/v/release/iamahsanmehmood/blender-openskp?label=)](https://github.com/iamahsanmehmood/blender-openskp/releases/latest) | Blender 4.2.4 and later | Import and export. Components as collection instances or linked duplicates (a component placed 1,000 times costs one mesh), materials and textures, tags as collections, scenes as cameras, optional texts and dimensions. Exports meshes, collection instances and materials. | In Blender: **Edit → Preferences → Get Extensions**, search **OpenSKP** ([Blender Extensions](https://extensions.blender.org/add-ons/openskp-import-export/)), or the [zip](https://github.com/iamahsanmehmood/blender-openskp/releases/latest) |
-| **[FreeCAD](https://github.com/iamahsanmehmood/freecad-openskp)** | [![release](https://img.shields.io/github/v/release/iamahsanmehmood/freecad-openskp?label=)](https://github.com/iamahsanmehmood/freecad-openskp/releases/latest) | FreeCAD 1.1 and later | Import and export as real B-rep geometry, not a triangle mesh. SketchUp's component hierarchy as parts and links, colours and textures, tags, texts and dimensions; options for solids, true circles and cylinders, and assemblies. | The [zip](https://github.com/iamahsanmehmood/freecad-openskp/releases/latest): copy its `OpenSKPImporter` folder into FreeCAD's `Mod` folder |
+| **[FreeCAD](https://github.com/iamahsanmehmood/freecad-openskp)** | [![release](https://img.shields.io/github/v/release/iamahsanmehmood/freecad-openskp?label=)](https://github.com/iamahsanmehmood/freecad-openskp/releases/latest) | FreeCAD 1.1 and later | Import and export as real B-rep geometry, not a triangle mesh. SketchUp's component hierarchy as parts and links, colours and textures, tags, texts and dimensions; options for solids, true circles and cylinders, and assemblies. | The [zip](https://github.com/iamahsanmehmood/freecad-openskp/releases/latest): copy the folder inside it into FreeCAD's `Mod` folder, and [install openskp from PyPI](https://github.com/iamahsanmehmood/freecad-openskp#installation) |
+| **[Unreal Engine](https://github.com/iamahsanmehmood/unreal-openskp)** | [![release](https://img.shields.io/github/v/release/iamahsanmehmood/unreal-openskp?include_prereleases&label=)](https://github.com/iamahsanmehmood/unreal-openskp/releases) | Unreal Engine 5.8 on Windows 11 (a first preview; not yet confirmed on Linux) | Import only, by [Noor Ali](https://github.com/nooraliqureshi) and Ahsan Mehmood. One Static Mesh per component, materials with textures and transparency, the model's hierarchy as actors, tags as Layers. | The [zip](https://github.com/iamahsanmehmood/unreal-openskp/releases): copy its `OpenSKP` folder into your project's `Plugins` folder |
 
-Each add-on has its own guide, changelog and issue tracker in its repository; please report anything specific to Blender or FreeCAD there. The add-ons bundle a released OpenSKP and move to a new one with their own next release.
+Each add-on has its own guide, changelog and issue tracker in its repository; please report anything specific to Blender, FreeCAD or Unreal there. Each add-on moves to a new OpenSKP version with its own next release.
 
 ---
 
