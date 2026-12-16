@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Rust: closer to the Python package
+
+Rust has outgrown the C++ package it was ported from, so Python is now its reference. Checked against
+Python's output on the 125 sample files of the repository.
+
+- **`openskp` command:** `cargo install openskp`, then `openskp info model.skp` (`--json`) and
+  `openskp convert model.skp out.glb` (`--textures`, `--instanced`, `--single-surface`, and
+  `--latitude` / `--longitude` / `--heading` for `.kmz`), for the same ten formats as Python.
+- **OpenUSD:** `to_usda` / `export_usd` for a baked scene, `to_usda_instanced` / `export_usd_instanced`
+  for one that keeps its components as shared prototypes.
+- **IFC element assemblies:** a named group or component that holds others becomes an
+  `IfcElementAssembly` with its parts aggregated under it. `to_ifc_with_path_classifier` takes a
+  classifier that also receives the element's path.
+- **Single-surface scenes:** `ParseOptions::with_single_surface(true)` writes each face once,
+  double-sided, with the front's paint, for path tracers.
+- **Names and descriptions:** `SkpModel::name`, `SkpModel::description` and `Definition::description`,
+  and `InstancedNode::definition_attribute_dictionaries`.
+- **Geometry helpers (#896):** `face_uv_basis`, `compute_face_uv`, `Face::uv_projection` and
+  `uv_projection_back`, `Dimension::axis`, `Instance::matrix4x4`, and the `transforms` module.
+
+### Changed — Rust: materials in file order
+
+- `SkpModel::materials` is in the order the file stores the materials, as in Python, instead of sorted by
+  name. Code that looks a material up by its id or name is not affected.
+
 ### Added — C++: the from position of a guide point
 
 - `ConstructionPoint::from_position` is the point the Tape Measure measured a guide point from,

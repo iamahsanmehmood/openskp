@@ -1,6 +1,8 @@
 //! OpenSKP — pure Rust port of the OpenSKP SketchUp (.skp) toolkit.
 //!
-//! Ported from the C++ package at `openskp/packages/cpp`. No external dependencies.
+//! No external dependencies. The package began as a port of the C++ one; its
+//! reference is now the Python package, except for the classic writer, which is
+//! checked byte for byte against C++.
 //!
 //! ```no_run
 //! use openskp::{ParseOptions, SkpFile};
