@@ -88,6 +88,10 @@ namespace OpenSkp
         public string DefinitionName { get; set; } = "";
         /// <summary>Definition-local loose-edge runs belonging to this resource.</summary>
         public List<LocalCurve> Curves { get; set; } = new List<LocalCurve>();
+        /// <summary>The offset, in metres (Y-up), the points and arc points are relative to. Always the
+        /// <see cref="InstancedMeshResource.Origin"/> of the same definition's mesh resource, because both are
+        /// placed by one node matrix, which includes it.</summary>
+        public (double X, double Y, double Z) Origin { get; set; }
     }
 
     /// <summary>One placed node in the instanced scene graph.
@@ -441,7 +445,25 @@ namespace OpenSkp
                 return hit;
             }
 
-            string? CurveResourceForBuilder(GeometryBuilder builder, string defName, long? defId, string layer)
+            static List<(double X, double Y, double Z)> RelativeTo(
+                List<(double X, double Y, double Z)> points, (double X, double Y, double Z) origin)
+            {
+                var result = new List<(double X, double Y, double Z)>(points.Count);
+                foreach (var p in points)
+                {
+                    result.Add((
+                        Curves.Round6(p.X - origin.X),
+                        Curves.Round6(p.Y - origin.Y),
+                        Curves.Round6(p.Z - origin.Z)));
+                }
+                return result;
+            }
+
+            // meshOrigin is the origin of the definition's mesh resource. It depends
+            // only on the definition, so it isn't part of the cache key.
+            string? CurveResourceForBuilder(
+                GeometryBuilder builder, string defName, long? defId, string layer,
+                (double X, double Y, double Z) meshOrigin)
             {
                 if (!includeCurveSets)
                 {
@@ -481,13 +503,23 @@ namespace OpenSkp
                             Curves.Round6(-v.Y * Curves.InchesToM)));
                     }
 
+                    var arc = Curves.SolveRunArc(builder, run.EdgeIds, null, pts, run.Closed, prepared.CurveEdgeCounts);
+                    if (SceneBuilder.IsNonZeroOrigin(meshOrigin))
+                    {
+                        pts = RelativeTo(pts, meshOrigin);
+                        if (arc != null)
+                        {
+                            arc = new CurveArc { Points = RelativeTo(arc.Points, meshOrigin), Segments = arc.Segments };
+                        }
+                    }
+
                     string runLayer = run.ExplicitLayer ?? effectiveLayer;
                     localCurves.Add(new LocalCurve
                     {
                         PointsM = pts,
                         Closed = run.Closed,
                         Layer = runLayer,
-                        Arc = Curves.SolveRunArc(builder, run.EdgeIds, null, pts, run.Closed, prepared.CurveEdgeCounts),
+                        Arc = arc,
                     });
                 }
                 if (localCurves.Count == 0)
@@ -503,18 +535,19 @@ namespace OpenSkp
                     DefinitionId = defId,
                     DefinitionName = defName ?? "",
                     Curves = localCurves,
+                    Origin = meshOrigin,
                 });
                 curveResourceIdByKey[key] = id;
                 return id;
             }
 
-            string? CurveResourceFor(long defId, string layer)
+            string? CurveResourceFor(long defId, string layer, (double X, double Y, double Z) meshOrigin)
             {
                 if (!defsDict.TryGetValue(defId, out var d))
                 {
                     return null;
                 }
-                return CurveResourceForBuilder(d.Builder, d.Name ?? "", defId, layer);
+                return CurveResourceForBuilder(d.Builder, d.Name ?? "", defId, layer, meshOrigin);
             }
 
             // Identity of a mesh resource: (definition, effective fallback
@@ -924,7 +957,7 @@ namespace OpenSkp
                         Guid = inst.RefGuid ?? "",
                         Hidden = inst.Hidden,
                         MeshResourceId = meshRid,
-                        CurveResourceId = refIdx.HasValue ? CurveResourceFor(refIdx.Value, lName) : null,
+                        CurveResourceId = refIdx.HasValue ? CurveResourceFor(refIdx.Value, lName, meshOrigin) : null,
                         MeshOrigin = meshOrigin,
                         Children = children,
                     });
@@ -939,10 +972,10 @@ namespace OpenSkp
             // component/group) is kept, as the baked path keeps it: it
             // becomes the root node's own mesh resource.
             var rootMeshResourceId = MeshResourceForBuilder(parsed.Root.Builder, "ROOT_MODEL", null, null, "Layer0");
-            var rootCurveResourceId = CurveResourceForBuilder(parsed.Root.Builder, "ROOT_MODEL", null, "Layer0");
             (double X, double Y, double Z) rootMeshOrigin = (rootMeshResourceId != null && resourceOriginById.TryGetValue(rootMeshResourceId, out var rmo))
                 ? rmo
                 : (0.0, 0.0, 0.0);
+            var rootCurveResourceId = CurveResourceForBuilder(parsed.Root.Builder, "ROOT_MODEL", null, "Layer0", rootMeshOrigin);
             var rootMatrix = (double[])IdentityGltf.Clone();
             if (SceneBuilder.IsNonZeroOrigin(rootMeshOrigin))
             {

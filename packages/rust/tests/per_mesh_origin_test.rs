@@ -1,3 +1,4 @@
+mod common;
 mod gltf_helper;
 
 use std::collections::BTreeMap;
@@ -827,4 +828,104 @@ fn rotated_and_scaled_far_definition_matches_baked_bounds() {
         assert_near(bounds.min[k], lo[k], 1e-3);
         assert_near(bounds.max[k], hi[k], 1e-3);
     }
+}
+
+type Points = Vec<[f64; 3]>;
+
+fn assert_same_runs(mut got: Vec<Points>, mut want: Vec<Points>) {
+    let by_first = |a: &Points, b: &Points| {
+        if (a[0][0] - b[0][0]).abs() > 1e-4 {
+            a[0][0].total_cmp(&b[0][0])
+        } else {
+            a[0][1].total_cmp(&b[0][1])
+        }
+    };
+    got.sort_by(by_first);
+    want.sort_by(by_first);
+    assert_eq!(got.len(), want.len());
+    for (g, w) in got.iter().zip(&want) {
+        assert_eq!(g.len(), w.len());
+        for (p, q) in g.iter().zip(w) {
+            for k in 0..3 {
+                assert_near(p[k], q[k], 2e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn loose_edges_of_far_definitions_are_where_the_baked_scene_puts_them() {
+    // The same face, polyline and arc 1 km from the origin of a turned component
+    // and 2 km out in the model itself, plus a component with loose edges only.
+    let file = SkpFile::open(common::fixture("far_loose_edges_2017.skp")).unwrap();
+    let options = ParseOptions::default();
+    let baked = file.build_scene(&options).unwrap();
+    let scene = file.build_instanced_scene(&options).unwrap();
+
+    fn walk(
+        scene: &InstancedScene,
+        node: &InstancedNode,
+        parent: &[f64; 16],
+        runs: &mut Vec<Points>,
+        arcs: &mut Vec<Points>,
+    ) {
+        let world = mul4(parent, &node.matrix);
+        let place = |points: &[[f64; 3]]| -> Points {
+            points
+                .iter()
+                .map(|p| transform_pt(&world, p[0], p[1], p[2]))
+                .collect()
+        };
+        if let Some(id) = &node.curve_resource_id {
+            let resource = scene.curve_resources.iter().find(|r| &r.id == id).unwrap();
+            assert_eq!(resource.origin, node.mesh_origin);
+            for curve in &resource.curves {
+                runs.push(place(&curve.points_m));
+                if let Some(arc) = &curve.arc {
+                    arcs.push(place(&arc.points));
+                }
+            }
+        }
+        for child in &node.children {
+            walk(scene, child, &world, runs, arcs);
+        }
+    }
+    let (mut runs, mut arcs) = (Vec::new(), Vec::new());
+    walk(
+        &scene,
+        &scene.scene_hierarchy,
+        &IDENTITY_MAT,
+        &mut runs,
+        &mut arcs,
+    );
+
+    assert_eq!((runs.len(), arcs.len()), (5, 2));
+    assert_same_runs(
+        runs,
+        baked
+            .curve_sets
+            .iter()
+            .map(|c| c.points_m.clone())
+            .collect(),
+    );
+    assert_same_runs(
+        arcs,
+        baked
+            .curve_sets
+            .iter()
+            .filter_map(|c| c.arc.as_ref().map(|a| a.points.clone()))
+            .collect(),
+    );
+
+    let origin_x = |name: &str| {
+        scene
+            .curve_resources
+            .iter()
+            .find(|r| r.definition_name == name)
+            .unwrap()
+            .origin[0]
+    };
+    assert_eq!(origin_x("Lines only"), 0.0);
+    assert_near(origin_x("Far part"), 1000.0, 1.0);
+    assert_near(origin_x("ROOT_MODEL"), 2000.0, 1.0);
 }

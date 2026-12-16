@@ -29,6 +29,20 @@ use crate::scene_build::{
 
 const INCHES_TO_MM: f64 = 25.4;
 
+/// `points` relative to `origin`, rounded like all loose-edge points.
+fn relative_to(points: &[Vec3], origin: [f64; 3]) -> Vec<Vec3> {
+    points
+        .iter()
+        .map(|p| {
+            [
+                round6(p[0] - origin[0]),
+                round6(p[1] - origin[1]),
+                round6(p[2] - origin[2]),
+            ]
+        })
+        .collect()
+}
+
 /// One instance's 13-value SketchUp matrix (inches, Z-up) as a 16-value
 /// column-major glTF matrix (metres, Y-up).
 ///
@@ -406,12 +420,15 @@ impl<'a> Instancer<'a> {
     /// The local-space loose-edge resource for a definition in one inherited
     /// layer context (Python port's `curve_resource_for`), built once per
     /// (definition, layer). `None` when the definition has no loose edges.
+    /// `mesh_origin` is the origin of the definition's mesh resource; it depends
+    /// only on the definition, so it isn't part of the cache key.
     fn curve_resource_for(
         &mut self,
         builder: &GeometryBuilder,
         defname: &str,
         defid: Option<EntityId>,
         layer: &str,
+        mesh_origin: [f64; 3],
     ) -> Option<String> {
         if !self.o.include_curve_sets {
             return None;
@@ -436,13 +453,14 @@ impl<'a> Instancer<'a> {
         }
         let p = self.p;
         let include_hidden = self.o.include_hidden;
+        let shifted = crate::scene::is_non_zero_origin(mesh_origin);
         let templates = self.prepared_local_curves.entry(defid).or_insert_with(|| {
             let prepared = prepare_def_curves(p, builder, include_hidden);
             prepared
                 .runs
                 .into_iter()
                 .map(|run| {
-                    let pts: Vec<Vec3> = run
+                    let mut pts: Vec<Vec3> = run
                         .local_verts
                         .iter()
                         .map(|&v| {
@@ -453,7 +471,7 @@ impl<'a> Instancer<'a> {
                             ]
                         })
                         .collect();
-                    let arc = solve_run_arc_indexed(
+                    let mut arc = solve_run_arc_indexed(
                         builder,
                         &run.edge_ids,
                         None,
@@ -461,6 +479,12 @@ impl<'a> Instancer<'a> {
                         run.closed,
                         Some(&prepared.curve_edge_counts),
                     );
+                    if shifted {
+                        pts = relative_to(&pts, mesh_origin);
+                        if let Some(arc) = &mut arc {
+                            arc.points = relative_to(&arc.points, mesh_origin);
+                        }
+                    }
                     (pts, run.closed, run.explicit_layer, arc)
                 })
                 .collect()
@@ -486,6 +510,7 @@ impl<'a> Instancer<'a> {
             definition_id: defid,
             definition_name: defname.to_owned(),
             curves,
+            origin: mesh_origin,
         });
         self.curve_resource_id_by_key.insert(key, Some(id.clone()));
         Some(id)
@@ -580,32 +605,37 @@ impl<'a> Instancer<'a> {
                         inst_material,
                         &l_name,
                     )?;
-                    node.curve_resource_id =
-                        self.curve_resource_for(&d.builder, &d.name, Some(r), &l_name);
+                    node.mesh_origin = node
+                        .mesh_resource_id
+                        .as_deref()
+                        .and_then(|rid| self.resource_origin_by_id.get(rid).copied())
+                        .unwrap_or([0.0; 3]);
+                    node.curve_resource_id = self.curve_resource_for(
+                        &d.builder,
+                        &d.name,
+                        Some(r),
+                        &l_name,
+                        node.mesh_origin,
+                    );
                     self.active.remove(&r);
                 }
             }
 
-            if let Some(ref rid) = node.mesh_resource_id {
-                if let Some(&origin) = self.resource_origin_by_id.get(rid) {
-                    node.mesh_origin = origin;
-                }
-                if crate::scene::is_non_zero_origin(node.mesh_origin) {
-                    // The resource's positions are relative to mesh_origin, so the
-                    // node translates by it before its own placement transform.
-                    // Children inherit node.matrix, so undo that shift on each
-                    // direct child first so nested components stay in place
-                    // (openskp#903).
-                    node.matrix = mul4(&node.matrix, &translation4(node.mesh_origin));
-                    if !node.children.is_empty() {
-                        let undo = translation4([
-                            -node.mesh_origin[0],
-                            -node.mesh_origin[1],
-                            -node.mesh_origin[2],
-                        ]);
-                        for child in &mut node.children {
-                            child.matrix = mul4(&undo, &child.matrix);
-                        }
+            if crate::scene::is_non_zero_origin(node.mesh_origin) {
+                // The resource's positions are relative to mesh_origin, so the
+                // node translates by it before its own placement transform.
+                // Children inherit node.matrix, so undo that shift on each
+                // direct child first so nested components stay in place
+                // (openskp#903).
+                node.matrix = mul4(&node.matrix, &translation4(node.mesh_origin));
+                if !node.children.is_empty() {
+                    let undo = translation4([
+                        -node.mesh_origin[0],
+                        -node.mesh_origin[1],
+                        -node.mesh_origin[2],
+                    ]);
+                    for child in &mut node.children {
+                        child.matrix = mul4(&undo, &child.matrix);
                     }
                 }
             }
@@ -666,13 +696,17 @@ pub fn build_instanced_scene_raw(
     // own mesh (and curve) resource.
     let root_mesh_resource_id =
         inst.mesh_resource_for_builder(&p.root.builder, "ROOT_MODEL", None, None, "Layer0")?;
-    let root_curve_resource_id =
-        inst.curve_resource_for(&p.root.builder, "ROOT_MODEL", None, "Layer0");
-
     let root_mesh_origin = root_mesh_resource_id
         .as_deref()
         .and_then(|rid| inst.resource_origin_by_id.get(rid).copied())
         .unwrap_or([0.0; 3]);
+    let root_curve_resource_id = inst.curve_resource_for(
+        &p.root.builder,
+        "ROOT_MODEL",
+        None,
+        "Layer0",
+        root_mesh_origin,
+    );
     let root_matrix = if crate::scene::is_non_zero_origin(root_mesh_origin) {
         if !root_children.is_empty() {
             let undo = translation4([

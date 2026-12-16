@@ -166,6 +166,10 @@ class InstancedCurveResource:
     definition_id: Any
     definition_name: str
     curves: List[LocalCurve] = field(default_factory=list)
+    # Metres, Y-up, float64: the offset the points (and arc points) are
+    # relative to. Always the origin of the same definition's mesh resource,
+    # because both are placed by one node matrix, which includes it.
+    origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 @dataclass
@@ -313,6 +317,16 @@ def _mul4(a: Tuple[float, ...], b: Tuple[float, ...]) -> Tuple[float, ...]:
 def _translation4(t: Tuple[float, float, float]) -> Tuple[float, ...]:
     """Return a 16-element column-major translation matrix."""
     return (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, t[0], t[1], t[2], 1.0)
+
+
+def _relative_to(
+    points: List[Tuple[float, float, float]], origin: Tuple[float, float, float]
+) -> List[Tuple[float, float, float]]:
+    """``points`` relative to ``origin``, rounded like all loose-edge points."""
+    return [
+        (round(x - origin[0], 6), round(y - origin[1], 6), round(z - origin[2], 6))
+        for x, y, z in points
+    ]
 
 
 def _local_mesh_origin(verts) -> Tuple[float, float, float]:
@@ -750,10 +764,15 @@ def build_instanced_scene(
     curve_resource_id_by_key: Dict[str, Optional[str]] = {}
     prepared_local_curves_cache: Dict[Any, List[Tuple[List[Tuple[float, float, float]], bool, Optional[str], Optional[Dict[str, Any]]]]] = {}
 
-    def curve_resource_for(def_id: Any, layer: str) -> Optional[str]:
+    def curve_resource_for(
+        def_id: Any, layer: str, mesh_origin: Tuple[float, float, float]
+    ) -> Optional[str]:
         """Build (or reuse) the local-space loose-edge resource for a
         definition in the given inherited-layer context. Returns ``None``
         when the definition has no loose edges of its own.
+
+        ``mesh_origin`` is the origin of the definition's mesh resource. It
+        depends only on the definition, so it isn't part of the cache key.
         """
         if not include_curve_sets:
             return None
@@ -787,6 +806,10 @@ def build_instanced_scene(
                     for v in local_verts
                 ]
                 arc = _solve_run_arc(builder, eids, None, pts, closed, curve_counts)
+                if any(mesh_origin):
+                    pts = _relative_to(pts, mesh_origin)
+                    if arc is not None:
+                        arc = {**arc, "points": _relative_to(arc["points"], mesh_origin)}
                 local_runs.append((pts, closed, explicit_layer, arc))
             prepared_local_curves_cache[def_id] = local_runs
 
@@ -811,6 +834,7 @@ def build_instanced_scene(
                 definition_id=def_id,
                 definition_name=d.get("name") or "",
                 curves=curves,
+                origin=mesh_origin,
             )
         )
         curve_resource_id_by_key[key] = resource_id
@@ -970,7 +994,7 @@ def build_instanced_scene(
                     guid=inst.get("ref_guid") or "",
                     hidden=bool(inst.get("hidden", False)),
                     mesh_resource_id=mesh_rid,
-                    curve_resource_id=curve_resource_for(ref_idx, l_name),
+                    curve_resource_id=curve_resource_for(ref_idx, l_name, mesh_origin),
                     mesh_origin=mesh_origin,
                     children=children,
                 )
@@ -985,12 +1009,12 @@ def build_instanced_scene(
     # component/group) is kept, as the baked path keeps it: it becomes the
     # root node's own mesh/curve resource.
     root_mesh_resource_id = mesh_resource_for("ROOT", None, "Layer0")
-    root_curve_resource_id = curve_resource_for("ROOT", "Layer0")
     root_mesh_origin = (
         resource_origin_by_id.get(root_mesh_resource_id, (0.0, 0.0, 0.0))
         if root_mesh_resource_id
         else (0.0, 0.0, 0.0)
     )
+    root_curve_resource_id = curve_resource_for("ROOT", "Layer0", root_mesh_origin)
 
     if any(root_mesh_origin) and root_children:
         undo = _translation4((-root_mesh_origin[0], -root_mesh_origin[1], -root_mesh_origin[2]))

@@ -63,6 +63,10 @@ pub struct InstancedCurveResource {
     pub definition_id: Option<EntityId>,
     pub definition_name: String,
     pub curves: Vec<LocalCurve>,
+    /// Metres, Y-up: the offset the points (and arc points) are relative to.
+    /// Always [`InstancedMeshResource::origin`] of the same definition's mesh
+    /// resource, because both are placed by one node matrix, which includes it.
+    pub origin: [f64; 3],
 }
 
 /// The glTF identity matrix.
