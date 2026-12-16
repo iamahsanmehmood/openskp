@@ -65,6 +65,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-190).
 | Attribute dicts surfaced in GLB/JSON metadata export (not just IFC Psets) | ✅ (GLB sidecar + JSON) | ✅ (JSON) | ✅ (JSON) | ✅ (JSON) | ✅ (JSON) | ✅ (JSON) |
 | VFF pages/scenes + dimension & text parsing (`offset_vector`, leaders/screen text, `layer`/`hidden`, VFF component ownership) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | VFF 2021+ section planes (plane, name, label, hidden) | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Which section plane cuts (`SectionPlane.id`, `Definition.active_section_plane_id` from VFF `1394`, `Page.active_section_plane_id` from VFF `7151`; classic plane ids only, [#920](https://github.com/iamahsanmehmood/openskp/issues/920)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Legacy (pre-2021) pages/scenes reading (`CViewPage`, SketchUp 2018 schema-12 compact layout fallback, `hidden_entity_ids` + `persistent_id`, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Selected scene (`Page.selected`, VFF `6D62` + classic `CViewPage` trailing ref) and model saved view (`SkpModel.camera`, VFF `FA01 > 34BC` + classic prefix `CCamera`, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Classic text labels attached to a vertex inside nested components (`TextEntity.point` lifted through instance path, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

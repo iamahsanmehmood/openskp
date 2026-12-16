@@ -1727,6 +1727,9 @@ class _GeometryBuilder:
         self.faces = {}
         self.instances = []
         self.section_planes = []
+        # Entity id of the section plane that cuts these entities (tag 1394
+        # beside the 1393 plane pool), or None.
+        self.active_section_plane_id = None
         self.texts = []
         self.dimensions = []
         self.unresolved_dimension_count = 0
@@ -2890,6 +2893,8 @@ def _parse_pages(node):
       ``Page.capture_flags``)
     * 714B — entities hidden in this page, in the runs 7150 uses
     * 7150 — layers hidden in this page: (u8 length, var-int layer id) runs
+    * 7151 — the section plane this page makes the active cut, one run in
+      the same form (empty when it makes none)
 
     Each page's 6F54 also carries its entity id (DC05 > DE05), and 6D62 next to
     6D61 holds the id of the scene selected when the model was saved.
@@ -2964,6 +2969,8 @@ def _parse_pages(node):
                         page['ortho_height'] = struct.unpack('<d', height)[0]
                 page['hidden_layer_ids'] = parse_id_runs(sub(items, 0x7150))
                 page['hidden_entity_ids'] = parse_id_runs(sub(items, 0x714B))
+                active = parse_id_runs(sub(items, 0x7151))
+                page['active_section_plane_id'] = active[0] if active else None
                 style_id_raw = sub(items, 0x714C)
                 if style_id_raw:
                     page['style_id_bytes'] = style_id_raw
@@ -3554,7 +3561,15 @@ def _extract_geometry_nodes(elements, builder, offset_delta: int = 0):
                          if symbol_node is not None else '',
                 'hidden': _drawing_hidden(el),
                 'layer_id': sp_layer_id,
+                'id': _entity_id(el),
             })
+
+        elif tag == '9413':
+            # The active section plane of these entities: the var-int entity
+            # id of one 5C44 plane (the writer's T_ACTIVE_SECTION).
+            if el.payload and len(el.payload) <= 8:
+                builder.active_section_plane_id = parse_var_int(
+                    el.payload, 0, len(el.payload))
 
         elif tag == '2C4C':
             # A Curve (384A: its entity id and edge count) and, when the curve

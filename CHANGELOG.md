@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: which section plane cuts, for the model and for each scene (#920)
+
+- Added `SectionPlane.id`, the plane's persistent entity id: 2021+ VFF files keep it in the plane's `5C44` record (`D007 > DC05 > DE05`), classic files as the plane's persistent id. `Page.hidden_entity_ids` lists it when a scene hides the plane.
+- Added `Definition.active_section_plane_id`, the plane that cuts these entities, read from tag `1394` next to the `1393` plane pool (what the VFF writer writes as `T_ACTIVE_SECTION`). `None` in classic files for now.
+- Added `Page.active_section_plane_id`, the plane a scene makes the active cut, read from tag `7151` of the scene's `7148` record in the same (u8 length, var-int id) runs as `714B`; `None` when the scene turns on no plane, and in classic files for now.
+- Checked on SketchUp's own `genuine_annotations_2025.skp` ("Section A" active) and `genuine_scenes_2025.skp` (empty `7151`), and on a user's SketchUp 2027 file with one scene per floor, each turning on its own plane.
+
 ### Fixed — All six languages: use the first `CFaceTextureCoords` record on classic faces
 
 - Stopped after the first `CFaceTextureCoords` child in a classic (pre-2021) face's attribute container across Python, TypeScript, .NET, Dart, C++, and Rust (`legacy.*`), matching SketchUp's C library and our 2021+ VFF reader instead of overwriting with trailing duplicate texture coordinate records.

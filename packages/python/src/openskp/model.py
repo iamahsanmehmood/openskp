@@ -51,6 +51,7 @@ def _convert_pages(parsed: Dict[str, Any]) -> List["Page"]:
             hidden_entity_ids=list(pg.get("hidden_entity_ids", [])),
             selected=bool(pg.get("selected", False)),
             capture_flags=pg.get("capture_flags"),
+            active_section_plane_id=pg.get("active_section_plane_id"),
         )
         for pg in (parsed.get("pages") or [])
     ]
@@ -466,11 +467,29 @@ class Instance:
 
 @dataclass
 class SectionPlane:
+    """A section plane (SketchUp's Section Plane tool).
+
+    Attributes:
+        plane: ``[a, b, c, d]`` of the plane ``a*x + b*y + c*z + d = 0``,
+            in the owner's local inches.
+        name: The plane's name.
+        label: Its short symbol, shown on the plane's tag.
+        hidden: Whether the plane itself is hidden. A hidden plane can
+            still be the active cut.
+        layer: Name of the plane's tag (layer).
+        id: The plane's persistent entity id, or ``None`` when the reader
+            found none. ``Definition.active_section_plane_id`` and
+            ``Page.active_section_plane_id`` refer to planes by this id,
+            and ``Page.hidden_entity_ids`` lists it when a scene hides the
+            plane.
+    """
+
     plane: List[float] = field(default_factory=lambda: [0.0, 0.0, 1.0, 0.0])
     name: str = ""
     label: str = ""
     hidden: bool = False
     layer: str = ""
+    id: Optional[int] = None
 
 
 @dataclass
@@ -584,6 +603,12 @@ class Page:
             ``Face.persistent_id``).
         selected: ``True`` for the scene selected when the model was saved
             (at most one).
+        active_section_plane_id: The ``SectionPlane.id`` of the plane this
+            scene makes the active cut, or ``None`` when it makes none (or
+            the reader found none: 2021+ files store it as tag ``7151`` of
+            the scene's ``7148`` record; classic files are not read yet).
+            It only applies when the scene saves its section planes
+            (``use_section_planes``).
         capture_flags: Which properties the scene saves (the boxes ticked
             under "Properties to save" in SketchUp's Scenes panel), as the
             u32 the file stores, or ``None`` when the reader found none
@@ -605,6 +630,7 @@ class Page:
     hidden_entity_ids: List[int] = field(default_factory=list)
     selected: bool = False
     capture_flags: Optional[int] = None
+    active_section_plane_id: Optional[int] = None
 
     def _flag(self, bit: int) -> Optional[bool]:
         if self.capture_flags is None:
@@ -851,6 +877,7 @@ class Definition:
     faces: Dict[int, Face] = field(default_factory=dict)
     instances: List[Instance] = field(default_factory=list)
     section_planes: List[SectionPlane] = field(default_factory=list)
+    active_section_plane_id: Optional[int] = None
     texts: List[TextEntity] = field(default_factory=list)
     dimensions: List[Dimension] = field(default_factory=list)
     unresolved_dimension_count: int = 0
@@ -1232,7 +1259,10 @@ class SkpFile:
                     label=sp.get("label", ""),
                     hidden=sp.get("hidden", False),
                     layer=_resolve_annotation_layer(sp.get("layer"), sp.get("layer_id")),
+                    id=sp.get("id"),
                 ))
+            defn.active_section_plane_id = getattr(
+                builder, "active_section_plane_id", None)
             # Populate texts
             for txt in getattr(builder, "texts", []):
                 stored_leader = tuple(txt["lp"]) if txt.get("lp") is not None else None

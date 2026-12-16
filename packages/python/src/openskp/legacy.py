@@ -3000,6 +3000,7 @@ def _fill_builder(builder, ents, slots, pids=None, ar=None):
                 'label': v.get('label', ''),
                 'hidden': bool(v.get('db', {}).get('hidden', False)),
                 'layer_id': v.get('db', {}).get('layer') or None,
+                'id': pids.get(s) if pids else None,
             })
         elif k == 'text':
             pt = v.get('p')
