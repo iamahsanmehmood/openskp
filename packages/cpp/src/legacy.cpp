@@ -813,15 +813,34 @@ struct Archive {
     if (clayer_record_at(r.p + kExt, true)) r.p += kExt;
   }
 
-  // True when the bytes at `at` begin a CComponentDefinition record: its
-  // first-use class declaration, or a class-ref to its known slot.
+  // True when the bytes at `at` begin a CComponentDefinition entry: its
+  // first-use class declaration, a class-ref to its known slot, or an object
+  // back-reference to a CComponentDefinition already in the store map.
   bool definition_starts_at(size_t at) const {
     if (at + 26 <= r.d.size() && r.d[at] == 0xff && r.d[at + 1] == 0xff &&
         std::equal(r.d.begin() + at + 6, r.d.begin() + at + 26, "CComponentDefinition")) {
       return true;
     }
     auto cs = class_slot.find("CComponentDefinition");
-    return cs != class_slot.end() && is_class_ref(r.d, at, cs->second);
+    if (cs != class_slot.end() && is_class_ref(r.d, at, cs->second)) {
+      return true;
+    }
+    if (at + 2 > r.d.size()) return false;
+    uint64_t slot = read_u16(r.d, at);
+    if (slot == 0x7fff) {
+      if (at + 6 > r.d.size()) return false;
+      uint32_t big = read_u32(r.d, at + 2);
+      if (big & 0x80000000u) return false;
+      slot = big;
+    } else if (!slot || (slot & 0x8000)) {
+      return false;
+    }
+    std::optional<uint64_t> walker = (!burns.empty() && slot >= burns[0].first)
+                                         ? translate_ref(slot)
+                                         : std::optional<uint64_t>(slot);
+    if (!walker) return false;
+    auto it = slots.find(*walker);
+    return it != slots.end() && !it->second.cls && it->second.name == "CComponentDefinition";
   }
 
   // v18 template Layer0 after a custom tag: <parent u16><active u16><dc u32>.
@@ -1966,8 +1985,9 @@ WalkResult walk_with_bases(const ByteBuffer& data, int ver, size_t start, uint32
   throw std::runtime_error("no viable slot base candidate");
 }
 
-// True when the bytes at `at` begin a CComponentDefinition record: its
-// first-use class declaration, or a class-ref to its known slot.
+// True when the bytes at `at` begin a CComponentDefinition entry: its
+// first-use class declaration, a class-ref to its known slot, or an object
+// back-reference to a CComponentDefinition already in the store map.
 bool definition_starts_at(Archive& ar, size_t at) { return ar.definition_starts_at(at); }
 
 // The walk proper, on a caller-owned archive so walk_model can report how far

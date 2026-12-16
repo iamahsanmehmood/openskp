@@ -237,8 +237,9 @@ bool isClassRef(Uint8List data, int p, int slot) {
       Tlv.readU32(data, p + 2) == (0x80000000 | slot);
 }
 
-/// True when the bytes at [at] begin a CComponentDefinition record: its
-/// first-use class declaration, or a class-ref to its known slot.
+/// True when the bytes at [at] begin a CComponentDefinition entry: its
+/// first-use class declaration, a class-ref to its known slot, or an object
+/// back-reference to a CComponentDefinition already in the store map.
 bool definitionStartsAt(Archive ar, Uint8List data, int at) {
   if (at + 26 <= data.length &&
       data[at] == 0xFF &&
@@ -247,7 +248,28 @@ bool definitionStartsAt(Archive ar, Uint8List data, int at) {
     return true;
   }
   final defCls = ar.classSlot['CComponentDefinition'];
-  return defCls != null && isClassRef(data, at, defCls);
+  if (defCls != null && isClassRef(data, at, defCls)) {
+    return true;
+  }
+  if (at + 2 > data.length) return false;
+  final tag = Tlv.readU16(data, at);
+  int slot;
+  if (tag == 0x7FFF) {
+    if (at + 6 > data.length) return false;
+    final big = Tlv.readU32(data, at + 2);
+    if ((big & 0x80000000) != 0) return false;
+    slot = big;
+  } else if (tag == 0 || (tag & 0x8000) != 0) {
+    return false;
+  } else {
+    slot = tag;
+  }
+  final walker = ar.burns.isNotEmpty && slot >= ar.burns.first.$1
+      ? ar._translateRef(slot)
+      : slot;
+  if (walker == null) return false;
+  final ent = ar.slots[walker];
+  return ent != null && ent.kind == 'obj' && ent.name == 'CComponentDefinition';
 }
 
 /// Byte cursor, matching Python's _R.
