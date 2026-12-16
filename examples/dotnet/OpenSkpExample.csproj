@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="OpenSkp" Version="1.9.0" />
+    <PackageReference Include="OpenSkp" Version="1.10.0" />
   </ItemGroup>
 
 </Project>
