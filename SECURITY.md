@@ -5,13 +5,13 @@
 OpenSKP ships one version number across all five published language packages
 (Python, TypeScript, .NET, Dart, C++), with the unpublished Rust crate
 (`packages/rust`) and Dart `openskp_fragments` (`packages/dart_fragments`)
-tracked on `main`. Security fixes are made against the latest release (`1.9.x`)
+tracked on `main`. Security fixes are made against the latest release (`1.10.x`)
 and `main`; older release lines are not backported.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.9.x   | :white_check_mark: |
-| < 1.9   | :x:                |
+| 1.10.x  | :white_check_mark: |
+| < 1.10  | :x:                |
 
 ## Reporting a Vulnerability
 

@@ -74,15 +74,16 @@ Python, TypeScript, .NET, Dart e C++ são pacotes publicados; o Rust está neste
 > [!IMPORTANT]
 > Este projeto foi construído por engenharia reversa de um formato binário proprietário. Ele não é afiliado à Trimble Inc. nem ao SketchUp, e não é endossado por eles.
 
-### Novidades da 1.9.0
+### Novidades da 1.10.0
 
-- **Limpar e consertar arquivos**: `openskp purge` remove componentes, materiais, tags, estilos e miniaturas não usados, e `openskp repair` conserta arquivos 2021+ danificados e diz claramente o que não consegue consertar. Os dois existem em Python e TypeScript (`npx openskp purge|repair`) e geram os mesmos bytes.
-- **Entender um modelo** (Python): `openskp info --health`, `openskp diff` entre dois arquivos e `openskp quantities` (áreas, volumes, comprimentos e contagens por tag, componente ou material, com áreas de face iguais às do próprio SketchUp).
-- **Escrita de arquivos do SketchUp 2021+ em quatro linguagens**: o .NET (`SkpCreate.NewVffFile()`) e o Rust (`create_vff()`) juntam-se ao Python e ao TypeScript.
-- **Exportação COLLADA (`.dae`) e KMZ do Google Earth** nas seis linguagens.
-- **Mais arquivos abrem, e com a aparência certa**: arquivos do SketchUp 3 a 5 com miniaturas de componentes, imagens clássicas anteriores a 2014, cenas de arquivos clássicos salvos pelo SketchUp 2025; arestas duras mantêm normais nítidas em todas as linguagens, e malhas longe da origem mantêm os milímetros (Python).
+- **Correções da 1.9.0**: alguns arquivos anteriores a 2021 não abriam ou perdiam a maior parte do modelo, e componentes aninhados longe da origem podiam ficar no lugar errado. Se você lê arquivos clássicos com a 1.9.0, atualize.
+- **Orientação e precisão corretas**: componentes espelhados ficam voltados para fora nas cenas e em todas as exportações, e malhas longe da origem mantêm os milímetros, agora nas seis linguagens.
+- **Exportação OpenUSD** (Python): `openskp convert model.skp out.usda`, com os componentes como protótipos compartilhados.
+- **Para aprendizado de máquina e modelos gerados** (Python): grafos de faces, nuvens de pontos rotuladas e `openskp evaluate` para medir um modelo gerado.
+- **Planos de corte**: Python e Rust dizem qual plano corta, no modelo e em cada cena; o Rust agora lê os planos dos arquivos 2021+.
+- **Visualizador web**: o "Check & Clean" encontra danos e conteúdo não usado em um arquivo 2021+, no próprio navegador.
 
-Tudo, com as notas de atualização: [CHANGELOG.md](CHANGELOG.md#190--2026-12-14--all-5-languages) · [notas de lançamento](https://openskp.com/release-notes.html#v1-9-0).
+Tudo, com as notas de atualização: [CHANGELOG.md](CHANGELOG.md#1100--2026-12-16--all-5-languages) · [notas de lançamento](https://openskp.com/release-notes.html#v1-10-0).
 
 ---
 
@@ -231,13 +232,13 @@ Ambos estão no início e em desenvolvimento ativo: bugs reais são encontrados 
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ Disponível | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ Pacote de código-fonte | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-As cinco linguagens publicadas estão na versão **1.9.0**, a partir do lançamento sincronizado de 14/12/2026, e o pacote Rust deste repositório tem a mesma versão. O número de versão é o mesmo, e a capacidade, quase: o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+; o Python e o TypeScript têm uma linha de comando (`openskp info` / `convert`) e `purge` / `repair`; só o Python tem o relatório de saúde, o `diff`, o `quantities`, o construtor de datasets, o relatório de proveniência e o `openskp scrub`. Algumas diferenças menores estão listadas abaixo. As cinco leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 3–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
+As cinco linguagens publicadas estão na versão **1.10.0**, a partir do lançamento sincronizado de 16/12/2026, e o pacote Rust deste repositório tem a mesma versão. O número de versão é o mesmo, e a capacidade, quase: o Python, o TypeScript, o .NET e o Rust também escrevem arquivos do SketchUp 2021+; o Python e o TypeScript têm uma linha de comando (`openskp info` / `convert`) e `purge` / `repair`; só o Python tem o relatório de saúde, o `diff`, o `quantities`, o `evaluate`, os grafos de faces e as nuvens de pontos, a exportação OpenUSD, o construtor de datasets, o relatório de proveniência e o `openskp scrub`. Algumas diferenças menores estão listadas abaixo. As cinco leem tanto o moderno contêiner VFF (2021+) quanto o clássico MFC (SketchUp 3–2020) de `.skp`, e oferecem as mesmas APIs opcionais de geração de cena (`buildScene()`) e de observabilidade. Os detalhes completos sobre o que difere entre as linguagens, e quais versões reais de arquivos do SketchUp são lidas hoje, estão na seção logo abaixo.
 
 ---
 
 ## 🔀 Recursos por linguagem
 
-Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.9.0, 🔶 parcial (veja a célula), ❌ ainda não portado. O Rust está neste repositório na mesma versão e é usado pela tag do git. O detalhamento completo está em **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)**; esta é a versão resumida.
+Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.10.0, 🔶 parcial (veja a célula), ❌ ainda não portado. O Rust está neste repositório na mesma versão e é usado pela tag do git. O detalhamento completo está em **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)**; esta é a versão resumida.
 
 | Recurso | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -247,7 +248,8 @@ Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.9.0, 
 | Dicionários de atributos em instâncias, faces, definições e no modelo (Componentes Dinâmicos), todos os tipos de valor | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Dicionários de atributos na exportação JSON (no Python, também num arquivo lateral do GLB) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Cenas, textos, cotas, linhas e pontos de construção | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Planos de corte de arquivos 2021+ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Planos de corte de arquivos 2021+ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| Qual plano corta, no modelo e em cada cena (arquivos 2021+) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Geração de cena, cenas que preservam instanciamento, texturas recoloridas tingidas | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Curvas de arestas soltas (estruturas) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Escritor (`create()`): materiais, tags, definições, grupos, faces, curvas, imagens | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -258,10 +260,12 @@ Os principais recursos nas cinco linguagens publicadas e no Rust: ✅ na 1.9.0, 
 | Exportação: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: unidades, visibilidade de tags, conjuntos de propriedades, classificação; curvas e arcos como anotações | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Exportação: COLLADA (`.dae`) e KMZ do Google Earth | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Exportação: OpenUSD (`.usda`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Exportação e importação Fragments (`.frag`)** ([detalhes](docs/LANGUAGE_PARITY.md#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 no `main`, não publicado no pub.dev | ✅ | ✅ |
 | Linha de comando (`openskp info` / `openskp convert`) | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
 | Relatório de saúde (`openskp info --health`), `openskp diff` e `openskp quantities` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Construtor de datasets, relatório de proveniência e `openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Grafos de faces, nuvens de pontos rotuladas e `openskp evaluate` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Purge de definições, materiais, tags, pastas de tags, estilos e miniaturas não usados (`purge` / `openskp purge`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Reparo de arquivos `.skp` 2021+ danificados (`repair` / `openskp repair`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Máscara de alças de escala de componentes (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |

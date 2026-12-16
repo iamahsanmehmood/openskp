@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] — 2026-12-16 — all 5 languages
+
+> What most readers will notice, from the entries below (everything since 1.9.0):
+>
+> - **Two faults of 1.9.0 are fixed.** Some files from before 2021 failed to open or lost most of their
+>   model (found and explained by @Osinvietnam in #923, all six languages), and components nested inside
+>   one with geometry more than 100 m from its origin landed in the wrong place (#903, Python). If you
+>   read classic files with 1.9.0, please update.
+> - **Mirrored components face the right way everywhere.** `build_scene()` and every export made from it
+>   now turn the triangles and normals of mirrored components outwards in all six languages.
+> - **Far from the origin, millimetres stay** in all six languages; 1.9.0 had it in Python only (#834).
+> - **Section planes.** Python and Rust tell which plane cuts, for the model and for each scene, and Rust
+>   reads the section planes of 2021+ files (@ultracat in #921 and #922, #920).
+> - **OpenUSD export (Python):** `openskp convert model.skp out.usda`, with components as shared
+>   prototypes and no `pxr` needed (#731).
+> - **For machine learning and generated models (Python, #731):** a face adjacency graph, seeded labelled
+>   point clouds, and `openskp evaluate`, which measures a generated model by itself or against a
+>   reference.
+> - **Python public API:** texture coordinates and projection vectors of faces, tags by id, the axis of a
+>   dimension, and 4×4 instance matrices (#896).
+> - **More files read right:** 2019 and 2020 files with more than 32,766 objects and line styles (#514),
+>   and classic faces that carry several texture positions.
+> - **Faster writers:** tens of thousands of separate lines take about a second in Python instead of
+>   minutes, and the other languages gain too.
+> - **Web viewer:** "Check & Clean" looks for damage and unused content in 2021+ files up to 50 MB, in the
+>   browser, and faces painted on one side only show the right paint.
+> - A Spanish README by @Cdddo (#913), and a smaller public surface of the Rust crate by @vantruong-dang
+>   (#887). Thank you all!
+>
+> **Upgrade notes.** Reading code rarely has to change, but results differ:
+>
+> - *Mirrored and unevenly scaled components (Python, TypeScript, .NET, Dart):* `build_scene()` gives
+>   mirrored ones the opposite triangle order, and both corrected normals. Remove any workaround that
+>   flipped them.
+> - *Far from the origin (TypeScript, .NET, Dart, C++, Rust):* meshes more than 100 m away store positions
+>   relative to `origin`; add it back, or use the `worldPositions` / `WorldPositions` / `world_positions`
+>   helper. Instanced scenes already carry it in the node matrices. Models nearer than 100 m give the same
+>   GLB bytes as before.
+> - *Classic faces with several texture records:* the first one counts, as in SketchUp.
+> - *Python without `mapbox_earcut`:* concave faces and faces with holes are now filled correctly.
+> - *Rust:* modules that were hidden from the documentation are private now; structs built field by field
+>   have new fields. *C++ and .NET:* recompile.
+
 ### Fixed — All six languages: eliminate O(N²) edge-table copy in `add_polyline` / `add_curve_edges` (2021+ VFF and classic writers)
 
 - Removed the per-call full copy of the existing edge table (`simulated` / `sim_edges`) in VFF `add_curve_edges` (Python, TypeScript, .NET, Rust) and classic `write_edge_chain` (Python, TypeScript, .NET, Dart, C++, Rust), tracking only edges added within the current call while querying the existing edge map directly (plus a fast path for single-segment 2-point polylines, which cannot form a curve run).

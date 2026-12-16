@@ -16,11 +16,11 @@ cross-language porting backlog) and [`ROADMAP.md`](../ROADMAP.md).
 
 ## 1. Package versions
 
-All 5 published languages ship **1.9.0**, and the sixth package, Rust
-(`packages/rust`), carries **1.9.0** in the repository (depend on it by git tag or path; it
+All 5 published languages ship **1.10.0**, and the sixth package, Rust
+(`packages/rust`), carries **1.10.0** in the repository (depend on it by git tag or path; it
 is not published to crates.io yet). Same version number does not mean
 byte-for-byte identical capability — see [§2](#2-feature-matrix) and
-[§3](#3-whats-still-outstanding-after-190) for the exact differences, and
+[§3](#3-whats-still-outstanding-after-1100) for the exact differences, and
 [CHANGELOG.md](../CHANGELOG.md) for what shipped in each release.
 
 | Language | Registry | Released version |
@@ -30,7 +30,7 @@ byte-for-byte identical capability — see [§2](#2-feature-matrix) and
 | 🚀 .NET | [NuGet](https://www.nuget.org/packages/OpenSkp) | [![NuGet](https://img.shields.io/nuget/v/OpenSkp.svg?label=)](https://www.nuget.org/packages/OpenSkp) |
 | 🎯 Dart | [pub.dev](https://pub.dev/packages/openskp) | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) |
 | ⚙️ C++ | [GitHub Releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) |
-| 🦀 Rust | `packages/rust` (git / path; not on crates.io) | `1.9.0` *(git tag `v1.9.0`)* |
+| 🦀 Rust | `packages/rust` (git / path; not on crates.io) | `1.10.0` *(git tag `v1.10.0`)* |
 
 Each published language releases independently by pushing its own tag — see
 [CONTRIBUTING.md § Releasing](../CONTRIBUTING.md#releasing-maintainers) for
@@ -39,10 +39,10 @@ the exact tag format per language (Dart uses the bare `vX.Y.Z` tag rather than
 
 ## 2. Feature matrix
 
-Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.9.0**
+Every feature OpenSKP has, across all 6 languages. ✅ = shipped in **1.10.0**
 (for Rust, in `packages/rust` at the same version — not on crates.io yet).
 🔶 = partial, or in a separate unpublished package — see cell text. ❌ = not
-yet in that language; see [§3](#3-whats-still-outstanding-after-190).
+yet in that language; see [§3](#3-whats-still-outstanding-after-1100).
 
 | Feature | Python | TypeScript | .NET | Dart | C++ | Rust *(git)* |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -67,7 +67,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-190).
 | VFF 2021+ section planes (plane, name, label, hidden) | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 | Legacy (pre-2021) pages/scenes reading (`CViewPage`, SketchUp 2018 schema-12 compact layout fallback, `hidden_entity_ids` + `persistent_id`, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Selected scene (`Page.selected`, VFF `6D62` + classic `CViewPage` trailing ref) and model saved view (`SkpModel.camera`, VFF `FA01 > 34BC` + classic prefix `CCamera`, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Which section plane cuts (`SectionPlane.id`, `Definition.active_section_plane_id` from VFF `1394`, `Page.active_section_plane_id` from VFF `7151`; classic plane ids only, [#920](https://github.com/iamahsanmehmood/openskp/issues/920)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Which section plane cuts (`SectionPlane.id`, `Definition.active_section_plane_id` from VFF `1394`, `Page.active_section_plane_id` from VFF `7151`; classic plane ids only, [#920](https://github.com/iamahsanmehmood/openskp/issues/920)) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Classic text labels attached to a vertex inside nested components (`TextEntity.point` lifted through instance path, [#754](https://github.com/iamahsanmehmood/openskp/issues/754)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Classic linear dimensions attached to geometry inside components/groups or on edges, faces, and guides (`Dimension.a`/`b` lifted through instance path in owner coordinates, [#840](https://github.com/iamahsanmehmood/openskp/issues/840)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Material of text labels and dimensions (`TextEntity.material_id` / `Dimension.material_id`, classic + 2021+ VFF `07D0 > 07D1`, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -108,6 +108,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-190).
 | GLB (flat & instanced, linear `baseColorFactor`) / OBJ+MTL / STL / PLY / DXF 3D / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | GLB contents ([#817](https://github.com/iamahsanmehmood/openskp/issues/817)): positions in metres (glTF's unit), `alphaMode` (`BLEND` for see-through materials, `MASK` for textured ones), texture images only when asked (`textures` option, off by default) | ✅ *(metres with `units="m"`; the API default is still `"mm"` until a later release, `openskp convert` writes metres)* | ✅ | ✅ | ✅ | ✅ | ✅ |
 | COLLADA 1.4.1 (`.dae`) and Google Earth KMZ (geo-located placement; [#752](https://github.com/iamahsanmehmood/openskp/pull/752), [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| OpenUSD ASCII (`.usda`) export, `openskp convert … .usda` ([USD.md](USD.md), [#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | GLB & scene colorized texture baking (hue shift & tint within `1/255` of `SUTextureGetColorizedImageRep`, GLB JPEG EXIF `APP1` strip; [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(Pillow)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG & JPEG built-in)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* |
 | Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571); `.glb` in metres with `--textures` / `--instanced`, [#817](https://github.com/iamahsanmehmood/openskp/issues/817)) | ✅ | ✅ (`npx openskp`) | ❌ | ❌ | ❌ | ❌ |
 | IFC export: mm unit/axis fix, real names + layer visibility, plugin-attribute Psets, full-path classification | ✅ *(+ `IFCELEMENTASSEMBLY`, 3-arg classifier)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* |
@@ -119,6 +120,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-190).
 | Model health report (`health_report` / `openskp info --health`, [HEALTH.md](HEALTH.md)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Semantic diff (`diff` / `openskp diff`, [DIFF.md](DIFF.md)) and quantity takeoff (`quantities` / `openskp quantities`, [QUANTITIES.md](QUANTITIES.md)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Dataset builder ([DATASET.md](DATASET.md)), provenance report and `scrub` ([PROVENANCE.md](PROVENANCE.md)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Face adjacency graph and labelled point clouds (`build_face_graph`, `sample_point_cloud`, [FACE_GRAPH_AND_POINT_CLOUDS.md](FACE_GRAPH_AND_POINT_CLOUDS.md)), evaluation of generated models (`evaluate_model` / `openskp evaluate`, [EVALUATION.md](EVALUATION.md)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Import** | | | | | | |
 | Read a `.frag` file back (6th input format alongside `.skp`; [details](#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 
@@ -128,12 +130,12 @@ Both directions — exporting an `InstancedScene` to [ThatOpen's Fragments](http
 
 | Language | Package & install | Export (`.skp` → `.frag`) | Read (`.frag` → `InstancedScene`) | Registry status | Verification scope |
 |:---|:---|:---|:---|:---|:---|
-| 🐍 Python | `pip install "openskp[fragments]"` (`openskp.export.fragments`) | `to_fragments()`, `export()` | `from_fragments()`, `read()` | ✅ On [PyPI](https://pypi.org/project/openskp/) (`1.9.0`) | Self round-trip + real `@thatopen/fragments` (`IfcImporter`) production `.frag` file (`CIRCLE_EXTRUSION` samples skipped with warning) |
-| 📘 TypeScript | `npm install openskp` (included in `openskp`) | `toFragments()`, `skp.toFragments()` | `fromFragments()` | ✅ On [npm](https://www.npmjs.com/package/openskp) (`1.9.0`) | Self round-trip + real `@thatopen/fragments` (`SingleThreadedFragmentsModel`) load check on export; not tested on external `IfcImporter` `.frag` input |
-| 🚀 .NET | `dotnet add package OpenSkp.Fragments` (`OpenSkp.Fragments`) | `FragmentsExport.ToFragments()`, `ExportFragments()` | `FragmentsExport.FromFragments()`, `ReadFragments()` | ✅ On [NuGet](https://www.nuget.org/packages/OpenSkp.Fragments) (`1.9.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| 🐍 Python | `pip install "openskp[fragments]"` (`openskp.export.fragments`) | `to_fragments()`, `export()` | `from_fragments()`, `read()` | ✅ On [PyPI](https://pypi.org/project/openskp/) (`1.10.0`) | Self round-trip + real `@thatopen/fragments` (`IfcImporter`) production `.frag` file (`CIRCLE_EXTRUSION` samples skipped with warning) |
+| 📘 TypeScript | `npm install openskp` (included in `openskp`) | `toFragments()`, `skp.toFragments()` | `fromFragments()` | ✅ On [npm](https://www.npmjs.com/package/openskp) (`1.10.0`) | Self round-trip + real `@thatopen/fragments` (`SingleThreadedFragmentsModel`) load check on export; not tested on external `IfcImporter` `.frag` input |
+| 🚀 .NET | `dotnet add package OpenSkp.Fragments` (`OpenSkp.Fragments`) | `FragmentsExport.ToFragments()`, `ExportFragments()` | `FragmentsExport.FromFragments()`, `ReadFragments()` | ✅ On [NuGet](https://www.nuget.org/packages/OpenSkp.Fragments) (`1.10.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 | 🎯 Dart | Git / path dependency on `packages/dart_fragments` (`openskp_fragments`) | `toFragments()`, `exportFragments()` | `fromFragments()`, `readFragments()` | 🔶 On `main`, **not published to pub.dev** (`publish_to: none`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
-| ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.9.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
-| 🦀 Rust | Git / path dependency on `packages/rust` (`openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | 🔶 In the repository (`1.9.0`), **not on crates.io** | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| ⚙️ C++ | Included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`) | `openskp::to_fragments()`, `export_fragments()` | `openskp::from_fragments()`, `read_fragments()` | ✅ [GitHub release](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) (`cpp-v1.10.0`) | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
+| 🦀 Rust | Git / path dependency on `packages/rust` (`openskp`) | `to_fragments()`, `export_fragments()` | `from_fragments()`, `read_fragments()` | 🔶 In the repository (`1.10.0`), **not on crates.io** | Self round-trip (including multi-shell splits); not tested on external `IfcImporter` `.frag` input |
 
 ### Writer validation
 
@@ -150,9 +152,9 @@ Not every language's `.skp` writer (`create()` / `open_existing()`) is checked d
 
 *Floating-point trigonometry note:* `sin` and `cos` (used when writing circles, arcs, and rotations) come from each language runtime's math library (for example C's `glibc` or Windows UCRT `libm` vs JavaScript V8's FDLIBM) and can therefore differ in the last bit (`1` ULP of an IEEE-754 `double`) on some angles across languages or platforms. The cross-writer parity check in [`ci-writer-parity.yml`](../.github/workflows/ci-writer-parity.yml) allows for this by choosing rotation angles and curve segment counts whose `sin`/`cos` values round identically across the tested math libraries, so every non-random byte in the parity scenarios is still compared bit-for-bit without masking geometry floats.
 
-## 3. What's still outstanding after 1.9.0
+## 3. What's still outstanding after 1.10.0
 
-What remains open across languages after **1.9.0** is tracked in
+What remains open across languages after **1.10.0** is tracked in
 [issue #285](https://github.com/iamahsanmehmood/openskp/issues/285):
 
 | Item | Present in | Needs porting to |
@@ -162,9 +164,12 @@ What remains open across languages after **1.9.0** is tracked in
 | Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571)) | Python (`cli.py`), TypeScript (`cli.ts`) | .NET, Dart, C++, Rust |
 | IFC `IFCELEMENTASSEMBLY` wrapper grouping and 3-arg custom `classifier(name, layer, path)` | Python (`export/ifc.py`) | TypeScript, .NET, Dart, C++, Rust — 2-arg custom `classifier` and no `IFCELEMENTASSEMBLY` |
 | Component scale-grip suppression mask (`Definition.no_scale_mask`, read + written + replayed + codegen) | C++ (`model.hpp`, `create.hpp`), Rust (`model.rs`, `create/mod.rs`) | Python, TypeScript, .NET, Dart |
-| VFF 2021+ section planes (reading) | Python, TypeScript, .NET, C++ | Dart, Rust |
+| VFF 2021+ section planes (reading) | Python, TypeScript, .NET, C++, Rust | Dart |
+| Which section plane cuts: `SectionPlane.id`, `Definition.active_section_plane_id`, `Page.active_section_plane_id` ([#920](https://github.com/iamahsanmehmood/openskp/issues/920)) | Python, Rust *(2021+ files; the active plane of classic files is open everywhere)* | TypeScript, .NET, Dart, C++ |
+| Public helpers of [#896](https://github.com/iamahsanmehmood/openskp/issues/896): `face_uv_basis` / `compute_face_uv`, `Face.uv_projection`, `layers_by_id`, `Dimension.axis`, `Instance.matrix4x4` | Python | TypeScript, .NET, Dart, C++, Rust |
+| OpenUSD (`.usda`) export ([USD.md](USD.md)) | Python (`export/usd.py`) | TypeScript, .NET, Dart, C++, Rust — not scheduled yet |
 | Purge and repair of 2021+ files (`purge`, `repair`, [#825](https://github.com/iamahsanmehmood/openskp/issues/825), [#827](https://github.com/iamahsanmehmood/openskp/issues/827)) | Python (`purge.py`, `repair.py`), TypeScript (`purge.ts`, `repair.ts`) | .NET, Dart, C++, Rust |
-| Health report, semantic diff, quantity takeoff, dataset builder, provenance report and `scrub` ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | Python | TypeScript, .NET, Dart, C++, Rust — not scheduled yet ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) |
+| Health report, semantic diff, quantity takeoff, `evaluate`, face graphs and point clouds, dataset builder, provenance report and `scrub` ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | Python | TypeScript, .NET, Dart, C++, Rust — not scheduled yet ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) |
 
 ## 4. Real SketchUp file version support
 

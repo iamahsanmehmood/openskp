@@ -14,20 +14,20 @@ currently supports).
 
 ## Where each language stands
 
-All 5 published languages ship **1.9.0**, and a sixth package, Rust
-(`packages/rust`), carries **1.9.0** in the repository (not on crates.io yet).
+All 5 published languages ship **1.10.0**, and a sixth package, Rust
+(`packages/rust`), carries **1.10.0** in the repository (not on crates.io yet).
 See [CHANGELOG.md](CHANGELOG.md) for what shipped and
 [`docs/LANGUAGE_PARITY.md`](docs/LANGUAGE_PARITY.md) for the full six-language
 matrix.
 
 | Language | Latest release | Status |
 |:---|:---|:---|
-| Python | [1.9.0 on PyPI](https://pypi.org/project/openskp/) | Reference implementation — ahead on the health report, `diff`, `quantities`, the dataset builder, the provenance report and `openskp scrub`, `IFCELEMENTASSEMBLY` / 3-arg IFC classifier, and GLB sidecar metadata |
-| TypeScript | [1.9.0 on npm](https://www.npmjs.com/package/openskp) | Full 1.9.0 reader, scene, writer, and exporter parity, plus the 2021+ VFF writer (`createVff`), `purge` / `repair`, and the `npx openskp` CLI, except the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
-| .NET | [1.9.0 on NuGet](https://www.nuget.org/packages/OpenSkp) | Full 1.9.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`SkpCreate.NewVffFile()`), except the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
-| Dart | [1.9.0 on pub.dev](https://pub.dev/packages/openskp) | Full 1.9.0 reader, scene, writer, and exporter parity (`openskp_fragments` remains git/path-only) — see [Cross-language porting backlog](#cross-language-porting-backlog) |
-| C++ | [1.9.0 on GitHub releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | Full 1.9.0 reader, scene, writer, and exporter parity plus `Definition::no_scale_mask` and classic scene writing (`set_camera`, `add_scene`); missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
-| Rust | `1.9.0` in `packages/rust` *(not on crates.io)* | Full 1.9.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`create_vff()`) and `Definition::no_scale_mask`; missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
+| Python | [1.10.0 on PyPI](https://pypi.org/project/openskp/) | Reference implementation — ahead on OpenUSD export, the health report, `diff`, `quantities`, `evaluate`, face graphs and point clouds, the dataset builder, the provenance report and `openskp scrub`, `IFCELEMENTASSEMBLY` / 3-arg IFC classifier, and GLB sidecar metadata |
+| TypeScript | [1.10.0 on npm](https://www.npmjs.com/package/openskp) | Full 1.10.0 reader, scene, writer, and exporter parity, plus the 2021+ VFF writer (`createVff`), `purge` / `repair`, and the `npx openskp` CLI, except the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
+| .NET | [1.10.0 on NuGet](https://www.nuget.org/packages/OpenSkp) | Full 1.10.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`SkpCreate.NewVffFile()`), except the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
+| Dart | [1.10.0 on pub.dev](https://pub.dev/packages/openskp) | Full 1.10.0 reader, scene, writer, and exporter parity (`openskp_fragments` remains git/path-only) — see [Cross-language porting backlog](#cross-language-porting-backlog) |
+| C++ | [1.10.0 on GitHub releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | Full 1.10.0 reader, scene, writer, and exporter parity plus `Definition::no_scale_mask` and classic scene writing (`set_camera`, `add_scene`); missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
+| Rust | `1.10.0` in `packages/rust` *(not on crates.io)* | Full 1.10.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`create_vff()`) and `Definition::no_scale_mask`; missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
 
 Each published language is released independently — see
 [CONTRIBUTING.md § Releasing](CONTRIBUTING.md#releasing-maintainers) for
@@ -40,7 +40,7 @@ the tag format per language.
 Tracked in full, with checkboxes, in
 [issue #285](https://github.com/iamahsanmehmood/openskp/issues/285) — one
 line per feature, not one issue per language per feature. What remains open
-across languages after **1.9.0** (see
+across languages after **1.10.0** (see
 [`docs/LANGUAGE_PARITY.md`](docs/LANGUAGE_PARITY.md) for the full matrix):
 
 - **Writer for 2021+ VFF files** — Python (`create_vff`), TypeScript
@@ -64,11 +64,13 @@ across languages after **1.9.0** (see
   Python-only; TypeScript, .NET, Dart, C++, and Rust accept a 2-arg custom
   `classifier` and do not emit `IFCELEMENTASSEMBLY`.
 - **File tools** — `purge` and `repair` are in Python and TypeScript; the health
-  report, `diff`, `quantities`, the dataset builder, the provenance report and
-  `scrub` are Python-only ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)).
+  report, `diff`, `quantities`, `evaluate`, face graphs and point clouds, the
+  dataset builder, the provenance report and `scrub` are Python-only, and so is
+  OpenUSD (`.usda`) export ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)).
 - **Smaller cross-port items** — `Definition.no_scale_mask` in Python, TypeScript,
-  .NET, and Dart (present in C++ and Rust); reading 2021+ section planes in Dart
-  and Rust.
+  .NET, and Dart (present in C++ and Rust); reading 2021+ section planes in Dart;
+  which section plane cuts ([#920](https://github.com/iamahsanmehmood/openskp/issues/920))
+  in TypeScript, .NET, Dart and C++.
 
 **Good first contribution?** Most of these have a real, SDK-verified Python or
 C++ implementation to port from — the hard research is already done. See

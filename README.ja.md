@@ -83,15 +83,16 @@ Python、TypeScript、.NET、Dart、C++ は公開済みのパッケージです�
 - **モデルデータを扱う人** — モデルのフォルダから[機械学習データセット](docs/DATASET.md)を作ったり、共有する前にファイルがどこを経由してきたかを[検査してきれいに](docs/PROVENANCE.md)したりしたい人。
 - **AI コーディングエージェント** — [ライター API だけで](#-ai-でも作られている)本物の SketchUp モデルを組み立てられます。
 
-### 1.9.0 の新機能
+### 1.10.0 の新機能
 
-- **ファイルの整理と修復**: `openskp purge` は未使用のコンポーネント、マテリアル、タグ、スタイル、サムネイルを取り除き、`openskp repair` は壊れた 2021 以降のファイルを直し、直せない箇所ははっきりそう報告します。どちらも Python と TypeScript（`npx openskp purge|repair`）にあり、同じバイト列を出力します。
-- **モデルを理解する**（Python）: `openskp info --health`、2 つのファイルを比べる `openskp diff`、`openskp quantities`（タグ、コンポーネント、マテリアルごとの面積、体積、長さ、個数。面の面積は SketchUp 自身の値と一致します）。
-- **SketchUp 2021 以降のファイルを 4 言語で書き出せる**: .NET（`SkpCreate.NewVffFile()`）と Rust（`create_vff()`）が Python と TypeScript に加わりました。
-- **COLLADA（`.dae`）と Google Earth KMZ のエクスポート**が 6 言語すべてに。
-- **開けるファイルが増え、見た目も正しく**: コンポーネントのサムネイルを持つ SketchUp 3〜5 のファイル、2014 年より前のクラシックな画像、SketchUp 2025 で保存されたクラシックファイルのシーン。ハードエッジはどの言語でも鋭い法線を保ち、原点から遠いメッシュもミリ単位の精度を保ちます（Python）。
+- **1.9.0 の不具合を修正**: 2021 より前のファイルの一部が開けない、またはモデルの大部分が欠けることがあり、原点から遠い位置で入れ子になったコンポーネントがずれることもありました。1.9.0 でクラシックファイルを読んでいる場合は更新してください。
+- **向きと精度が正しく**: 反転したコンポーネントがシーンとすべてのエクスポートで外側を向き、原点から遠いメッシュもミリ単位の精度を保ちます。6 言語すべてに対応しました。
+- **OpenUSD エクスポート**（Python）: `openskp convert model.skp out.usda`。コンポーネントは共有プロトタイプになります。
+- **機械学習と生成モデル向け**（Python）: 面のグラフ、ラベル付き点群、生成したモデルを評価する `openskp evaluate`。
+- **断面平面**: どの平面が切断しているかを、モデルとシーンごとに Python と Rust で取得できます。Rust は 2021 以降のファイルの断面平面も読めるようになりました。
+- **Web ビューア**: 「Check & Clean」が 2021 以降のファイルの破損と未使用の内容をブラウザ内で見つけます。
 
-アップグレード時の注意を含む全詳細: [CHANGELOG.md](CHANGELOG.md#190--2026-12-14--all-5-languages) · [リリースノート](https://openskp.com/release-notes.html#v1-9-0)
+アップグレード時の注意を含む全詳細: [CHANGELOG.md](CHANGELOG.md#1100--2026-12-16--all-5-languages) · [リリースノート](https://openskp.com/release-notes.html#v1-10-0)
 
 ---
 
@@ -241,13 +242,13 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | 🎯 **Dart / Flutter** | [![Pub](https://img.shields.io/pub/v/openskp.svg?label=)](https://pub.dev/packages/openskp) | ✅ 公開中 | `dart pub add openskp` |
 | ⚙️ **C++17** | [![C++](https://img.shields.io/github/v/release/iamahsanmehmood/openskp?filter=cpp-v*&label=)](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | ✅ ソースパッケージ | `find_package(OpenSkp CONFIG REQUIRED)` |
 
-公開済みの 5 言語はすべて、2026-12-14 の同時リリースで **1.9.0** になり、このリポジトリ内の Rust パッケージも同じバージョンです。バージョン番号は同じで、機能もほぼ同じです。Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出せます。Python と TypeScript にはコマンドライン（`openskp info` / `convert`）と `purge` / `repair` があります。健全性レポート、`diff`、`quantities`、データセットビルダー、来歴レポート、`openskp scrub` は Python だけにあります。細かな違いを以下に挙げます。5 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
+公開済みの 5 言語はすべて、2026-12-16 の同時リリースで **1.10.0** になり、このリポジトリ内の Rust パッケージも同じバージョンです。バージョン番号は同じで、機能もほぼ同じです。Python、TypeScript、.NET、Rust は SketchUp 2021 以降のファイルも書き出せます。Python と TypeScript にはコマンドライン（`openskp info` / `convert`）と `purge` / `repair` があります。健全性レポート、`diff`、`quantities`、`evaluate`、面のグラフと点群、OpenUSD エクスポート、データセットビルダー、来歴レポート、`openskp scrub` は Python だけにあります。細かな違いを以下に挙げます。5 言語すべてがモダンな VFF（2021 以降）とクラシックな MFC（SketchUp 3〜2020）の `.skp` コンテナをパースし、同じオプトインのシーンベイク（`buildScene()`）と可観測性 API に対応しています。言語ごとの違いの詳細と、実際にどの SketchUp ファイルのバージョンが今日パースできるかは、すぐ下の節にあります。
 
 ---
 
 ## 🔀 言語別の機能サポート
 
-公開済みの 5 言語と Rust における主要機能 — 1.9.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。Rust はこのリポジトリに同じバージョンであり、git タグで使います。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
+公開済みの 5 言語と Rust における主要機能 — 1.10.0 で ✅、🔶 一部対応（セルを参照）、❌ 未移植。Rust はこのリポジトリに同じバージョンであり、git タグで使います。詳細は **[docs/LANGUAGE_PARITY.md](docs/LANGUAGE_PARITY.md)** — ここはその要約版です。
 
 | 機能 | Python | TypeScript | .NET | Dart | C++ | Rust *（git）* |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -257,7 +258,8 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | インスタンス、面、定義、モデルの属性辞書（ダイナミックコンポーネント）、すべての値型 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | JSON エクスポートの属性辞書（Python は GLB のサイドカーにも出力） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | シーン、テキスト、寸法、作図線と作図点 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 2021 以降のファイルの断面平面 | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| 2021 以降のファイルの断面平面 | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| どの断面平面が切断しているか（モデルとシーンごと、2021 以降のファイル） | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | シーンベイク、インスタンシングを保ったシーン、色を変えたテクスチャへの色付け | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 独立したエッジの曲線（木造の軸組など） | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | ライター（`create()`）: マテリアル、タグ、定義、グループ、面、曲線、画像 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -268,10 +270,12 @@ OpenSKP で何か作ったのにここに載っていない？ [Issue](https://g
 | エクスポート: GLB / OBJ / STL / PLY / DXF / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IFC: 単位、タグの可視性、プロパティセット、分類。曲線と円弧は注記として | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | エクスポート: COLLADA（`.dae`）と Google Earth KMZ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| エクスポート: OpenUSD（`.usda`） | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fragments（`.frag`）のエクスポートとインポート**（[詳細](docs/LANGUAGE_PARITY.md#fragments-frag-support)） | ✅ | ✅ | ✅ | 🔶 `main` 上のみ、pub.dev 未公開 | ✅ | ✅ |
 | コマンドライン（`openskp info` / `openskp convert`） | ✅ | ✅ `npx openskp` | ❌ | ❌ | ❌ | ❌ |
 | 健全性レポート（`openskp info --health`）、`openskp diff`、`openskp quantities` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | データセットビルダー、来歴レポート、`openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 面のグラフ、ラベル付き点群、`openskp evaluate` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | 未使用の定義、マテリアル、タグ、タグフォルダー、スタイル、サムネイルのパージ（`purge` / `openskp purge`） | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | 壊れた 2021 以降の `.skp` ファイルの修復（`repair` / `openskp repair`） | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | コンポーネントのスケールグリップマスク（`Definition.no_scale_mask`） | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
