@@ -308,6 +308,23 @@ jobs:
                       attribute_dicts=[("circ_z", {"pipe": "DN50"}), ("circ_a", {"seg": 4})],
                   )
                   b.save("py_multi_attr_dicts.skp")
+
+                  b = create()
+                  wood = b.add_material("Wood", (200, 160, 120))
+                  roof = b.add_layer("Roof")
+                  plan = b.add_layer("Plan", hidden=True)
+                  with b.add_group("RoofGrp", layer=roof) as g:
+                      g.add_face([(0, 0, 0), (100, 0, 0), (100, 100, 0), (0, 100, 0)], material=wood)
+                  with b.add_group("PlanGrp", layer=plan) as g:
+                      g.add_face([(300, 0, 0), (400, 0, 0), (400, 100, 0), (300, 100, 0)], material=wood)
+                  b.set_document_options(length_unit=2, length_precision=1, style_items={1006: 0, 1007: 5})
+                  b.add_scene("Roof", (50, -350, 400), (50, -50, 0), hidden_layers=[plan])
+                  b.add_scene(
+                      "Plan", (350, 50, 1000), (350, 50, 0),
+                      perspective=False, ortho_height=150.0, hidden_layers=[roof, plan, roof],
+                  )
+                  b.add_scene("Both", (0, -500, 300), (150, 50, 0), (0, 0, 1), fov=50.0)
+                  b.save("py_scenes.skp")
               finally:
                   os.chdir(prev_cwd)
 
@@ -464,6 +481,19 @@ jobs:
               attributeDicts: [['circ_z', {{ pipe: 'DN50' }}], ['circ_a', {{ seg: 4 }}]],
             }});
             b.save('ts_multi_attr_dicts.skp');
+          }}
+          {{
+            const b = create();
+            const wood = b.addMaterial('Wood', [200, 160, 120]);
+            const roof = b.addLayer('Roof');
+            const plan = b.addLayer('Plan', {{ hidden: true }});
+            b.addGroup((g) => g.addFace([[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]], {{ material: wood }}), {{ name: 'RoofGrp', layer: roof }});
+            b.addGroup((g) => g.addFace([[300, 0, 0], [400, 0, 0], [400, 100, 0], [300, 100, 0]], {{ material: wood }}), {{ name: 'PlanGrp', layer: plan }});
+            b.setDocumentOptions({{ lengthUnit: 2, lengthPrecision: 1, styleItems: {{ 1006: 0, 1007: 5 }} }});
+            b.addScene('Roof', [50, -350, 400], [50, -50, 0], {{ hiddenLayers: [plan] }});
+            b.addScene('Plan', [350, 50, 1000], [350, 50, 0], {{ perspective: false, orthoHeight: 150.0, hiddenLayers: [roof, plan, roof] }});
+            b.addScene('Both', [0, -500, 300], [150, 50, 0], [0, 0, 1], {{ fov: 50.0 }});
+            b.save('ts_scenes.skp');
           }}
           """, encoding="utf-8")
               subprocess.check_call(["node", str(ts_driver)], cwd=str(work))
@@ -677,6 +707,25 @@ jobs:
               });
               b.Save("dotnet_multi_attr_dicts.skp");
           }
+          {
+              var b = SkpCreate.NewFile();
+              int wood = b.AddMaterial("Wood", (200, 160, 120));
+              int roof = b.AddLayer("Roof");
+              int plan = b.AddLayer("Plan", hidden: true);
+              using (var g = b.AddGroup("RoofGrp", layer: roof))
+              {
+                  g.AddFace(new (double, double, double)[] { (0, 0, 0), (100, 0, 0), (100, 100, 0), (0, 100, 0) }, material: wood);
+              }
+              using (var g = b.AddGroup("PlanGrp", layer: plan))
+              {
+                  g.AddFace(new (double, double, double)[] { (300, 0, 0), (400, 0, 0), (400, 100, 0), (300, 100, 0) }, material: wood);
+              }
+              b.SetDocumentOptions(new DocumentOptions { LengthUnit = 2, LengthPrecision = 1, StyleItems = new Dictionary<int, double> { [1006] = 0, [1007] = 5 } });
+              b.AddScene("Roof", (50, -350, 400), (50, -50, 0), hiddenLayers: new[] { plan });
+              b.AddScene("Plan", (350, 50, 1000), (350, 50, 0), perspective: false, orthoHeight: 150.0, hiddenLayers: new[] { roof, plan, roof });
+              b.AddScene("Both", (0, -500, 300), (150, 50, 0), up: (0, 0, 1), fov: 50.0);
+              b.Save("dotnet_scenes.skp");
+          }
           """, encoding="utf-8")
               subprocess.check_call(["dotnet", "run", "-c", "Release", "--project", str(net_dir / "Driver.csproj")], cwd=str(work))
 
@@ -842,6 +891,19 @@ jobs:
                 attributeDicts: [('circ_z', {'pipe': 'DN50'}), ('circ_a', {'seg': 4})],
               );
               b.save('dart_multi_attr_dicts.skp');
+            }
+            {
+              final b = create();
+              final wood = b.addMaterial('Wood', [200, 160, 120]);
+              final roof = b.addLayer('Roof');
+              final plan = b.addLayer('Plan', hidden: true);
+              b.addGroup((g) => g.addFace([(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 100.0, 0.0), (0.0, 100.0, 0.0)], material: wood), name: 'RoofGrp', layer: roof);
+              b.addGroup((g) => g.addFace([(300.0, 0.0, 0.0), (400.0, 0.0, 0.0), (400.0, 100.0, 0.0), (300.0, 100.0, 0.0)], material: wood), name: 'PlanGrp', layer: plan);
+              b.setDocumentOptions(DocumentOptions(lengthUnit: 2, lengthPrecision: 1, styleItems: {1006: 0.0, 1007: 5.0}));
+              b.addScene('Roof', (50.0, -350.0, 400.0), (50.0, -50.0, 0.0), hiddenLayers: [plan]);
+              b.addScene('Plan', (350.0, 50.0, 1000.0), (350.0, 50.0, 0.0), perspective: false, orthoHeight: 150.0, hiddenLayers: [roof, plan, roof]);
+              b.addScene('Both', (0.0, -500.0, 300.0), (150.0, 50.0, 0.0), up: (0.0, 0.0, 1.0), fov: 50.0);
+              b.save('dart_scenes.skp');
             }
           }
           """, encoding="utf-8")
@@ -1148,6 +1210,58 @@ jobs:
               }
               b->save("cpp_multi_attr_dicts.skp");
             }
+            {
+              auto b = openskp::create();
+              int wood = b->add_material("Wood", openskp::Color3{200, 160, 120});
+              int roof = b->add_layer("Roof");
+              openskp::LayerOptions plan_opts;
+              plan_opts.hidden = true;
+              int plan = b->add_layer("Plan", plan_opts);
+              {
+                openskp::GroupOptions go;
+                go.name = "RoofGrp";
+                go.layer = roof;
+                auto& g = b->add_group(go);
+                openskp::FaceOptions fo;
+                fo.material = wood;
+                g.add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, fo);
+                g.close();
+              }
+              {
+                openskp::GroupOptions go;
+                go.name = "PlanGrp";
+                go.layer = plan;
+                auto& g = b->add_group(go);
+                openskp::FaceOptions fo;
+                fo.material = wood;
+                g.add_face({{300, 0, 0}, {400, 0, 0}, {400, 100, 0}, {300, 100, 0}}, fo);
+                g.close();
+              }
+              openskp::DocumentOptions dopts;
+              dopts.length_unit = 2;
+              dopts.length_precision = 1;
+              dopts.style_items = {{1006, 0.0}, {1007, 5.0}};
+              b->set_document_options(dopts);
+              openskp::SceneOptions s1;
+              s1.eye = {50, -350, 400};
+              s1.target = {50, -50, 0};
+              s1.hidden_layers = {plan};
+              b->add_scene("Roof", s1);
+              openskp::SceneOptions s2;
+              s2.eye = {350, 50, 1000};
+              s2.target = {350, 50, 0};
+              s2.perspective = false;
+              s2.ortho_height = 150.0;
+              s2.hidden_layers = {roof, plan, roof};
+              b->add_scene("Plan", s2);
+              openskp::SceneOptions s3;
+              s3.eye = {0, -500, 300};
+              s3.target = {150, 50, 0};
+              s3.up = openskp::Point3{0, 0, 1};
+              s3.fov = 50.0;
+              b->add_scene("Both", s3);
+              b->save("cpp_scenes.skp");
+            }
             return 0;
           }
           """, encoding="utf-8")
@@ -1184,12 +1298,14 @@ jobs:
           [dependencies]
           openskp = {{ path = {str(repo / 'packages/rust')!r} }}
           """, encoding="utf-8")
-              (rust_dir / "src/main.rs").write_text("""use std::fs;
+              (rust_dir / "src/main.rs").write_text("""use std::collections::BTreeMap;
+          use std::fs;
           use openskp::create::{
               create, create_with_model_attributes, AttributeDict, AttributeValue, CircleOptions,
-              DefinitionOptions, DimensionOptions, FaceOptions, GroupInstanceOptions, GroupOptions,
-              InstanceOptions, LayerOptions, MaterialOptions, OrderedAttributeDict, PolylineOptions,
-              SectionPlaneOptions, TextureMaterialOptions,
+              DefinitionOptions, DimensionOptions, DocumentOptions, FaceOptions,
+              GroupInstanceOptions, GroupOptions, InstanceOptions, LayerOptions, MaterialOptions,
+              OrderedAttributeDict, PolylineOptions, SceneOptions, SectionPlaneOptions,
+              TextureMaterialOptions,
           };
 
           fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -1580,6 +1696,30 @@ jobs:
                   })?;
                   b.save("rust_multi_attr_dicts.skp")?;
               }
+              {
+                  let mut b = create();
+                  let wood = b.add_material("Wood", [200, 160, 120], None)?;
+                  let roof = b.add_layer("Roof", &LayerOptions::default())?;
+                  let plan = b.add_layer("Plan", &LayerOptions { hidden: true, ..Default::default() })?;
+                  {
+                      let mut g = b.add_group(&GroupOptions { name: Some("RoofGrp".to_owned()), layer: Some(roof), ..Default::default() })?;
+                      g.add_face(&[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [100.0, 100.0, 0.0], [0.0, 100.0, 0.0]], &FaceOptions { material: Some(wood), ..Default::default() })?;
+                      g.close()?;
+                  }
+                  {
+                      let mut g = b.add_group(&GroupOptions { name: Some("PlanGrp".to_owned()), layer: Some(plan), ..Default::default() })?;
+                      g.add_face(&[[300.0, 0.0, 0.0], [400.0, 0.0, 0.0], [400.0, 100.0, 0.0], [300.0, 100.0, 0.0]], &FaceOptions { material: Some(wood), ..Default::default() })?;
+                      g.close()?;
+                  }
+                  let mut style_items = BTreeMap::new();
+                  style_items.insert(1006, 0.0);
+                  style_items.insert(1007, 5.0);
+                  b.set_document_options(&DocumentOptions { length_unit: 2, length_precision: 1, style_items, ..Default::default() })?;
+                  b.add_scene("Roof", [50.0, -350.0, 400.0], [50.0, -50.0, 0.0], &SceneOptions { hidden_layers: vec![plan], ..Default::default() })?;
+                  b.add_scene("Plan", [350.0, 50.0, 1000.0], [350.0, 50.0, 0.0], &SceneOptions { perspective: false, ortho_height: 150.0, hidden_layers: vec![roof, plan, roof], ..Default::default() })?;
+                  b.add_scene("Both", [0.0, -500.0, 300.0], [150.0, 50.0, 0.0], &SceneOptions { up: Some([0.0, 0.0, 1.0]), fov: 50.0, ..Default::default() })?;
+                  b.save("rust_scenes.skp")?;
+              }
               Ok(())
           }
           """, encoding="utf-8")
@@ -1645,6 +1785,15 @@ jobs:
                           ("RootGrp", {"grp_z": {"bay": "B2"}, "grp_a": {"count": 5}}),
                           ("CompInst", {"inst_z": {"mark": "M-1"}, "inst_a": {"active": True}}),
                       ],
+                  ),
+                  (
+                      "scenes",
+                      ["RoofGrp", "PlanGrp"],
+                      ["Wood"],
+                      ["Layer0", "Roof", "Plan"],
+                      [("RoofGrp", 1, True), ("PlanGrp", 1, True)],
+                      0,
+                      [("RoofGrp", {}), ("PlanGrp", {})],
                   ),
               ]
               scenario_inst_names = {
@@ -1760,6 +1909,28 @@ jobs:
                               [("circ_z", {"pipe": "DN50"}), ("circ_a", {"seg": 4})],
                           ]:
                               failures.append(f"[{scenario}] {w} root face dicts mismatch: {root_face_dicts}")
+                      if scenario == "scenes":
+                          pages_info = [
+                              (
+                                  p.name,
+                                  tuple(round(v, 9) for v in p.eye) if p.eye else None,
+                                  tuple(round(v, 9) for v in p.target) if p.target else None,
+                                  tuple(round(v, 9) for v in p.up) if p.up else None,
+                                  p.parallel,
+                                  round(p.fov, 9),
+                                  round(p.ortho_height, 9),
+                                  p.hidden_layers,
+                                  p.selected,
+                              )
+                              for p in m.pages
+                          ]
+                          expected_pages = [
+                              ("Roof", (50.0, -350.0, 400.0), (50.0, -50.0, 0.0), (0.0, 0.8, 0.6), False, 35.0, 200.0, ["Plan"], True),
+                              ("Plan", (350.0, 50.0, 1000.0), (350.0, 50.0, 0.0), (0.0, 1.0, 0.0), True, 35.0, 150.0, ["Roof", "Plan"], False),
+                              ("Both", (0.0, -500.0, 300.0), (150.0, 50.0, 0.0), (0.0, 0.0, 1.0), False, 50.0, 200.0, [], False),
+                          ]
+                          if pages_info != expected_pages:
+                              failures.append(f"[{scenario}] {w} pages mismatch: {pages_info} != {expected_pages}")
 
                   # Unified 6-way baseline check: every writer must match C++ byte-for-byte
                   # outside the masked random UUIDs (0x34..0x43, definition/instance GUIDs)

@@ -113,6 +113,6 @@ pub use create::{
     create, create_with_model_attributes, ArcOptions, AttributeDict, AttributeValue, CircleOptions,
     ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions, DimensionOptions,
     DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
-    InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SectionPlaneOptions,
-    SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
+    InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SceneOptions,
+    SectionPlaneOptions, SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
 };

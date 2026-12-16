@@ -2302,6 +2302,11 @@ TEST(Create, AddSceneRejectsInvalidNameDuplicateAndForeignLayer) {
   builder->add_face(square_pts());
 
   EXPECT_THROW(builder->add_scene("", SceneOptions{}), SkpWriteError);
+  EXPECT_THROW(builder->add_scene(std::string(255, 'x'), SceneOptions{}), SkpWriteError);
+
+  SceneOptions zero_layer;
+  zero_layer.hidden_layers = {0};
+  EXPECT_THROW(builder->add_scene("ZeroLayer", zero_layer), SkpWriteError);
 
   SceneOptions bad_layer;
   bad_layer.hidden_layers = {red};

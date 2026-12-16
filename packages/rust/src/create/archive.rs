@@ -46,6 +46,25 @@ const SK_FONT_SCHEMA: u16 = 1;
 const TEXT_SCHEMA: u16 = 9;
 const CONSTRUCTION_LINE_SCHEMA: u16 = 1;
 const CONSTRUCTION_POINT_SCHEMA: u16 = 0;
+const VIEW_PAGE_SCHEMA: u16 = 13;
+const PAGE_CAPTURE_ALL: u32 = 0x7F;
+
+/// 64x32 plain light-grey RGB PNG matching Python's `create._scene_thumbnail_png()`.
+/// SketchUp re-renders scene thumbnails itself; it only needs a valid PNG here.
+const SCENE_THUMBNAIL_PNG: [u8; 120] = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0x2D, 0xFF, 0xE9,
+    0xD3, 0x00, 0x00, 0x00, 0x3F, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0xED, 0xCF, 0x31, 0x0D, 0x00,
+    0x30, 0x0C, 0xC0, 0xB0, 0xF2, 0x47, 0x36, 0x58, 0x05, 0xB1, 0xC3, 0xAA, 0x14, 0x23, 0x48, 0xE6,
+    0x1D, 0x37, 0x3A, 0xE0, 0x57, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03,
+    0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03, 0x5A, 0x03,
+    0x5A, 0x03, 0xDA, 0x02, 0x59, 0x77, 0xC1, 0x0F, 0xFB, 0x62, 0x1F, 0x32, 0x00, 0x00, 0x00, 0x00,
+    0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+const SCENE_AXES_HEADER: [u8; 15] = [0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x01, 0, 0, 0, 0, 0];
+const SCENE_AXES_DOUBLES: [f64; 12] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+const SCENE_TAIL_FLAGS: [u8; 5] = [0x00, 0x00, 0x01, 0x01, 0x01];
 
 /// The start/end distance parameter of a construction line unbounded on that side - real
 /// SketchUp's own sentinel (`ConstructionLine#start`/`#end` return nil for it).
@@ -144,6 +163,29 @@ pub(super) fn shift_ref(buf: &mut Vec<u8>, pos: usize, shift: i32) -> usize {
     replacement.extend_from_slice(&val.to_le_bytes());
     buf.splice(pos..pos + 2, replacement);
     4
+}
+
+pub(super) fn backref_bytes(slot: i32) -> Vec<u8> {
+    if slot < 0x7FFF {
+        (slot as u16).to_le_bytes().to_vec()
+    } else {
+        let mut out = Vec::with_capacity(6);
+        out.put_u16(0x7FFF);
+        out.put_u32(slot as u32);
+        out
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct StoredScene {
+    pub name: String,
+    pub eye: Point3,
+    pub target: Point3,
+    pub up: Point3,
+    pub perspective: bool,
+    pub fov: f64,
+    pub ortho_height: f64,
+    pub hidden_layers: Vec<i32>,
 }
 
 /// CDib's image format tag from the file's own magic bytes: 4 for PNG, 1 for JPEG, 3 for TIFF.
@@ -1231,6 +1273,71 @@ impl ArchiveWriter {
         });
         self.buf.extend_from_slice(&body);
         self.write_null(); // no thumbnail image
+    }
+
+    pub fn write_scenes(
+        &mut self,
+        scenes: &[StoredScene],
+        rendering: &[u8],
+        shadow: &[u8],
+        style_object: &[u8],
+    ) -> Result<(i32, i32, i32), SkpWriteError> {
+        let mut first_scene_slot = 0;
+        let mut style_slot = 0;
+        let mut style_class_slot = 0;
+        for (i, sc) in scenes.iter().enumerate() {
+            let scene_slot = self.new_of_known_class("CViewPage", VIEW_PAGE_SCHEMA);
+            if i == 0 {
+                first_scene_slot = scene_slot;
+            }
+            self.preamble(None, false);
+            self.write_str(&sc.name)?;
+            self.write_str("")?;
+            self.buf.put_u32(PAGE_CAPTURE_ALL);
+            self.scaffold_class_ref(self.ccamera_slot);
+            let body = pack_camera_body(&CameraBodyParams {
+                eye: sc.eye,
+                target: sc.target,
+                up: sc.up,
+                clip_near: 1.0,
+                clip_far: 1000.0,
+                perspective: sc.perspective,
+                fov: sc.fov,
+                ortho_height: sc.ortho_height,
+                ..CameraBodyParams::default()
+            });
+            self.buf.extend_from_slice(&body);
+            self.write_null(); // no thumbnail CDib
+            self.buf.push(0);
+            self.buf.extend_from_slice(rendering);
+            if i == 0 {
+                self.buf.extend_from_slice(style_object);
+                style_class_slot = self.alloc();
+                style_slot = self.alloc();
+            } else {
+                self.backref(style_slot);
+            }
+            self.buf.put_zeros(3);
+            self.buf.extend_from_slice(shadow);
+            self.buf.extend_from_slice(&SCENE_AXES_HEADER);
+            for v in SCENE_AXES_DOUBLES {
+                self.buf.put_f64(v);
+            }
+            self.buf.push(0);
+            self.buf.put_u32(0); // no hidden entities
+            self.buf.put_u32(sc.hidden_layers.len() as u32);
+            for &handle in &sc.hidden_layers {
+                self.backref(handle);
+            }
+            self.buf.put_u32(0); // no section planes
+            self.buf.push(0x01);
+            self.buf.put_f64(-1.0);
+            self.buf.put_f64(-1.0);
+            self.buf.extend_from_slice(&SCENE_TAIL_FLAGS);
+            self.buf.put_u32(SCENE_THUMBNAIL_PNG.len() as u32);
+            self.buf.extend_from_slice(&SCENE_THUMBNAIL_PNG);
+        }
+        Ok((first_scene_slot, style_slot, style_class_slot))
     }
 
     /// Begin a CComponentDefinition record, up to (not including) its entity list. Returns

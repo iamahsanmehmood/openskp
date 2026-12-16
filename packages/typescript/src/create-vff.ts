@@ -14,6 +14,7 @@ import {
   type AddArcOptions,
   type AddConstructionLineOptions,
   type AddPolylineOptions,
+  type AddSceneOptions,
   type DimensionOptions,
   type DocumentOptions,
   type GuideOptions,
@@ -21,6 +22,7 @@ import {
   type Point3,
   type Rotation,
   type SectionPlaneOptions,
+  type SetCameraOptions,
   SkpWriteError,
   type TextOptions,
   type UvPair,
@@ -206,16 +208,7 @@ export interface VffSectionPlaneOptions extends SectionPlaneOptions {
   active?: boolean;
 }
 
-export interface SetCameraOptions {
-  up?: Point3;
-  perspective?: boolean;
-  fov?: number;
-  orthoHeight?: number;
-}
-
-export interface AddSceneOptions extends SetCameraOptions {
-  hiddenLayers?: readonly number[];
-}
+export type { SetCameraOptions, AddSceneOptions };
 
 // -- Public integrity helpers --
 

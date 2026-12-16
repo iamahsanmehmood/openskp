@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — TypeScript, .NET, Dart, and Rust: classic writer scenes (`addScene` / `AddScene` / `add_scene`) (#285)
+
+- Ported classic v17 `CViewPage` scene writing (`add_scene`, camera + hidden tags + document rendering/style options + 6-byte escape refs past slot `0x7FFF`) to TypeScript (`SkpBuilder.addScene`), .NET (`SkpBuilder.AddScene`), Dart (`SkpBuilder.addScene`), and Rust (`SkpBuilder::add_scene` + `SceneOptions`), matching Python's `openskp.create` and C++'s `SkpBuilder::add_scene` options and validation errors.
+- Aligned C++'s `CViewPage` placeholder thumbnail PNG (64×32 RGB PNG), 255-UTF-16-unit scene name check, and zero layer-handle rejection with Python and the four ports so all six classic writers achieve 0-byte-diff parity on scenes.
+- Added the 6-language classic `scenes` scenario to Writer Parity CI (`.github/workflows/ci-writer-parity.yml`), verified with 0 non-GUID/timestamp byte differences across all six classic writers and read back with SketchUp 2025's C API (`SketchUpAPI.dll`: scene names, cameras, and hidden layers).
+
 ## [1.10.0] — 2026-12-16 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.9.0):
