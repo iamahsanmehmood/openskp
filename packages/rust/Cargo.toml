@@ -15,3 +15,9 @@ exclude = ["tests/fixtures/", "src/unit_tests/"]
 [dependencies]
 
 [dev-dependencies]
+
+[[bin]]
+name = "openskp"
+path = "src/bin/openskp.rs"
+# The library already documents a crate of this name.
+doc = false
