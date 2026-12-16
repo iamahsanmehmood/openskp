@@ -31,6 +31,7 @@ pub mod parser;
 pub mod ply_export;
 pub mod scene;
 pub mod stl_export;
+pub mod transforms;
 
 mod json_writer;
 pub mod triangulator;
@@ -107,6 +108,7 @@ pub use scene::{
     MeshMetadata, PbrMetallicRoughness, Scene, SceneTexture, MESH_ORIGIN_THRESHOLD_M,
 };
 pub use stl_export::{export_stl, to_stl_ascii, to_stl_binary};
+pub use transforms::{compute_face_uv, face_uv_basis, instance_matrix_to_4x4};
 pub use triangulator::{compute_face_normal, triangulate_face_3d};
 
 pub use create::{

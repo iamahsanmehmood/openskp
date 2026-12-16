@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 
 use super::bytes::{parse_flat, parse_varint, read_f64, read_i32, read_u32, u32_at};
 use super::{
-    guid_from_windows_bytes, hex_upper, text, GeometryBuilder, RawArcFrame, RawDefinition, RawFace,
-    RawInstance, Result, Tag, TlvNode,
+    guid_from_windows_bytes, hex_upper, projection_direction, text, GeometryBuilder, RawArcFrame,
+    RawDefinition, RawFace, RawInstance, Result, Tag, TlvNode,
 };
 use crate::model::{
     stringify_attr_dict, CoEdge, ConstructionLine, ConstructionPoint, EntityId, ParsedAttrDict,
-    ParsedAttrDictionaries, ParsedAttribute, SectionPlane,
+    ParsedAttrDictionaries, ParsedAttribute, SectionPlane, Vec3,
 };
 
 /// Depth-first search for the first node tagged `t`.
@@ -90,11 +90,19 @@ fn flat_find<'a>(s: &[(Tag, &'a [u8])], t: &str) -> Option<&'a [u8]> {
     s.iter().find(|(tag, _)| *tag == t).map(|(_, p)| *p)
 }
 
-type UvPair = (Option<[f64; 9]>, Option<[f64; 9]>);
+/// One side's texture placement.
+#[derive(Default)]
+struct UvSide {
+    transform: Option<[f64; 9]>,
+    projected: bool,
+    projection: Option<Vec3>,
+}
 
-/// Front/back UV transforms from a face's DC05 payload:
-/// DD05 > B136 > B236 > 1027 > (1127 front | 1227 back) > 1327 > 1527 (9 f64).
-fn uv(p: &[u8]) -> UvPair {
+/// Front/back texture placement from a face's DC05 payload:
+/// DD05 > B136 > B236 > 1027 > (1127 front | 1227 back) > 1327, holding 1427
+/// (u32 flags, bit 1 = projected), 1527 (the 3x3 transform, 9 f64) and 1627
+/// (the projection direction, 3 f64).
+fn uv(p: &[u8]) -> (UvSide, UvSide) {
     let chain = || -> Option<&[u8]> {
         let mut q = flat_find(&parse_flat(p), "DD05")?;
         for t in ["B136", "B236", "1027"] {
@@ -103,23 +111,38 @@ fn uv(p: &[u8]) -> UvPair {
         Some(q)
     };
     let Some(sides) = chain() else {
-        return (None, None);
+        return Default::default();
     };
-    let sides = parse_flat(sides);
-    let side = |t: &str| -> Option<[f64; 9]> {
-        let x = flat_find(&sides, t)?;
-        let x = flat_find(&parse_flat(x), "1327")?;
-        let x = flat_find(&parse_flat(x), "1527")?;
-        if x.len() != 72 {
+    fn floats<const N: usize>(x: &[u8]) -> Option<[f64; N]> {
+        if x.len() != N * 8 {
             return None;
         }
-        let mut m = [0.0; 9];
+        let mut m = [0.0; N];
         for (i, v) in m.iter_mut().enumerate() {
             *v = read_f64(x, i * 8).ok()?;
         }
         Some(m)
+    }
+    let sides = parse_flat(sides);
+    let side = |t: &str| -> Option<UvSide> {
+        let x = flat_find(&sides, t)?;
+        let fields = parse_flat(flat_find(&parse_flat(x), "1327")?);
+        let projected = flat_find(&fields, "1427")
+            .filter(|f| f.len() >= 4)
+            .is_some_and(|f| u32_at(f, 0) & 2 != 0);
+        Some(UvSide {
+            transform: flat_find(&fields, "1527").and_then(floats),
+            projected,
+            projection: flat_find(&fields, "1627")
+                .filter(|_| projected)
+                .and_then(floats)
+                .and_then(projection_direction),
+        })
     };
-    (side("1127"), side("1227"))
+    (
+        side("1127").unwrap_or_default(),
+        side("1227").unwrap_or_default(),
+    )
 }
 
 /// (tag, payload start, payload end) for one flat level of `p[a..z]`, without
@@ -365,7 +388,13 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
                     if x.tag == "D107" && !x.payload.is_empty() {
                         f.material_id = Some(varint_all(&x.payload)? as EntityId);
                     } else if x.tag == "DC05" {
-                        (f.uv_transform, f.uv_transform_back) = uv(&x.payload);
+                        let (front, back) = uv(&x.payload);
+                        f.uv_transform = front.transform;
+                        f.uv_projected = front.projected;
+                        f.uv_projection = front.projection;
+                        f.uv_transform_back = back.transform;
+                        f.uv_projected_back = back.projected;
+                        f.uv_projection_back = back.projection;
                         extract_attribute_dictionaries(&x.payload, &mut f.attribute_dicts);
                     } else if x.tag == "D307" && !x.payload.is_empty() {
                         // D307 = display flags, same record edges read (base

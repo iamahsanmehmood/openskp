@@ -228,6 +228,8 @@ pub struct RawFace {
     pub uv_transform_back: Option<[f64; 9]>,
     pub uv_projected: bool,
     pub uv_projected_back: bool,
+    pub uv_projection: Option<Vec3>,
+    pub uv_projection_back: Option<Vec3>,
     pub hidden: bool,
     /// Layer entity id as text until build_model resolves it to a name, same
     /// as `RawInstance::layer`.
@@ -251,6 +253,8 @@ impl Default for RawFace {
             uv_transform_back: None,
             uv_projected: false,
             uv_projected_back: false,
+            uv_projection: None,
+            uv_projection_back: None,
             hidden: false,
             layer: String::new(),
             layer_id: None,
@@ -318,8 +322,14 @@ pub struct GeometryBuilder {
     pub active_section_plane_id: Option<EntityId>,
     pub texts: Vec<TextEntity>,
     pub dimensions: Vec<Dimension>,
+    pub unresolved_dimension_count: usize,
     pub construction_lines: Vec<ConstructionLine>,
     pub construction_points: Vec<ConstructionPoint>,
+}
+
+/// A stored texture projection direction, or `None` when it has no length.
+pub fn projection_direction(v: Vec3) -> Option<Vec3> {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1e-18).then_some(v)
 }
 
 impl GeometryBuilder {
@@ -456,6 +466,7 @@ pub struct RawDimension {
     pub plane_x: Option<Vec3>,
     pub normal: Option<Vec3>,
     pub offset_vector: Option<Vec3>,
+    pub axis: u32,
     pub layer: String,
     pub material_id: Option<EntityId>,
     pub hidden: bool,

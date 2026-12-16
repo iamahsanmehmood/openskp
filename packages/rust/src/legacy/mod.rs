@@ -200,6 +200,8 @@ pub struct LegacyValue {
     pub uvb: Vec<f64>,
     pub front_projected: bool,
     pub back_projected: bool,
+    pub front_projection: Option<Vec3>,
+    pub back_projection: Option<Vec3>,
     pub v1: u64,
     pub v2: u64,
     /// Edge only: the slot of its parent Curve, and the curve itself on the
@@ -271,6 +273,8 @@ impl Default for LegacyValue {
             uvb: Vec::new(),
             front_projected: false,
             back_projected: false,
+            front_projection: None,
+            back_projection: None,
             v1: 0,
             v2: 0,
             curve: None,
@@ -1054,6 +1058,8 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                         }
                         f.uv_projected = ev.front_projected;
                         f.uv_projected_back = ev.back_projected;
+                        f.uv_projection = ev.front_projection;
+                        f.uv_projection_back = ev.back_projection;
                         // SketchUp (and our 2021+ reader) uses the first
                         // CFaceTextureCoords record when a face carries more than one.
                         break;
@@ -1184,6 +1190,9 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                 }
                 dim.text = v.text.clone();
                 dim.hidden = v.hidden != 0;
+                if dim.a.is_none() || dim.b.is_none() {
+                    b.unresolved_dimension_count += 1;
+                }
                 b.dimensions.push(dim);
             }
             LegacyKind::ConstructionLine => {

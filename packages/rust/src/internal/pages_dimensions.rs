@@ -295,32 +295,43 @@ fn drawing_material(props: &[FlatTlvItem]) -> Option<EntityId> {
     (id != 0).then_some(id as EntityId)
 }
 
+/// Why a `5BCC` hit gave no dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DimensionSkip {
+    /// The bytes are not a dimension record.
+    NotADimension,
+    /// A dimension record with an end point that names nothing we can find.
+    Unresolved,
+}
+
 fn parse_one_5bcc<F>(
     model_dat: &[u8],
     j: usize,
     id2pos: &BTreeMap<String, Vec3>,
     mut resolve_path: F,
-) -> Option<RawDimension>
+) -> Result<RawDimension, DimensionSkip>
 where
     F: FnMut(&[String]) -> Option<Vec<f64>>,
 {
     let n = model_dat.len();
     if j + 6 > n {
-        return None;
+        return Err(DimensionSkip::NotADimension);
     }
     let ln = u32_at(model_dat, j + 2) as usize;
     if ln < 40 || j + 6 + ln > n {
-        return None;
+        return Err(DimensionSkip::NotADimension);
     }
     if !flat_tlv_has_fields(model_dat, j + 6, j + 6 + ln, 0x5bcd, 0x5bce) {
-        return None;
+        return Err(DimensionSkip::NotADimension);
     }
     let body = tlv_items_int(&model_dat[j + 6..j + 6 + ln]);
     if body.is_empty() {
-        return None;
+        return Err(DimensionSkip::NotADimension);
     }
-    let a = dimension_connection_point(tlv_find_int(&body, 0x5bcd), id2pos, &mut resolve_path)?;
-    let b = dimension_connection_point(tlv_find_int(&body, 0x5bce), id2pos, &mut resolve_path)?;
+    let a = dimension_connection_point(tlv_find_int(&body, 0x5bcd), id2pos, &mut resolve_path)
+        .ok_or(DimensionSkip::Unresolved)?;
+    let b = dimension_connection_point(tlv_find_int(&body, 0x5bce), id2pos, &mut resolve_path)
+        .ok_or(DimensionSkip::Unresolved)?;
     let mut layer = String::new();
     let mut material_id = None;
     let mut hidden = false;
@@ -349,19 +360,21 @@ where
     // VFF 5BCF is the plane normal, 5BD0 its X axis, and 5BD1 the constrained
     // axis. Retain the historical public frame fields, but resolve placement
     // explicitly so clients need not guess the side from the endpoints.
-    let offset_vector = match (tlv_find_int(&body, 0x5bd1), plane_x, normal) {
-        (Some(axis), Some(plane_normal), Some(x)) if axis.len() == 4 => {
-            constrained_offset_vector(u32_at(axis, 0), plane_normal, x, offset)
-        }
+    let axis = tlv_find_int(&body, 0x5bd1)
+        .filter(|axis| axis.len() == 4)
+        .map_or(0, |axis| u32_at(axis, 0));
+    let offset_vector = match (plane_x, normal) {
+        (Some(plane_normal), Some(x)) => constrained_offset_vector(axis, plane_normal, x, offset),
         _ => None,
     };
-    Some(RawDimension {
+    Ok(RawDimension {
         a,
         b,
         offset,
         plane_x,
         normal,
         offset_vector,
+        axis,
         layer,
         material_id,
         hidden,
@@ -431,6 +444,7 @@ fn public_dimension(d: &RawDimension) -> Dimension {
         plane_x: d.plane_x,
         normal: d.normal,
         offset_vector: d.offset_vector,
+        axis: d.axis,
         layer: d.layer.clone(),
         material_id: d.material_id,
     }
@@ -1131,7 +1145,7 @@ pub fn parse_dimensions(
                 .rev()
                 .find_map(|id| inst_world.get(id).filter(|w| !w.is_empty()).cloned())
         };
-        if let Some(d) = parse_one_5bcc(model_dat, j, id2pos, resolve) {
+        if let Ok(d) = parse_one_5bcc(model_dat, j, id2pos, resolve) {
             dims.push(d);
         }
     }
@@ -1205,7 +1219,7 @@ pub fn assign_vff_annotations_with_limit(
             }
             continue;
         }
-        let dim_opt = {
+        let dim = {
             let root = &parsed.root;
             let defs = &parsed.definitions;
             let resolve = |p: &[String]| resolver.resolve_path(root, defs, owner, p, None);
@@ -1216,20 +1230,23 @@ pub fn assign_vff_annotations_with_limit(
             let root = &parsed.root;
             let defs = &parsed.definitions;
             let resolve = |p: &[String]| resolver.resolve_path(root, defs, None, p, owner);
-            parse_one_5bcc(model_dat, j, id2pos, resolve)
+            parse_one_5bcc(model_dat, j, id2pos, resolve).ok()
         } else {
             None
         };
-        if let Some(d) = dim_opt {
-            let pub_dim = public_dimension(&d);
-            let builder = match owner.and_then(|oid| parsed.definitions.get_mut(&oid)) {
-                Some(def) => &mut def.builder,
-                None => &mut parsed.root.builder,
-            };
-            builder.dimensions.push(pub_dim);
-            if !has_53fe {
-                parsed.dimensions.push(d);
+        let builder = match owner.and_then(|oid| parsed.definitions.get_mut(&oid)) {
+            Some(def) => &mut def.builder,
+            None => &mut parsed.root.builder,
+        };
+        match dim {
+            Ok(d) => {
+                builder.dimensions.push(public_dimension(&d));
+                if !has_53fe {
+                    parsed.dimensions.push(d);
+                }
             }
+            Err(DimensionSkip::Unresolved) => builder.unresolved_dimension_count += 1,
+            Err(DimensionSkip::NotADimension) => {}
         }
         if let Some(wd) = world_dim_opt {
             parsed.dimensions.push(wd);

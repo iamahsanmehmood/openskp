@@ -150,6 +150,8 @@ fn definition(
                 uv_transform_back: f.uv_transform_back,
                 uv_projected: f.uv_projected,
                 uv_projected_back: f.uv_projected_back,
+                uv_projection: f.uv_projection,
+                uv_projection_back: f.uv_projection_back,
                 hidden: f.hidden,
                 layer: f.layer,
                 layer_id: f.layer_id,
@@ -181,6 +183,7 @@ fn definition(
     d.active_section_plane_id = b.active_section_plane_id;
     d.texts = b.texts;
     d.dimensions = b.dimensions;
+    d.unresolved_dimension_count = b.unresolved_dimension_count;
     d.construction_lines = b.construction_lines;
     d.construction_points = b.construction_points;
     d
@@ -293,6 +296,7 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             plane_x: dm.plane_x,
             normal: dm.normal,
             offset_vector: dm.offset_vector,
+            axis: dm.axis,
             layer,
             material_id: dm.material_id,
         });
