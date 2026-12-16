@@ -1232,6 +1232,7 @@ pub struct SkpModel {
     /// view). Both VFF and legacy also expose owner-local geometry and drawing
     /// properties through `root().dimensions` and [`Definition::dimensions`].
     pub dimensions: Vec<Dimension>,
+    /// In the order the file stores them.
     pub materials: Vec<Material>,
     pub styles: Vec<Style>,
     /// The colour SketchUp shows on the front side of a face with no paint on

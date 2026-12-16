@@ -933,7 +933,7 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
             p.layer_colors.insert(tag_name.clone(), rgb);
             p.layer_hidden.entry(tag_name).or_insert(false);
         } else {
-            p.materials.insert(m.name.clone(), Arc::clone(&m));
+            p.add_material(Arc::clone(&m));
             if !folder.is_empty() {
                 p.materials_by_folder.insert(folder, m);
             }

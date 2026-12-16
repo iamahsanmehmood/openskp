@@ -306,10 +306,12 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
     }
     m.layer_names = layer_names;
 
-    // Materials in name order; an id resolves through the name map first,
+    // Materials in file order; an id resolves through the name map first,
     // then the folder map, and only to a material the name map holds.
-    let named: Vec<(String, Arc<RawMaterial>)> =
-        std::mem::take(&mut p.materials).into_iter().collect();
+    let named: Vec<(String, Arc<RawMaterial>)> = std::mem::take(&mut p.material_order)
+        .into_iter()
+        .filter_map(|name| p.materials.remove_entry(&name))
+        .collect();
     let raw_index: HashMap<*const RawMaterial, usize> = named
         .iter()
         .enumerate()

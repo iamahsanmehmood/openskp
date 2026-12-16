@@ -1365,7 +1365,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
             let x = Arc::new(material(v, slots));
             out.material_id_to_name
                 .insert(*slot as EntityId, x.name.clone());
-            out.materials.insert(x.name.clone(), x);
+            out.add_material(x);
         }
         for (slot, l) in &walked.layers {
             out.layer_id_to_name

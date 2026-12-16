@@ -542,6 +542,8 @@ pub struct RawParsed {
     /// Materials by name. The same `Arc` may also sit in
     /// `materials_by_folder`; identity (`Arc::ptr_eq`) matters to build_model.
     pub materials: BTreeMap<String, Arc<RawMaterial>>,
+    /// The keys of `materials` in file order.
+    pub material_order: Vec<String>,
     pub materials_by_folder: BTreeMap<String, Arc<RawMaterial>>,
     pub styles: Vec<RawStyle>,
     pub face_colors: Option<(Color3, Color3)>,
@@ -552,6 +554,17 @@ pub struct RawParsed {
     /// DC05).
     pub model_attribute_dicts: ParsedAttrDictionaries,
     pub model_typed_attribute_dicts: OrderedAttributeDictList,
+}
+
+impl RawParsed {
+    /// Adds a material under its name. A repeated name replaces the earlier
+    /// material and keeps its place in the order.
+    pub fn add_material(&mut self, material: Arc<RawMaterial>) {
+        let name = material.name.clone();
+        if self.materials.insert(name.clone(), material).is_none() {
+            self.material_order.push(name);
+        }
+    }
 }
 
 impl Default for RawParsed {
@@ -576,6 +589,7 @@ impl Default for RawParsed {
             dimensions: Vec::new(),
             material_id_to_name: BTreeMap::new(),
             materials: BTreeMap::new(),
+            material_order: Vec::new(),
             materials_by_folder: BTreeMap::new(),
             styles: Vec::new(),
             face_colors: None,
