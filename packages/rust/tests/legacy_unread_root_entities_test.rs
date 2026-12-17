@@ -15,6 +15,7 @@ fn complete_files_report_none() {
     for name in [
         "legacy_annotations.skp",
         "capilla_quiroz_v17.skp",
+        "classic_scenes_2018.skp",
         "gondola_v20.skp",
         "legacy_text_arrows_2017.skp",
         "nesting_2017.skp",

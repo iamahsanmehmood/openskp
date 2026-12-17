@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — All 6 languages: classic JPEG `CDib` thumbnails
+
+- Classic (pre-2021) SketchUp 6+ `CDib` records carrying JPEG data (`subtype == 1`) append a trailing 4-byte `u32` quality value (for example `90` / `0x5a` or `70` / `0x46`), whereas SketchUp 3–5 and PNG/TIFF/TGA payloads omit it. All six classic readers (Python, TypeScript, .NET, Dart, C++, and Rust) now consume that `u32` inside the `CDib` reader itself (including `CThumbnail` and `CViewPage` thumbnails), rather than only hiding it inside material texture blocks.
+- `classic_scenes_2018.skp` now reads with `unread_root_entities == 0` (6 faces, 12 edges, and 1 guide line matching SketchUp's C API) instead of misreading the leftover `90` as the root entity count (`unread_root_entities == 65`).
+
 ### Added — Rust: closer to the Python package
 
 Rust has outgrown the C++ package it was ported from, so Python is now its reference. Checked against
