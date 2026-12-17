@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::bytes::{parse_varint, read_f64, u32_at};
+use super::geometry::{find_node, TlvView};
 use super::transforms::{multiply_matrices, transform_point};
 use super::{
     hex_upper, text, GeometryBuilder, RawCamera, RawDefinition, RawDimension, RawPage, RawParsed,
@@ -53,18 +54,6 @@ fn strip_de05(p: &[u8]) -> &[u8] {
         }
     }
     p
-}
-
-fn find_child_tag<'a>(nodes: &'a [TlvNode], target: &str) -> Option<&'a TlvNode> {
-    for n in nodes {
-        if n.tag == target {
-            return Some(n);
-        }
-        if let Some(r) = find_child_tag(&n.children, target) {
-            return Some(r);
-        }
-    }
-    None
 }
 
 fn vec3_of(p: Option<&[u8]>) -> Option<Vec3> {
@@ -613,23 +602,55 @@ fn tlv_has_nonempty_tag(buf: &[u8], begin: usize, end: usize, tag: u16, depth: u
 /// Accumulates every vertex's persistent id (hex) -> (x, y, z) inches. A vertex
 /// is a C409 record: DC05 holds its persistent id (the DE05 var-int payload),
 /// C509 its 3xf64 position. Dimension connection points reference geometry by
-/// this id. Called once per top-level record.
-pub fn scan_vertex_positions(top: &TlvNode, id2pos: &mut BTreeMap<String, Vec3>) {
-    fn visit(el: &TlvNode, id2pos: &mut BTreeMap<String, Vec3>) {
-        if el.tag == "C409" {
-            let dc05 = find_child_tag(&el.children, "DC05");
-            let c509 = find_child_tag(&el.children, "C509");
+/// this id. Called once per top-level record, on the tree or on a model span.
+pub fn scan_vertex_positions<'a, N: TlvView<'a>>(
+    nodes: impl IntoIterator<Item = N>,
+    id2pos: &mut BTreeMap<String, Vec3>,
+) -> Result<()> {
+    for el in nodes {
+        if el.tag() == "C409" {
+            let dc05 = find_node(el.children()?, "DC05")?;
+            let c509 = find_node(el.children()?, "C509")?;
             if let (Some(dc05), Some(c509)) = (dc05, c509) {
-                if let Some(pos) = vec3_of(Some(&c509.payload)) {
-                    id2pos.insert(hex_upper(strip_de05(&dc05.payload)), pos);
+                if let Some(pos) = vec3_of(Some(c509.payload())) {
+                    id2pos.insert(hex_upper(strip_de05(dc05.payload())), pos);
                 }
             }
         }
-        for c in &el.children {
-            visit(c, id2pos);
+        scan_vertex_positions(el.children()?, id2pos)?;
+    }
+    Ok(())
+}
+
+/// True when the model holds at least one VFF dimension (`5BCC`) or text
+/// (`55F0`) record that [`assign_vff_annotations`] would visit, using the same
+/// header checks. A model without one needs no vertex-position index.
+pub fn has_vff_annotations(model_dat: &[u8]) -> bool {
+    let mut i = 0usize;
+    while let Some(k) = model_dat.get(i..).and_then(|s| {
+        s.windows(2)
+            .position(|w| w == [0xcc, 0x5b] || w == [0xf0, 0x55])
+    }) {
+        let j = i + k;
+        i = j + 1;
+        if j + 6 > model_dat.len() {
+            continue;
+        }
+        let ln = u32_at(model_dat, j + 2) as usize;
+        if ln < 40 || j + 6 + ln > model_dat.len() {
+            continue;
+        }
+        let is_text = model_dat[j] == 0xf0;
+        let (first, second) = if is_text {
+            (0x55f1, 0x55f4)
+        } else {
+            (0x5bcd, 0x5bce)
+        };
+        if flat_tlv_has_fields(model_dat, j + 6, j + 6 + ln, first, second) {
+            return true;
         }
     }
-    visit(top, id2pos);
+    false
 }
 
 /// Accumulates each instance's persistent id (hex) -> its WORLD transform (a
@@ -1255,12 +1276,12 @@ pub fn assign_vff_annotations_with_limit(
     resolver.visits
 }
 
-/// The 0702 scenes node inside `top`'s subtree (including `top` itself).
-pub fn find_page_node(top: &TlvNode) -> Option<&TlvNode> {
-    if top.tag == "0702" {
-        return Some(top);
+/// The 0702 scenes node inside `node`'s subtree (including `node` itself).
+pub fn find_page_node<'a, N: TlvView<'a>>(node: N) -> Result<Option<N>> {
+    if node.tag() == "0702" {
+        return Ok(Some(node));
     }
-    find_child_tag(&top.children, "0702")
+    find_node(node.children()?, "0702")
 }
 
 /// A view camera (34BC): 34BD eye, 34BE target, 34BF up (3xf64, inches), 34C4

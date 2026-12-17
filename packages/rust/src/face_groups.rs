@@ -698,8 +698,9 @@ pub fn build_local_face_groups(
         } else {
             0
         };
-        let front_uv = f.uv_transform.as_ref();
-        let back_uv = f.uv_transform_back.as_ref();
+        let face_uv = f.uv.as_deref();
+        let front_uv = face_uv.and_then(|u| u.transform.as_ref());
+        let back_uv = face_uv.and_then(|u| u.transform_back.as_ref());
         let mut same_side = match (front_mat, back_mat) {
             (None, None) => front == back,
             (Some(fm), Some(bm)) => std::ptr::eq(fm, bm),

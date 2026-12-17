@@ -35,9 +35,6 @@ fn resolve_layers(d: &mut RawDefinition, names: &BTreeMap<EntityId, String>, o: 
     for i in &mut d.builder.instances {
         resolve_layer(&mut i.layer, names, o);
     }
-    for f in d.builder.faces.values_mut() {
-        resolve_layer(&mut f.layer, names, o);
-    }
     for cl in &mut d.builder.construction_lines {
         resolve_layer(&mut cl.layer, names, o);
     }
@@ -139,26 +136,41 @@ fn definition(
         } else {
             fid as u64
         };
+        let layer = if is_legacy {
+            // Classic Face::layer keeps the C++ contract: only the raw id
+            // surfaces, on layer_id.
+            String::new()
+        } else {
+            match f.layer_id {
+                Some(id) => layer_names
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| id.to_string()),
+                None => String::new(),
+            }
+        };
+        let uv = f.uv.map(|u| *u).unwrap_or_default();
+        let attrs = f.attribute.map(|a| *a).unwrap_or_default();
         d.faces.insert(
             fid,
             Face {
                 id: fid,
-                loops: f.loops,
+                loops: f.loops.into_vec(),
                 normal: Some(f.normal),
                 material_id: f.material_id,
                 back_material_id: f.back_material_id,
-                uv_transform: f.uv_transform,
-                uv_transform_back: f.uv_transform_back,
-                uv_projected: f.uv_projected,
-                uv_projected_back: f.uv_projected_back,
-                uv_projection: f.uv_projection,
-                uv_projection_back: f.uv_projection_back,
+                uv_transform: uv.transform,
+                uv_transform_back: uv.transform_back,
+                uv_projected: uv.projected,
+                uv_projected_back: uv.projected_back,
+                uv_projection: uv.projection,
+                uv_projection_back: uv.projection_back,
                 hidden: f.hidden,
-                layer: f.layer,
+                layer,
                 layer_id: f.layer_id,
                 persistent_id,
-                attribute_dictionaries: f.attribute_dicts,
-                typed_attribute_dictionaries: f.typed_attribute_dicts,
+                attribute_dictionaries: attrs.attribute_dicts,
+                typed_attribute_dictionaries: attrs.typed_attribute_dicts,
             },
         );
     }
