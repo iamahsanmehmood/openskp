@@ -3,14 +3,14 @@
 This page is a quick side-by-side reference. For the full explanation of
 *why* the API is shaped this way (the `parse()`/`buildScene()` split,
 memory behavior, observability, legacy format support, and the places
-where the five languages currently differ), see the
+where the six languages currently differ), see the
 [Developer Guide](DEVELOPER_GUIDE.md).
 
 All six packages are available today — Python and TypeScript landed first,
 followed by .NET, Dart, C++ and Rust, each implemented natively without shared bindings (see
 [BINARY_FORMAT.md](BINARY_FORMAT.md) for the 2021+ VFF/TLV container and each
 port's `legacy.*` / `create.*` docstrings for the pre-2021 classic MFC
-container) and cross-validated against the other four ports on real files.
+container) and cross-validated against the other ports on real files.
 
 ## Python
 
@@ -201,15 +201,55 @@ builder->add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, face_opt
 builder->save("output.skp");
 ```
 
+## Rust
+
+```rust
+use openskp::{export_glb, GlbOptions, ParseOptions, SkpFile};
+
+let skp = SkpFile::open("model.skp")?;
+let options = ParseOptions::default();
+let model = skp.parse(&options)?;
+let scene = skp.build_scene(&options)?;
+export_glb(&scene, "model.glb", &GlbOptions::default())?;
+
+println!("{} {}", model.version, model.definitions.len());
+println!("{}", scene.glb_primitives.len());
+```
+
+**Writing:**
+
+```rust
+use openskp::{create, DefinitionOptions, FaceOptions, InstanceOptions};
+
+let mut builder = create();
+let red = builder.add_material("Red", [255, 0, 0], None)?;
+let mut chair = builder.add_component_definition("Chair", &DefinitionOptions::default())?;
+chair.add_face(
+    &[[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 20.0, 0.0], [0.0, 20.0, 0.0]],
+    &FaceOptions::default(),
+)?;
+let chair = chair.close()?;
+
+builder.add_instance(
+    chair,
+    &InstanceOptions { translation: [50.0, 0.0, 0.0], ..Default::default() },
+)?;
+builder.add_face(
+    &[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [100.0, 100.0, 0.0], [0.0, 100.0, 0.0]],
+    &FaceOptions { material: Some(red), ..Default::default() },
+)?;
+builder.save("output.skp")?;
+```
+
 ## Common data model
 
-All five languages produce equivalent structured output for the same file:
+All six languages produce equivalent structured output for the same file:
 
 | Field | Type | Description |
 |---|---|---|
 | `version` | string | SketchUp file-format version, e.g. `"{25.0.575}"` |
 | `definitions` | map | Component/group definitions with geometry, keyed by ID |
-| `root` (all five languages - `model.root()` is a method in C++, a plain field/property elsewhere) | — | The implicit top-level definition — see the [Developer Guide](DEVELOPER_GUIDE.md#the-root-definition) |
+| `root` (all six languages - `model.root()` is a method in C++ and Rust, a plain field/property elsewhere) | — | The implicit top-level definition — see the [Developer Guide](DEVELOPER_GUIDE.md#the-root-definition) |
 | `layers` | list | Layer names + RGB colors |
 | `materials` | list | Material names, colors, transparency, optional embedded texture |
 | `styles` | list | Named front/back face colors for unpainted faces; C++ also exposes the style description and every raw style.xml item (see [Style items](#style-items)) |
@@ -315,11 +355,11 @@ The same holds for `buildInstancedScene()`'s materials.
 
 | Format | Extension | Ships in |
 |---|---|---|
-| GLB (binary glTF 2.0) | `.glb` | All 5 languages (`glb.export` / `toGLB` / `GlbExport.ExportGlb` / `exportGlb` / `export_glb`) |
-| Wavefront OBJ | `.obj` | All 5 languages (`obj.export` / `toOBJ` / `ObjExport.ExportObj` / `exportObj` / `export_obj`) |
-| STL (3D Printing) | `.stl` | All 5 languages (`stl.export` / `toSTLAscii` / `StlExport.ExportStl` / `exportStl` / `export_stl`) |
-| PLY (Stanford Mesh) | `.ply` | All 5 languages (`ply.export` / `toPLYAscii` / `PlyExport.ExportPly` / `exportPly` / `export_ply`) |
-| DXF 3D (AutoCAD Polyface Mesh) | `.dxf` | All 5 languages (`dxf.export` / `toDXF` / `DxfExport.ExportDxf` / `exportDxf` / `export_dxf`) |
-| IFC4 (BIM ISO STEP) | `.ifc` | All 5 languages (`ifc.export` / `toIFC` / `IfcExport.ExportIfc` / `exportIfc` / `export_ifc`) |
-| Full metadata JSON | `.json` | All 5 languages (`json_export.export` / `toJSON` / `JsonExport.ToDict` / `toJson` / `export_json`) — TypeScript/.NET/Dart return the object/dict only; see [Export capabilities](DEVELOPER_GUIDE.md#export-capabilities) for the file-writing gap |
-| Raw scene data | — | All 5 languages via `buildScene()` — build custom serializers directly from `Scene` / `GlbPrimitive` |
+| GLB (binary glTF 2.0) | `.glb` | All 6 languages (`glb.export` / `toGLB` / `GlbExport.ExportGlb` / `exportGlb` / `export_glb`) |
+| Wavefront OBJ | `.obj` | All 6 languages (`obj.export` / `toOBJ` / `ObjExport.ExportObj` / `exportObj` / `export_obj`) |
+| STL (3D Printing) | `.stl` | All 6 languages (`stl.export` / `toSTLAscii` / `StlExport.ExportStl` / `exportStl` / `export_stl`) |
+| PLY (Stanford Mesh) | `.ply` | All 6 languages (`ply.export` / `toPLYAscii` / `PlyExport.ExportPly` / `exportPly` / `export_ply`) |
+| DXF 3D (AutoCAD Polyface Mesh) | `.dxf` | All 6 languages (`dxf.export` / `toDXF` / `DxfExport.ExportDxf` / `exportDxf` / `export_dxf`) |
+| IFC4 (BIM ISO STEP) | `.ifc` | All 6 languages (`ifc.export` / `toIFC` / `IfcExport.ExportIfc` / `exportIfc` / `export_ifc`) |
+| Full metadata JSON | `.json` | All 6 languages (`json_export.export` / `toJSON` / `JsonExport.ToDict` / `toJson` / `export_json`) — TypeScript/.NET/Dart return the object/dict only; see [Export capabilities](DEVELOPER_GUIDE.md#export-capabilities) for the file-writing gap |
+| Raw scene data | — | All 6 languages via `buildScene()` — build custom serializers directly from `Scene` / `GlbPrimitive` |
