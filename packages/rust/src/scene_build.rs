@@ -9,7 +9,7 @@ use crate::curves::{
 use crate::errors::SkpParseError;
 use crate::face_groups::{
     build_local_face_groups, default_color, find_material, material_color, unpainted_style_colors,
-    FaceColorKey, FaceGroupContext, GroupKey, TextureRegistry,
+    FaceColorKey, FaceGroupContext, Group, GroupKey, TextureRegistry,
 };
 use crate::internal::strconv::c_stoll;
 use crate::internal::{
@@ -397,8 +397,16 @@ impl<'a> Baker<'a> {
             build_local_face_groups(p, b, &mut ctx).map_err(build_error)?
         };
         let group_count = groups.len();
-        for (key, g) in &groups {
-            if g.tris.is_empty() {
+        self.scene.glb_primitives.reserve(group_count);
+        for (key, g) in groups {
+            let Group {
+                verts,
+                uvs,
+                tris,
+                back_triangles,
+                normals,
+            } = g;
+            if tris.is_empty() {
                 continue;
             }
             let mut geom = format!("mesh_{}_{}_{}", self.mesh_counter, safe(path), mesh_layer);
@@ -412,11 +420,10 @@ impl<'a> Baker<'a> {
                     if key.double_sided { "_ds" } else { "_ss" }
                 );
             }
-            let count = g.verts.len();
-            let mut world_pts = Vec::with_capacity(count);
+            let count = verts.len();
             let mut min = [f64::INFINITY; 3];
             let mut max = [f64::NEG_INFINITY; 3];
-            for v in &g.verts {
+            for v in &verts {
                 let pt = transform_point(matrix, *v);
                 let w = [pt[0] * 0.0254, pt[2] * 0.0254, -pt[1] * 0.0254];
                 for k in 0..3 {
@@ -427,7 +434,6 @@ impl<'a> Baker<'a> {
                         max[k] = w[k];
                     }
                 }
-                world_pts.push(w);
             }
             let origin = crate::scene::compute_mesh_origin_from_bounds(min, max);
 
@@ -448,14 +454,14 @@ impl<'a> Baker<'a> {
 
             let mut prim = GlbPrimitive {
                 geom_name: geom,
-                back_triangles: g.back_triangles.clone(),
+                back_triangles,
                 unpainted_back: key.unpainted_back,
                 origin,
                 ..Default::default()
             };
             let mirrored = transform_determinant(matrix) < 0.0;
-            prim.indices.reserve(g.tris.len() * 3);
-            for t in &g.tris {
+            prim.indices.reserve(tris.len() * 3);
+            for t in &tris {
                 prim.indices.push(t[0] as u32);
                 prim.indices.push(t[if mirrored { 2 } else { 1 }] as u32);
                 prim.indices.push(t[if mirrored { 1 } else { 2 }] as u32);
@@ -463,13 +469,15 @@ impl<'a> Baker<'a> {
             prim.positions = vec![0.0; count * 3];
             prim.normals = vec![0.0; count * 3];
             prim.uvs = vec![0.0; count * 2];
-            for (i, world) in world_pts.iter().enumerate().take(count) {
-                prim.positions[i * 3] = (world[0] - origin[0]) as f32;
-                prim.positions[i * 3 + 1] = (world[1] - origin[1]) as f32;
-                prim.positions[i * 3 + 2] = (world[2] - origin[2]) as f32;
-                prim.uvs[i * 2] = g.uvs[i][0];
-                prim.uvs[i * 2 + 1] = g.uvs[i][1];
-                let mut n = g.normals[i];
+            for (i, v) in verts.iter().enumerate() {
+                let pt = transform_point(matrix, *v);
+                let w = [pt[0] * 0.0254, pt[2] * 0.0254, -pt[1] * 0.0254];
+                prim.positions[i * 3] = (w[0] - origin[0]) as f32;
+                prim.positions[i * 3 + 1] = (w[1] - origin[1]) as f32;
+                prim.positions[i * 3 + 2] = (w[2] - origin[2]) as f32;
+                prim.uvs[i * 2] = uvs[i][0];
+                prim.uvs[i * 2 + 1] = uvs[i][1];
+                let mut n = normals[i];
                 let mut l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
                 if !l.is_finite() || l < 1e-6 {
                     n = [0.0, 0.0, 1.0];
@@ -488,7 +496,11 @@ impl<'a> Baker<'a> {
                 prim.normals[i * 3 + 1] = (w[2] / l) as f32;
                 prim.normals[i * 3 + 2] = (-w[1] / l) as f32;
             }
-            let mut mat_key = key.clone();
+            drop(verts);
+            drop(uvs);
+            drop(normals);
+            drop(tris);
+            let mut mat_key = key;
             mat_key.unpainted_back = false;
             prim.material_index = match self.materials.get(&mat_key) {
                 Some(&idx) => idx,
@@ -525,7 +537,7 @@ impl<'a> Baker<'a> {
             self.bake_curves(b, defname, defid, matrix, mesh_layer, path);
         }
 
-        let mut children = Vec::new();
+        let mut children = Vec::with_capacity(b.instances.len());
         for i in &b.instances {
             if !self.o.include_hidden && i.hidden {
                 continue;
@@ -637,6 +649,7 @@ impl<'a> Baker<'a> {
         if prepared.runs.is_empty() {
             return;
         }
+        self.scene.curve_sets.reserve(prepared.runs.len());
         let comp_name = if path == "ROOT" {
             ""
         } else {
@@ -746,6 +759,9 @@ pub fn build_scene_raw(mut p: RawParsed, o: &ParseOptions) -> Result<Scene, SkpP
         instance_counter,
         ..
     } = baker;
+    // The baked scene no longer borrows the raw parse: release the source
+    // geometry before texture baking and backfill allocate more.
+    drop(p);
     scene.scene_hierarchy.children = children;
     scene.textures = textures.textures;
     crate::glb_textures::bake_scene_textures(

@@ -231,8 +231,20 @@ def _expect_the_three_classic_scenes(model):
 
 
 def test_the_selected_scene_is_marked():
-    model = SkpFile.open(str(FIXTURES / "classic_scenes_2018.skp")).parse()
+    skp = SkpFile.open(str(FIXTURES / "classic_scenes_2018.skp"))
+    model = skp.parse()
     _expect_the_three_classic_scenes(model)
+    assert model.unread_root_entities == 0
+    assert len(model.root.faces) == 6
+    assert len(model.root.edges) == 12
+    assert len(model.root.construction_lines) == 1
+    gl = model.root.construction_lines[0]
+    assert gl.point == pytest.approx((0.0, 0.0, 0.0))
+    assert gl.direction == pytest.approx((1.0, 0.0, 0.0))
+    assert gl.start == pytest.approx((0.0, 0.0, 0.0))
+    assert gl.end == pytest.approx((1.0, 0.0, 0.0))
+    assert skp.build_scene().unread_root_entities == 0
+    assert skp.build_instanced_scene().unread_root_entities == 0
 
 
 def test_a_schema12_list_in_the_compact_layout_is_read(tmp_path):

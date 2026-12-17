@@ -1981,6 +1981,8 @@ class EntityEditor:
             + normal[1] * outer[0][1]
             + normal[2] * outer[0][2]
         )
+        if not math.isfinite(plane_d):
+            raise ValueError("face points overflow plane calculation")
         rings = [outer]
         for hole in holes:
             source = getattr(hole, "points", hole)

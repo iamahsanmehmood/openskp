@@ -60,7 +60,30 @@ fn expect_the_three_classic_scenes(model: &SkpModel) {
 
 #[test]
 fn the_selected_scene_is_marked() {
-    expect_the_three_classic_scenes(&parse("classic_scenes_2018.skp"));
+    let skp = SkpFile::open(fixture("classic_scenes_2018.skp")).unwrap();
+    let model = skp.parse(&ParseOptions::default()).unwrap();
+    expect_the_three_classic_scenes(&model);
+    assert_eq!(model.unread_root_entities, 0);
+    assert_eq!(model.root().faces.len(), 6);
+    assert_eq!(model.root().edges.len(), 12);
+    assert_eq!(model.root().construction_lines.len(), 1);
+    let gl = &model.root().construction_lines[0];
+    assert_eq!(gl.point, [0.0, 0.0, 0.0]);
+    assert_eq!(gl.direction, [1.0, 0.0, 0.0]);
+    assert_eq!(gl.start, Some([0.0, 0.0, 0.0]));
+    assert_eq!(gl.end, Some([1.0, 0.0, 0.0]));
+    assert_eq!(
+        skp.build_scene(&ParseOptions::default())
+            .unwrap()
+            .unread_root_entities,
+        0
+    );
+    assert_eq!(
+        skp.build_instanced_scene(&ParseOptions::default())
+            .unwrap()
+            .unread_root_entities,
+        0
+    );
 }
 
 #[test]

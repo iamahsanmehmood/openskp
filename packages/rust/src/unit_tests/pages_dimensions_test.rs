@@ -942,3 +942,85 @@ fn parse_pages_active_section_plane() {
         vec![ground as i64, level_1 as i64]
     );
 }
+
+/// Why: `has_vff_annotations` skips building `vertex_positions` when a model
+/// has no dimension/text, but that shortcut must never trigger for a model
+/// whose only annotation records sit inside a streamed `7C15` definition and
+/// anchor to vertices that also live there. The span-collected vertex index
+/// has to resolve both the text and the dimension to the vertex positions.
+#[test]
+fn vff_vertex_anchored_annotations_inside_7c15_are_never_skipped() {
+    use openskp::internal::pages_dimensions::has_vff_annotations;
+    use openskp::{parse_skp, ParseOptions};
+
+    let anchor_block = |vertex_id: u8| {
+        tlv(
+            0x5208,
+            &concat(&[
+                &tlv(0x5209, &0u32.to_le_bytes()),
+                &tlv(0x520b, &tlv(0x53fc, &tlv(0x53fd, &[vertex_id]))),
+            ]),
+        )
+    };
+    let vertex = |id: u8, pos: [f64; 3]| {
+        tlv(
+            0x09c4,
+            &concat(&[
+                &tlv(0x05de, &[id]),
+                &tlv(0x05dc, &tlv(0x05de, &[id])),
+                &tlv(0x09c5, &f64s(&pos)),
+            ]),
+        )
+    };
+    let text = tlv(
+        0x55f0,
+        &concat(&[
+            &tlv(0x55f1, b"AnchoredLabel"),
+            &tlv(0x55f4, &anchor_block(1)),
+            &tlv(0x55f5, &f64s(&[9.0, 9.0, 9.0])),
+        ]),
+    );
+    let dimension = tlv(
+        0x5bcc,
+        &concat(&[
+            &tlv(0x5bcd, &anchor_block(1)),
+            &tlv(0x5bce, &anchor_block(2)),
+            &tlv(0x5bcf, &f64s(&[0.0, 0.0, 1.0])),
+            &tlv(0x5bd0, &f64s(&[1.0, 0.0, 0.0])),
+            &tlv(0x5bd2, &f64s(&[5.0])),
+        ]),
+    );
+    let def = tlv(
+        0x157c,
+        &concat(&[
+            &tlv(0x05de, &[10]),
+            &tlv(0x157e, b"AnchoredDef"),
+            &vertex(1, [1.0, 2.0, 3.0]),
+            &vertex(2, [4.0, 5.0, 6.0]),
+            &text,
+            &dimension,
+        ]),
+    );
+    let model_dat = tlv(0x01f9, &tlv(0x1770, &tlv(0x1771, &def)));
+    assert!(has_vff_annotations(&model_dat));
+
+    let zip = super::common::build_zip(&[super::common::ZipEntry {
+        name: "model.dat",
+        data: &model_dat,
+        level: 0,
+    }]);
+    let skp = super::common::wrap_vff(&zip, 16);
+    let model = match parse_skp(&skp, &ParseOptions::default()) {
+        Ok(model) => model,
+        Err(e) => panic!("crafted VFF must parse: {e}"),
+    };
+    let Some(definition) = model.definitions.get(&10) else {
+        panic!("definition 10 must exist");
+    };
+    assert_eq!(definition.texts.len(), 1);
+    assert_eq!(definition.texts[0].text, "AnchoredLabel");
+    assert_eq!(definition.texts[0].point, Some([1.0, 2.0, 3.0]));
+    assert_eq!(definition.dimensions.len(), 1);
+    assert_eq!(definition.dimensions[0].a, Some([1.0, 2.0, 3.0]));
+    assert_eq!(definition.dimensions[0].b, Some([4.0, 5.0, 6.0]));
+}

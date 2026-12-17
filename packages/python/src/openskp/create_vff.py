@@ -365,9 +365,14 @@ def _points(points: Sequence[Sequence[float]], label: str) -> List[Point3]:
     for point in points:
         if len(point) != 3:
             raise SkpWriteError(f"{label} points must be (x, y, z) triples")
-        x = float(point[0])
-        y = float(point[1])
-        z = float(point[2])
+        try:
+            x = float(point[0])
+            y = float(point[1])
+            z = float(point[2])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise SkpWriteError(
+                f"{label} point coordinate must be a finite number, got {point!r}"
+            ) from exc
         if not (isfinite(x) and isfinite(y) and isfinite(z)):
             coordinates = (x, y, z)
             raise SkpWriteError(
@@ -1351,7 +1356,7 @@ class VffBuilder:
             for ring in rings:
                 for point in ring:
                     distance = nx * point[0] + ny * point[1] + nz * point[2] - plane_d
-                    if abs(distance) > tolerance:
+                    if not math.isfinite(distance) or abs(distance) > tolerance:
                         raise SkpWriteError(
                             f"hole point {point} is {abs(distance):.6g} units off the "
                             "face's own plane - a hole must lie on the same plane as "
@@ -1607,6 +1612,37 @@ class VffBuilder:
             definition, translation, matrix3x3, rotation, material, layer
         )
         self._root.add_instance(
+            definition.id,
+            _matrix13(translation, matrix3x3, rotation),
+            definition_bounds=definition.bounds,
+            name=name if name is not None else definition.name,
+            material=material,
+            layer=layer,
+            hidden=hidden,
+            attributes=_resolve_attribute_dicts(
+                attributes, attribute_dict_name, attribute_dicts
+            ),
+        )
+
+    def add_group_instance(
+        self,
+        definition: ComponentDefinitionBuilder,
+        name: Optional[str] = None,
+        translation: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        matrix3x3: Optional[Matrix3x3] = None,
+        rotation: Optional[Rotation] = None,
+        material: Optional[int] = None,
+        layer: Optional[int] = None,
+        attributes: Optional[Dict[str, object]] = None,
+        attribute_dict_name: str = "attributes",
+        attribute_dicts: Sequence[Tuple[str, Dict[str, object]]] = (),
+        hidden: bool = False,
+    ) -> None:
+        """Place one root-level group instance referencing a closed definition."""
+        self._check_placement(
+            definition, translation, matrix3x3, rotation, material, layer
+        )
+        self._root.add_group(
             definition.id,
             _matrix13(translation, matrix3x3, rotation),
             definition_bounds=definition.bounds,

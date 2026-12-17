@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::common::{fixture, read_fixture};
 use openskp::curves::{chain_loose_edges, solve_run_arc, LooseRun, INCHES_TO_M};
-use openskp::internal::{full_parse, GeometryBuilder, RawArcFrame, RawFace};
+use openskp::internal::{full_parse, FaceLoops, GeometryBuilder, RawArcFrame, RawFace};
 use openskp::{CoEdge, CurveArc, EntityId, ParseOptions, SkpFile, Vec3};
 
 // The arc fixture's own frame: |x_axis| == |y_axis| == 40 inches.
@@ -120,10 +120,10 @@ fn edges_used_by_a_face_are_not_loose() {
     b.faces.insert(
         9,
         RawFace {
-            loops: vec![vec![CoEdge {
+            loops: FaceLoops::Single(vec![CoEdge {
                 edge_id: 1,
                 orientation: 1,
-            }]],
+            }]),
             ..Default::default()
         },
     );

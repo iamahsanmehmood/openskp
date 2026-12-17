@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { parseSkp } from '../src/index';
+import { parseSkp, buildScene, buildInstancedScene } from '../src/index';
 
 /**
  * Scenes in a classic (pre-2021) file (openskp#445).
@@ -53,7 +53,20 @@ function expectTheThreeClassicScenes(model: ReturnType<typeof parseSkp>): void {
 
 describe('classic_scenes_2018.skp', () => {
   it('marks the selected scene', () => {
-    expectTheThreeClassicScenes(parseSkp(load('classic_scenes_2018.skp')));
+    const ab = load('classic_scenes_2018.skp');
+    const model = parseSkp(ab);
+    expectTheThreeClassicScenes(model);
+    expect(model.unreadRootEntities).toBe(0);
+    expect(model.root.faces.length).toBe(6);
+    expect(model.root.edges.length).toBe(12);
+    expect(model.root.constructionLines.length).toBe(1);
+    const gl = model.root.constructionLines[0];
+    expect(gl.point).toEqual([0, 0, 0]);
+    expect(gl.direction).toEqual([1, 0, 0]);
+    expect(gl.start).toEqual([0, 0, 0]);
+    expect(gl.end).toEqual([1, 0, 0]);
+    expect(buildScene(ab).unreadRootEntities).toBe(0);
+    expect(buildInstancedScene(ab).unreadRootEntities).toBe(0);
   });
 
   it('reads a schema-12 list written in the compact layout', () => {
