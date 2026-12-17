@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Rust viewer: drop the parsed model before building the scene (#285)
+
+- `packages/rust/viewer/src/lib.rs`: `convert()` now extracts a small `ViewerMetadata` (version, units, stats, layers, camera, pages) from `parse_skp()` and drops the full `SkpModel` before calling `build_scene()`, avoiding holding both the DOM and the baked scene at the same time. `load()` releases the previous `OUTPUT` before parsing the next file, and `pack()` consumes the `Scene`, copying each texture / primitive and freeing its vectors as it goes, and writing loose-edge lines straight into the binary blob instead of through a temporary `Vec<f32>`. On `wasm32` this reduced measured linear-memory high-water marks from `e853025`: 216.99 -> 129.11 MB (-40.5 %, `coedge_orientation_regression.skp`), 40.96 -> 27.79 MB (-32.2 %, `gondola_v20.skp`), 4.06 -> 3.60 MB (-11.3 %, `capilla_quiroz_v17.skp`).
+- Pre-sized the viewer JSON string, binary blob and line-layer string from the scene; golden-hash tests pin the exact JSON/binary output for layers, scenes and textured fixtures, and a two-load test checks the published output is replaced cleanly.
+
+### Changed — Rust: pre-size the scene builder's buffers (#285)
+
+- `packages/rust/src/face_groups.rs`: each group's vertex, UV, normal, triangle, back-triangle and dedupe-map buffers are reserved from the face's triangle count as it is added, and the per-loop scratch vectors from their co-edge counts, instead of growing from empty. Build-time `GroupBuilder`s carry the dedupe `HashMap` and convert to `Group` (dropping the map and shrinking spare capacity) before the scene builder allocates primitives.
+- `packages/rust/src/scene_build.rs`: face groups are consumed in order and their source buffers are freed as soon as each primitive is filled, without an intermediate world-position `Vec`; primitives / child nodes / curve sets are reserved up front, each primitive takes its back-triangle buffer instead of cloning it, and the `RawParsed` is dropped as soon as the bake finishes. On `coedge_orientation_regression.skp` the native `build_scene` peak fell from 118.36 MB to 87.57 MB (-26.0 %) and cumulative allocations from 649.45 MB to 520.96 MB.
+
+### Changed — Rust: stream VFF definition records over TLV spans and shrink RawFace (#285)
+
+- `packages/rust/src/internal/geometry.rs`: the collectors (`collect_definitions`, `collect_geometry`, `collect_layers_with_styles`, `collect_line_styles`, `collect_material_ids`, `collect_model_attribute_dictionaries`, `find_node`, `entity_id`, `guide_drawbase`) are one generic implementation over a `TlvView` trait, implemented both by parsed `&TlvNode` nodes and by a non-allocating `SpanNode` view over the `model.dat` buffer. Top-level `7C15` definition records take the span path, so one 6.8 MB / 22,637-face definition no longer materialises a 552,814-node `TlvNode` tree (about 43 MB); the span walk keeps the `MAX_TLV_DEPTH` (64) bound of `parse_tlv_recursive`, checks record bounds overflow-safely, and `scan_vertex_positions` / `find_page_node` in `pages_dimensions.rs` are generic over the same view.
+- `packages/rust/src/internal/core.rs`: `7C15` records use the span view with checked `usize` conversions, and `pages_dimensions::has_vff_annotations` skips building the vertex-position index (43,469 hex strings on the sample model) unless the model holds a `5BCC` dimension or `55F0` text record.
+- `packages/rust/src/internal/mod.rs`, `legacy/mod.rs`, `internal/build_model.rs`, `face_groups.rs`: `RawFace` now groups its rare UV payload (`RawFaceUv`) and attribute payload (`RawFaceAttrs`) into one boxed option each, stores single-loop faces as `FaceLoops::Single(Vec<CoEdge>)` (promoting to `Multi` only with holes), and resolves VFF `Face::layer` from `layer_id` in `build_model` instead of allocating a layer string per face — shrinking `RawFace` from 408 to 136 bytes while keeping the public `Face` unchanged.
+- Native measurements on `coedge_orientation_regression.skp` (5.5 MB, 43,623 faces): `parse_skp` peak 116.85 -> 65.70 MB (-43.8 %), `build_scene` peak 118.36 -> 87.57 MB (-26.0 %), `convert` peak 182.28 -> 87.57 MB (-52.0 %).
+
 ### Added — Rust: closer to the Python package
 
 Rust has outgrown the C++ package it was ported from, so Python is now its reference. Checked against

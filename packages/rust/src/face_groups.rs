@@ -117,8 +117,49 @@ pub struct Group {
     pub uvs: Vec<[f32; 2]>,
     pub tris: Vec<[usize; 3]>,
     pub back_triangles: Vec<u32>,
-    pub map: HashMap<FaceVKey, usize>,
     pub normals: Vec<Vec3>,
+}
+
+/// Build-time companion of [`Group`] carrying the per-vertex dedupe map.
+/// Converting to `Group` drops the map before the scene builder allocates
+/// primitives, so the map is never alive alongside the baked output.
+#[derive(Default)]
+struct GroupBuilder {
+    verts: Vec<Vec3>,
+    uvs: Vec<[f32; 2]>,
+    tris: Vec<[usize; 3]>,
+    back_triangles: Vec<u32>,
+    normals: Vec<Vec3>,
+    dedupe: HashMap<FaceVKey, usize>,
+}
+
+impl GroupBuilder {
+    fn finish(self) -> Group {
+        let Self {
+            mut verts,
+            mut uvs,
+            mut tris,
+            mut back_triangles,
+            mut normals,
+            dedupe,
+        } = self;
+        drop(dedupe);
+        // Shrink after the incremental reserve()s, which otherwise leave
+        // power-of-two spare capacity (e.g. 131,072 slots for 67,966
+        // vertices) alive through the whole scene bake.
+        verts.shrink_to_fit();
+        uvs.shrink_to_fit();
+        tris.shrink_to_fit();
+        back_triangles.shrink_to_fit();
+        normals.shrink_to_fit();
+        Group {
+            verts,
+            uvs,
+            tris,
+            back_triangles,
+            normals,
+        }
+    }
 }
 
 /// The material a face (or instance) material id names: by name first, then
@@ -387,11 +428,11 @@ pub struct FaceGroupContext<'a> {
 
 const IDENTITY_UV_TRANSFORM: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-fn uv_transforms_equal(a: &Option<[f64; 9]>, b: &Option<[f64; 9]>) -> bool {
+fn uv_transforms_equal(a: Option<&[f64; 9]>, b: Option<&[f64; 9]>) -> bool {
     if a.is_none() && b.is_none() {
         return true;
     }
-    a.unwrap_or(IDENTITY_UV_TRANSFORM) == b.unwrap_or(IDENTITY_UV_TRANSFORM)
+    a.unwrap_or(&IDENTITY_UV_TRANSFORM) == b.unwrap_or(&IDENTITY_UV_TRANSFORM)
 }
 
 fn tile_size(material: Option<&RawMaterial>) -> (f64, f64) {
@@ -485,7 +526,8 @@ pub fn compute_face_uv(
 }
 
 fn loop_vertices(lp: &[CoEdge], b: &GeometryBuilder) -> Vec<EntityId> {
-    let mut v: Vec<EntityId> = Vec::new();
+    // At most one vertex per co-edge.
+    let mut v: Vec<EntityId> = Vec::with_capacity(lp.len());
     for c in lp {
         let Some(edge) = b.edges.get(&c.edge_id) else {
             continue;
@@ -520,7 +562,7 @@ pub fn build_local_face_groups(
     b: &GeometryBuilder,
     ctx: &mut FaceGroupContext<'_>,
 ) -> Result<Vec<(GroupKey, Group)>, Error> {
-    let mut groups: Vec<(GroupKey, Group)> = Vec::new();
+    let mut groups: Vec<(GroupKey, GroupBuilder)> = Vec::new();
     let mut group_index: BTreeMap<GroupKey, usize> = BTreeMap::new();
     let fallback_back = ctx.fallback_back_color.unwrap_or(ctx.fallback_color);
 
@@ -562,12 +604,13 @@ pub fn build_local_face_groups(
             .or(face_fallback)
             .unwrap_or(fallback_back);
 
-        let loops: Vec<Vec<EntityId>> = f
-            .loops
-            .iter()
-            .map(|l| loop_vertices(l, b))
-            .filter(|x| !x.is_empty())
-            .collect();
+        let mut loops: Vec<Vec<EntityId>> = Vec::with_capacity(f.loops.len());
+        for l in f.loops.iter() {
+            let vertices = loop_vertices(l, b);
+            if !vertices.is_empty() {
+                loops.push(vertices);
+            }
+        }
         if loops.is_empty() {
             continue;
         }
@@ -577,21 +620,33 @@ pub fn build_local_face_groups(
         let (xr, yr) = face_uv_basis(&f.normal);
         let mut add_side = |key: GroupKey,
                             reverse: bool,
-                            uv_transform: &Option<[f64; 9]>,
+                            uv_transform: Option<&[f64; 9]>,
                             tile_w: f64,
                             tile_h: f64|
          -> Result<(), Error> {
-            let inv = uv_transform.as_ref().map(invert_3x3);
+            let inv = uv_transform.map(invert_3x3);
             let group_idx = match group_index.get(&key) {
                 Some(&idx) => idx,
                 None => {
                     let idx = groups.len();
-                    groups.push((key.clone(), Group::default()));
+                    groups.push((key.clone(), GroupBuilder::default()));
                     group_index.insert(key, idx);
                     idx
                 }
             };
             let group = &mut groups[group_idx].1;
+            // Pre-size from this face: the triangle counts are exact and a
+            // triangle typically contributes one new vertex, so
+            // `triangles.len()` covers it while the vectors' own doubling
+            // still handles a face whose triangles share no vertex.
+            group.tris.reserve(triangles.len());
+            group.verts.reserve(triangles.len());
+            group.uvs.reserve(triangles.len());
+            group.normals.reserve(triangles.len());
+            group.dedupe.reserve(triangles.len());
+            if reverse {
+                group.back_triangles.reserve(triangles.len());
+            }
             let side_normal = if reverse {
                 [-f.normal[0], -f.normal[1], -f.normal[2]]
             } else {
@@ -614,7 +669,7 @@ pub fn build_local_face_groups(
                     })?;
                     let (u, v) = compute_face_uv(&pos, &xr, &yr, inv.as_ref(), tile_w, tile_h);
                     let index = *group
-                        .map
+                        .dedupe
                         .entry(vkey(id, u, v, normal_key))
                         .or_insert_with(|| {
                             group.verts.push(pos);
@@ -643,8 +698,9 @@ pub fn build_local_face_groups(
         } else {
             0
         };
-        let front_uv = f.uv_transform;
-        let back_uv = f.uv_transform_back;
+        let face_uv = f.uv.as_deref();
+        let front_uv = face_uv.and_then(|u| u.transform.as_ref());
+        let back_uv = face_uv.and_then(|u| u.transform_back.as_ref());
         let mut same_side = match (front_mat, back_mat) {
             (None, None) => front == back,
             (Some(fm), Some(bm)) => std::ptr::eq(fm, bm),
@@ -652,7 +708,7 @@ pub fn build_local_face_groups(
         };
         if same_side
             && front_mat.is_some_and(|m| m.texture.is_some())
-            && !uv_transforms_equal(&front_uv, &back_uv)
+            && !uv_transforms_equal(front_uv, back_uv)
         {
             same_side = false;
         }
@@ -679,7 +735,7 @@ pub fn build_local_face_groups(
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
                 avg_rgb: avg_rgb_for(front_mat, col),
             };
-            add_side(key, false, &front_uv, tw, th)?;
+            add_side(key, false, front_uv, tw, th)?;
         } else {
             let (ftw, fth) = tile_size(front_mat);
             let ftex = (ctx.texture_index_for)(front_mat);
@@ -695,7 +751,7 @@ pub fn build_local_face_groups(
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
                 avg_rgb: avg_rgb_for(front_mat, fcol),
             };
-            add_side(key, false, &front_uv, ftw, fth)?;
+            add_side(key, false, front_uv, ftw, fth)?;
             let back_raw_col = back_mat.is_some_and(|m| m.colorized);
             let back_raw_ctype = if back_raw_col {
                 back_mat.map_or(0, |m| m.colorize_type)
@@ -716,11 +772,14 @@ pub fn build_local_face_groups(
                 material_name: back_mat.map(|m| m.name.clone()).unwrap_or_default(),
                 avg_rgb: avg_rgb_for(back_mat, bcol),
             };
-            add_side(key, true, &back_uv, btw, bth)?;
+            add_side(key, true, back_uv, btw, bth)?;
         }
     }
 
-    Ok(groups)
+    Ok(groups
+        .into_iter()
+        .map(|(key, group)| (key, group.finish()))
+        .collect())
 }
 
 #[cfg(test)]

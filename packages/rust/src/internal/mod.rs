@@ -218,49 +218,175 @@ impl TlvNode {
 
 // ── raw parse results ───────────────────────────────────────────────────
 
+/// A face's boundary loops: almost every face has zero or one loop, so the
+/// common case keeps the co-edges inline in one `Vec` and only a face with
+/// holes (or a malformed empty loop) pays for the outer `Vec`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FaceLoops {
+    Single(Vec<CoEdge>),
+    Multi(Vec<Vec<CoEdge>>),
+}
+
+impl Default for FaceLoops {
+    fn default() -> Self {
+        Self::Single(Vec::new())
+    }
+}
+
+/// Iterator over a face's loops as co-edge slices.
+pub enum FaceLoopsIter<'a> {
+    Single(Option<&'a [CoEdge]>),
+    Multi(std::slice::Iter<'a, Vec<CoEdge>>),
+}
+
+impl<'a> Iterator for FaceLoopsIter<'a> {
+    type Item = &'a [CoEdge];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Single(loop_slice) => loop_slice.take(),
+            Self::Multi(loops) => loops.next().map(Vec::as_slice),
+        }
+    }
+}
+
+impl FaceLoops {
+    /// Appends one loop, keeping the single-loop representation for the
+    /// common case without dropping empty loops (a malformed legacy face can
+    /// still carry one and its loop count is part of the model).
+    pub fn push_loop(&mut self, co: Vec<CoEdge>) {
+        match self {
+            Self::Single(existing) if existing.is_empty() => {
+                if co.is_empty() {
+                    *self = Self::Multi(vec![co]);
+                } else {
+                    *self = Self::Single(co);
+                }
+            }
+            Self::Single(existing) => {
+                let first = std::mem::take(existing);
+                *self = Self::Multi(vec![first, co]);
+            }
+            Self::Multi(loops) => loops.push(co),
+        }
+    }
+
+    /// Number of loops, matching `Vec<Vec<CoEdge>>::len` (the default empty
+    /// `Single` has zero loops).
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Single(co) => usize::from(!co.is_empty()),
+            Self::Multi(loops) => loops.len(),
+        }
+    }
+
+    /// The first loop, if any.
+    pub fn first(&self) -> Option<&[CoEdge]> {
+        match self {
+            Self::Single(co) => (!co.is_empty()).then_some(co.as_slice()),
+            Self::Multi(loops) => loops.first().map(Vec::as_slice),
+        }
+    }
+
+    /// Iterates the loops as co-edge slices.
+    pub fn iter(&self) -> FaceLoopsIter<'_> {
+        match self {
+            Self::Single(co) => FaceLoopsIter::Single((!co.is_empty()).then_some(co.as_slice())),
+            Self::Multi(loops) => FaceLoopsIter::Multi(loops.iter()),
+        }
+    }
+
+    /// Expands to the public `Vec<Vec<CoEdge>>` form.
+    pub fn into_vec(self) -> Vec<Vec<CoEdge>> {
+        match self {
+            Self::Single(co) => {
+                if co.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![co]
+                }
+            }
+            Self::Multi(loops) => loops,
+        }
+    }
+}
+
+impl From<Vec<Vec<CoEdge>>> for FaceLoops {
+    fn from(loops: Vec<Vec<CoEdge>>) -> Self {
+        let mut out = Self::Single(Vec::new());
+        for co in loops {
+            out.push_loop(co);
+        }
+        out
+    }
+}
+
+/// The rare texture-placement payload of a face: only painted faces carry
+/// one, so boxing the whole group costs `RawFace` a single pointer instead of
+/// 200-plus inline bytes on every face in the model.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RawFaceUv {
+    pub transform: Option<[f64; 9]>,
+    pub transform_back: Option<[f64; 9]>,
+    pub projected: bool,
+    pub projected_back: bool,
+    pub projection: Option<Vec3>,
+    pub projection_back: Option<Vec3>,
+}
+
+impl RawFaceUv {
+    pub fn is_empty(&self) -> bool {
+        self.transform.is_none()
+            && self.transform_back.is_none()
+            && !self.projected
+            && !self.projected_back
+            && self.projection.is_none()
+            && self.projection_back.is_none()
+    }
+}
+
+/// A face's attribute dictionaries, boxed because most faces carry none.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RawFaceAttrs {
+    pub attribute_dicts: ParsedAttrDictionaries,
+    pub typed_attribute_dicts: OrderedAttributeDictList,
+}
+
+impl RawFaceAttrs {
+    pub fn is_empty(&self) -> bool {
+        self.attribute_dicts.is_empty() && self.typed_attribute_dicts.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RawFace {
-    pub loops: Vec<Vec<CoEdge>>,
+    pub loops: FaceLoops,
     pub normal: Vec3,
     pub material_id: Option<EntityId>,
     pub back_material_id: Option<EntityId>,
-    pub uv_transform: Option<[f64; 9]>,
-    pub uv_transform_back: Option<[f64; 9]>,
-    pub uv_projected: bool,
-    pub uv_projected_back: bool,
-    pub uv_projection: Option<Vec3>,
-    pub uv_projection_back: Option<Vec3>,
+    pub uv: Option<Box<RawFaceUv>>,
     pub hidden: bool,
-    /// Layer entity id as text until build_model resolves it to a name, same
-    /// as `RawInstance::layer`.
-    pub layer: String,
     /// The raw layer id (Python port's `Face.layer`); `None` when the record
-    /// carries none.
+    /// carries none. VFF faces resolve their public `Face::layer` name from
+    /// this id in build_model; classic faces keep it empty, matching the C++
+    /// contract.
     pub layer_id: Option<EntityId>,
     pub persistent_id: u64,
-    pub attribute_dicts: ParsedAttrDictionaries,
-    pub typed_attribute_dicts: OrderedAttributeDictList,
+    pub attribute: Option<Box<RawFaceAttrs>>,
 }
 
 impl Default for RawFace {
     fn default() -> Self {
         Self {
-            loops: Vec::new(),
+            loops: FaceLoops::default(),
             normal: [0.0, 0.0, 1.0],
             material_id: None,
             back_material_id: None,
-            uv_transform: None,
-            uv_transform_back: None,
-            uv_projected: false,
-            uv_projected_back: false,
-            uv_projection: None,
-            uv_projection_back: None,
+            uv: None,
             hidden: false,
-            layer: String::new(),
             layer_id: None,
             persistent_id: 0,
-            attribute_dicts: BTreeMap::new(),
-            typed_attribute_dicts: Vec::new(),
+            attribute: None,
         }
     }
 }

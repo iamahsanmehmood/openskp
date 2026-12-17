@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use openskp::instanced_scene_build::build_instanced_scene_raw;
-use openskp::internal::{build_model, RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed};
+use openskp::internal::{
+    build_model, FaceLoops, RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed,
+};
 use openskp::scene_build::build_scene_raw;
 use openskp::{
     CoEdge, GlbPrimitive, ParseOptions, ParseStage, ParsedAttrDictionaries, ParsedAttribute,
@@ -45,7 +47,7 @@ fn triangle(parsed: &mut RawParsed, back: Option<i64>) {
     b.faces.insert(
         20,
         RawFace {
-            loops: vec![vec![co(10), co(11), co(12)]],
+            loops: FaceLoops::Single(vec![co(10), co(11), co(12)]),
             normal: [0.0, 0.0, 1.0],
             material_id: Some(100),
             back_material_id: back,
@@ -631,7 +633,7 @@ fn registers_unpainted_front_material_before_back_material_in_baked_scene() {
     b.add_face(
         20,
         RawFace {
-            loops: vec![vec![co(10), co(11), co(12)]],
+            loops: FaceLoops::Single(vec![co(10), co(11), co(12)]),
             normal: [0.0, 0.0, 1.0],
             ..Default::default()
         },
@@ -684,7 +686,7 @@ fn preserves_full_precision_material_opacity_without_byte_quantization() {
         b.add_face(
             20,
             RawFace {
-                loops: vec![vec![co(10), co(11), co(12)]],
+                loops: FaceLoops::Single(vec![co(10), co(11), co(12)]),
                 normal: [0.0, 0.0, 1.0],
                 material_id: Some(100),
                 back_material_id: Some(100),
@@ -694,7 +696,7 @@ fn preserves_full_precision_material_opacity_without_byte_quantization() {
         b.add_face(
             21,
             RawFace {
-                loops: vec![vec![co(13), co(14), co(15)]],
+                loops: FaceLoops::Single(vec![co(13), co(14), co(15)]),
                 normal: [0.0, 0.0, 1.0],
                 material_id: Some(200),
                 back_material_id: Some(200),

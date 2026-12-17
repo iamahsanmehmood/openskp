@@ -26,8 +26,8 @@ use std::sync::Arc;
 use crate::errors::SkpParseError;
 use crate::internal::{
     extract_version, read_f64, read_u16, read_u32, string_property, transform_point, Error,
-    GeometryBuilder, RawArcFrame, RawDefinition, RawFace, RawInstance, RawMaterial, RawParsed,
-    RawTexture, Result,
+    GeometryBuilder, RawArcFrame, RawDefinition, RawFace, RawFaceAttrs, RawFaceUv, RawInstance,
+    RawMaterial, RawParsed, RawTexture, Result,
 };
 use crate::model::{
     stringify_attr_dict, stringify_attr_dictionaries, AttributeValue, CoEdge, Color3,
@@ -1037,7 +1037,7 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                             });
                         }
                     }
-                    f.loops.push(co);
+                    f.loops.push_loop(co);
                 }
                 // A positioned/photo-fitted texture mapping
                 // (CFaceTextureCoords) lives as a child of this face's
@@ -1052,24 +1052,36 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                         if ev.k != LegacyKind::Ftc {
                             continue;
                         }
+                        let mut face_uv = RawFaceUv {
+                            projected: ev.front_projected,
+                            projected_back: ev.back_projected,
+                            ..Default::default()
+                        };
                         if let Ok(m) = <[f64; 9]>::try_from(ev.uvf.as_slice()) {
-                            f.uv_transform = Some(m);
+                            face_uv.transform = Some(m);
                         }
                         if let Ok(m) = <[f64; 9]>::try_from(ev.uvb.as_slice()) {
-                            f.uv_transform_back = Some(m);
+                            face_uv.transform_back = Some(m);
                         }
-                        f.uv_projected = ev.front_projected;
-                        f.uv_projected_back = ev.back_projected;
-                        f.uv_projection = ev.front_projection;
-                        f.uv_projection_back = ev.back_projection;
+                        face_uv.projection = ev.front_projection;
+                        face_uv.projection_back = ev.back_projection;
+                        if !face_uv.is_empty() {
+                            f.uv = Some(Box::new(face_uv));
+                        }
                         // SketchUp (and our 2021+ reader) uses the first
                         // CFaceTextureCoords record when a face carries more than one.
                         break;
                     }
                 }
-                f.attribute_dicts = extract_legacy_attribute_dictionaries(v.attrs, slots);
-                f.typed_attribute_dicts =
-                    extract_legacy_typed_attribute_dictionaries(v.attrs, slots);
+                let attrs = RawFaceAttrs {
+                    attribute_dicts: extract_legacy_attribute_dictionaries(v.attrs, slots),
+                    typed_attribute_dicts: extract_legacy_typed_attribute_dictionaries(
+                        v.attrs, slots,
+                    ),
+                };
+                if !attrs.is_empty() {
+                    f.attribute = Some(Box::new(attrs));
+                }
                 b.add_face(s as EntityId, f);
             }
             LegacyKind::Instance => {

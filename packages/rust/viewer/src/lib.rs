@@ -12,7 +12,7 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
-use openskp::{build_scene, parse_skp, ParseOptions, Scene, SkpModel, Vec3};
+use openskp::{build_scene, parse_skp, Color3, ParseOptions, Scene, SkpModel, Vec3, ViewCamera};
 
 #[derive(Default)]
 struct Output {
@@ -44,6 +44,9 @@ pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
 #[no_mangle]
 pub unsafe extern "C" fn load(ptr: *const u8, len: usize) -> u32 {
     let data = std::slice::from_raw_parts(ptr, len);
+    // Release the previous result before parsing so two large files loaded in
+    // sequence do not both sit in the unshrinkable wasm linear memory.
+    OUTPUT.with(|o| *o.borrow_mut() = Output::default());
     let (out, status) = match convert(data) {
         Ok(out) => (out, 0),
         Err(msg) => {
@@ -83,11 +86,160 @@ pub extern "C" fn bin_len() -> usize {
     OUTPUT.with(|o| o.borrow().bin.len())
 }
 
+/// The small part of the parsed document the viewer header needs.
+///
+/// Keeping this instead of `&SkpModel` lets `convert` drop the full DOM before
+/// `build_scene` allocates its triangle buffers, which matters on wasm32 where
+/// linear memory cannot shrink.
+struct ViewerMetadata {
+    version: String,
+    units: Option<String>,
+    definitions: usize,
+    faces: usize,
+    edges: usize,
+    instances: usize,
+    materials: usize,
+    layers: Vec<ViewerLayer>,
+    camera: Option<ViewCamera>,
+    pages: Vec<ViewerPage>,
+}
+
+struct ViewerLayer {
+    name: String,
+    hidden: bool,
+    color: Color3,
+}
+
+struct ViewerPage {
+    name: String,
+    eye: Option<Vec3>,
+    target: Option<Vec3>,
+    up: Option<Vec3>,
+    fov: f64,
+}
+
+fn extract_metadata(model: &SkpModel) -> ViewerMetadata {
+    let (mut faces, mut edges, mut instances) = (0usize, 0usize, 0usize);
+    for definition in model.definitions.values() {
+        faces += definition.faces.len();
+        edges += definition.edges.len();
+        instances += definition.instances.len();
+    }
+    let root = model.root();
+    faces += root.faces.len();
+    edges += root.edges.len();
+    instances += root.instances.len();
+    ViewerMetadata {
+        version: model.version.clone(),
+        units: model.units.clone(),
+        definitions: model.definitions.len(),
+        faces,
+        edges,
+        instances,
+        materials: model.materials.len(),
+        layers: model
+            .layers
+            .iter()
+            .map(|layer| ViewerLayer {
+                name: layer.name.clone(),
+                hidden: layer.hidden,
+                color: layer.color,
+            })
+            .collect(),
+        camera: model.camera,
+        pages: model
+            .pages
+            .iter()
+            .map(|page| ViewerPage {
+                name: page.name.clone(),
+                eye: page.eye,
+                target: page.target,
+                up: page.up,
+                fov: page.fov,
+            })
+            .collect(),
+    }
+}
+
 fn convert(data: &[u8]) -> Result<Output, String> {
     let opts = ParseOptions::default();
-    let model = parse_skp(data, &opts).map_err(|e| e.to_string())?;
+    let meta = {
+        let model = parse_skp(data, &opts).map_err(|e| e.to_string())?;
+        extract_metadata(&model)
+    };
     let scene = build_scene(data, &opts).map_err(|e| e.to_string())?;
-    Ok(pack(&model, &scene))
+    Ok(pack(&meta, scene))
+}
+
+fn align4(len: usize) -> usize {
+    len.saturating_add(3) & !3
+}
+
+/// Number of f32 values written for all loose-edge line segments.
+fn curve_line_float_count(scene: &Scene) -> usize {
+    let mut total = 0usize;
+    for curve in &scene.curve_sets {
+        let points = curve.points_m.len();
+        let segments = if curve.closed {
+            points
+        } else {
+            points.saturating_sub(1)
+        };
+        total = total.saturating_add(segments.saturating_mul(6));
+    }
+    total
+}
+
+fn estimate_bin_size(scene: &Scene) -> usize {
+    let mut total = 0usize;
+    for texture in &scene.textures {
+        total = total.saturating_add(align4(texture.data.len()));
+    }
+    for primitive in &scene.glb_primitives {
+        total = total.saturating_add(primitive.positions.len().saturating_mul(4));
+        total = total.saturating_add(primitive.normals.len().saturating_mul(4));
+        total = total.saturating_add(primitive.indices.len().saturating_mul(4));
+        if primitive.uvs.len() * 3 == primitive.positions.len() * 2 && !primitive.uvs.is_empty() {
+            total = total.saturating_add(primitive.uvs.len().saturating_mul(4));
+        }
+    }
+    total.saturating_add(curve_line_float_count(scene).saturating_mul(4))
+}
+
+fn estimate_json_capacity(meta: &ViewerMetadata, scene: &Scene) -> usize {
+    let mut total = 4096usize;
+    total = total.saturating_add(meta.version.len());
+    if let Some(units) = &meta.units {
+        total = total.saturating_add(units.len());
+    }
+    for layer in &meta.layers {
+        total = total.saturating_add(layer.name.len()).saturating_add(96);
+    }
+    for texture in &scene.textures {
+        total = total
+            .saturating_add(texture.mime_type.len())
+            .saturating_add(96);
+    }
+    for material in &scene.gltf_materials {
+        total = total
+            .saturating_add(material.name.len())
+            .saturating_add(160);
+    }
+    for primitive in &scene.glb_primitives {
+        total = total
+            .saturating_add(primitive.geom_name.len())
+            .saturating_add(256);
+    }
+    for curve in &scene.curve_sets {
+        total = total.saturating_add(curve.layer.len()).saturating_add(96);
+    }
+    if meta.camera.is_some() {
+        total = total.saturating_add(192);
+    }
+    for page in &meta.pages {
+        total = total.saturating_add(page.name.len()).saturating_add(192);
+    }
+    total
 }
 
 /// Appends a 4-byte-aligned slice to the blob and returns its byte offset.
@@ -114,29 +266,19 @@ fn push_bytes(bin: &mut Vec<u8>, bytes: &[u8]) -> usize {
     off
 }
 
-fn pack(model: &SkpModel, scene: &Scene) -> Output {
-    let mut bin = Vec::new();
-    let mut j = String::with_capacity(4096);
+fn pack(meta: &ViewerMetadata, mut scene: Scene) -> Output {
+    let mut bin = Vec::with_capacity(estimate_bin_size(&scene));
+    let mut j = String::with_capacity(estimate_json_capacity(meta, &scene));
     j.push('{');
 
     j.push_str("\"version\":");
-    push_str(&mut j, &model.version);
+    push_str(&mut j, &meta.version);
     j.push_str(",\"units\":");
-    match &model.units {
+    match &meta.units {
         Some(u) => push_str(&mut j, u),
         None => j.push_str("null"),
     }
 
-    let (mut faces, mut edges, mut instances) = (0usize, 0usize, 0usize);
-    for d in model.definitions.values() {
-        faces += d.faces.len();
-        edges += d.edges.len();
-        instances += d.instances.len();
-    }
-    let root = model.root();
-    faces += root.faces.len();
-    edges += root.edges.len();
-    instances += root.instances.len();
     let triangles: usize = scene
         .glb_primitives
         .iter()
@@ -145,13 +287,12 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
         .sum();
     let _ = write!(
         j,
-        ",\"stats\":{{\"definitions\":{},\"faces\":{faces},\"edges\":{edges},\"instances\":{instances},\"triangles\":{triangles},\"materials\":{}}}",
-        model.definitions.len(),
-        model.materials.len()
+        ",\"stats\":{{\"definitions\":{},\"faces\":{},\"edges\":{},\"instances\":{},\"triangles\":{triangles},\"materials\":{}}}",
+        meta.definitions, meta.faces, meta.edges, meta.instances, meta.materials
     );
 
     j.push_str(",\"layers\":[");
-    for (i, l) in model.layers.iter().enumerate() {
+    for (i, l) in meta.layers.iter().enumerate() {
         if i > 0 {
             j.push(',');
         }
@@ -167,7 +308,7 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
     j.push(']');
 
     j.push_str(",\"textures\":[");
-    for (i, t) in scene.textures.iter().enumerate() {
+    for (i, t) in std::mem::take(&mut scene.textures).into_iter().enumerate() {
         if i > 0 {
             j.push(',');
         }
@@ -179,7 +320,10 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
     j.push(']');
 
     j.push_str(",\"materials\":[");
-    for (i, m) in scene.gltf_materials.iter().enumerate() {
+    for (i, m) in std::mem::take(&mut scene.gltf_materials)
+        .into_iter()
+        .enumerate()
+    {
         if i > 0 {
             j.push(',');
         }
@@ -207,7 +351,10 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
     j.push(']');
 
     j.push_str(",\"primitives\":[");
-    for (i, p) in scene.glb_primitives.iter().enumerate() {
+    for (i, p) in std::mem::take(&mut scene.glb_primitives)
+        .into_iter()
+        .enumerate()
+    {
         if i > 0 {
             j.push(',');
         }
@@ -242,15 +389,24 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
     j.push(']');
 
     // Loose edges as one line list: [x0,y0,z0, x1,y1,z1, ...] segment pairs.
-    let mut lines: Vec<f32> = Vec::new();
-    let mut line_layers = String::from("[");
-    for (i, c) in scene.curve_sets.iter().enumerate() {
-        let start = lines.len() / 3;
+    // Write straight into `bin` instead of building an intermediate Vec<f32>.
+    let lines_off = bin.len();
+    let curve_set_count = scene.curve_sets.len();
+    let mut line_layers =
+        String::with_capacity(curve_set_count.saturating_mul(64).saturating_add(2));
+    line_layers.push('[');
+    for (i, c) in std::mem::take(&mut scene.curve_sets)
+        .into_iter()
+        .enumerate()
+    {
+        let start = (bin.len() - lines_off) / 12;
         let n = c.points_m.len();
-        let segs = if c.closed { n } else { n - 1 };
+        let segs = if c.closed { n } else { n.saturating_sub(1) };
         for s in 0..segs {
             for p in [c.points_m[s], c.points_m[(s + 1) % n]] {
-                lines.extend(p.iter().map(|v| *v as f32));
+                for v in p {
+                    bin.extend_from_slice(&(v as f32).to_le_bytes());
+                }
             }
         }
         if i > 0 {
@@ -261,23 +417,22 @@ fn pack(model: &SkpModel, scene: &Scene) -> Output {
         let _ = write!(line_layers, ",\"first\":{start},\"count\":{}}}", segs * 2);
     }
     line_layers.push(']');
-    let lines_off = push_f32(&mut bin, &lines);
+    let line_vertices = (bin.len() - lines_off) / 12;
     let _ = write!(
         j,
-        ",\"lines\":{{\"positions\":{lines_off},\"vertexCount\":{},\"runs\":{line_layers}}}",
-        lines.len() / 3
+        ",\"lines\":{{\"positions\":{lines_off},\"vertexCount\":{line_vertices},\"runs\":{line_layers}}}"
     );
 
     // Saved scenes (pages) and the model camera, converted to the viewer's
     // frame: SketchUp inches Z-up -> metres Y-up, same as the meshes.
     j.push_str(",\"camera\":");
-    match &model.camera {
+    match &meta.camera {
         Some(c) => push_camera(&mut j, "Model camera", c.eye, c.target, c.up, c.fov),
         None => j.push_str("null"),
     }
     j.push_str(",\"pages\":[");
     let mut first = true;
-    for p in &model.pages {
+    for p in &meta.pages {
         if let (Some(eye), Some(target)) = (p.eye, p.target) {
             if !first {
                 j.push(',');
@@ -355,4 +510,125 @@ fn push_str(out: &mut String, s: &str) {
         }
     }
     out.push('"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::convert;
+
+    fn fnv64(bytes: &[u8]) -> u64 {
+        let mut hash = 0xcbf4_9d1c_9d5d_c4f7u64;
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash
+    }
+
+    /// Why: dropping the parsed SkpModel before build_scene must not alter the
+    /// viewer's JSON header or binary geometry/texture blob. These fixtures
+    /// cover layers, scenes, a textured component instance and colorized
+    /// textures; the golden hashes and lengths pin the exact old output while
+    /// the metadata/pre-allocation refactor changes the allocation lifecycle.
+    #[test]
+    fn viewer_output_stable() {
+        let cases = [
+            (
+                "annotation_layers_vff.skp",
+                0x9d77_ba3a_cafe_b5cdu64,
+                0x5097_bbfe_f4bb_c9a4u64,
+                1195usize,
+                304usize,
+            ),
+            (
+                "classic_scenes_2018.skp",
+                0x9048_0767_be5c_953cu64,
+                0xd613_1b83_56b4_9323u64,
+                1380,
+                1824,
+            ),
+            (
+                "instance_textured_paint_2021.skp",
+                0x890b_6897_b56f_f15au64,
+                0xe1c9_d1c5_1538_8bc6u64,
+                3054,
+                1788,
+            ),
+            (
+                "sdk_colorized_textures_2021.skp",
+                0x3aa0_352f_808e_8a8eu64,
+                0xdb23_4ee1_9d32_ef68u64,
+                2378,
+                1888,
+            ),
+        ];
+        for (name, json_hash, bin_hash, json_len, bin_len) in cases {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../tests/fixtures")
+                .join(name);
+            let data = std::fs::read(&path).unwrap();
+            let out = convert(&data).unwrap();
+            assert_eq!(out.json.len(), json_len, "{name}: JSON length changed");
+            assert_eq!(out.bin.len(), bin_len, "{name}: binary length changed");
+            assert_eq!(
+                fnv64(out.json.as_bytes()),
+                json_hash,
+                "{name}: JSON content changed"
+            );
+            assert_eq!(fnv64(&out.bin), bin_hash, "{name}: binary content changed");
+        }
+    }
+
+    /// Why: The capacity estimates are an optimization only; they must never
+    /// under-allocate the binary blob or shrink the JSON buffer below what pack
+    /// actually writes.
+    #[test]
+    fn estimates_match_packed_sizes() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/instance_textured_paint_2021.skp");
+        let data = std::fs::read(path).unwrap();
+        let opts = openskp::ParseOptions::default();
+        let meta = {
+            let model = openskp::parse_skp(&data, &opts).unwrap();
+            super::extract_metadata(&model)
+        };
+        let scene = openskp::build_scene(&data, &opts).unwrap();
+        let bin_estimate = super::estimate_bin_size(&scene);
+        let json_estimate = super::estimate_json_capacity(&meta, &scene);
+        let out = super::pack(&meta, scene);
+        assert_eq!(bin_estimate, out.bin.len());
+        assert!(json_estimate >= out.json.len());
+    }
+
+    /// Why: the viewer must replace its previous JSON/binary output on every
+    /// load rather than accumulating stale buffers in wasm linear memory. Two
+    /// consecutive loads of the largest fixture must both publish exactly the
+    /// bytes convert() produces and never reuse the earlier output.
+    #[test]
+    fn loading_twice_replaces_previous_output() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/fixtures/coedge_orientation_regression.skp");
+        let data = match std::fs::read(path) {
+            Ok(data) => data,
+            Err(e) => panic!("fixture must be readable: {e}"),
+        };
+        let expected = match convert(&data) {
+            Ok(output) => output,
+            Err(e) => panic!("fixture must convert: {e}"),
+        };
+        let expected_json_hash = fnv64(expected.json.as_bytes());
+        let expected_bin_hash = fnv64(&expected.bin);
+        for attempt in 0..2 {
+            let status = unsafe { super::load(data.as_ptr(), data.len()) };
+            assert_eq!(status, 0, "attempt {attempt}");
+            let (json_ptr, json_len) = (super::json_ptr(), super::json_len());
+            let (bin_ptr, bin_len) = (super::bin_ptr(), super::bin_len());
+            assert_eq!(json_len, expected.json.len(), "attempt {attempt}");
+            assert_eq!(bin_len, expected.bin.len(), "attempt {attempt}");
+            let json = unsafe { std::slice::from_raw_parts(json_ptr, json_len) };
+            let bin = unsafe { std::slice::from_raw_parts(bin_ptr, bin_len) };
+            assert_eq!(fnv64(json), expected_json_hash, "attempt {attempt}");
+            assert_eq!(fnv64(bin), expected_bin_hash, "attempt {attempt}");
+        }
+    }
 }
