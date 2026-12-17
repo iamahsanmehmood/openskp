@@ -70,11 +70,12 @@ struct Leaf {
 // openskp.export.fragments._collect_leaves exactly - see that function's
 // own docstring for the full rationale.
 void collect_leaves(const InstancedNode& node, const InstancedNode* root, const Mat4& parent_matrix,
-                    std::vector<Leaf>& out) {
+                    std::vector<Leaf>& out, bool include_hidden) {
+  if (!include_hidden && node.hidden.value_or(false)) return;
   const Mat4 world = mat4_mul(parent_matrix, node.matrix);
   const bool is_named_wrapper = (&node != root) && !node.name_is_generated;
   if (node.mesh_resource_id || is_named_wrapper) out.push_back(Leaf{&node, world});
-  for (auto& child : node.children) collect_leaves(child, root, world, out);
+  for (auto& child : node.children) collect_leaves(child, root, world, out, include_hidden);
 }
 
 struct Trs {
@@ -500,9 +501,10 @@ std::vector<std::uint8_t> zlib_decompress(const std::vector<std::uint8_t>& data)
 
 }  // namespace
 
-std::vector<std::uint8_t> to_fragments(const InstancedScene& scene, bool raw) {
+std::vector<std::uint8_t> to_fragments(const InstancedScene& scene, bool raw, bool include_hidden) {
   std::vector<Leaf> leaves;
-  collect_leaves(scene.scene_hierarchy, &scene.scene_hierarchy, kIdentityMatrix, leaves);
+  collect_leaves(scene.scene_hierarchy, &scene.scene_hierarchy, kIdentityMatrix, leaves,
+                 include_hidden);
 
   std::map<std::string, const InstancedMeshResource*> resource_by_id;
   for (auto& r : scene.mesh_resources) resource_by_id[r.id] = &r;
@@ -824,8 +826,13 @@ std::vector<std::uint8_t> to_fragments(const InstancedScene& scene, bool raw) {
   build_spatial_node =
       [&](const InstancedNode& node) -> ::flatbuffers::Offset<fb::SpatialStructure> {
     std::vector<::flatbuffers::Offset<fb::SpatialStructure>> child_offsets;
-    child_offsets.reserve(node.children.size());
-    for (auto& child : node.children) child_offsets.push_back(build_spatial_node(child));
+    if (include_hidden || !node.hidden.value_or(false)) {
+      child_offsets.reserve(node.children.size());
+      for (auto& child : node.children) {
+        if (!include_hidden && child.hidden.value_or(false)) continue;
+        child_offsets.push_back(build_spatial_node(child));
+      }
+    }
     const auto children_vec = fbb.CreateVector(child_offsets);
 
     ::flatbuffers::Offset<::flatbuffers::String> category_off = 0;
@@ -867,11 +874,11 @@ std::vector<std::uint8_t> to_fragments(const InstancedScene& scene, bool raw) {
 }
 
 void export_fragments(const InstancedScene& scene, const std::filesystem::path& output_path,
-                      bool raw) {
+                      bool raw, bool include_hidden) {
   if (output_path.has_parent_path()) {
     std::filesystem::create_directories(output_path.parent_path());
   }
-  const auto data = to_fragments(scene, raw);
+  const auto data = to_fragments(scene, raw, include_hidden);
   std::ofstream out(output_path, std::ios::binary);
   out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
 }

@@ -18,12 +18,13 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::{self, Write as _};
 use std::io;
 use std::path::Path;
 
-use crate::instanced_scene::{InstancedNode, InstancedScene};
+use crate::instanced_scene::{InstancedMeshResource, InstancedNode, InstancedScene};
 use crate::scene::{is_non_zero_origin, GltfMaterial, Scene, SceneTexture};
 
 /// Options of [`to_usda`] and [`to_usda_instanced`].
@@ -34,6 +35,11 @@ pub struct UsdOptions {
     pub textures: bool,
     /// Relative folder of the texture images, `"textures"` by default.
     pub texture_dir: String,
+    /// Include hidden nodes (`InstancedNode::hidden == Some(true)`) and
+    /// everything under them when exporting an [`InstancedScene`]. Off by
+    /// default: hidden placements and any prototypes, materials, or sidecar
+    /// textures used only by them are left out.
+    pub include_hidden: bool,
 }
 
 impl Default for UsdOptions {
@@ -41,6 +47,7 @@ impl Default for UsdOptions {
         Self {
             textures: true,
             texture_dir: "textures".to_string(),
+            include_hidden: false,
         }
     }
 }
@@ -523,21 +530,56 @@ fn is_hidden(node: &InstancedNode) -> bool {
     node.hidden == Some(true)
 }
 
+fn has_hidden_node(node: &InstancedNode) -> bool {
+    is_hidden(node) || node.children.iter().any(has_hidden_node)
+}
+
+fn collect_visible_resource_ids<'a>(node: &'a InstancedNode, out: &mut HashSet<&'a str>) {
+    if is_hidden(node) {
+        return;
+    }
+    if let Some(id) = node.mesh_resource_id.as_deref() {
+        out.insert(id);
+    }
+    for child in &node.children {
+        collect_visible_resource_ids(child, out);
+    }
+}
+
+fn has_emittable(node: &InstancedNode, prototypes: &HashMap<&str, String>) -> bool {
+    if is_hidden(node) {
+        return false;
+    }
+    if node
+        .mesh_resource_id
+        .as_deref()
+        .is_some_and(|id| prototypes.contains_key(id))
+    {
+        return true;
+    }
+    node.children.iter().any(|c| has_emittable(c, prototypes))
+}
+
 fn emit_node(
     out: &mut String,
     prototypes: &HashMap<&str, String>,
     node: &InstancedNode,
     indent: &str,
     siblings: &mut Names,
+    filter_hidden: bool,
 ) {
-    if is_hidden(node) {
+    if filter_hidden && is_hidden(node) {
         return;
     }
     let prototype = node
         .mesh_resource_id
         .as_deref()
         .and_then(|id| prototypes.get(id));
-    let has_children = node.children.iter().any(|c| !is_hidden(c));
+    let has_children = if filter_hidden {
+        node.children.iter().any(|c| has_emittable(c, prototypes))
+    } else {
+        !node.children.is_empty()
+    };
     if prototype.is_none() && !has_children {
         return;
     }
@@ -567,7 +609,10 @@ fn emit_node(
         line!(out, "{inner}}}");
     }
     for child in &node.children {
-        emit_node(out, prototypes, child, &inner, &mut names);
+        if filter_hidden && !has_emittable(child, prototypes) {
+            continue;
+        }
+        emit_node(out, prototypes, child, &inner, &mut names, filter_hidden);
     }
     line!(out, "{indent}}}");
 }
@@ -576,8 +621,91 @@ fn emit_node(
 // Entry points
 // ---------------------------------------------------------------------------
 
+struct FilteredUsdScene<'a> {
+    resources: Vec<&'a InstancedMeshResource>,
+    materials: Cow<'a, [GltfMaterial]>,
+    textures: Cow<'a, [SceneTexture]>,
+    mat_remap: Vec<Option<usize>>,
+}
+
+fn filter_visible_usd_scene(scene: &InstancedScene, filter_hidden: bool) -> FilteredUsdScene<'_> {
+    if !filter_hidden {
+        return FilteredUsdScene {
+            resources: scene.mesh_resources.iter().collect(),
+            materials: Cow::Borrowed(&scene.gltf_materials),
+            textures: Cow::Borrowed(&scene.textures),
+            mat_remap: Vec::new(),
+        };
+    }
+
+    let mut visible_ids = HashSet::new();
+    collect_visible_resource_ids(&scene.scene_hierarchy, &mut visible_ids);
+    let resources: Vec<&InstancedMeshResource> = scene
+        .mesh_resources
+        .iter()
+        .filter(|r| visible_ids.contains(r.id.as_str()))
+        .collect();
+
+    let mut used_mats = vec![false; scene.gltf_materials.len()];
+    for r in &resources {
+        for p in &r.primitives {
+            if !p.unpainted_back && p.indices.len() >= 3 && p.material_index < used_mats.len() {
+                used_mats[p.material_index] = true;
+            }
+        }
+    }
+
+    let mut mat_remap = vec![None; scene.gltf_materials.len()];
+    let mut used_texs = vec![false; scene.textures.len()];
+    let mut next_mat = 0usize;
+    for (i, mat) in scene.gltf_materials.iter().enumerate() {
+        if !used_mats[i] {
+            continue;
+        }
+        mat_remap[i] = Some(next_mat);
+        next_mat += 1;
+        if let Some(t_idx) = mat.pbr_metallic_roughness.base_color_texture {
+            if t_idx < used_texs.len() {
+                used_texs[t_idx] = true;
+            }
+        }
+    }
+
+    let mut tex_remap = vec![None; scene.textures.len()];
+    let mut textures = Vec::new();
+    for (i, tex) in scene.textures.iter().enumerate() {
+        if !used_texs[i] {
+            continue;
+        }
+        tex_remap[i] = Some(textures.len());
+        textures.push(tex.clone());
+    }
+
+    let mut materials = Vec::with_capacity(next_mat);
+    for (i, mat) in scene.gltf_materials.iter().enumerate() {
+        if !used_mats[i] {
+            continue;
+        }
+        let mut cloned = mat.clone();
+        if let Some(t_idx) = cloned.pbr_metallic_roughness.base_color_texture {
+            cloned.pbr_metallic_roughness.base_color_texture =
+                tex_remap.get(t_idx).copied().flatten();
+        }
+        materials.push(cloned);
+    }
+
+    FilteredUsdScene {
+        resources,
+        materials: Cow::Owned(materials),
+        textures: Cow::Owned(textures),
+        mat_remap,
+    }
+}
+
 /// Serializes an [`InstancedScene`]: each mesh resource is written once and
-/// placed by reference. Hidden placements are left out.
+/// placed by reference. Hidden placements (and any prototypes, materials, or
+/// sidecar textures used only by them) are left out unless
+/// [`UsdOptions::include_hidden`] is `true`.
 ///
 /// # Errors
 ///
@@ -586,18 +714,26 @@ pub fn to_usda_instanced(
     scene: &InstancedScene,
     options: &UsdOptions,
 ) -> Result<UsdDocument, UsdError> {
-    let (tex_paths, textures) = texture_files(&scene.textures, options)?;
+    let filter_hidden = !options.include_hidden && has_hidden_node(&scene.scene_hierarchy);
+    let FilteredUsdScene {
+        resources: kept_resources,
+        materials: kept_materials,
+        textures: kept_textures,
+        mat_remap,
+    } = filter_visible_usd_scene(scene, filter_hidden);
+
+    let (tex_paths, textures) = texture_files(&kept_textures, options)?;
     let mut out = HEADER.to_string();
     let materials = Materials {
-        gltf: &scene.gltf_materials,
-        paths: emit_materials(&mut out, &scene.gltf_materials, &tex_paths),
+        gltf: &kept_materials,
+        paths: emit_materials(&mut out, &kept_materials, &tex_paths),
     };
 
     let mut prototypes: HashMap<&str, String> = HashMap::new();
-    if !scene.mesh_resources.is_empty() {
+    if !kept_resources.is_empty() {
         line!(out, "    class \"_Prototypes\"\n    {{");
         let mut names = Names::default();
-        for (i, res) in scene.mesh_resources.iter().enumerate() {
+        for (i, res) in kept_resources.iter().enumerate() {
             let dropped = res.primitives.iter().any(|p| p.unpainted_back);
             let prims: Vec<_> = res
                 .primitives
@@ -615,12 +751,21 @@ pub fn to_usda_instanced(
             let name = names.unique(desired, &format!("Mesh_{i}"));
             line!(out, "        def Xform \"{name}\"\n        {{");
             for (j, p) in prims.iter().enumerate() {
+                let material_index = if filter_hidden {
+                    mat_remap
+                        .get(p.material_index)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(usize::MAX)
+                } else {
+                    p.material_index
+                };
                 let mesh = Mesh {
                     positions: &p.positions,
                     normals: &p.normals,
                     uvs: &p.uvs,
                     indices: &p.indices,
-                    material_index: p.material_index,
+                    material_index,
                     // Already part of the placing nodes' matrices.
                     origin: [0.0; 3],
                 };
@@ -642,17 +787,26 @@ pub fn to_usda_instanced(
     line!(out, "    def Xform \"Scene\"\n    {{");
     emit_transform(&mut out, "    ", &root.matrix);
     let mut names = Names::default();
-    let root_prototype = root
-        .mesh_resource_id
-        .as_deref()
-        .and_then(|id| prototypes.get(id));
-    if let Some(prototype) = root_prototype {
-        let name = names.unique("RootGeometry", "RootGeometry");
-        open_reference(&mut out, "        ", &name, prototype);
-        line!(out, "        }}");
-    }
-    for child in &root.children {
-        emit_node(&mut out, &prototypes, child, "        ", &mut names);
+    if !filter_hidden || !is_hidden(root) {
+        let root_prototype = root
+            .mesh_resource_id
+            .as_deref()
+            .and_then(|id| prototypes.get(id));
+        if let Some(prototype) = root_prototype {
+            let name = names.unique("RootGeometry", "RootGeometry");
+            open_reference(&mut out, "        ", &name, prototype);
+            line!(out, "        }}");
+        }
+        for child in &root.children {
+            emit_node(
+                &mut out,
+                &prototypes,
+                child,
+                "        ",
+                &mut names,
+                filter_hidden,
+            );
+        }
     }
     line!(out, "    }}\n}}");
     Ok(UsdDocument {

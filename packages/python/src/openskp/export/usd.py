@@ -351,14 +351,86 @@ def _emit_mesh_prim(
     lines.append(f"{indent}}}")
 
 
+def _has_hidden_node(node: InstancedNode) -> bool:
+    if node.hidden:
+        return True
+    return any(_has_hidden_node(child) for child in node.children)
+
+
+def _collect_visible_resource_ids(root: InstancedNode) -> set[str]:
+    used: set[str] = set()
+
+    def _walk(node: InstancedNode) -> None:
+        if node.hidden:
+            return
+        if node.mesh_resource_id is not None:
+            used.add(node.mesh_resource_id)
+        for child in node.children:
+            _walk(child)
+
+    _walk(root)
+    return used
+
+
 def _emit_instanced_scene(
     scene: InstancedScene,
     *,
     write_textures: bool,
     texture_dir: str,
+    include_hidden: bool = False,
 ) -> UsdDocument:
+    filter_hidden = (not include_hidden) and _has_hidden_node(scene.scene_hierarchy)
+    if filter_hidden:
+        visible_ids = _collect_visible_resource_ids(scene.scene_hierarchy)
+        kept_resources = [r for r in scene.mesh_resources if r.id in visible_ids]
+        used_mat_indices = {
+            p.material_index
+            for res in kept_resources
+            for p in res.primitives
+            if not p.unpainted_back and len(p.indices) >= 3
+            and 0 <= p.material_index < len(scene.gltf_materials)
+        }
+        mat_remap: Dict[int, int] = {}
+        raw_kept_mats: List[Dict[str, Any]] = []
+        for idx, mat in enumerate(scene.gltf_materials):
+            if idx in used_mat_indices:
+                mat_remap[idx] = len(raw_kept_mats)
+                raw_kept_mats.append(mat)
+        used_tex_indices: set[int] = set()
+        for mat in raw_kept_mats:
+            pbr = mat.get("pbrMetallicRoughness") or {}
+            tex_ref = pbr.get("baseColorTexture")
+            if isinstance(tex_ref, dict) and isinstance(tex_ref.get("index"), int):
+                t_idx = tex_ref["index"]
+                if 0 <= t_idx < len(scene.textures):
+                    used_tex_indices.add(t_idx)
+        tex_remap: Dict[int, int] = {}
+        kept_textures: List[Any] = []
+        for idx, tex in enumerate(scene.textures):
+            if idx in used_tex_indices:
+                tex_remap[idx] = len(kept_textures)
+                kept_textures.append(tex)
+        kept_materials: List[Dict[str, Any]] = []
+        for mat in raw_kept_mats:
+            pbr = mat.get("pbrMetallicRoughness") or {}
+            tex_ref = pbr.get("baseColorTexture")
+            if isinstance(tex_ref, dict) and tex_ref.get("index") in tex_remap:
+                new_pbr = dict(pbr)
+                new_pbr["baseColorTexture"] = {
+                    **tex_ref,
+                    "index": tex_remap[tex_ref["index"]],
+                }
+                kept_materials.append({**mat, "pbrMetallicRoughness": new_pbr})
+            else:
+                kept_materials.append(mat)
+    else:
+        kept_resources = scene.mesh_resources
+        kept_materials = scene.gltf_materials
+        kept_textures = scene.textures
+        mat_remap = {}
+
     tex_paths, tex_files = (
-        _texture_files(scene.textures, texture_dir) if write_textures else ([], {})
+        _texture_files(kept_textures, texture_dir) if write_textures else ([], {})
     )
 
     lines: List[str] = [
@@ -375,18 +447,18 @@ def _emit_instanced_scene(
 
     mat_paths = _emit_materials(
         lines,
-        scene.gltf_materials,
+        kept_materials,
         tex_paths,
         write_textures=write_textures,
     )
 
     # Emit deduplicated mesh-resource prototypes under a non-rendered class prim
     proto_paths: Dict[str, str] = {}
-    if scene.mesh_resources:
+    if kept_resources:
         lines.append('    class "_Prototypes"')
         lines.append("    {")
         used_protos: set[str] = set()
-        for res_idx, res in enumerate(scene.mesh_resources):
+        for res_idx, res in enumerate(kept_resources):
             dropped_unpainted_back = any(p.unpainted_back for p in res.primitives)
             prims: Sequence[LocalPrimitive] = [
                 p
@@ -405,10 +477,14 @@ def _emit_instanced_scene(
             lines.append(f'        def Xform "{p_name}"')
             lines.append("        {")
             for p_idx, prim in enumerate(prims):
-                m_idx = prim.material_index
+                m_idx = (
+                    mat_remap.get(prim.material_index, -1)
+                    if filter_hidden
+                    else prim.material_index
+                )
                 mat_path = mat_paths[m_idx] if 0 <= m_idx < len(mat_paths) else None
                 double_sided = _resolve_double_sided(
-                    scene.gltf_materials,
+                    kept_materials,
                     m_idx,
                     dropped_unpainted_back=dropped_unpainted_back,
                 )
@@ -436,15 +512,26 @@ def _emit_instanced_scene(
         )
         lines.append('        uniform token[] xformOpOrder = ["xformOp:transform"]')
 
-    def _emit_node(node: InstancedNode, indent: str, sibling_names: set[str]) -> None:
+    def _has_emittable(node: InstancedNode) -> bool:
         if node.hidden:
+            return False
+        if node.mesh_resource_id is not None and node.mesh_resource_id in proto_paths:
+            return True
+        return any(_has_emittable(c) for c in node.children)
+
+    def _emit_node(node: InstancedNode, indent: str, sibling_names: set[str]) -> None:
+        if filter_hidden and node.hidden:
             return
         proto_path = (
             proto_paths.get(node.mesh_resource_id)
             if node.mesh_resource_id is not None
             else None
         )
-        visible_children = [c for c in node.children if not c.hidden]
+        visible_children = (
+            [c for c in node.children if _has_emittable(c)]
+            if filter_hidden
+            else list(node.children)
+        )
         if proto_path is None and not visible_children:
             return
 
@@ -497,21 +584,22 @@ def _emit_instanced_scene(
         lines.append(f"{indent}}}")
 
     root_names: set[str] = set()
-    if (
-        root_node.mesh_resource_id is not None
-        and root_node.mesh_resource_id in proto_paths
-    ):
-        geo_name = _unique_ident(root_names, "RootGeometry", "RootGeometry")
-        lines.append(f'        def Xform "{geo_name}" (')
-        lines.append("            instanceable = true")
-        lines.append(
-            f"            prepend references = <{proto_paths[root_node.mesh_resource_id]}>"
-        )
-        lines.append("        )")
-        lines.append("        {")
-        lines.append("        }")
-    for child in root_node.children:
-        _emit_node(child, "        ", root_names)
+    if include_hidden or not root_node.hidden:
+        if (
+            root_node.mesh_resource_id is not None
+            and root_node.mesh_resource_id in proto_paths
+        ):
+            geo_name = _unique_ident(root_names, "RootGeometry", "RootGeometry")
+            lines.append(f'        def Xform "{geo_name}" (')
+            lines.append("            instanceable = true")
+            lines.append(
+                f"            prepend references = <{proto_paths[root_node.mesh_resource_id]}>"
+            )
+            lines.append("        )")
+            lines.append("        {")
+            lines.append("        }")
+        for child in root_node.children:
+            _emit_node(child, "        ", root_names)
 
     lines.append("    }")
     lines.append("}")
@@ -614,19 +702,28 @@ def to_usda(
     """
     if isinstance(src, InstancedScene):
         return _emit_instanced_scene(
-            src, write_textures=textures, texture_dir=texture_dir
+            src,
+            write_textures=textures,
+            texture_dir=texture_dir,
+            include_hidden=include_hidden,
         )
     if isinstance(src, Scene):
         return _emit_baked_scene(src, write_textures=textures, texture_dir=texture_dir)
     if isinstance(src, SkpFile):
         inst_scene = src.build_instanced_scene(include_hidden=include_hidden)
         return _emit_instanced_scene(
-            inst_scene, write_textures=textures, texture_dir=texture_dir
+            inst_scene,
+            write_textures=textures,
+            texture_dir=texture_dir,
+            include_hidden=include_hidden,
         )
     skp = SkpFile.open(pathlib.Path(src))
     inst_scene = skp.build_instanced_scene(include_hidden=include_hidden)
     return _emit_instanced_scene(
-        inst_scene, write_textures=textures, texture_dir=texture_dir
+        inst_scene,
+        write_textures=textures,
+        texture_dir=texture_dir,
+        include_hidden=include_hidden,
     )
 
 

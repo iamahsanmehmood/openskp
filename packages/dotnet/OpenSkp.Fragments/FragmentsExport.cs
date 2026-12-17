@@ -82,8 +82,9 @@ namespace OpenSkp.Fragments
         // separately-meshed parts). Mirrors Python's/C++'s own
         // collect_leaves exactly, using the real NameIsGenerated flag - see
         // Python's docstring for the full rationale.
-        private static void CollectLeaves(InstancedNode node, InstancedNode root, double[] parentMatrix, List<Leaf> outLeaves)
+        private static void CollectLeaves(InstancedNode node, InstancedNode root, double[] parentMatrix, List<Leaf> outLeaves, bool includeHidden)
         {
+            if (!includeHidden && node.Hidden == true) return;
             var world = Mat4Mul(parentMatrix, node.Matrix);
             bool isNamedWrapper = !ReferenceEquals(node, root) && !node.NameIsGenerated;
             if (node.MeshResourceId != null || isNamedWrapper)
@@ -92,7 +93,7 @@ namespace OpenSkp.Fragments
             }
             foreach (var child in node.Children)
             {
-                CollectLeaves(child, root, world, outLeaves);
+                CollectLeaves(child, root, world, outLeaves, includeHidden);
             }
         }
 
@@ -472,12 +473,15 @@ namespace OpenSkp.Fragments
         /// zlib-deflate-compressed - the real Fragments loader
         /// auto-detects either form. Pass <c>true</c> for the uncompressed
         /// FlatBuffers bytes directly.</param>
-        public static byte[] ToFragments(InstancedScene scene, bool raw = false)
+        /// <param name="includeHidden">Include nodes with <see cref="InstancedNode.Hidden"/>
+        /// equal to <c>true</c> and their subtrees. <c>false</c> by default,
+        /// matching the baked exports.</param>
+        public static byte[] ToFragments(InstancedScene scene, bool raw = false, bool includeHidden = false)
         {
             if (scene == null) throw new ArgumentNullException(nameof(scene));
 
             var leaves = new List<Leaf>();
-            CollectLeaves(scene.SceneHierarchy, scene.SceneHierarchy, IdentityMatrix, leaves);
+            CollectLeaves(scene.SceneHierarchy, scene.SceneHierarchy, IdentityMatrix, leaves, includeHidden);
 
             var resourceById = new Dictionary<string, InstancedMeshResource>();
             foreach (var r in scene.MeshResources) resourceById[r.Id] = r;
@@ -846,7 +850,12 @@ namespace OpenSkp.Fragments
             // buildSpatialNode exactly.
             Offset<Fb.SpatialStructure> BuildSpatialNode(InstancedNode node)
             {
-                var childOffsets = node.Children.Select(BuildSpatialNode).ToArray();
+                var childOffsets = (!includeHidden && node.Hidden == true)
+                    ? Array.Empty<Offset<Fb.SpatialStructure>>()
+                    : node.Children
+                        .Where(c => includeHidden || c.Hidden != true)
+                        .Select(BuildSpatialNode)
+                        .ToArray();
                 var childrenVec = Fb.SpatialStructure.CreateChildrenVector(builder, childOffsets);
 
                 StringOffset categoryOff = default;
@@ -883,11 +892,11 @@ namespace OpenSkp.Fragments
         }
 
         /// <summary>Exports an instanced scene to a <c>.frag</c> file.</summary>
-        public static void ExportFragments(InstancedScene scene, string outputPath, bool raw = false)
+        public static void ExportFragments(InstancedScene scene, string outputPath, bool raw = false, bool includeHidden = false)
         {
             var dir = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir!);
-            File.WriteAllBytes(outputPath, ToFragments(scene, raw));
+            File.WriteAllBytes(outputPath, ToFragments(scene, raw, includeHidden));
         }
 
         // RepresentationClass values this module can read geometry for

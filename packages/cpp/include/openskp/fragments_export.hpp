@@ -21,12 +21,16 @@ namespace openskp {
 /// convention) deflate-compresses the output (zlib/RFC 1950) - the real
 /// Fragments loader auto-detects either form. Pass `raw = true` for the
 /// uncompressed FlatBuffers bytes directly.
-OPENSKP_EXPORT std::vector<std::uint8_t> to_fragments(const InstancedScene& scene,
-                                                      bool raw = false);
+/// `include_hidden = false` (default) omits hidden placements
+/// (`InstancedNode::hidden == true`) and their subtrees, matching the baked
+/// exports.
+OPENSKP_EXPORT std::vector<std::uint8_t> to_fragments(const InstancedScene& scene, bool raw = false,
+                                                      bool include_hidden = false);
 
 /// Exports an instanced scene directly to a `.frag` file.
 OPENSKP_EXPORT void export_fragments(const InstancedScene& scene,
-                                     const std::filesystem::path& output_path, bool raw = false);
+                                     const std::filesystem::path& output_path, bool raw = false,
+                                     bool include_hidden = false);
 
 /// Parses a real `.frag` file's bytes into an InstancedScene - the mirror
 /// of to_fragments(). Accepts either the zlib-compressed wire format (the

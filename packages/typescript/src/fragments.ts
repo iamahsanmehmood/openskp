@@ -32,6 +32,8 @@ export interface FragmentExportOptions {
   raw?: boolean;
   /** Whether to set materials to double-sided. Default: false. */
   doubleSided?: boolean;
+  /** Include nodes with `hidden === true` and their subtrees. Default: false. */
+  includeHidden?: boolean;
 }
 
 const USHORT_MAX = 65535;
@@ -63,8 +65,10 @@ function collectLeaves(
   node: InstancedNode,
   root: InstancedNode,
   parentMatrix: number[],
-  out: Leaf[]
+  out: Leaf[],
+  includeHidden: boolean
 ): void {
+  if (!includeHidden && node.hidden === true) return;
   const world = multiplyMatrices(parentMatrix, node.matrix);
   const isNamedWrapper = node !== root && !node.nameIsGenerated;
   if (node.meshResourceId !== undefined || isNamedWrapper) {
@@ -72,7 +76,7 @@ function collectLeaves(
   }
   if (node.children) {
     for (const child of node.children) {
-      collectLeaves(child, root, world, out);
+      collectLeaves(child, root, world, out, includeHidden);
     }
   }
 }
@@ -209,8 +213,9 @@ export function toFragments(
   scene: InstancedScene,
   options: FragmentExportOptions = {}
 ): Uint8Array {
+  const includeHidden = Boolean(options.includeHidden);
   const leaves: Leaf[] = [];
-  collectLeaves(scene.sceneHierarchy, scene.sceneHierarchy, IDENTITY_MATRIX, leaves);
+  collectLeaves(scene.sceneHierarchy, scene.sceneHierarchy, IDENTITY_MATRIX, leaves, includeHidden);
 
   const resourceById = new Map<string, InstancedMeshResource>();
   for (const r of scene.meshResources) {
@@ -580,8 +585,9 @@ export function toFragments(
 
   function buildSpatialNode(node: InstancedNode): flatbuffers.Offset {
     const childOffsets: flatbuffers.Offset[] = [];
-    if (node.children) {
+    if ((includeHidden || node.hidden !== true) && node.children) {
       for (const child of node.children) {
+        if (!includeHidden && child.hidden === true) continue;
         childOffsets.push(buildSpatialNode(child));
       }
     }

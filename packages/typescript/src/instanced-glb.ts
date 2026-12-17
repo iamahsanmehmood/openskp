@@ -19,6 +19,29 @@ export interface InstancedGlbOptions {
   /** Optional log hook receiving warnings (e.g. when a non-PNG/JPEG texture
    * kept via `originalTextures: true` is omitted from the GLB). */
   onLog?: (level: LogLevel, message: string) => void;
+  /** Include hidden component/group placements (`InstancedNode.hidden === true`)
+   * and everything below them. Off by default, matching {@link toGLB}: hidden
+   * nodes and any meshes, materials, or textures used only by them are omitted. */
+  includeHidden?: boolean;
+}
+
+function hasHiddenNode(node: InstancedNode): boolean {
+  if (node.hidden === true) return true;
+  for (const child of node.children) {
+    if (hasHiddenNode(child)) return true;
+  }
+  return false;
+}
+
+function collectVisibleResourceIds(root: InstancedNode): Set<string> {
+  const used = new Set<string>();
+  const walk = (node: InstancedNode): void => {
+    if (node.hidden === true) return;
+    if (node.meshResourceId !== undefined) used.add(node.meshResourceId);
+    for (const child of node.children) walk(child);
+  };
+  walk(root);
+  return used;
 }
 
 /** Wrap glTF JSON and a binary buffer into a GLB container. Shared by
@@ -82,10 +105,76 @@ export function toInstancedGLB(
   scene: InstancedScene,
   options?: InstancedGlbOptions
 ): Uint8Array {
-  const resources = scene.meshResources || [];
-  const rawMaterials = scene.gltfMaterials || [];
+  const allResources = scene.meshResources || [];
+  const allMaterials = scene.gltfMaterials || [];
+  const allTextures = scene.textures || [];
+  const includeHidden = Boolean(options?.includeHidden);
+  const filterHidden = !includeHidden && hasHiddenNode(scene.sceneHierarchy);
+
+  let resources = allResources;
+  let rawMaterials = allMaterials;
+  let rawTextures = allTextures;
+  let matIndexMap: Map<number, number> | null = null;
+
+  if (filterHidden) {
+    const visibleIds = collectVisibleResourceIds(scene.sceneHierarchy);
+    resources = allResources.filter((r) => visibleIds.has(r.id));
+
+    const usedMatIndices = new Set<number>();
+    for (const res of resources) {
+      for (const prim of res.primitives) {
+        if (prim.materialIndex >= 0 && prim.materialIndex < allMaterials.length) {
+          usedMatIndices.add(prim.materialIndex);
+        }
+      }
+    }
+    matIndexMap = new Map<number, number>();
+    const keptRawMaterials: any[] = [];
+    for (let i = 0; i < allMaterials.length; i++) {
+      if (usedMatIndices.has(i)) {
+        matIndexMap.set(i, keptRawMaterials.length);
+        keptRawMaterials.push(allMaterials[i]);
+      }
+    }
+
+    const usedTexIndices = new Set<number>();
+    for (const mat of keptRawMaterials) {
+      const texIdx = mat?.pbrMetallicRoughness?.baseColorTexture?.index;
+      if (typeof texIdx === 'number' && texIdx >= 0 && texIdx < allTextures.length) {
+        usedTexIndices.add(texIdx);
+      }
+    }
+    const texIndexMap = new Map<number, number>();
+    const keptTextures: typeof allTextures = [];
+    for (let i = 0; i < allTextures.length; i++) {
+      if (usedTexIndices.has(i)) {
+        texIndexMap.set(i, keptTextures.length);
+        keptTextures.push(allTextures[i]);
+      }
+    }
+
+    rawTextures = keptTextures;
+    rawMaterials = keptRawMaterials.map((mat) => {
+      const pbr = mat?.pbrMetallicRoughness;
+      const texRef = pbr?.baseColorTexture;
+      if (texRef && typeof texRef.index === 'number' && texIndexMap.has(texRef.index)) {
+        const mapped = texIndexMap.get(texRef.index)!;
+        if (mapped !== texRef.index) {
+          return {
+            ...mat,
+            pbrMetallicRoughness: {
+              ...pbr,
+              baseColorTexture: { ...texRef, index: mapped },
+            },
+          };
+        }
+      }
+      return mat;
+    });
+  }
+
   const { textures: sceneTextures, materials } = resolveGltfTextures(
-    scene.textures || [],
+    rawTextures,
     rawMaterials,
     Boolean(options?.textures),
     options?.onLog,
@@ -258,7 +347,7 @@ export function toInstancedGLB(
           TEXCOORD_0: uvAccessorIdx,
         },
         indices: indAccessorIdx,
-        material: prim.materialIndex,
+        material: matIndexMap ? (matIndexMap.get(prim.materialIndex) ?? prim.materialIndex) : prim.materialIndex,
       });
     }
 
@@ -280,7 +369,7 @@ export function toInstancedGLB(
   const isIdentity = (m: number[]) =>
     m.length === 16 && m.every((v, i) => Math.abs(v - IDENTITY[i]) < 1e-12);
 
-  function emitNode(node: InstancedNode): number {
+  function emitNode(node: InstancedNode, isRoot = false): number {
     const idx = gltfNodes.length;
     const gltfNode: any = {};
     if (node.name) gltfNode.name = node.name;
@@ -292,6 +381,11 @@ export function toInstancedGLB(
       gltfNode.matrix = node.matrix;
     }
 
+    if (filterHidden && isRoot && node.hidden === true) {
+      gltfNodes.push(gltfNode);
+      return idx;
+    }
+
     const meshIdx =
       node.meshResourceId !== undefined ? meshIndexById.get(node.meshResourceId) : undefined;
     if (meshIdx !== undefined) {
@@ -301,14 +395,20 @@ export function toInstancedGLB(
     gltfNodes.push(gltfNode);
 
     if (node.children.length > 0) {
-      const childIndices = node.children.map(emitNode);
-      // re-read: `gltfNodes[idx]` is the object pushed above
-      gltfNodes[idx].children = childIndices;
+      const childIndices: number[] = [];
+      for (const child of node.children) {
+        if (filterHidden && child.hidden === true) continue;
+        childIndices.push(emitNode(child, false));
+      }
+      if (childIndices.length > 0) {
+        // re-read: `gltfNodes[idx]` is the object pushed above
+        gltfNodes[idx].children = childIndices;
+      }
     }
     return idx;
   }
 
-  const rootIdx = emitNode(scene.sceneHierarchy);
+  const rootIdx = emitNode(scene.sceneHierarchy, true);
 
   const gltfImages: any[] = [];
   const gltfTextures: any[] = [];

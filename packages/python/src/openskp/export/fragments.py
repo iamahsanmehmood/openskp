@@ -181,7 +181,7 @@ _IDENTITY_MATRIX: Tuple[float, ...] = (
 )
 
 
-def _collect_leaves(scene: "InstancedScene"):
+def _collect_leaves(scene: "InstancedScene", *, include_hidden: bool = False):
     """Walk the instanced scene's tree, accumulating each node's GLOBAL
     (world) transform, and return every node worth tracking as its own
     item - "leaf" in the geometry sense (carries a mesh) OR a real, named
@@ -206,6 +206,8 @@ def _collect_leaves(scene: "InstancedScene"):
     root = scene.scene_hierarchy
 
     def walk(node, parent_matrix):
+        if not include_hidden and node.hidden:
+            return
         world = _mat4_mul(parent_matrix, node.matrix)
         is_named_wrapper = node is not root and not node.name_is_generated
         if node.mesh_resource_id is not None or is_named_wrapper:
@@ -301,7 +303,9 @@ def _scale_cache_key(mirrored: bool, scale: Tuple[float, float, float]) -> Tuple
     )
 
 
-def to_fragments(scene: "InstancedScene", *, raw: bool = False) -> bytes:
+def to_fragments(
+    scene: "InstancedScene", *, raw: bool = False, include_hidden: bool = False
+) -> bytes:
     """Build a ``.frag`` (FlatBuffers) buffer from an
     :class:`~openskp.instanced_scene.InstancedScene`.
 
@@ -313,6 +317,8 @@ def to_fragments(scene: "InstancedScene", *, raw: bool = False) -> bytes:
             (zlib, RFC 1950 - the same wire format ``pako.deflate()``
             produces, which the real Fragments loader auto-detects). Pass
             ``True`` to get the uncompressed FlatBuffers bytes directly.
+        include_hidden: Include nodes with ``hidden=True`` and their
+            subtrees. ``False`` by default, matching the baked exports.
 
     Returns:
         The ``.frag`` file contents as bytes.
@@ -325,7 +331,7 @@ def to_fragments(scene: "InstancedScene", *, raw: bool = False) -> bytes:
      Sample, Material, Transform, Representation, SpatialStructure,
      RepresentationClass, ShellType, RenderedFaces, Stroke, Attribute) = _import_fb()
 
-    leaves = _collect_leaves(scene)
+    leaves = _collect_leaves(scene, include_hidden=include_hidden)
     resource_by_id = {r.id: r for r in scene.mesh_resources}
 
     builder = flatbuffers.Builder(1024 * 64)
@@ -742,7 +748,14 @@ def to_fragments(scene: "InstancedScene", *, raw: bool = False) -> bytes:
     # own faces plus a nested sub-component) - it just gets both a
     # `local_id` and non-empty `children`.
     def build_spatial_node(node) -> int:
-        child_offsets = [build_spatial_node(child) for child in node.children]
+        if not include_hidden and node.hidden:
+            child_offsets = []
+        else:
+            child_offsets = [
+                build_spatial_node(child)
+                for child in node.children
+                if include_hidden or not child.hidden
+            ]
 
         SpatialStructure.StartChildrenVector(builder, len(child_offsets))
         for off in reversed(child_offsets):
@@ -781,7 +794,13 @@ def to_fragments(scene: "InstancedScene", *, raw: bool = False) -> bytes:
     return raw_bytes if raw else zlib.compress(raw_bytes)
 
 
-def export(scene: "InstancedScene", output_path: Union[str, "pathlib.Path"], *, raw: bool = False) -> None:
+def export(
+    scene: "InstancedScene",
+    output_path: Union[str, "pathlib.Path"],
+    *,
+    raw: bool = False,
+    include_hidden: bool = False,
+) -> None:
     """Export an instanced scene to a ``.frag`` file.
 
     Args:
@@ -789,10 +808,11 @@ def export(scene: "InstancedScene", output_path: Union[str, "pathlib.Path"], *, 
             :meth:`SkpFile.build_instanced_scene`.
         output_path: Destination path (``.frag``).
         raw: See :func:`to_fragments`.
+        include_hidden: See :func:`to_fragments`.
     """
     path = pathlib.Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(to_fragments(scene, raw=raw))
+    path.write_bytes(to_fragments(scene, raw=raw, include_hidden=include_hidden))
 
 
 # ============================================================================
