@@ -3,7 +3,7 @@
 This is the detailed, practical guide to building on OpenSKP: what each
 language's API actually gives you, how memory and performance behave on
 real files, how to plug in progress/error observability, and where the
-five ports currently differ from each other. If you just want the pitch
+six ports currently differ from each other. If you just want the pitch
 and a five-line example, see the [README](../README.md). If you want the
 raw binary format itself, see [BINARY_FORMAT.md](BINARY_FORMAT.md). If you
 want the observability feature in full depth, see
@@ -115,15 +115,25 @@ auto scene = skp.build_scene();
 auto glb = openskp::to_glb(scene);
 openskp::export_glb(scene, "model.glb");
 ```
+```rust
+// Rust
+use openskp::{export_glb, GlbOptions, ParseOptions, SkpFile};
+
+let skp = SkpFile::open("model.skp")?;
+let options = ParseOptions::default();
+let model = skp.parse(&options)?;
+let scene = skp.build_scene(&options)?;
+export_glb(&scene, "model.glb", &GlbOptions::default())?;
+```
 
 **A third, opt-in option: `buildInstancedScene()`.** Where `buildScene()`
 bakes every placement out into its own triangles, `buildInstancedScene()`
-(`build_instanced_scene()` in Python and C++, `BuildInstancedScene()` in
+(`build_instanced_scene()` in Python, C++ and Rust, `BuildInstancedScene()` in
 .NET) keeps the instancing SketchUp already recorded — each distinct
 definition is triangulated once, and every placement becomes a node
 carrying a transform, so output scales with unique geometry plus instance
 transforms rather than definition geometry times placement count. Pair it
-with `toInstancedGLB()` (`to_instanced_glb()` in Python and C++,
+with `toInstancedGLB()` (`to_instanced_glb()` in Python, C++ and Rust,
 `InstancedGlbExport.ToInstancedGlb()`/`.ExportInstancedGlb()` in .NET,
 `toInstancedGlb()` in Dart) to write a glTF/GLB where many nodes reference
 one mesh instead of duplicating it per placement. It produces exactly the
@@ -134,20 +144,20 @@ definitions across many placements (see the 1.2.0 entry in
 
 ## The data model
 
-All five languages produce structurally equivalent output for the same
+All six languages produce structurally equivalent output for the same
 file — same counts, same coordinates, same topology, cross-validated
 directly against each other on real fixtures (not just against each
 language's own idea of what the format means).
 
-| Concept | Python | TypeScript | .NET | Dart | C++ |
-|---|---|---|---|---|---|
-| Entry point | `.open().parse()` | `.open().parse()` | `SkpFile.Open()` | `.open().parse()` | `SkpFile::open().parse()` |
-| Top-level result | `SkpModel` | `SkpModel` | `SkpModel` | `SkpModel` | `SkpModel` |
-| Definitions | `dict` | `Map` | `Dictionary` | `Map` | `std::map` |
-| Vertex | dataclass | object | class | class | struct |
-| Edge / Face | dataclass | object | class | class | struct |
-| Layer / Material | dataclass | object | class | class | struct |
-| Instance | dataclass | object | class | class | struct |
+| Concept | Python | TypeScript | .NET | Dart | C++ | Rust |
+|---|---|---|---|---|---|---|
+| Entry point | `.open().parse()` | `.open().parse()` | `SkpFile.Open()` | `.open().parse()` | `SkpFile::open().parse()` | `SkpFile::open()?.parse(&options)?` |
+| Top-level result | `SkpModel` | `SkpModel` | `SkpModel` | `SkpModel` | `SkpModel` | `SkpModel` |
+| Definitions | `dict` | `Map` | `Dictionary` | `Map` | `std::map` | `BTreeMap` |
+| Vertex | dataclass | object | class | class | struct | struct |
+| Edge / Face | dataclass | object | class | class | struct | struct |
+| Layer / Material | dataclass | object | class | class | struct | struct |
+| Instance | dataclass | object | class | class | struct | struct |
 
 Coordinates are always **inches, Z-up** (SketchUp's native units) in the
 `parse()` result. `buildScene()`'s output converts to **meters, Y-up**
@@ -158,10 +168,9 @@ for the exact conversion.
 
 Every `.skp` file has an *implicit* top-level "definition" — geometry drawn
 directly in the model (not inside any component/group) and the top-level
-placed instances. How each language exposes it is currently **not
-uniform** — see [Known cross-language differences](#known-cross-language-differences)
-below for the full, honest breakdown; don't assume the shape from one
-language's docs applies to another's.
+placed instances. Every language keeps it apart from the numbered definitions,
+as `model.root` (`model.Root` in .NET, `model.root()` in C++ and Rust) — see
+[Known cross-language differences](#root-level-definition-access).
 
 <a id="legacy-format-support-sketchup-20132020"></a>
 ## Legacy format support (SketchUp 3–2020)
@@ -182,7 +191,7 @@ preamble structure, per-version byte-count differences between v16 and
 v17+) were established by clean-room analysis and cross-validated against
 the *same models re-saved as VFF*, matching face/edge counts, surface area,
 and bounding boxes exactly. See the extensive docstring at the top of each
-language's `legacy.py`/`legacy.ts`/`Legacy.cs`/`legacy.dart` for the full
+language's `legacy.*` reader (`legacy/` in Rust) for the full
 list of documented deviations from the public spec, if you're working on
 the parser itself rather than just consuming it.
 
@@ -219,7 +228,7 @@ was untouched; only the orchestration loop changed.
 
 ### .NET's additional fix: no array-size ceiling
 
-.NET has one constraint the other four don't: the CLR's array and
+.NET has one constraint the other five don't: the CLR's array and
 `MemoryStream` types are capped at roughly 2.1 GB regardless of GC
 settings, and a decompressed `model.dat` can exceed that on real files (a
 compression ratio of ~10x on this binary format is common, so a 300 MB
@@ -273,7 +282,7 @@ regardless of Node flags).
 
 ## Observability
 
-All five languages support opt-in progress reporting and structured error
+All six languages support opt-in progress reporting and structured error
 context — silent by default, never printing or logging unless you ask.
 This is substantial enough to have [its own document](OBSERVABILITY.md);
 the short version:
@@ -309,15 +318,25 @@ options.progress = [](const openskp::ParseProgress& p) { /* update UI */ };
 options.log = [](openskp::LogLevel level, std::string_view message) { /* log */ };
 auto model = openskp::SkpFile::open("model.skp").parse(options);
 ```
+```rust
+use std::sync::Arc;
+
+let options = openskp::ParseOptions {
+    progress: Some(Arc::new(|p| println!("{}: {}/{}", p.stage, p.current, p.total))),
+    log: Some(Arc::new(|level, message| println!("[{level:?}] {message}"))),
+    ..Default::default()
+};
+let model = openskp::SkpFile::open("model.skp")?.parse(&options)?;
+```
 
 See [OBSERVABILITY.md](OBSERVABILITY.md) for the full stage vocabulary,
 error field reference, and design rationale.
 
 ## Error handling
 
-Every language raises/throws a structured error type — never a bare
-string — for failures anywhere in the parse or scene-build path:
-`SkpParseError` (Python, TypeScript, C++) / `SkpParseException` (.NET, Dart).
+Every language raises, throws or (in Rust) returns a structured error type —
+never a bare string — for failures anywhere in the parse or scene-build path:
+`SkpParseError` (Python, TypeScript, C++, Rust) / `SkpParseException` (.NET, Dart).
 Full field reference in [OBSERVABILITY.md](OBSERVABILITY.md#error-fields).
 
 Two other exceptions you may see that are *not* this type, and mean
@@ -328,8 +347,10 @@ something more basic:
   Node's `SkpFile.open()` throws whatever `fs.readFileSync` throws; .NET:
   `FileNotFoundException`/`ArgumentException`; Dart:
   `FileSystemException`/`ArgumentError`; C++: `std::filesystem::filesystem_error`
-  / `std::invalid_argument`. These happen before any actual
+  / `std::invalid_argument`; Rust: `SkpFile::open()` returns a `std::io::Error`
+  of kind `NotFound` / `InvalidInput`. These happen before any actual
   parsing starts.
+
 ## Export capabilities
 
 This is where OpenSKP converts, not just reads: `buildScene()`'s result
@@ -346,10 +367,11 @@ differs is only naming, per each language's own convention:
 | .NET | ✅ | ✅ `GlbExport.ExportGlb` | ✅ `ObjExport.ExportObj` | ✅ `StlExport.ExportStl` | ✅ `PlyExport.ExportPly` | ✅ `DxfExport.ToDxf` / `ExportDxf` | ✅ `IfcExport.ToIfc` / `ExportIfc` | ✅ `JsonExport.ToDict` (in-memory only) |
 | Dart | ✅ | ✅ `exportGlb` | ✅ `exportObj` | ✅ `exportStl` | ✅ `exportPly` | ✅ `toDxf` / `exportDxf` | ✅ `toIfc` / `exportIfc` | ✅ `toJson` (in-memory only) |
 | C++ | ✅ | ✅ `export_glb` | ✅ `export_obj` | ✅ `export_stl` | ✅ `export_ply` | ✅ `to_dxf` / `export_dxf` | ✅ `to_ifc` / `export_ifc` | ✅ `export_json` |
+| Rust | ✅ | ✅ `export_glb` | ✅ `export_obj` | ✅ `export_stl` | ✅ `export_ply` | ✅ `to_dxf` / `export_dxf` | ✅ `to_ifc` / `export_ifc` | ✅ `export_json` |
 
-Every language, Rust included, also writes COLLADA 1.4.1 (`.dae`, textures written beside it) and Google Earth KMZ (placed from the model's own geo-location, or one you pass): Python `openskp.export.dae` / `openskp.export.kmz`, TypeScript `toDAE` / `exportDAE` and `toKMZBytes` / `exportKMZ`, .NET `DaeExport.ExportDae` and `KmzExport.ExportKmz`, Dart `toDae` / `exportDae` and `toKmzBytes` / `exportKmz`, C++ and Rust `to_dae` / `export_dae` and `to_kmz_bytes` / `export_kmz`. Python also writes OpenUSD (`.usda`, `openskp.export.usd`, see [USD.md](USD.md)).
+Every language, Rust included, also writes COLLADA 1.4.1 (`.dae`, textures written beside it) and Google Earth KMZ (placed from the model's own geo-location, or one you pass): Python `openskp.export.dae` / `openskp.export.kmz`, TypeScript `toDAE` / `exportDAE` and `toKMZBytes` / `exportKMZ`, .NET `DaeExport.ExportDae` and `KmzExport.ExportKmz`, Dart `toDae` / `exportDae` and `toKmzBytes` / `exportKmz`, C++ and Rust `to_dae` / `export_dae` and `to_kmz_bytes` / `export_kmz`. Python (`openskp.export.usd`) and Rust (`to_usda` / `export_usd`, after 1.11.0) also write OpenUSD (`.usda`, see [USD.md](USD.md)).
 
-All five languages provide built-in converters for GLB, OBJ, STL, PLY, DXF 3D, IFC4 (BIM), and JSON metadata; file-writing (not just in-memory bytes/objects) is included for every format in every language, with two exceptions: TypeScript's GLB export and TypeScript/.NET/Dart's JSON export are in-memory only (see below for both). Below is the Python conversion example:
+All six languages provide built-in converters for GLB, OBJ, STL, PLY, DXF 3D, IFC4 (BIM), and JSON metadata; file-writing (not just in-memory bytes/objects) is included for every format in every language, with two exceptions: TypeScript's GLB export and TypeScript/.NET/Dart's JSON export are in-memory only (see below for both). Below is the Python conversion example:
 
 ```python
 from openskp import SkpFile
@@ -366,6 +388,24 @@ ply.export(scene, "output.ply", binary=True) # writes Stanford PLY mesh
 dxf.export(scene, "output.dxf")              # writes AutoCAD R2000 3D Polyface Mesh DXF
 ifc.export(scene, "output.ifc")              # writes ISO 10303-21 STEP IFC4 BIM model
 json_export.export(model, "output.json", scene=scene)  # scene= populates scene_hierarchy
+```
+
+The same in Rust, where the options are plain arguments:
+
+```rust
+use openskp::*;
+
+let skp = SkpFile::open("model.skp")?;
+let options = ParseOptions::default();
+let model = skp.parse(&options)?;
+let scene = skp.build_scene(&options)?;
+
+export_glb(&scene, "output.glb", &GlbOptions::default())?;
+export_obj(&scene, "output.obj", true)?;                           // true: also the .mtl file
+export_stl(&scene, "output.stl", true, 1000.0)?;                   // binary; metres to millimetres
+export_ply(&scene, "output.ply", true)?;                           // binary
+export_ifc(&scene, "output.ifc", 1000.0, "IFC4", None, false)?;
+export_json(&model, "output.json", Some(&scene), 2)?;              // 2: indent
 ```
 
 Notes on each:
@@ -387,9 +427,9 @@ Notes on each:
   `None` unless a built `Scene` is passed via `scene=`, in which case it's
   the real, resolved, world-space instance tree.
 
-Unlike every other export format, JSON file-writing exists in only two of
-the five languages: Python's `json_export.export(...)` and C++'s
-`export_json(...)` write straight to disk. TypeScript's `toJSON(model, scene?)`,
+Unlike every other export format, JSON file-writing exists in only three of
+the six languages: Python's `json_export.export(...)` and `export_json(...)`
+in C++ and Rust write straight to disk. TypeScript's `toJSON(model, scene?)`,
 .NET's `JsonExport.ToDict(model, scene)`, and Dart's `toJson(model, [scene])`
 all return the in-memory object/dictionary only — there is no
 `exportJSON`/`ExportJson`/`exportJson` file-writing counterpart in those
@@ -399,18 +439,19 @@ own JSON encoder, e.g. TypeScript's `fs.writeFileSync(path, JSON.stringify(toJSO
 or Dart's `File(path).writeAsStringSync(jsonEncode(toJson(model, scene)))`.
 
 TypeScript's `toGLB(scene)` provides complete, public, in-memory-to-`.glb`
-bytes only (no file-write variant). C++, .NET, and Dart all provide both:
+bytes only (no file-write variant). C++, .NET, Dart, and Rust all provide both:
 in-memory bytes (`to_glb`/`ToGlb`/`toGlb`) and direct file output
-(`export_glb`/`ExportGlb`/`exportGlb`). All three of the newer writers
-(C++, .NET, Dart) are from-scratch implementations with no new
+(`export_glb`/`ExportGlb`/`exportGlb`). These writers
+are from-scratch implementations with no new
 dependency — .NET added a small internal JSON serializer since
 `netstandard2.0` has none built in; C++'s writer uses a private, pinned
 TinyGLTF dependency that does not appear in installed consumer
-interfaces; Dart's uses `dart:convert`'s built-in JSON support directly.
-OBJ+MTL export is native in all five languages, not just Python — see the
+interfaces; Dart's uses `dart:convert`'s built-in JSON support directly; Rust's uses only
+the standard library, like the rest of the crate.
+OBJ+MTL export is native in all six languages, not just Python — see the
 capability table above (`openskp.export.obj` / `toOBJ`+`toMTL`+`exportOBJ` /
 `ObjExport.ToObj`+`ToMtl`+`ExportObj` / `toObj`+`toMtl`+`exportObj` /
-`to_obj`+`to_mtl`+`export_obj`), writing `v`/`vt`/`vn`/`usemtl` records and
+`to_obj`+`to_mtl`+`export_obj` in C++ and Rust), writing `v`/`vt`/`vn`/`usemtl` records and
 the companion `.mtl` library from the baked `Scene`.
 
 ### Fragments export
@@ -421,8 +462,9 @@ the companion `.mtl` library from the baked `Scene`.
 > - **.NET:** `dotnet add package OpenSkp.Fragments` (separate NuGet package alongside `OpenSkp`)
 > - **Dart:** `packages/dart_fragments` (`openskp_fragments` — on `main`, **not published to pub.dev**; depend via Git or path)
 > - **C++17 / CMake:** included in `OpenSkp::OpenSkp` (`<openskp/fragments_export.hpp>`, `FlatBuffers` headers fetched by CMake)
+> - **Rust:** `cargo add openskp` (included in `openskp`, no extra dependency)
 >
-> Both exporting to `.frag` and reading `.frag` back are implemented across all five ports.
+> Both exporting to `.frag` and reading `.frag` back are implemented across all six ports.
 
 `openskp.export.fragments` / `openskp::to_fragments()` write [ThatOpen's Fragments](https://github.com/ThatOpen/engine_fragment)
 format — a public FlatBuffers-based binary format designed for fast loading
@@ -461,6 +503,15 @@ No extra CMake dependency needed — FlatBuffers is already one of the three
 package pulls in for every build. Same `raw` semantics as Python's
 `to_fragments()`.
 
+```rust
+use openskp::{export_fragments, to_fragments, ParseOptions, SkpFile};
+
+let scene = SkpFile::open("model.skp")?.build_instanced_scene(&ParseOptions::default())?;
+
+export_fragments(&scene, "output.frag", false)?; // writes the file directly
+let data = to_fragments(&scene, true);           // or get the raw flatbuffer bytes
+```
+
 What's carried through from the source `.skp` file:
 
 - **Real nested spatial hierarchy** — matches the source file's own
@@ -495,7 +546,7 @@ What's carried through from the source `.skp` file:
 - `Model.guid` — the single model-level identifier, distinct from each
   item's own per-instance guid above — is still an unpopulated placeholder.
 - Published in Python (`openskp[fragments]`), TypeScript, .NET
-  (`OpenSkp.Fragments`), and C++, and on `main` (not published to pub.dev)
+  (`OpenSkp.Fragments`), C++, and Rust, and on `main` (not published to pub.dev)
   in Dart (`openskp_fragments`) — see
   [docs/LANGUAGE_PARITY.md § Fragments](LANGUAGE_PARITY.md#fragments-frag-support).
   TypeScript uses the real, canonical ThatOpen FlatBuffers schema (not
@@ -511,8 +562,8 @@ What's carried through from the source `.skp` file:
 
 ### Reading a `.frag` file back
 
-> **Implemented across all five ports** (published in Python, TypeScript,
-> .NET `OpenSkp.Fragments`, and C++; on `main`, not published to pub.dev,
+> **Implemented across all six ports** (published in Python, TypeScript,
+> .NET `OpenSkp.Fragments`, C++, and Rust; on `main`, not published to pub.dev,
 > in Dart `openskp_fragments`) — see
 > [docs/LANGUAGE_PARITY.md § Fragments](LANGUAGE_PARITY.md#fragments-frag-support).
 
@@ -520,7 +571,7 @@ The mirror direction: `openskp.export.fragments.read()`/`from_fragments()`
 (Python), `fromFragments()` (TypeScript), `readFragments()`/`fromFragments()`
 (Dart `openskp_fragments`), `FragmentsExport.ReadFragments()`/`FromFragments()`
 (.NET `OpenSkp.Fragments`), or `openskp::read_fragments()`/`from_fragments()`
-(C++) parse `.frag` `SHELL` geometry into an `InstancedScene` — OpenSKP's
+(C++ and Rust) parse `.frag` `SHELL` geometry into an `InstancedScene` — OpenSKP's
 6th input format alongside `.skp` (see below for verification scope per
 language and `CIRCLE_EXTRUSION` handling):
 
@@ -570,6 +621,12 @@ auto scene = openskp::read_fragments("model.frag");
 // already has.
 ```
 
+```rust
+let scene = openskp::read_fragments("model.frag")?;
+// ...or openskp::from_fragments(&bytes)? directly from an in-memory
+// buffer. Rides every other export this project already has.
+```
+
 **Python** verified two ways: round-trips this project's own output
 exactly (world-space vertex positions match to the last bit, not just
 object counts — see `tests/test_fragments.py`'s `TestFromFragments`), and
@@ -579,7 +636,7 @@ file through this same module and loading the result back through the
 actual `@thatopen/fragments` runtime preserves real IFC GUIDs and
 category names.
 
-**TypeScript, .NET, Dart, and C++** all verified round-trips this
+**TypeScript, .NET, Dart, C++, and Rust** all verified round-trips this
 project's own output exactly (including a primitive large enough to
 force the export side to split across multiple shells — the read side
 has to walk every sample for an item and reassemble them, not just read
@@ -600,7 +657,7 @@ undetected bugs their own write sides had:
   parser ever read it - silently came back empty instead of crashing).
   See `fragments_export.cpp`'s own comment on the fix.
 
-**Known limitations, stated plainly** (apply identically across all 5
+**Known limitations, stated plainly** (apply identically across all six
 languages — every port mirrors Python's exact read-side behavior, not an
 independently-improved version):
 
@@ -631,7 +688,7 @@ independently-improved version):
 
 ## Write capabilities
 
-Everything above this section is about reading `.skp` files. All five
+Everything above this section is about reading `.skp` files. All six
 languages can also go the other direction: create a new `.skp` file from
 nothing, or load and extend a file that already exists. The write path
 landed in Python first, where features are validated against SketchUp's C
@@ -670,7 +727,7 @@ Method names follow each language's own convention on top of the same
 underlying shape — the examples below are all Python, but the mapping is
 mechanical for the plain methods:
 
-| Python | TypeScript | .NET | Dart | C++ |
+| Python | TypeScript | .NET | Dart | C++ and Rust |
 |---|---|---|---|---|
 | `add_material` | `addMaterial` | `AddMaterial` | `addMaterial` | `add_material` |
 | `add_texture_material` | `addTextureMaterial` | `AddTextureMaterial` | `addTextureMaterial` | `add_texture_material` |
@@ -689,7 +746,11 @@ TypeScript and Dart take a callback that receives the definition builder
 and auto-close on return; .NET's `AddComponentDefinition` returns an
 `IDisposable` for a `using` block; C++ returns a reference you must call
 `.close()` on explicitly (no RAII auto-close, since half-built state on an
-exception mid-construction can't safely finish writing anyway) — see each
+exception mid-construction can't safely finish writing anyway); Rust's
+`.close()?` is explicit too, and returns the handle you place instances with. In
+Rust every option beyond the required arguments goes in an options struct
+(`FaceOptions { material: Some(red), ..Default::default() }`), and every call
+returns a `Result` — see each
 language's own snippet below.
 
 ```python
@@ -877,13 +938,14 @@ groups. See [`openskp/create.py`](../packages/python/src/openskp/create.py)
 for the full, current scope notes, and the [Python package README](../packages/python/README.md#writing)
 for a longer worked example.
 
-### The same feature set in the other four languages
+<a id="the-same-feature-set-in-the-other-four-languages"></a>
+### The same feature set in the other five languages
 
 Every capability walked through above — materials/textures, layers,
 nested definitions and groups, rotation, hidden flags, custom
 attributes, circles/arcs/polylines, `auto_triangulate`, holes,
 `front_uv`/`back_uv` texture positioning, and `open_existing()` editing —
-is available identically in TypeScript, .NET, Dart, and C++, with the
+is available identically in TypeScript, .NET, Dart, C++, and Rust, with the
 same parameter names under each language's own casing convention (see
 the method-name table above). One representative example per language,
 covering materials, a colored/hidden layer, a component definition with
@@ -984,6 +1046,48 @@ builder->add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, fopts);
 builder->save("output.skp");
 ```
 
+**Rust:**
+
+```rust
+use openskp::{create, DefinitionOptions, FaceOptions, InstanceOptions, LayerOptions};
+use std::f64::consts::FRAC_PI_2;
+
+let mut builder = create();
+let red = builder.add_material("Red", [255, 0, 0], None)?;
+let roof = builder.add_layer(
+    "Roof",
+    &LayerOptions { color: Some([180, 60, 40, 255]), hidden: true, ..Default::default() },
+)?;
+
+let mut chair = builder.add_component_definition(
+    "Chair",
+    &DefinitionOptions {
+        attributes: [("sku".into(), "CH-100".into()), ("price".into(), 49.99.into())].into(),
+        ..Default::default()
+    },
+)?;
+chair.add_face(
+    &[[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 20.0, 0.0], [0.0, 20.0, 0.0]],
+    &FaceOptions::default(),
+)?;
+let chair = chair.close()?; // a handle for placing it
+
+builder.add_instance(
+    chair,
+    &InstanceOptions {
+        translation: [50.0, 0.0, 0.0],
+        rotation: Some(([0.0, 0.0, 1.0], FRAC_PI_2)),
+        hidden: true,
+        ..Default::default()
+    },
+)?;
+builder.add_face(
+    &[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [100.0, 100.0, 0.0], [0.0, 100.0, 0.0]],
+    &FaceOptions { material: Some(red), layer: Some(roof), ..Default::default() },
+)?;
+builder.save("output.skp")?;
+```
+
 Each language's own test suite (`packages/<language>/tests/` or
 `packages/<language>/test/`) exercises every other capability from the
 Python walkthrough above — circles/arcs/polylines, holes,
@@ -1058,7 +1162,7 @@ into a separate `create()` call instead.
 ### Generating code from a file
 
 `openskp.to_python_code()` (and its equivalent in every other language -
-`toTypeScriptCode`, `Codegen.ToCSharpCode`, `toDartCode`, `to_cpp_code`)
+`toTypeScriptCode`, `Codegen.ToCSharpCode`, `toDartCode`, `to_cpp_code`, `to_rust_code`)
 takes the opposite approach from `open_existing()`: instead of returning
 a builder you keep editing programmatically, it returns a **string of
 source code** - a faithful, human-readable, re-runnable transcript of
@@ -1124,7 +1228,8 @@ reproduced (doesn't affect materials, textures, instance paint, or any
 visible face/surface geometry). See each language's own `codegen` module
 docstring (`packages/python/src/openskp/codegen.py`,
 `packages/typescript/src/codegen.ts`, `packages/dotnet/OpenSkp/Codegen.cs`,
-`packages/dart/lib/src/codegen.dart`, `packages/cpp/src/codegen.cpp`) for
+`packages/dart/lib/src/codegen.dart`, `packages/cpp/src/codegen.cpp`,
+`packages/rust/src/codegen.rs`) for
 the exact same itemized gap list `open_existing()` has, since both share
 it.
 
@@ -1203,7 +1308,7 @@ This isn't currently rebuilt by CI — the committed `wasm/openskp.js`/
 
 ## Known cross-language differences
 
-Honest list of places where the five ports currently do *not* behave
+Honest list of places where the six ports currently do *not* behave
 identically. None of these are bugs in the sense of "produces wrong data"
 — each language's behavior is internally consistent and correct for what
 it does — but code written against one language's shape will not port
@@ -1211,26 +1316,26 @@ directly to another's without adjustment.
 
 ### Root-level definition access
 
-Resolved as of this session — all five languages now agree.
+Resolved — all six languages agree.
 `model.definitions`/`model.Definitions` is strictly numeric-keyed (no
 root entry mixed in) in every language; the implicit top-level
 definition is always a separate `model.root` / `model.Root` /
-`model.root()` property with the same `Definition` shape. (Python
+`model.root()` (C++ and Rust) property with the same `Definition` shape. (Python
 previously mixed a string `'ROOT'` key into `model.definitions`, requiring
 consumers to `isinstance(key, int)`-check every key — fixed to match the
-other four; TypeScript previously dropped root-level data from `parse()`
-entirely — also fixed, earlier in the same session.)
+others; TypeScript previously dropped root-level data from `parse()`
+entirely — also fixed.)
 
 ### GLB/OBJ/STL/PLY/DXF/IFC/JSON export
 
-Covered above under [Export capabilities](#export-capabilities) — GLB, Wavefront OBJ+MTL, STL (3D Printing), PLY (Stanford Mesh), DXF 3D (AutoCAD R2000 compliant), IFC4 (BIM ISO STEP), and JSON metadata conversion are natively supported in all five languages. Both in-memory formatting (`to_ifc`/`toIFC`/`toIfc`/`ToIfc`, etc.) and direct file output (`export_ifc`/`exportIFC`/`exportIfc`/`ExportIfc`, etc.) are provided everywhere except TypeScript's GLB (`toGLB`, bytes only) and TypeScript/.NET/Dart's JSON (`toJSON` / `JsonExport.ToDict` / `toJson`, in-memory object/dictionary only).
+Covered above under [Export capabilities](#export-capabilities) — GLB, Wavefront OBJ+MTL, STL (3D Printing), PLY (Stanford Mesh), DXF 3D (AutoCAD R2000 compliant), IFC4 (BIM ISO STEP), and JSON metadata conversion are natively supported in all six languages. Both in-memory formatting (`to_ifc`/`toIFC`/`toIfc`/`ToIfc`, etc.) and direct file output (`export_ifc`/`exportIFC`/`exportIfc`/`ExportIfc`, etc.) are provided everywhere except TypeScript's GLB (`toGLB`, bytes only) and TypeScript/.NET/Dart's JSON (`toJSON` / `JsonExport.ToDict` / `toJson`, in-memory object/dictionary only).
 
 ### Progress/logging mechanism
 
 Not a bug, but worth restating: Python's progress is DEBUG-level log
 records through the standard `logging` module (`logging.getLogger("openskp")`),
 preserving standard Python library conventions without requiring explicit callback
-delegates; TypeScript/.NET/Dart/C++ have an explicit progress callback delegate
+delegates; TypeScript/.NET/Dart/C++/Rust have an explicit progress callback
 distinct from logging. See [OBSERVABILITY.md](OBSERVABILITY.md#per-language-mechanism)
 for the full comparison and rationale.
 
@@ -1241,10 +1346,12 @@ The .NET port exposes `SkpFile` as a static class with factory methods
 instantiated file handle object before invoking `.Parse()`. This is a deliberate
 C# idiom choice that matches standard .NET framework library designs (e.g. `System.IO.File`).
 
-### C++ `materials_by_id()` helper
+<a id="c-materials_by_id-helper"></a>
+### `materials_by_id()` in C++ and Rust
 
 `SkpModel::materials_by_id()` returns a `std::map<EntityId, Material*>` (or `const Material*`),
-providing an enumerable map of materials keyed by numeric TLV entity ID. This matches the
+providing an enumerable map of materials keyed by numeric TLV entity ID; Rust's returns a
+`BTreeMap<EntityId, &Material>`. This matches the
 enumerable dictionary/map properties exposed by Python (`model.materials_by_id`), TypeScript
 (`model.materialsById`), Dart (`model.materialsById`), and .NET (`model.MaterialsById`).
 

@@ -27,7 +27,7 @@
 5. **Cross-validated, not just cross-implemented.** Every non-trivial
    feature (materials, styles, legacy MFC support, scene-baking,
    triangulation, memory behavior) is checked against real `.skp` files
-   and against the other four published languages' output for the same
+   and against the other five languages' output for the same
    file, not just unit-tested against synthetic fixtures.
 
 ## Two container eras, one output shape
@@ -44,7 +44,7 @@ graph TD
     D --> E
     E --> F["parse() -> SkpModel\n(light, no scene resolution)"]
     E --> G["buildScene() -> Scene\n(opt-in: full instance tree,\ntriangulated, world-space)"]
-    G --> H["Exporters (GLB, OBJ, STL, PLY, DXF, IFC, JSON)\n(all five languages)"]
+    G --> H["Exporters (GLB, OBJ, STL, PLY, DXF, IFC, JSON)\n(all six languages)"]
 ```
 
 **VFF path** (`core.*` / `_core.py`): validate the `FF FE FF 0E` header,
@@ -115,7 +115,7 @@ shared streaming-iteration change; see `packages/dotnet/OpenSkp/ChunkedBuffer.cs
 ### Where TypeScript's fix falls short
 
 The lazy top-level iteration bounds the **walk's** peak memory in
-TypeScript like the other four published languages. What it doesn't change
+TypeScript like the other five languages. What it doesn't change
 is the size of the **final** `SkpModel` result: for a file with millions
 of vertices/edges/faces, that result is millions of small JS object
 literals, and V8's per-object overhead makes that final result
@@ -127,12 +127,11 @@ internal representation is tracked as follow-up work.
 
 ## Writer architecture
 
-All five languages can also write: create a new `.skp` file from nothing,
-or load and extend one that already exists. The TypeScript, .NET, Dart and
-C++ writers only ever emit a **SketchUp 2017 (`{17.0.1}`) classic MFC
-`CArchive`** container — the same format the legacy reader above decodes,
-just inverted. Python additionally has an experimental VFF (2021+) writer,
-described below.
+All six languages can also write: create a new `.skp` file from nothing,
+or load and extend one that already exists. In every language `create()` emits
+a **SketchUp 2017 (`{17.0.1}`) classic MFC `CArchive`** container — the same
+format the legacy reader above decodes, just inverted. Every language except
+C++ also has a VFF (2021+) writer, described below.
 
 Real SketchUp never patches a file in place; it fully re-serializes the
 whole document on every save. `create()` follows the same discipline in
@@ -201,29 +200,29 @@ than an immediately-rebuilt file. See
 Each language groups the same responsibilities, named idiomatically per
 platform:
 
-| Responsibility | Python | TypeScript | .NET | Dart | C++ |
-|---|---|---|---|---|---|
-| Raw parse orchestration | `_core.py` | `index.ts` | `Core.cs` | `core.dart` | `core.cpp` |
-| Low-level TLV parsing / lazy iteration | `_core.py` | `parser.ts` | `Tlv.cs` | `tlv.dart` | `tlv.cpp` |
-| VFF container | `vff.py` | `vff.ts` | `Vff.cs` | `vff.dart` | `vff.cpp` |
-| Legacy MFC container | `legacy.py` | `legacy.ts` | `Legacy.cs` | `legacy.dart` | `legacy.cpp` |
-| Geometry extraction | `_core.py` | `geometry.ts` | `Geometry.cs` | `geometry.dart` | `geometry.cpp` |
-| Public model | `model.py` | `model.ts` | `Model.cs` | `model.dart` | `model.cpp` |
-| Scene baking | `scene.py` | `model.ts` | `Scene.cs` | `scene.dart` | `scene.cpp` |
-| Exporters (GLB, OBJ, STL, PLY, DXF, IFC, JSON; COLLADA and KMZ in `dae` / `kmz` files in every language) | `export/` | `index.ts`, `instanced-glb.ts`, `obj.ts`, `stl.ts`, `ply.ts`, `dxf.ts`, `ifc.ts` | `Glb.cs`, `InstancedGlb.cs`, `ObjExport.cs`, `StlExport.cs`, `PlyExport.cs`, `DxfExport.cs`, `IfcExport.cs`, `JsonExport.cs` | `glb.dart`, `instanced_glb.dart`, `obj_export.dart`, `stl_export.dart`, `ply_export.dart`, `dxf_export.dart`, `ifc_export.dart`, `json_export.dart` | `glb.cpp`, `instanced_glb.cpp`, `obj_export.cpp`, `stl_export.cpp`, `ply_export.cpp`, `dxf_export.cpp`, `ifc_export.cpp`, `json_export.cpp` |
-| Triangulation | `triangulator.py` | `triangulator.ts` | `Triangulator.cs` + `Earcut.cs` | `triangulator.dart` + `earcut.dart` | `triangulator.cpp` + `earcut.cpp` |
-| Transform math | `transforms.py` | `transforms.ts` | `Transforms.cs` | `transforms.dart` | `transforms.cpp` |
-| Errors / observability | `errors.py` / logging | `errors.ts` / `observability.ts` | `Errors.cs` / `Observability.cs` | `errors.dart` / `observability.dart` | `errors.cpp` / `observability.cpp` |
-| Public entry point | `model.py` | `index.ts` | `Parser.cs` | `parser.dart` | `parser.cpp` |
-| Writer (create new files) | `create.py` | `create.ts` | `Create.cs` | `create.dart` | `create.hpp` / `create.cpp` |
-| Writer (create VFF 2021+ files) | `create_vff.py` + `_vff_writer/` | `create-vff.ts` | `CreateVff.cs` + `VffWriter/` | `create_vff.dart` + `vff_writer/` | — |
-| Writer (edit existing files) | `edit.py` | `edit.ts` | `Edit.cs` | `edit.dart` | `edit.hpp` / `edit.cpp` |
-| Writer (generate rebuild code) | `codegen.py` | `codegen.ts` | `Codegen.cs` | `codegen.dart` | `codegen.hpp` / `codegen.cpp` |
+| Responsibility | Python | TypeScript | .NET | Dart | C++ | Rust |
+|---|---|---|---|---|---|---|
+| Raw parse orchestration | `_core.py` | `index.ts` | `Core.cs` | `core.dart` | `core.cpp` | `internal/core.rs` |
+| Low-level TLV parsing / lazy iteration | `_core.py` | `parser.ts` | `Tlv.cs` | `tlv.dart` | `tlv.cpp` | `internal/bytes.rs` |
+| VFF container | `vff.py` | `vff.ts` | `Vff.cs` | `vff.dart` | `vff.cpp` | `internal/vff.rs` |
+| Legacy MFC container | `legacy.py` | `legacy.ts` | `Legacy.cs` | `legacy.dart` | `legacy.cpp` | `legacy/` |
+| Geometry extraction | `_core.py` | `geometry.ts` | `Geometry.cs` | `geometry.dart` | `geometry.cpp` | `internal/geometry.rs` |
+| Public model | `model.py` | `model.ts` | `Model.cs` | `model.dart` | `model.cpp` | `model.rs` |
+| Scene baking | `scene.py` | `model.ts` | `Scene.cs` | `scene.dart` | `scene.cpp` | `scene_build.rs`, `instanced_scene_build.rs` |
+| Exporters (GLB, OBJ, STL, PLY, DXF, IFC, JSON; COLLADA and KMZ in `dae` / `kmz` files in every language) | `export/` | `index.ts`, `instanced-glb.ts`, `obj.ts`, `stl.ts`, `ply.ts`, `dxf.ts`, `ifc.ts` | `Glb.cs`, `InstancedGlb.cs`, `ObjExport.cs`, `StlExport.cs`, `PlyExport.cs`, `DxfExport.cs`, `IfcExport.cs`, `JsonExport.cs` | `glb.dart`, `instanced_glb.dart`, `obj_export.dart`, `stl_export.dart`, `ply_export.dart`, `dxf_export.dart`, `ifc_export.dart`, `json_export.dart` | `glb.cpp`, `instanced_glb.cpp`, `obj_export.cpp`, `stl_export.cpp`, `ply_export.cpp`, `dxf_export.cpp`, `ifc_export.cpp`, `json_export.cpp` | `glb.rs`, `instanced_glb.rs`, `obj_export.rs`, `stl_export.rs`, `ply_export.rs`, `dxf_export.rs`, `ifc_export.rs`, `json_export.rs` |
+| Triangulation | `triangulator.py` | `triangulator.ts` | `Triangulator.cs` + `Earcut.cs` | `triangulator.dart` + `earcut.dart` | `triangulator.cpp` + `earcut.cpp` | `triangulator.rs` + `earcut.rs` |
+| Transform math | `transforms.py` | `transforms.ts` | `Transforms.cs` | `transforms.dart` | `transforms.cpp` | `transforms.rs` |
+| Errors / observability | `errors.py` / logging | `errors.ts` / `observability.ts` | `Errors.cs` / `Observability.cs` | `errors.dart` / `observability.dart` | `errors.cpp` / `observability.cpp` | `errors.rs` / `observability.rs` |
+| Public entry point | `model.py` | `index.ts` | `Parser.cs` | `parser.dart` | `parser.cpp` | `parser.rs` |
+| Writer (create new files) | `create.py` | `create.ts` | `Create.cs` | `create.dart` | `create.hpp` / `create.cpp` | `create/` |
+| Writer (create VFF 2021+ files) | `create_vff.py` + `_vff_writer/` | `create-vff.ts` | `CreateVff.cs` + `VffWriter/` | `create_vff.dart` + `vff_writer/` | — | `create_vff/` |
+| Writer (edit existing files) | `edit.py` | `edit.ts` | `Edit.cs` | `edit.dart` | `edit.hpp` / `edit.cpp` | `edit.rs` |
+| Writer (generate rebuild code) | `codegen.py` | `codegen.ts` | `Codegen.cs` | `codegen.dart` | `codegen.hpp` / `codegen.cpp` | `codegen.rs` |
 
 Note Python has no dedicated `observability.py` — it's instrumented
 directly at each call site using the standard-library `logging` module,
-which needs no shared helper module the way the other four published
-languages' (and Rust's) callback-based approach does. See
+which needs no shared helper module the way the other five
+languages' callback-based approach does. See
 [OBSERVABILITY.md](OBSERVABILITY.md#per-language-mechanism) for why.
 
 ### Triangulation: earcut across all ports (with Shapely retained in Python for overlapping holes)

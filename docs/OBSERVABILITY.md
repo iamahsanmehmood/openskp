@@ -1,6 +1,6 @@
 # Observability: progress and structured errors
 
-Every OpenSKP port — Python, TypeScript, .NET, Dart, and C++ — exposes the same two
+Every OpenSKP port — Python, TypeScript, .NET, Dart, C++, and Rust — exposes the same two
 things about a parse or scene-bake in progress:
 
 1. **Progress** — how far through the file the walk has gotten.
@@ -35,9 +35,9 @@ questions that a bare try/catch can't:
   corrupt, whether it's a new/unhandled tag, or whether it's a genuine bug.
 
 Both were built as a single feature, once, in Python, then ported to
-TypeScript, .NET, and Dart in each language's own idiomatic form — not a
+TypeScript, .NET, Dart, C++, and Rust in each language's own idiomatic form — not a
 shared library, not a lowest-common-denominator callback shape bolted onto
-five languages. The *semantics* are identical everywhere (same stages, same
+six languages. The *semantics* are identical everywhere (same stages, same
 500-unit progress granularity, same error fields); the *mechanism* isn't.
 
 ## Design principles
@@ -57,7 +57,8 @@ five languages. The *semantics* are identical everywhere (same stages, same
 - **The original failure is never thrown away.** When OpenSKP wraps a
   lower-level error to add location context, the original is always
   reachable: Python's `raise ... from exc` (`__cause__`), TypeScript's
-  `cause` property, .NET's `InnerException`, Dart's `cause` field. Adding
+  `cause` property, .NET's `InnerException`, Dart's `cause` field, C++'s
+  `cause()`, Rust's `source()`. Adding
   context never means losing the stack trace that actually explains the
   bug.
 - **Progress costs nothing until you ask for it.** Reporting is gated by a
@@ -68,7 +69,7 @@ five languages. The *semantics* are identical everywhere (same stages, same
 ## The stage vocabulary
 
 Every structured error and every progress update carries a `stage` (or
-`Stage`) string. It's the same fixed set of six values in all five
+`Stage`) string. It's the same fixed set of six values in all six
 languages:
 
 | Stage | Meaning | Raised from |
@@ -97,7 +98,7 @@ only ever see one or the other for a given file.
 | `tag` | string | `tlv_walk` | The TLV tag hex string (e.g. `"7C15"`) of the record being processed. |
 | `offset` | int | (reserved) | Byte offset into `model.dat`, when known. |
 | `definitionId` | int | `legacy_defs`, `build_scene` | The definition (archive slot / TLV entity ID) being built when the failure happened. |
-| the original error | — | always, when wrapping | Python: `__cause__` (via `raise ... from exc`). TypeScript: `.cause`. .NET: `.InnerException`. Dart: `.cause`. C++: `.cause()` (`std::exception_ptr`). |
+| the original error | — | always, when wrapping | Python: `__cause__` (via `raise ... from exc`). TypeScript: `.cause`. .NET: `.InnerException`. Dart: `.cause`. C++: `.cause()` (`std::exception_ptr`). Rust: `.source()` / `.cause()`. |
 
 Only the fields relevant to the failure's stage are set; the rest are
 `null`/`None`/absent. The error's string representation includes every
@@ -135,18 +136,20 @@ get (e.g., only act every Nth callback yourself).
 | .NET | `SkpParseOptions.Progress: IProgress<SkpParseProgress>?` | `SkpParseOptions.OnLog: Action<SkpLogLevel, string>?` | `SkpParseException : Exception` |
 | Dart | `ParseOptions.onProgress: void Function(ParseProgress)?` | `ParseOptions.onLog: void Function(SkpLogLevel, String)?` | `SkpParseException implements Exception` |
 | C++ | `ParseOptions::progress` callback | `ParseOptions::log` callback | `SkpParseError : std::runtime_error` |
+| Rust | `ParseOptions::progress: Option<Arc<dyn Fn(&ParseProgress)>>` | `ParseOptions::log: Option<Arc<dyn Fn(LogLevel, &str)>>` | `SkpParseError: std::error::Error` |
 
-In C++, stages are the strongly typed `ParseStage` enum; `stage_name()`
+In C++ and Rust, stages are the strongly typed `ParseStage` enum; `stage_name()`
 returns the exact strings in the table above. Wrapped failures remain
-available through `SkpParseError::cause()` as `std::exception_ptr`.
+available through `SkpParseError::cause()`, as `std::exception_ptr` in C++ and as
+an `Arc`'d error in Rust.
 
 Python doesn't have a separate progress callback: the standard-library
 `logging` module is the single channel, and progress is reported as
 `DEBUG`-level log records (`"Processed %d/%d top-level records"`) rather
 than a second parallel mechanism — that's the idiomatic choice for a
 language whose ecosystem already standardizes on `logging` for exactly this
-kind of "opt-in, leveled, handler-agnostic" reporting. The other four
-published languages don't have an equivalent stdlib-blessed logging façade, so
+kind of "opt-in, leveled, handler-agnostic" reporting. The other five
+languages don't have an equivalent stdlib-blessed logging façade, so
 they use an explicit options object with two independent callbacks instead.
 
 ### Python
@@ -277,11 +280,41 @@ virtual dispatch cost when a caller doesn't set them. `stage()` returns a
 `std::optional<ParseStage>`; `cause()` returns a `std::exception_ptr` you
 rethrow to recover the original exception's type and message.
 
+### Rust
+
+```rust
+use std::error::Error;
+use std::sync::Arc;
+
+use openskp::{ParseOptions, SkpFile};
+
+let options = ParseOptions {
+    progress: Some(Arc::new(|p| println!("{}: {}/{}", p.stage, p.current, p.total))),
+    log: Some(Arc::new(|level, message| println!("[{level:?}] {message}"))),
+    ..Default::default()
+};
+
+match SkpFile::open("model.skp")?.parse(&options) {
+    Ok(model) => println!("{}", model.version),
+    Err(e) => {
+        eprintln!("{e}"); // includes stage=... etc.
+        if let Some(cause) = e.source() {
+            eprintln!("caused by: {cause}");
+        }
+    }
+}
+```
+
+The callbacks are `Send + Sync`, and run on the calling thread. `build_scene()` and
+`build_instanced_scene()` take the same `ParseOptions`. `e.stage()`, `e.tag()`,
+`e.record_index()`, `e.offset()` and `e.definition_id()` return each field as an
+`Option`.
+
 ## What "silent by default" actually guarantees
 
 With no options passed (Python: no handler configured on the `"openskp"`
-logger tree; TypeScript/.NET/Dart/C++: no options object, or one with both
-callbacks left `null`), OpenSKP:
+logger tree; TypeScript/.NET/Dart/C++/Rust: no options object, or one with both
+callbacks left `null`/`None`), OpenSKP:
 
 - Never writes to stdout/stderr/console.
 - Never calls `logging.basicConfig()` or installs a handler of its own
