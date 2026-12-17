@@ -57,7 +57,19 @@ namespace OpenSkp.Tests
         [Fact]
         public void TheSelectedSceneIsMarked()
         {
-            ExpectTheThreeClassicScenes(Load("classic_scenes_2018.skp"));
+            var path = Path.Combine(AppContext.BaseDirectory, "fixtures", "classic_scenes_2018.skp");
+            var model = SkpFile.Open(path);
+            ExpectTheThreeClassicScenes(model);
+            Assert.Equal(0, model.UnreadRootEntities);
+            Assert.Equal(6, model.Root.Faces.Count);
+            Assert.Equal(12, model.Root.Edges.Count);
+            var gl = Assert.Single(model.Root.ConstructionLines);
+            Assert.Equal((0.0, 0.0, 0.0), gl.Point);
+            Assert.Equal((1.0, 0.0, 0.0), gl.Direction);
+            Assert.Equal((0.0, 0.0, 0.0), gl.Start);
+            Assert.Equal((1.0, 0.0, 0.0), gl.End);
+            Assert.Equal(0, SkpFile.BuildScene(path).UnreadRootEntities);
+            Assert.Equal(0, SkpFile.BuildInstancedScene(path).UnreadRootEntities);
         }
 
         [Fact]

@@ -34,6 +34,85 @@ fn tlv_recursion_boundary_test() {
     );
 }
 
+/// Integer-tag TLV record (little-endian tag bytes, matching the 7C15/5BCC
+/// binary convention in `model.dat`).
+fn model_tlv(tag: u16, payload: &[u8]) -> Vec<u8> {
+    let mut out = tag.to_le_bytes().to_vec();
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+fn vff_with_model_dat(model_dat: &[u8]) -> Vec<u8> {
+    use super::common::{build_zip, wrap_vff, ZipEntry};
+    let zip = build_zip(&[ZipEntry {
+        name: "model.dat",
+        data: model_dat,
+        level: 0,
+    }]);
+    wrap_vff(&zip, 16)
+}
+
+/// `levels` nested `F401` containers (level 1 is the outermost record).
+fn nested_containers(levels: usize) -> Vec<u8> {
+    let mut data = Vec::with_capacity(levels * 6);
+    for i in (1..=levels).rev() {
+        data.extend_from_slice(&[0xF4, 0x01]);
+        data.extend_from_slice(&(((i - 1) * 6) as u32).to_le_bytes());
+    }
+    data
+}
+
+/// Why: top-level `7C15` definitions are walked as zero-copy spans rather than
+/// a parsed TlvNode tree, so the span walk itself must enforce the 64-level
+/// nesting bound on untrusted model.dat bytes. A 5,000-level container chain
+/// inside a `7C15` record must return a parse error without recursing past the
+/// limit or overflowing the Windows 1 MiB main-thread stack.
+#[test]
+fn span_7c15_nesting_beyond_depth_limit_is_rejected() {
+    use openskp::ParseOptions;
+    let def = model_tlv(0x157c, &nested_containers(5_000));
+    let model_dat = model_tlv(0x01f9, &model_tlv(0x1770, &model_tlv(0x1771, &def)));
+    let skp = vff_with_model_dat(&model_dat);
+    let result = openskp::internal::full_parse(&skp, &ParseOptions::default());
+    assert!(
+        result.is_err(),
+        "7C15 nesting past MAX_TLV_DEPTH must be rejected by the span walk"
+    );
+}
+
+/// Why: a `7C15` record whose declared u32 length is truncated or u32::MAX
+/// must be rejected by the span constructor instead of wrapping an index on
+/// 32-bit wasm32, and an end-to-end parse of such a model.dat must not panic or
+/// invent definitions.
+#[test]
+fn truncated_or_u32max_7c15_is_safe_to_parse() {
+    use openskp::internal::geometry::SpanNode;
+    use openskp::ParseOptions;
+
+    let mut header = model_tlv(0x157c, &[]);
+    header[2..6].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(
+        SpanNode::try_new(&header, 0, u32::MAX as usize, 0).is_err(),
+        "u32::MAX 7C15 length must not slice past a short buffer"
+    );
+    assert!(
+        SpanNode::try_new(&header, usize::MAX - 2, 0, 0).is_err(),
+        "offset + header must be checked for usize overflow"
+    );
+
+    let model_dat = model_tlv(0x01f9, &model_tlv(0x1770, &model_tlv(0x1771, &header)));
+    let skp = vff_with_model_dat(&model_dat);
+    let parsed = match openskp::internal::full_parse(&skp, &ParseOptions::default()) {
+        Ok(parsed) => parsed,
+        Err(_) => return,
+    };
+    assert!(
+        parsed.definitions.is_empty(),
+        "truncated 7C15 payload must not produce a definition"
+    );
+}
+
 #[test]
 fn dc05_attribute_dict_deep_nesting_does_not_overflow_stack() {
     use openskp::internal::geometry::extract_attribute_dictionaries;

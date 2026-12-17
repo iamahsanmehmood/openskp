@@ -1100,10 +1100,16 @@ struct Archive {
       }
     } else if (n == "CDib") {
       v->k = "dib";
-      r.u32();
+      const auto subtype = r.u32();
       auto z = r.u32();
       if (z > r.d.size()) throw std::runtime_error("implausible dib length");
       v->blob = r.raw(z);
+      // SketchUp 6+ (CDib schema 3, kFirstDibObject) appends a trailing u32
+      // JPEG quality value (e.g. 90 = 0x5a, 70 = 0x46) to JPEG CDib payloads
+      // (subtype 1) wherever CDib appears -- both textured materials and
+      // CThumbnail / CViewPage thumbnails. SketchUp 3-5 omit it, as do PNG (4),
+      // TIFF (3) and TGA (7) payloads in every version.
+      if (subtype == 1 && ver >= kFirstDibObject) r.u32();
     } else if (n == "CFaceTextureCoords") {
       preamble(v.get());
       v->k = "ftc";
@@ -2634,11 +2640,12 @@ void read_camera_body(R& r, int ver) {
   r.raw(ver >= 6 ? 33 : 8);
 }
 
-void read_dib_body(R& r) {
-  r.u32();
+void read_dib_body(R& r, int ver) {
+  const auto subtype = r.u32();
   auto z = r.u32();
   if (z > r.d.size()) throw std::runtime_error("implausible dib length");
   r.raw(z);
+  if (subtype == 1 && ver >= kFirstDibObject) r.u32();
 }
 
 }  // namespace
@@ -2719,7 +2726,7 @@ std::vector<RawPage> scan_pages_for_layers(const ByteBuffer& data, std::size_t s
     try {
       R r{data, flags_pos + 4};
       skip_typed_ref(slots, r, "CCamera", [scan_ver](R& rr) { read_camera_body(rr, scan_ver); });
-      skip_typed_ref(slots, r, "CDib", read_dib_body);
+      skip_typed_ref(slots, r, "CDib", [scan_ver](R& rr) { read_dib_body(rr, scan_ver); });
       std::vector<EntityId> hidden_ids;
       if (flags & kPageHiddenLayersBit) {
         while (true) {
@@ -3003,7 +3010,7 @@ RawPage read_page_record(Archive& ar, R& r, PageClasses& classes,
     std::tie(kind, slot) = read_page_tag(r);
     if (kind == PageTag::decl || kind == PageTag::class_ref) {
       classes.object(r, kind, slot, "CDib");
-      read_dib_body(r);
+      read_dib_body(r, ar.ver);
     }
     if (schema >= 13) r.u8();
   }
