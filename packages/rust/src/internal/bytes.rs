@@ -64,7 +64,7 @@ pub(crate) fn u32_at(d: &[u8], o: usize) -> u32 {
 // contain nested sub-TLV nodes (definitions, drawing elements, component
 // instances, ...). This lists every tag the TLV parser must recursively
 // traverse.
-fn is_container(b0: u8, b1: u8) -> bool {
+pub(crate) fn is_container(b0: u8, b1: u8) -> bool {
     matches!(
         (b0, b1),
         (0xF4, 0x01)

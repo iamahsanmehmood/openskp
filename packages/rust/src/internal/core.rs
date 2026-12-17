@@ -11,9 +11,11 @@ use super::bytes::{
 use super::geometry::{
     collect_definitions, collect_geometry, collect_layers_with_styles, collect_line_styles,
     collect_material_ids, collect_model_attribute_dictionaries, extract_attribute_dictionaries,
+    SpanNode, TlvView,
 };
 use super::pages_dimensions::{
-    assign_vff_annotations, find_page_node, parse_camera, parse_pages, scan_vertex_positions,
+    assign_vff_annotations, find_page_node, has_vff_annotations, parse_camera, parse_pages,
+    scan_vertex_positions,
 };
 use super::strconv::{c_stod, c_stoi, c_stoll, c_stoul_digits};
 use super::vff::{extract_version, is_legacy, read_meta_info, valid_header, MetaInfo};
@@ -768,6 +770,10 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
     };
     let hs = model_records(&model)?;
 
+    // Vertex positions only anchor dimensions and texts to geometry; a model
+    // with neither record needs no vertex index.
+    let has_annotations = has_vff_annotations(&model);
+
     let mut vertex_positions: BTreeMap<String, Vec3> = BTreeMap::new();
     let mut layer_folder_to_name: BTreeMap<String, String> = BTreeMap::new();
     let mut page_node: Option<TlvNode> = None;
@@ -781,8 +787,59 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
         let i = i as u64;
         let mut tag = String::new();
         let step = (|| -> Result<bool, super::Error> {
-            let rec_start = h.offset as usize;
-            let rec_end = (h.offset + 6 + h.size) as usize;
+            // Use checked conversions: on wasm32 a malformed or wrap-recovered
+            // 32-bit length must not truncate into a smaller in-buffer range.
+            let Some(rec_start) = usize::try_from(h.offset).ok() else {
+                return Ok(false);
+            };
+            let Some(rec_size) = usize::try_from(h.size).ok() else {
+                return Ok(false);
+            };
+            let Some(rec_end) = rec_start
+                .checked_add(6)
+                .and_then(|start| start.checked_add(rec_size))
+            else {
+                return Ok(false);
+            };
+            if rec_end > model.len() {
+                return Ok(false);
+            }
+            // Definitions (`7C15`) are the only records big enough for the
+            // full TLV tree to dominate parse memory (a single 22k-face
+            // definition expands to over 550k nodes), so they are streamed in
+            // place instead of materialised.
+            if rec_start + 2 <= model.len()
+                && model[rec_start] == 0x7c
+                && model[rec_start + 1] == 0x15
+            {
+                tag = "7C15".to_owned();
+                let record = SpanNode::try_new(&model, rec_start, rec_size, 0)?;
+                collect_layers_with_styles(
+                    std::iter::once(record),
+                    &mut p.layer_id_to_name,
+                    &mut p.layer_hidden,
+                    &mut layer_styles,
+                    Some(&mut layer_folder_to_name),
+                )?;
+                collect_line_styles(std::iter::once(record), &mut line_styles)?;
+                collect_material_ids(std::iter::once(record), &mut p.material_id_to_name)?;
+                collect_definitions(std::iter::once(record), &mut p.definitions)?;
+                if has_annotations {
+                    scan_vertex_positions(std::iter::once(record), &mut vertex_positions)?;
+                }
+                if page_node.is_none() {
+                    if let Some(page) = find_page_node(record)? {
+                        page_node = Some(TlvNode {
+                            offset: 0,
+                            size: page.payload().len() as u64,
+                            tag: page.tag(),
+                            children: Vec::new(),
+                            payload: page.payload().to_vec(),
+                        });
+                    }
+                }
+                return Ok(true);
+            }
             let one = parse_tlv_recursive(&model, rec_start, rec_end)?;
             let Some(first) = one.first() else {
                 return Ok(false);
@@ -835,13 +892,15 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
             collect_line_styles(&one, &mut line_styles)?;
             collect_material_ids(&one, &mut p.material_id_to_name)?;
             collect_definitions(&one, &mut p.definitions)?;
-            scan_vertex_positions(first, &mut vertex_positions);
+            if has_annotations {
+                scan_vertex_positions(std::iter::once(first), &mut vertex_positions)?;
+            }
             if page_node.is_none() {
-                page_node = find_page_node(first).cloned();
+                page_node = find_page_node(first)?.cloned();
             }
             if first.tag == "F601" {
                 collect_geometry(&first.children, &mut p.root.builder)?;
-                collect_model_attribute_dictionaries(first, &mut p.model_attribute_dicts);
+                collect_model_attribute_dictionaries(first, &mut p.model_attribute_dicts)?;
                 p.root.parsed_dictionaries = p.model_attribute_dicts.clone();
             }
             Ok(true)
@@ -907,7 +966,9 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
         Ok(pages) => p.pages = pages,
         Err(_) => emit_log(o, LogLevel::Debug, "Failed to parse pages"),
     }
-    assign_vff_annotations(&model, &vertex_positions, &mut p);
+    if has_annotations {
+        assign_vff_annotations(&model, &vertex_positions, &mut p);
+    }
     p.face_colors = model_face_colors(&model);
     p.color_by_tag = model_color_by_tag(&model);
     drop(model);

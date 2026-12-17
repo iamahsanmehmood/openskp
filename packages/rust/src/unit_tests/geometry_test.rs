@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use super::common::{bytes, concat, f64s, tlv};
 use openskp::internal::{
-    build_model, collect_definitions, collect_geometry, parse_tlv_recursive, GeometryBuilder,
-    RawDefinition, RawParsed,
+    build_model, collect_definitions, collect_geometry, parse_tlv_recursive, FaceLoops,
+    GeometryBuilder, RawDefinition, RawFace, RawParsed,
 };
 use openskp::{AttributeKind, ParseOptions, ParsedAttrDictionaries, ParsedAttribute};
 
@@ -64,8 +64,17 @@ fn extracts_front_and_back_uv_transforms() {
     ]);
     let builder = geometry(&tlv("AC0D", &face_data));
     let face = &builder.faces[&0x2a];
-    assert_eq!(face.uv_transform.unwrap().to_vec(), front.to_vec());
-    assert_eq!(face.uv_transform_back.unwrap().to_vec(), back);
+    let Some(face_uv) = face.uv.as_deref() else {
+        panic!("uv payload must be present");
+    };
+    assert_eq!(
+        face_uv.transform.as_ref().map(|m| m.to_vec()),
+        Some(front.to_vec())
+    );
+    assert_eq!(
+        face_uv.transform_back.as_ref().map(|m| m.to_vec()),
+        Some(back.to_vec())
+    );
 }
 
 #[test]
@@ -78,8 +87,8 @@ fn leaves_uv_transforms_empty_without_mapping_block() {
         ]),
     ));
     let face = &builder.faces[&0x2a];
-    assert!(face.uv_transform.is_none());
-    assert!(face.uv_transform_back.is_none());
+    assert!(face.uv.is_none());
+    assert!(face.attribute.is_none());
 }
 
 #[test]
@@ -610,5 +619,140 @@ fn definition_dictionaries_keep_native_types_without_child_attributes() {
     assert_eq!(
         model.definitions[&1].instances[0].attribute_dictionaries["Plugin"]["flag"],
         ParsedAttribute::Boolean(false)
+    );
+}
+
+/// Why: the streaming reader walks VFF records as zero-copy spans instead of a
+/// parsed TlvNode tree, so both views of the same TLV bytes must produce the
+/// exact same GeometryBuilder for nested containers (a vertex, an edge with
+/// display/layer/curve attributes and a component instance).
+#[test]
+fn span_view_matches_tree_collectors() {
+    let records = concat(&[
+        &tlv(
+            "C409",
+            &concat(&[&tlv("DE05", &[1]), &tlv("C509", &f64s(&[1.0, 2.0, 3.0]))]),
+        ),
+        &tlv(
+            "B80B",
+            &concat(&[
+                &tlv("DE05", &[2]),
+                &tlv("B90B", &[1]),
+                &tlv("BA0B", &[3]),
+                &tlv("D007", &concat(&[&tlv("D307", &[18]), &tlv("D207", &[1])])),
+                &tlv("BB0B", &[4]),
+            ]),
+        ),
+        &tlv(
+            "6419",
+            &concat(&[
+                &tlv("DE05", &[7]),
+                &tlv("6519", &bytes("Shelf")),
+                &tlv("6719", &[1]),
+                &tlv("6619", &f64s(&[1.0; 13])),
+            ]),
+        ),
+    ]);
+    // Wrap in a container so both views iterate the same siblings.
+    let wrapped = tlv("F401", &records);
+
+    let nodes = parse_tlv_recursive(&wrapped, 0, wrapped.len()).unwrap();
+    let mut from_tree = GeometryBuilder::default();
+    collect_geometry(&nodes, &mut from_tree).unwrap();
+
+    let root =
+        match openskp::internal::geometry::SpanNode::try_new(&wrapped, 0, wrapped.len() - 6, 0) {
+            Ok(root) => root,
+            Err(e) => panic!("root span must fit its buffer: {e}"),
+        };
+    let mut from_spans = GeometryBuilder::default();
+    collect_geometry(std::iter::once(root), &mut from_spans).unwrap();
+
+    assert_eq!(from_spans, from_tree);
+    assert_eq!(from_spans.vertices.len(), 1);
+    assert_eq!(from_spans.edges.len(), 1);
+    assert_eq!(from_spans.instances.len(), 1);
+}
+
+/// Why: `RawFace` stores the common no-hole face as `FaceLoops::Single` with
+/// no extra outer Vec allocation, and only promotes to `FaceLoops::Multi` for
+/// a face with holes; the public `Face::loops` shape must stay identical.
+#[test]
+fn face_loops_single_and_multi_round_trip_to_public_loops() {
+    let co = |edge: u8| {
+        tlv(
+            "A00F",
+            &concat(&[&tlv("A10F", &[edge]), &tlv("A20F", &[0])]),
+        )
+    };
+    let loop_tlv = |edges: &[u8]| {
+        let children: Vec<Vec<u8>> = edges.iter().map(|&e| co(e)).collect();
+        let refs: Vec<&[u8]> = children.iter().map(Vec::as_slice).collect();
+        tlv("9411", &concat(&refs))
+    };
+    let face = |id: u8, edges: &[&[u8]]| {
+        let loops: Vec<Vec<u8>> = edges.iter().map(|es| loop_tlv(es)).collect();
+        let refs: Vec<&[u8]> = loops.iter().map(Vec::as_slice).collect();
+        tlv(
+            "AC0D",
+            &concat(&[&tlv("DE05", &[id]), &tlv("AE0D", &concat(&refs))]),
+        )
+    };
+    let data = concat(&[
+        &face(1, &[&[1, 2, 3]]),
+        &face(2, &[&[1, 2, 4, 5], &[6, 7, 8]]),
+    ]);
+    let builder = geometry(&data);
+    assert!(matches!(builder.faces[&1].loops, FaceLoops::Single(ref v) if v.len() == 3));
+    assert!(matches!(builder.faces[&2].loops, FaceLoops::Multi(ref v) if v.len() == 2));
+
+    let mut parsed = RawParsed::default();
+    parsed.root.builder = builder;
+    let model = build_model(parsed, &ParseOptions::default());
+    assert_eq!(model.root().faces[&1].loops.len(), 1);
+    assert_eq!(model.root().faces[&1].loops[0].len(), 3);
+    assert_eq!(model.root().faces[&2].loops.len(), 2);
+    assert_eq!(model.root().faces[&2].loops[0].len(), 4);
+    assert_eq!(model.root().faces[&2].loops[1].len(), 3);
+}
+
+/// Why: boxing the rare UV and attribute payloads is what keeps RawFace small
+/// (about 136 bytes instead of 408) for every face in a large model; a face
+/// with no DC05 mapping or dictionaries must not allocate either box, while a
+/// face that has them must still expose them through the public Face.
+#[test]
+fn raw_face_boxes_uv_and_attributes_only_when_present() {
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(std::mem::size_of::<RawFace>(), 136);
+
+    let plain = geometry(&tlv(
+        "AC0D",
+        &concat(&[
+            &tlv("DE05", &[1]),
+            &tlv("D007", &tlv("DC05", &tlv("DE05", &[1]))),
+        ]),
+    ));
+    assert!(plain.faces[&1].uv.is_none());
+    assert!(plain.faces[&1].attribute.is_none());
+
+    let front = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 96.0, -96.0, 1.0];
+    let dict = named_dict("Plugin", &entry("k", &tlv("AD38", &bytes("v"))));
+    let dc05 = concat(&[&uv_payload(Some(&front), None), &dict]);
+    let rich = geometry(&tlv(
+        "AC0D",
+        &concat(&[&tlv("DE05", &[2]), &tlv("D007", &tlv("DC05", &dc05))]),
+    ));
+    let face = &rich.faces[&2];
+    assert!(face.uv.is_some());
+    assert!(face.attribute.is_some());
+
+    let mut parsed = RawParsed::default();
+    parsed.root.builder = rich;
+    let model = build_model(parsed, &ParseOptions::default());
+    let public = &model.root().faces[&2];
+    assert_eq!(public.uv_transform, Some(front));
+    assert_eq!(
+        public.attribute_dictionaries["Plugin"]["k"],
+        ParsedAttribute::String("v".into())
     );
 }
