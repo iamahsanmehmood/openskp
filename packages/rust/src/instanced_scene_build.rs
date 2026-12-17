@@ -24,7 +24,8 @@ use crate::scene::{CurveArc, GltfMaterial};
 use crate::scene_build::{
     build_error, definition_name, instance_layer, is_generic_definition_name, max_depth_exceeded,
     max_instances_exceeded, name_override, recursive_definition, scene_dictionaries,
-    summarize_face_layers, FaceLayerSummary, IDENTITY, MAX_COMPONENT_DEPTH, MAX_EXPANDED_INSTANCES,
+    summarize_face_layers, DefinitionDictionaries, FaceLayerSummary, IDENTITY, MAX_COMPONENT_DEPTH,
+    MAX_EXPANDED_INSTANCES,
 };
 
 const INCHES_TO_MM: f64 = 25.4;
@@ -214,6 +215,7 @@ struct Instancer<'a> {
     curve_resource_id_by_key: HashMap<String, Option<String>>,
     prepared_local_curves: HashMap<Option<EntityId>, Vec<LocalCurveTemplate>>,
     face_layers: HashMap<Option<EntityId>, FaceLayerSummary>,
+    definition_dicts: DefinitionDictionaries,
     instance_counter: u64,
     active: BTreeSet<EntityId>,
 }
@@ -329,6 +331,7 @@ impl<'a> Instancer<'a> {
                 fallback_material: inherited_material,
                 use_face_tag_colors,
                 include_hidden: self.o.include_hidden,
+                single_surface: self.o.single_surface,
             };
             build_local_face_groups(p, builder, &mut ctx).map_err(build_error)?
         };
@@ -571,6 +574,7 @@ impl<'a> Instancer<'a> {
                 ],
                 properties: i.properties.clone(),
                 attribute_dictionaries: scene_dictionaries(i),
+                definition_attribute_dictionaries: self.definition_dicts.of(p, i.ref_idx),
                 hidden: Some(i.hidden),
                 ..Default::default()
             };
@@ -660,7 +664,12 @@ pub fn build_instanced_scene_raw(
     mut p: RawParsed,
     o: &ParseOptions,
 ) -> Result<InstancedScene, SkpParseError> {
-    let style_colors = unpainted_style_colors(&p, &o.unpainted_faces)?;
+    let mut style_colors = unpainted_style_colors(&p, &o.unpainted_faces)?;
+    if o.single_surface {
+        // The back color does not show, so it is no reason to keep placements
+        // from sharing a mesh.
+        style_colors = style_colors.map(|(front, _)| (front, front));
+    }
     let layer_hidden = std::mem::take(&mut p.layer_hidden);
     let pages = build_pages(&p.pages, &p.layer_id_to_name);
     emit_log(
@@ -687,6 +696,7 @@ pub fn build_instanced_scene_raw(
         curve_resource_id_by_key: HashMap::new(),
         prepared_local_curves: HashMap::new(),
         face_layers: HashMap::new(),
+        definition_dicts: DefinitionDictionaries::default(),
         instance_counter: 0,
         active: BTreeSet::new(),
     };

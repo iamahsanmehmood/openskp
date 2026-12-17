@@ -42,28 +42,43 @@ pub fn extract_version(d: &[u8]) -> String {
 // meta/meta.dat uses the exact same low-level TLV framing as model.dat (2-byte
 // tag + 4-byte little-endian length + payload), but as one flat, non-recursive
 // record list wrapped in a single outer record (tag "6400"). Tag "6D00"
-// carries the model's unit-system string ("Millimeter" etc.) as plain text.
+// carries the model's unit-system string ("Millimeter" etc.) as plain text, "6A00"
+// the model's name and "6B00" its description.
 const META_WRAPPER_TAG: &str = "6400";
 const META_UNITS_TAG: &str = "6D00";
+const META_NAME_TAG: &str = "6A00";
+const META_DESCRIPTION_TAG: &str = "6B00";
 
-/// The model's unit-system string from a VFF file's meta/meta.dat contents, or
-/// `None` if the expected tags aren't found.
-pub fn read_meta_units(meta_bytes: &[u8]) -> Option<String> {
-    read_meta_units_depth(meta_bytes, 0)
+/// What a VFF file's meta/meta.dat says about the model; `None` for each tag
+/// that isn't there.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MetaInfo {
+    pub units: Option<String>,
+    pub name: Option<String>,
+    pub description: Option<String>,
 }
 
-fn read_meta_units_depth(meta_bytes: &[u8], depth: usize) -> Option<String> {
-    if depth > super::bytes::MAX_TLV_DEPTH {
-        return None;
+pub fn read_meta_info(meta_bytes: &[u8]) -> MetaInfo {
+    let mut body = meta_bytes;
+    for _ in 0..=super::bytes::MAX_TLV_DEPTH {
+        let records = parse_flat(body);
+        if let Some((_, inner)) = records.iter().find(|(tag, _)| *tag == META_WRAPPER_TAG) {
+            body = inner;
+            continue;
+        }
+        let field = |wanted: &str| {
+            records
+                .iter()
+                .find(|(tag, _)| *tag == wanted)
+                .map(|(_, body)| String::from_utf8_lossy(body).into_owned())
+        };
+        return MetaInfo {
+            units: field(META_UNITS_TAG),
+            name: field(META_NAME_TAG),
+            description: field(META_DESCRIPTION_TAG),
+        };
     }
-    let records = parse_flat(meta_bytes);
-    if let Some((_, body)) = records.iter().find(|(tag, _)| *tag == META_WRAPPER_TAG) {
-        return read_meta_units_depth(body, depth + 1);
-    }
-    records
-        .iter()
-        .find(|(tag, _)| *tag == META_UNITS_TAG)
-        .map(|(_, body)| String::from_utf8_lossy(body).into_owned())
+    MetaInfo::default()
 }
 
 /// True for a classic (pre-2021, MFC) file: major version <= 20.

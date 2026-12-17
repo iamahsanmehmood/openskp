@@ -10,18 +10,23 @@ use super::bytes::{
 };
 use super::geometry::{
     collect_definitions, collect_geometry, collect_layers_with_styles, collect_line_styles,
-    collect_material_ids, collect_model_attribute_dictionaries,
+    collect_material_ids, collect_model_attribute_dictionaries, extract_attribute_dictionaries,
 };
 use super::pages_dimensions::{
     assign_vff_annotations, find_page_node, parse_camera, parse_pages, scan_vertex_positions,
 };
 use super::strconv::{c_stod, c_stoi, c_stoll, c_stoul_digits};
-use super::vff::{extract_version, is_legacy, read_meta_units, valid_header};
+use super::vff::{extract_version, is_legacy, read_meta_info, valid_header, MetaInfo};
 use super::xml::{attr, attributes, find_element, find_open_tag, find_screenimage};
-use super::{text, ErrorKind, RawMaterial, RawParsed, RawStyle, RawTexture, TlvNode};
+use super::{
+    string_property, text, ErrorKind, RawMaterial, RawParsed, RawStyle, RawTexture, TlvNode,
+};
 use crate::errors::SkpParseError;
 use crate::legacy::parse_legacy;
-use crate::model::{Color3, EntityId, StyleItem, StyleWatermark, Vec3, ViewCamera};
+use crate::model::{
+    Color3, EntityId, ParsedAttrDict, ParsedAttrDictionaries, StyleItem, StyleWatermark, Vec3,
+    ViewCamera,
+};
 use crate::observability::{
     emit_log, emit_progress, LogLevel, ParseOptions, ParseStage, PROGRESS_INTERVAL,
 };
@@ -767,6 +772,7 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
     let mut layer_folder_to_name: BTreeMap<String, String> = BTreeMap::new();
     let mut page_node: Option<TlvNode> = None;
     let mut current = CurrentStyle::default();
+    let mut model_properties = ParsedAttrDict::new();
     let mut line_styles: BTreeMap<EntityId, String> = BTreeMap::new();
     let mut layer_styles: BTreeMap<String, EntityId> = BTreeMap::new();
     let total = hs.len() as u64;
@@ -802,6 +808,14 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
                             p.root.no_scale_mask = u32::from_le_bytes([v[0], v[1], v[2], v[3]]);
                         }
                     }
+                }
+            }
+            // SketchUp's own model-info dictionary (name, description, ...).
+            if first.tag == "0902" {
+                let mut dicts = ParsedAttrDictionaries::new();
+                extract_attribute_dictionaries(&first.payload, &mut dicts);
+                if let Some(properties) = dicts.remove("ModelProperties") {
+                    model_properties = properties;
                 }
             }
             if first.tag == "0602" {
@@ -869,19 +883,26 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
         s.modified = s.active && current.modified;
         s.working_copy = !current.working_copy.is_empty() && s.folder == current.working_copy;
     }
-    // Units (meta/meta.dat) - VFF-only; legacy files carry no equivalent.
-    match zip.get(b"meta/meta.dat") {
-        Ok(Some(meta)) => p.units = read_meta_units(&meta),
-        Ok(None) => {}
+    // Units, name and description (meta/meta.dat) - VFF-only.
+    let meta = match zip.get(b"meta/meta.dat") {
+        Ok(Some(meta)) => read_meta_info(&meta),
+        Ok(None) => MetaInfo::default(),
         Err(_) => {
-            p.units = None;
             emit_log(
                 o,
                 LogLevel::Debug,
                 "Failed to read units from meta/meta.dat",
             );
+            MetaInfo::default()
         }
-    }
+    };
+    p.units = meta.units;
+    p.model_name = meta
+        .name
+        .unwrap_or_else(|| string_property(&model_properties, "Name"));
+    p.model_description = meta
+        .description
+        .unwrap_or_else(|| string_property(&model_properties, "Description"));
     match parse_pages(page_node.as_ref()) {
         Ok(pages) => p.pages = pages,
         Err(_) => emit_log(o, LogLevel::Debug, "Failed to parse pages"),
@@ -912,7 +933,7 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
             p.layer_colors.insert(tag_name.clone(), rgb);
             p.layer_hidden.entry(tag_name).or_insert(false);
         } else {
-            p.materials.insert(m.name.clone(), Arc::clone(&m));
+            p.add_material(Arc::clone(&m));
             if !folder.is_empty() {
                 p.materials_by_folder.insert(folder, m);
             }

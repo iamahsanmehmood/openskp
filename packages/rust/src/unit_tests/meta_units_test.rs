@@ -4,7 +4,7 @@
 // units string as plain text.
 
 use super::common::{bytes, tlv};
-use openskp::internal::read_meta_units;
+use openskp::internal::read_meta_info;
 
 fn hex_to_bytes(hex: &str) -> Vec<u8> {
     (0..hex.len() / 2)
@@ -83,23 +83,26 @@ fn extracts_units_from_exact_real_fixture_bytes() {
         "0a000000",
         "4d696c6c696d65746572", // "Millimeter"
     ));
-    assert_eq!(read_meta_units(&payload).as_deref(), Some("Millimeter"));
+    assert_eq!(
+        read_meta_info(&payload).units.as_deref(),
+        Some("Millimeter")
+    );
 }
 
 #[test]
 fn extracts_units_from_minimal_synthetic_record() {
     let outer = tlv("6400", &tlv("6D00", &bytes("Inches")));
-    assert_eq!(read_meta_units(&outer).as_deref(), Some("Inches"));
+    assert_eq!(read_meta_info(&outer).units.as_deref(), Some("Inches"));
 }
 
 #[test]
 fn returns_none_when_units_tag_absent() {
     let outer = tlv("6400", &tlv("7500", &bytes("25.0.575")));
-    assert!(read_meta_units(&outer).is_none());
+    assert!(read_meta_info(&outer).units.is_none());
 }
 
 #[test]
 fn returns_none_for_empty_or_truncated_bytes() {
-    assert!(read_meta_units(&[]).is_none());
-    assert!(read_meta_units(&[1, 2, 3]).is_none());
+    assert!(read_meta_info(&[]).units.is_none());
+    assert!(read_meta_info(&[1, 2, 3]).units.is_none());
 }

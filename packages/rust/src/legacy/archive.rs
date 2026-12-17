@@ -13,7 +13,9 @@ use super::{
     FIRST_DIB_OBJECT, FIRST_NAMED_INSTANCE, FIRST_SINGLE_PREAMBLE_LINE_STYLE, FIRST_V4,
     MAX_V20_FILLER_PAD,
 };
-use crate::internal::{guid_from_windows_bytes, read_f64, read_u16, read_u32, Error, Result};
+use crate::internal::{
+    guid_from_windows_bytes, projection_direction, read_f64, read_u16, read_u32, Error, Result,
+};
 use crate::model::{constrained_offset_vector, TextEntity};
 
 /// A decoded value (always present for an object read in full).
@@ -1172,6 +1174,13 @@ impl<'a> Archive<'a> {
         let bflags = self.r.u32()?;
         v.front_projected = fflags & 2 != 0;
         v.back_projected = bflags & 2 != 0;
+        let direction = |projected: bool, d: &[f64]| {
+            projected
+                .then(|| [d[0], d[1], d[2]])
+                .and_then(projection_direction)
+        };
+        v.front_projection = direction(v.front_projected, &a[9..12]);
+        v.back_projection = direction(v.back_projected, &a[21..24]);
         Ok(())
     }
 
@@ -1317,6 +1326,7 @@ impl<'a> Archive<'a> {
         g.normal = Some(normal);
         g.plane_x = Some(x);
         g.offset = f(52)?;
+        g.axis = axis;
         // X/Y-constrained dimensions use their plane frame,
         // independent of the order of the measured endpoints.
         // Preserve other modes without guessing.
@@ -1629,7 +1639,7 @@ impl<'a> Archive<'a> {
         }
         v.guid = guid_from_windows_bytes(self.r.raw(16)?)?;
         v.name = self.r.utf16()?;
-        self.r.utf16()?;
+        v.description = self.r.utf16()?;
         self.r.utf16()?;
         self.r.u32()?;
         let thumb_cs = self.class_slot.get("CThumbnail").copied();

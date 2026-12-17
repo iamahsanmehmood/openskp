@@ -5,7 +5,9 @@ and Rust — not bindings around a shared core. Each one reverse-engineers and i
 the format on its own, cross-validated against the others on real files.
 Features don't always land in every language at the same time: most new
 capability is researched and ground-truthed in Python or C++ first, then ported
-once it's proven. This page is the single, current picture of where that
+once it's proven. The Rust package started as a port of the C++ one and has
+since passed it, so Python is now its reference too; only the classic writer is
+still checked against C++, byte for byte. This page is the single, current picture of where that
 stands — package versions, the full feature matrix, what remains open across
 ports, and which real SketchUp file versions parse today.
 
@@ -82,7 +84,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 | Scenes: float64 per-mesh origin for far-from-origin geometry (>100 m; baked + instanced + `#903` nested-child undo + loose edges of instanced scenes + GLB/OBJ/STL/PLY/DAE/DXF/IFC, [#834](https://github.com/iamahsanmehmood/openskp/issues/834), [#903](https://github.com/iamahsanmehmood/openskp/issues/903), [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Loose-edge curve support in scenes (`curve_sets`, `curve_resources`, `include_curve_sets`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Public typed model: `Edge.layer`/`Edge.curve_id`/`Face.layer`, `loose_edge_runs()` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Earcut-based triangulation (concave-quad diagonal check + overlapping-hole and empty-earcut fan fallback) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Earcut-based triangulation (concave-quad diagonal check + overlapping-hole and empty-earcut fan fallback) | ✅ *(overlapping holes cut as their union)* | ✅ *(overlapping holes: whole triangles kept or dropped by their centroid, so a hole can stay covered)* | ✅ *(as TypeScript)* | ✅ *(as TypeScript)* | ✅ *(as TypeScript)* | ✅ *(as TypeScript)* |
 | Large-file `F901 > 7017 > 7117` per-definition streaming ([#264](https://github.com/iamahsanmehmood/openskp/issues/264)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Opt-in progress reporting, structured parse errors, no unsolicited stderr/console output | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Writing** | | | | | | |
@@ -103,12 +105,12 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 | **Export** | | | | | | |
 | GLB (flat & instanced, linear `baseColorFactor`) / OBJ+MTL / STL / PLY / DXF 3D / IFC4 / JSON | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | GLB contents ([#817](https://github.com/iamahsanmehmood/openskp/issues/817)): positions in metres (glTF's unit), `alphaMode` (`BLEND` for see-through materials, `MASK` for textured ones), texture images only when asked (`textures` option, off by default) | ✅ *(metres with `units="m"`; the API default is still `"mm"` until a later release, `openskp convert` writes metres)* | ✅ | ✅ | ✅ | ✅ | ✅ |
-| GLB single-surface mode (`single_surface=True` / `--single-surface`: one double-sided surface per face with front paint winning, for path tracers such as Blender Cycles) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| GLB single-surface mode (`single_surface=True` / `--single-surface`: one double-sided surface per face with front paint winning, for path tracers such as Blender Cycles) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ *(after 1.11.0)* |
 | COLLADA 1.4.1 (`.dae`) and Google Earth KMZ (geo-located placement; [#752](https://github.com/iamahsanmehmood/openskp/pull/752), [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| OpenUSD ASCII (`.usda`) export, `openskp convert … .usda` ([USD.md](USD.md), [#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| OpenUSD ASCII (`.usda`) export, `openskp convert … .usda` ([USD.md](USD.md), [#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ *(after 1.11.0)* |
 | GLB & scene colorized texture baking (hue shift & tint within `1/255` of `SUTextureGetColorizedImageRep`, GLB JPEG EXIF `APP1` strip; [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(Pillow)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* | ✅ *(PNG built-in; JPEG via `imageCodec`)* | ✅ *(PNG & JPEG built-in)* | ✅ *(PNG built-in; JPEG via `ImageCodec`)* |
-| Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571); `.glb` in metres with `--textures` / `--instanced`, [#817](https://github.com/iamahsanmehmood/openskp/issues/817)) | ✅ | ✅ (`npx openskp`) | ❌ | ❌ | ❌ | ❌ |
-| IFC export: mm unit/axis fix, real names + layer visibility, plugin-attribute Psets, full-path classification | ✅ *(+ `IFCELEMENTASSEMBLY`, 3-arg classifier)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* |
+| Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571); `.glb` in metres with `--textures` / `--instanced`, [#817](https://github.com/iamahsanmehmood/openskp/issues/817)) | ✅ | ✅ (`npx openskp`) | ❌ | ❌ | ❌ | ✅ *(after 1.11.0)* |
+| IFC export: mm unit/axis fix, real names + layer visibility, plugin-attribute Psets, full-path classification | ✅ *(+ `IFCELEMENTASSEMBLY`, 3-arg classifier)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(2-arg classifier; no `IFCELEMENTASSEMBLY`)* | ✅ *(+ `IFCELEMENTASSEMBLY`, 3-arg classifier, after 1.11.0)* |
 | IFC export: loose-edge curve sets + analytic arcs as `IfcAnnotation` / `IfcIndexedPolyCurve`, IFC4 STEP conformance | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Direct SketchUp → Fragments (`.frag`) export ([details](#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | **File tools** | | | | | | |
@@ -157,14 +159,15 @@ What remains open across languages after **1.11.0** is tracked in
 | Item | Present in | Needs porting to |
 |:---|:---|:---|
 | Writer for 2021+ VFF files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, solid/textured materials, UVs, tags, components, groups, curves, attribute dictionaries, texts/dimensions, guides, section planes, scenes/camera) | Python (`create_vff.py`), TypeScript (`create-vff.ts`), .NET (`CreateVff.cs`), Rust (`create_vff/`); Dart has the core (`create_vff.dart`: faces, holes, solid materials, tags, components, groups) | The rest of it in Dart; C++ *(plus VFF `add_image`, vertex-attached dimensions, and VFF `open_existing()`)* |
-| Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571)) | Python (`cli.py`), TypeScript (`cli.ts`) | .NET, Dart, C++, Rust |
-| IFC `IFCELEMENTASSEMBLY` wrapper grouping and 3-arg custom `classifier(name, layer, path)` | Python (`export/ifc.py`) | TypeScript, .NET, Dart, C++, Rust — 2-arg custom `classifier` and no `IFCELEMENTASSEMBLY` |
+| Command-line tool (`openskp info` / `openskp convert`, [#570](https://github.com/iamahsanmehmood/openskp/issues/570), [#571](https://github.com/iamahsanmehmood/openskp/issues/571)) | Python (`cli.py`), TypeScript (`cli.ts`), Rust (`main.rs`) | .NET, Dart, C++ |
+| IFC `IFCELEMENTASSEMBLY` wrapper grouping and 3-arg custom `classifier(name, layer, path)` | Python (`export/ifc.py`), Rust (`ifc_export.rs`, `to_ifc_with_path_classifier`) | TypeScript, .NET, Dart, C++ — 2-arg custom `classifier` and no `IFCELEMENTASSEMBLY` |
 | Component scale-grip suppression mask (`Definition.no_scale_mask`, read + written + replayed + codegen) | C++ (`model.hpp`, `create.hpp`), Rust (`model.rs`, `create/mod.rs`) | Python, TypeScript, .NET, Dart |
 | VFF 2021+ section planes (reading) | Python, TypeScript, .NET, C++, Rust | Dart |
 | Which section plane cuts: `SectionPlane.id`, `Definition.active_section_plane_id`, `Page.active_section_plane_id` ([#920](https://github.com/iamahsanmehmood/openskp/issues/920)) | Python, Rust *(2021+ files; the active plane of classic files is open everywhere)* | TypeScript, .NET, Dart, C++ |
-| Public helpers of [#896](https://github.com/iamahsanmehmood/openskp/issues/896): `face_uv_basis` / `compute_face_uv`, `Face.uv_projection`, `layers_by_id`, `Dimension.axis`, `Instance.matrix4x4` | Python; Rust has `Layer.id` and `layers_by_id()` / `layer_by_id()` | TypeScript, .NET, Dart, C++; Rust for the rest |
-| Single-surface GLB (`single_surface`, for path tracers) | Python (`export/glb.py`, `export/instanced_glb.py`) | TypeScript, .NET, Dart, C++, Rust — not scheduled yet |
-| OpenUSD (`.usda`) export ([USD.md](USD.md)) | Python (`export/usd.py`) | TypeScript, .NET, Dart, C++, Rust — not scheduled yet |
+| Public helpers of [#896](https://github.com/iamahsanmehmood/openskp/issues/896): `face_uv_basis` / `compute_face_uv`, `Face.uv_projection`, `layers_by_id`, `Dimension.axis`, `Instance.matrix4x4` | Python, Rust | TypeScript, .NET, Dart, C++ |
+| Single-surface GLB (`single_surface`, for path tracers) | Python (`export/glb.py`, `export/instanced_glb.py`), Rust (`ParseOptions::single_surface`) | TypeScript, .NET, Dart, C++ — not scheduled yet |
+| OpenUSD (`.usda`) export ([USD.md](USD.md)) | Python (`export/usd.py`), Rust (`usd_export.rs`) | TypeScript, .NET, Dart, C++ — not scheduled yet |
+| Overlapping holes of one face cut as their union (TypeScript, .NET, Dart, C++ and Rust drop whole triangles by their centroid instead; `Untitled.skp` has four such faces) | Python (`_merge_overlapping_hole_loops`) | TypeScript, .NET, Dart, C++, Rust |
 | Purge and repair of 2021+ files (`purge`, `repair`, [#825](https://github.com/iamahsanmehmood/openskp/issues/825), [#827](https://github.com/iamahsanmehmood/openskp/issues/827)) | Python (`purge.py`, `repair.py`), TypeScript (`purge.ts`, `repair.ts`) | .NET, Dart, C++, Rust |
 | Health report, semantic diff, quantity takeoff, `evaluate`, face graphs and point clouds, dataset builder, provenance report and `scrub` ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | Python | TypeScript, .NET, Dart, C++, Rust — not scheduled yet ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) |
 

@@ -381,6 +381,8 @@ pub struct FaceGroupContext<'a> {
     pub use_face_tag_colors: bool,
     /// Whether faces carrying SketchUp's own "Hide" flag are emitted.
     pub include_hidden: bool,
+    /// Emit each face once, double-sided, with its front side's paint.
+    pub single_surface: bool,
 }
 
 const IDENTITY_UV_TRANSFORM: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -407,7 +409,7 @@ fn tile_size(material: Option<&RawMaterial>) -> (f64, f64) {
 
 /// Inverse of a row-major 3x3 matrix (cofactor / adjugate); the identity when
 /// singular.
-fn invert_3x3(m: &[f64; 9]) -> [f64; 9] {
+pub fn invert_3x3(m: &[f64; 9]) -> [f64; 9] {
     let (a, b, c) = (m[0], m[1], m[2]);
     let (d, e, f) = (m[3], m[4], m[5]);
     let (g, h, i) = (m[6], m[7], m[8]);
@@ -431,12 +433,12 @@ fn invert_3x3(m: &[f64; 9]) -> [f64; 9] {
 
 /// Tilt sine below which a face counts as horizontal and its UV basis snaps
 /// to the world axes (SDK-measured).
-const UV_VERTICAL_TOLERANCE: f64 = 1e-3;
+pub const UV_VERTICAL_TOLERANCE: f64 = 1e-3;
 
 /// Face-plane basis (xr, yr) for UV projection from a unit face normal:
 /// U = normalize(Z x n), V = n x U; horizontal faces use (X, Y), downward
 /// ones (-X, +Y).
-fn face_uv_basis(n: &Vec3) -> (Vec3, Vec3) {
+pub fn face_uv_basis(n: &Vec3) -> (Vec3, Vec3) {
     let cx = -n[1];
     let cy = n[0];
     let clen = (cx * cx + cy * cy).sqrt();
@@ -460,7 +462,7 @@ fn face_uv_basis(n: &Vec3) -> (Vec3, Vec3) {
 /// UV of local-space point `p` (inches) on a face with plane basis
 /// (`xr`, `yr`), the inverted per-face uv_transform (or `None` for the
 /// default projection) and the material's tile size.
-fn compute_face_uv(
+pub fn compute_face_uv(
     p: &Vec3,
     xr: &Vec3,
     yr: &Vec3,
@@ -538,7 +540,11 @@ pub fn build_local_face_groups(
             continue;
         }
         let front_mat = find_material(parsed, f.material_id).or(ctx.fallback_material);
-        let back_mat = find_material(parsed, f.back_material_id).or(ctx.fallback_material);
+        let back_mat = if ctx.single_surface {
+            front_mat
+        } else {
+            find_material(parsed, f.back_material_id).or(ctx.fallback_material)
+        };
         let face_fallback =
             if ctx.use_face_tag_colors && (front_mat.is_none() || back_mat.is_none()) {
                 f.layer_id
@@ -650,6 +656,7 @@ pub fn build_local_face_groups(
         {
             same_side = false;
         }
+        same_side |= ctx.single_surface;
         let avg_rgb_for = |m: Option<&RawMaterial>, is_col: bool| -> Option<[u8; 3]> {
             if !is_col {
                 return None;

@@ -55,7 +55,7 @@ fn dc05_attribute_dict_deep_nesting_does_not_overflow_stack() {
 
 #[test]
 fn meta_units_deep_6400_nesting_does_not_overflow_stack() {
-    use openskp::internal::vff::read_meta_units;
+    use openskp::internal::vff::read_meta_info;
 
     let levels = 5_000usize;
     let mut payload = Vec::with_capacity(levels * 6);
@@ -64,7 +64,7 @@ fn meta_units_deep_6400_nesting_does_not_overflow_stack() {
         let child_len = ((i - 1) * 6) as u32;
         payload.extend_from_slice(&child_len.to_le_bytes());
     }
-    assert_eq!(read_meta_units(&payload), None);
+    assert_eq!(read_meta_info(&payload).units, None);
 }
 
 #[test]

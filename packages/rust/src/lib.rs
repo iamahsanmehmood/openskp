@@ -1,6 +1,8 @@
 //! OpenSKP — pure Rust port of the OpenSKP SketchUp (.skp) toolkit.
 //!
-//! Ported from the C++ package at `openskp/packages/cpp`. No external dependencies.
+//! No external dependencies. The package began as a port of the C++ one; its
+//! reference is now the Python package, except for the classic writer, which is
+//! checked byte for byte against C++.
 //!
 //! ```no_run
 //! use openskp::{ParseOptions, SkpFile};
@@ -31,9 +33,11 @@ pub mod parser;
 pub mod ply_export;
 pub mod scene;
 pub mod stl_export;
+pub mod transforms;
 
 mod json_writer;
 pub mod triangulator;
+pub mod usd_export;
 
 /// Raw DEFLATE / zlib compressor (no external crates).
 pub mod deflate;
@@ -73,7 +77,8 @@ pub use fragments::{
 };
 pub use glb::{export_glb, to_glb, DecodedRgbaImage, GlbError, GlbOptions, GlbResult, ImageCodec};
 pub use ifc_export::{
-    classify_element, export_ifc, generate_ifc_guid, to_ifc, IfcClassifier, IfcError, METRES_TO_MM,
+    classify_element, export_ifc, generate_ifc_guid, to_ifc, to_ifc_with_path_classifier,
+    IfcClassifier, IfcError, IfcPathClassifier, METRES_TO_MM,
 };
 pub use instanced_glb::{export_instanced_glb, to_instanced_glb, InstancedGlbOptions};
 pub use instanced_scene::{
@@ -107,6 +112,7 @@ pub use scene::{
     MeshMetadata, PbrMetallicRoughness, Scene, SceneTexture, MESH_ORIGIN_THRESHOLD_M,
 };
 pub use stl_export::{export_stl, to_stl_ascii, to_stl_binary};
+pub use transforms::{compute_face_uv, face_uv_basis, instance_matrix_to_4x4};
 pub use triangulator::{compute_face_normal, triangulate_face_3d};
 
 pub use create::{
@@ -115,4 +121,7 @@ pub use create::{
     DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
     InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SceneOptions,
     SectionPlaneOptions, SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
+};
+pub use usd_export::{
+    export_usd, export_usd_instanced, to_usda, to_usda_instanced, UsdDocument, UsdError, UsdOptions,
 };

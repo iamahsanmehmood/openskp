@@ -487,6 +487,11 @@ pub struct Face {
     /// run in the projection plane's frame, not the face frame.
     pub uv_projected: bool,
     pub uv_projected_back: bool,
+    /// Direction the front texture is projected along, or `None` when it is
+    /// not projected or the stored vector has no length.
+    pub uv_projection: Option<Vec3>,
+    /// The same for the back side.
+    pub uv_projection_back: Option<Vec3>,
     /// SketchUp's "Hide" on this face (not a layer visibility toggle).
     pub hidden: bool,
     /// Name of the face's layer. `""` for faces on the default layer, which
@@ -687,6 +692,15 @@ pub struct Instance {
     pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
+impl Instance {
+    /// [`Instance::matrix`] as a column-major 4x4 matrix with the scale term
+    /// folded in (Python's `Instance.matrix4x4`); see
+    /// [`instance_matrix_to_4x4`](crate::transforms::instance_matrix_to_4x4).
+    pub fn matrix4x4(&self) -> Option<[f64; 16]> {
+        crate::transforms::instance_matrix_to_4x4(&self.matrix)
+    }
+}
+
 /// Section plane entity.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SectionPlane {
@@ -798,6 +812,9 @@ pub struct Dimension {
     /// Explicit offset for legacy or VFF dimensions constrained to a plane
     /// axis. Preserves the side of the line independently of endpoint order.
     pub offset_vector: Option<Vec3>,
+    /// What the dimension line is constrained to: `0` nothing (it runs along
+    /// `b - a`), `1` the plane's X axis, `2` the plane's Y axis.
+    pub axis: u32,
     /// Explicit tag name, or empty for the default tag.
     pub layer: String,
     /// ID of the material painted on the dimension ([`Material::id`]), which
@@ -1024,6 +1041,9 @@ pub struct Definition {
     pub id: EntityId,
     pub guid: String,
     pub name: String,
+    /// The component's description, as typed in SketchUp's Entity Info or
+    /// Component Attributes; `""` when it has none.
+    pub description: String,
     pub vertices: BTreeMap<EntityId, Vertex>,
     pub edges: BTreeMap<EntityId, Edge>,
     pub faces: BTreeMap<EntityId, Face>,
@@ -1035,6 +1055,10 @@ pub struct Definition {
     pub active_section_plane_id: Option<EntityId>,
     pub texts: Vec<TextEntity>,
     pub dimensions: Vec<Dimension>,
+    /// How many linear dimensions here have an end point that could not be
+    /// found. 2021+ files leave them out of `dimensions`; classic files keep
+    /// them there with `a` or `b` unset.
+    pub unresolved_dimension_count: usize,
     pub construction_lines: Vec<ConstructionLine>,
     pub construction_points: Vec<ConstructionPoint>,
     pub always_faces_camera: bool,
@@ -1178,6 +1202,10 @@ pub fn loose_edge_runs(definition: &Definition) -> Vec<LooseEdgeRun> {
 /// Top-level model: definitions, layers, materials, styles and scenes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkpModel {
+    /// The model's name (Model Info > File), or `""`.
+    pub name: String,
+    /// The model's description (Model Info > File), or `""`.
+    pub description: String,
     /// SketchUp version string (e.g. "{25.0.575}").
     pub version: String,
     /// Unit-system string from meta/meta.dat (VFF only).
@@ -1204,6 +1232,7 @@ pub struct SkpModel {
     /// view). Both VFF and legacy also expose owner-local geometry and drawing
     /// properties through `root().dimensions` and [`Definition::dimensions`].
     pub dimensions: Vec<Dimension>,
+    /// In the order the file stores them.
     pub materials: Vec<Material>,
     pub styles: Vec<Style>,
     /// The colour SketchUp shows on the front side of a face with no paint on
@@ -1232,6 +1261,8 @@ pub struct SkpModel {
 impl Default for SkpModel {
     fn default() -> Self {
         Self {
+            name: String::new(),
+            description: String::new(),
             version: "unknown".into(),
             units: None,
             definitions: BTreeMap::new(),
@@ -1267,6 +1298,17 @@ impl SkpModel {
 
     pub fn root_mut(&mut self) -> &mut Definition {
         &mut self.root
+    }
+
+    /// [`Definition::unresolved_dimension_count`] summed over the root and
+    /// every definition.
+    pub fn unresolved_dimension_count(&self) -> usize {
+        self.root.unresolved_dimension_count
+            + self
+                .definitions
+                .values()
+                .map(|d| d.unresolved_dimension_count)
+                .sum::<usize>()
     }
 
     /// Looks up a material by any TLV entity id that names it.

@@ -65,6 +65,7 @@ fn definition(
         id,
         guid: r.guid,
         name: r.name,
+        description: r.description,
         always_faces_camera: r.always_faces_camera,
         shadows_face_sun: r.shadows_face_sun,
         no_scale_mask: r.no_scale_mask,
@@ -150,6 +151,8 @@ fn definition(
                 uv_transform_back: f.uv_transform_back,
                 uv_projected: f.uv_projected,
                 uv_projected_back: f.uv_projected_back,
+                uv_projection: f.uv_projection,
+                uv_projection_back: f.uv_projection_back,
                 hidden: f.hidden,
                 layer: f.layer,
                 layer_id: f.layer_id,
@@ -181,6 +184,7 @@ fn definition(
     d.active_section_plane_id = b.active_section_plane_id;
     d.texts = b.texts;
     d.dimensions = b.dimensions;
+    d.unresolved_dimension_count = b.unresolved_dimension_count;
     d.construction_lines = b.construction_lines;
     d.construction_points = b.construction_points;
     d
@@ -190,6 +194,8 @@ fn definition(
 pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
     let mut p = p;
     let mut m = SkpModel {
+        name: std::mem::take(&mut p.model_name),
+        description: std::mem::take(&mut p.model_description),
         version: std::mem::take(&mut p.version),
         units: p.units.take(),
         attribute_dictionaries: std::mem::take(&mut p.model_attribute_dicts),
@@ -293,16 +299,19 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             plane_x: dm.plane_x,
             normal: dm.normal,
             offset_vector: dm.offset_vector,
+            axis: dm.axis,
             layer,
             material_id: dm.material_id,
         });
     }
     m.layer_names = layer_names;
 
-    // Materials in name order; an id resolves through the name map first,
+    // Materials in file order; an id resolves through the name map first,
     // then the folder map, and only to a material the name map holds.
-    let named: Vec<(String, Arc<RawMaterial>)> =
-        std::mem::take(&mut p.materials).into_iter().collect();
+    let named: Vec<(String, Arc<RawMaterial>)> = std::mem::take(&mut p.material_order)
+        .into_iter()
+        .filter_map(|name| p.materials.remove_entry(&name))
+        .collect();
     let raw_index: HashMap<*const RawMaterial, usize> = named
         .iter()
         .enumerate()

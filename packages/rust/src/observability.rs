@@ -89,6 +89,12 @@ pub struct ParseOptions {
     /// omitted unless `include_hidden` is `true`. Tag (layer) visibility is
     /// separate and unchanged (`Scene::layer_hidden`).
     pub include_hidden: bool,
+    /// Emit each face once, double-sided, with its front side's paint and
+    /// texture placement, instead of a separate back copy wherever the sides
+    /// differ. The overlapping copies render black in path tracers such as
+    /// Blender Cycles. What is painted only on the back is lost. Off by
+    /// default.
+    pub single_surface: bool,
     /// Optional synchronous codec used to decode and re-encode colorized JPEG
     /// textures during scene building (colorized PNG textures are baked
     /// natively in-tree without external crates).
@@ -104,6 +110,7 @@ impl Default for ParseOptions {
             original_textures: false,
             include_curve_sets: true,
             include_hidden: false,
+            single_surface: false,
             image_codec: None,
         }
     }
@@ -150,6 +157,13 @@ impl ParseOptions {
     /// included.
     pub fn with_include_hidden(mut self, include: bool) -> Self {
         self.include_hidden = include;
+        self
+    }
+
+    /// Sets whether each face is emitted once, double-sided, with its front
+    /// side's paint.
+    pub fn with_single_surface(mut self, single: bool) -> Self {
+        self.single_surface = single;
         self
     }
 
