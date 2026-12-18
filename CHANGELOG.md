@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Rust: compact internal LegacyValue to 48 bytes (#950)
+
+- `packages/rust/src/legacy/value.rs`: replaced the flat 888-byte internal `LegacyValue` struct with a 48-byte `enum` on 64-bit. The common mesh kinds (`Vertex`, `Edge`, `EdgeUse`, `Loop`, `Curve`) stay inline and rarer/larger classes keep their fields in a boxed `LegacyRich`, with no public API or behavioural change.
+
 ### Changed — Rust viewer: drop the parsed model before building the scene (#285)
 
 - `packages/rust/viewer/src/lib.rs`: `convert()` now extracts a small `ViewerMetadata` (version, units, stats, layers, camera, pages) from `parse_skp()` and drops the full `SkpModel` before calling `build_scene()`, avoiding holding both the DOM and the baked scene at the same time. `load()` releases the previous `OUTPUT` before parsing the next file, and `pack()` consumes the `Scene`, copying each texture / primitive and freeing its vectors as it goes, and writing loose-edge lines straight into the binary blob instead of through a temporary `Vec<f32>`. On `wasm32` this reduced measured linear-memory high-water marks from `e853025`: 216.99 -> 129.11 MB (-40.5 %, `coedge_orientation_regression.skp`), 40.96 -> 27.79 MB (-32.2 %, `gondola_v20.skp`), 4.06 -> 3.60 MB (-11.3 %, `capilla_quiroz_v17.skp`).
