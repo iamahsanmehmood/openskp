@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use common::{assert_near, fixture};
 use openskp::{
-    parse_skp, AttributeKind, Definition, EntityId, Material, ParseOptions, ParseStage, SkpFile,
-    SkpModel, Vec3,
+    parse_skp, parse_skp_streaming, AttributeKind, Definition, EntityId, Material, ModelHeader,
+    ParseOptions, ParseStage, SkpFile, SkpModel, SkpVisitor, Vec3,
 };
 
 fn opts() -> ParseOptions {
@@ -17,6 +17,187 @@ fn parse(name: &str) -> SkpModel {
         .unwrap()
         .parse(&opts())
         .unwrap()
+}
+
+struct StreamingCollector {
+    header: Option<ModelHeader>,
+    definitions: BTreeMap<EntityId, Definition>,
+    root: Option<Definition>,
+}
+
+impl SkpVisitor for StreamingCollector {
+    fn on_header(&mut self, header: ModelHeader) -> Result<(), openskp::SkpParseError> {
+        self.header = Some(header);
+        Ok(())
+    }
+
+    fn on_definition(
+        &mut self,
+        id: EntityId,
+        definition: Definition,
+    ) -> Result<(), openskp::SkpParseError> {
+        assert_eq!(definition.id, id);
+        assert!(self.definitions.insert(id, definition).is_none());
+        Ok(())
+    }
+
+    fn on_root(&mut self, root: Definition) -> Result<(), openskp::SkpParseError> {
+        self.root = Some(root);
+        Ok(())
+    }
+}
+
+fn collect_streaming(name: &str) -> (SkpModel, StreamingCollector) {
+    let data = std::fs::read(fixture(name)).unwrap();
+    let model = parse_skp(&data, &opts()).unwrap();
+    let mut collector = StreamingCollector {
+        header: None,
+        definitions: BTreeMap::new(),
+        root: None,
+    };
+    parse_skp_streaming(&data, &opts(), &mut collector).unwrap();
+    (model, collector)
+}
+
+fn expect_header_matches_model(header: &ModelHeader, model: &SkpModel) {
+    assert_eq!(header.name, model.name);
+    assert_eq!(header.description, model.description);
+    assert_eq!(header.version, model.version);
+    assert_eq!(header.units, model.units);
+    assert_eq!(header.layers, model.layers);
+    assert_eq!(header.pages, model.pages);
+    assert_eq!(header.camera, model.camera);
+    assert_eq!(header.unread_root_entities, model.unread_root_entities);
+    assert_eq!(header.dimensions, model.dimensions);
+    assert_eq!(header.materials, model.materials);
+    assert_eq!(header.styles, model.styles);
+    assert_eq!(header.face_front_color, model.face_front_color);
+    assert_eq!(header.face_back_color, model.face_back_color);
+    assert_eq!(header.color_by_tag, model.color_by_tag);
+    assert_eq!(header.attribute_dictionaries, model.attribute_dictionaries);
+    assert_eq!(
+        header.typed_attribute_dictionaries,
+        model.typed_attribute_dictionaries
+    );
+}
+
+/// Why: `parse_skp_streaming` must deliver exactly the same header,
+/// definitions and root values as `parse_skp` for every VFF fixture,
+/// including annotation files (5BCC/55F0) and the large `coedge` regression
+/// model, while freeing each definition before the next record is read.
+#[test]
+fn streaming_visitor_matches_parse_skp_across_fixtures() {
+    for name in [
+        "arcs_2021.skp",
+        "definition_attribute_dictionaries_2026.skp",
+        "annotation_layers_vff.skp",
+        "vff_face_text_anchors_2025.skp",
+        "vff_doubling_chain.skp",
+        "instanced_hidden_vff.skp",
+        "coedge_orientation_regression.skp",
+        "gondola_v20.skp",
+        "legacy_empty_2020.skp",
+        "Untitled.skp",
+    ] {
+        let (model, collected) = collect_streaming(name);
+        expect_header_matches_model(
+            collected
+                .header
+                .as_ref()
+                .unwrap_or_else(|| panic!("{name}: header")),
+            &model,
+        );
+        assert_eq!(
+            collected.definitions, model.definitions,
+            "{name}: definitions"
+        );
+        assert_eq!(collected.root, Some(model.root().clone()), "{name}: root");
+    }
+}
+
+struct RejectingVisitor {
+    reject: &'static str,
+    header_seen: bool,
+    definitions_seen: usize,
+    root_seen: bool,
+}
+
+impl RejectingVisitor {
+    fn at(stage: &'static str) -> Self {
+        Self {
+            reject: stage,
+            header_seen: false,
+            definitions_seen: 0,
+            root_seen: false,
+        }
+    }
+}
+
+impl SkpVisitor for RejectingVisitor {
+    fn on_header(&mut self, _header: ModelHeader) -> Result<(), openskp::SkpParseError> {
+        self.header_seen = true;
+        if self.reject == "header" {
+            return Err(openskp::SkpParseError::new("header rejected"));
+        }
+        Ok(())
+    }
+
+    fn on_definition(
+        &mut self,
+        _id: EntityId,
+        _definition: Definition,
+    ) -> Result<(), openskp::SkpParseError> {
+        self.definitions_seen += 1;
+        if self.reject == "definition" && self.definitions_seen == 1 {
+            return Err(openskp::SkpParseError::new("definition rejected"));
+        }
+        Ok(())
+    }
+
+    fn on_root(&mut self, _root: Definition) -> Result<(), openskp::SkpParseError> {
+        self.root_seen = true;
+        if self.reject == "root" {
+            return Err(openskp::SkpParseError::new("root rejected"));
+        }
+        Ok(())
+    }
+}
+
+/// Why: a host may reject a callback (for example when it exceeds its memory
+/// budget); `parse_skp_streaming` must return that error unchanged and stop
+/// calling the visitor on both the streaming VFF path and the buffered
+/// classic fallback.
+#[test]
+fn streaming_visitor_errors_abort_the_parse() {
+    for name in [
+        "definition_attribute_dictionaries_2026.skp",
+        "gondola_v20.skp",
+    ] {
+        let data = std::fs::read(fixture(name)).unwrap();
+
+        let mut header = RejectingVisitor::at("header");
+        let err = parse_skp_streaming(&data, &opts(), &mut header).unwrap_err();
+        assert_eq!(err.message(), "header rejected", "{name}: header");
+        assert!(header.header_seen);
+        assert_eq!(header.definitions_seen, 0, "{name}: after header error");
+        assert!(!header.root_seen);
+
+        let mut definition = RejectingVisitor::at("definition");
+        let err = parse_skp_streaming(&data, &opts(), &mut definition).unwrap_err();
+        assert_eq!(err.message(), "definition rejected", "{name}: definition");
+        assert!(definition.header_seen);
+        assert_eq!(
+            definition.definitions_seen, 1,
+            "{name}: stops at first definition"
+        );
+        assert!(!definition.root_seen);
+
+        let mut root = RejectingVisitor::at("root");
+        let err = parse_skp_streaming(&data, &opts(), &mut root).unwrap_err();
+        assert_eq!(err.message(), "root rejected", "{name}: root");
+        assert!(root.header_seen);
+        assert!(root.root_seen);
+    }
 }
 
 fn expect_connected_normalized_loops(definition: &Definition) {

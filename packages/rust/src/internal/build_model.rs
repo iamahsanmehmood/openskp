@@ -31,7 +31,11 @@ fn resolve_layer(layer: &mut String, names: &BTreeMap<EntityId, String>, o: &Par
     }
 }
 
-fn resolve_layers(d: &mut RawDefinition, names: &BTreeMap<EntityId, String>, o: &ParseOptions) {
+pub(super) fn resolve_layers(
+    d: &mut RawDefinition,
+    names: &BTreeMap<EntityId, String>,
+    o: &ParseOptions,
+) {
     for i in &mut d.builder.instances {
         resolve_layer(&mut i.layer, names, o);
     }
@@ -52,7 +56,7 @@ fn resolve_layers(d: &mut RawDefinition, names: &BTreeMap<EntityId, String>, o: 
     }
 }
 
-fn definition(
+pub(super) fn definition(
     id: EntityId,
     r: RawDefinition,
     layer_names: &BTreeMap<EntityId, String>,

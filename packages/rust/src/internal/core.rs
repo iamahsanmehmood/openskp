@@ -1,9 +1,16 @@
 //! The VFF (2021+) reader: ZIP container, material/style XML, and the
 //! model.dat record walk (`core.cpp`).
+//!
+//! What: collects raw metadata and geometry from VFF `model.dat`, with both
+//! whole-model (`full_parse`) and visitor (`stream_parse`) entry points.
+//!
+//! Why: `stream_parse` materialises one `7C15` definition at a time so peak
+//! memory follows the largest definition rather than the entire file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use super::build_model::{build_model, definition, resolve_layers};
 use super::bytes::{
     parse_flat, parse_tlv_recursive, tag_at, tlv_headers_slice, u32_at, wrapped_model_records,
     TlvHeader,
@@ -21,7 +28,8 @@ use super::strconv::{c_stod, c_stoi, c_stoll, c_stoul_digits};
 use super::vff::{extract_version, is_legacy, read_meta_info, valid_header, MetaInfo};
 use super::xml::{attr, attributes, find_element, find_open_tag, find_screenimage};
 use super::{
-    string_property, text, ErrorKind, RawMaterial, RawParsed, RawStyle, RawTexture, TlvNode,
+    string_property, text, ErrorKind, RawDefinition, RawMaterial, RawParsed, RawStyle, RawTexture,
+    TlvNode,
 };
 use crate::errors::SkpParseError;
 use crate::legacy::parse_legacy;
@@ -32,6 +40,7 @@ use crate::model::{
 use crate::observability::{
     emit_log, emit_progress, LogLevel, ParseOptions, ParseStage, PROGRESS_INTERVAL,
 };
+use crate::parser::{ModelHeader, SkpVisitor};
 use crate::zip::{ZipArchive, ZipFileStat};
 
 // ── ZIP access ──────────────────────────────────────────────────────────
@@ -1015,6 +1024,398 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
         &format!("Parse complete: {} defs", p.definitions.len()),
     );
     Ok(p)
+}
+
+fn record_error(e: super::Error, tag: String, h: &TlvHeader, i: u64, total: u64) -> SkpParseError {
+    let msg = if e.kind == ErrorKind::DepthLimit {
+        e.message.to_string()
+    } else {
+        "Failed while processing record".to_owned()
+    };
+    SkpParseError::with_context(
+        msg,
+        Some(ParseStage::TlvWalk),
+        Some(i),
+        Some(total),
+        Some(tag),
+        Some(h.offset),
+        None,
+        Some(Arc::new(e)),
+    )
+}
+
+fn emit_buffered_model<V: SkpVisitor + ?Sized>(
+    model: crate::model::SkpModel,
+    visitor: &mut V,
+) -> Result<(), SkpParseError> {
+    let header = ModelHeader::from_model(&model);
+    let root = model.root().clone();
+    visitor.on_header(header)?;
+    for (id, def) in model.definitions {
+        visitor.on_definition(id, def)?;
+    }
+    visitor.on_root(root)
+}
+
+/// Streaming counterpart of [`full_parse`] + [`build_model`]: streams one
+/// public [`crate::model::Definition`] per `7C15` record (built from the
+/// borrowed [`SpanNode`] and dropped right after its callback) for
+/// annotation-free 2021+ VFF files, and falls back to the buffered path for
+/// classic MFC files (SketchUp 3–2020) and VFF files with `5BCC` dimension or
+/// `55F0` text annotations so callback values stay identical.
+pub(crate) fn stream_parse<V: SkpVisitor + ?Sized>(
+    data: &[u8],
+    o: &ParseOptions,
+    visitor: &mut V,
+) -> Result<(), SkpParseError> {
+    emit_log(
+        o,
+        LogLevel::Information,
+        &format!("Parsing buffer ({} bytes)", data.len()),
+    );
+    if !valid_header(data) {
+        return Err(SkpParseError::at_stage(
+            "Not a valid SketchUp file (bad header magic)",
+            ParseStage::Header,
+        ));
+    }
+    if is_legacy(data) {
+        emit_log(
+            o,
+            LogLevel::Debug,
+            "Detected legacy MFC container; routing to legacy walker",
+        );
+        let parsed = parse_legacy(data, o)?;
+        return emit_buffered_model(build_model(parsed, o), visitor);
+    }
+    let Some(off) = zip_offset(data) else {
+        return Err(SkpParseError::at_stage(
+            "No ZIP container found",
+            ParseStage::ZipExtract,
+        ));
+    };
+    let zip = Zip::new(&data[off..])?;
+    let mut p = RawParsed {
+        version: extract_version(data),
+        ..Default::default()
+    };
+
+    let mut raw_materials = Vec::new();
+    for n in &zip.names {
+        if !(n.starts_with(b"materials/") && n.len() >= 12 && n.ends_with(b"material.xml")) {
+            continue;
+        }
+        let Some(b) = zip.get(n)? else { continue };
+        let Some(m) = material_xml(&zip, n, &b)? else {
+            continue;
+        };
+        let folder_end = n[10..]
+            .iter()
+            .position(|&c| c == b'/')
+            .map(|k| 10 + k)
+            .unwrap_or(n.len());
+        let folder = text(&n[10..folder_end]);
+        raw_materials.push((folder, Arc::new(m)));
+    }
+
+    for n in &zip.names {
+        if !(n.starts_with(b"styles/") && n.len() >= 9 && n.ends_with(b"style.xml")) {
+            continue;
+        }
+        let Some(b) = zip.get(n)? else { continue };
+        let Some(mut s) = style_xml(&b) else { continue };
+        if n.len() > 17 {
+            s.folder = text(&n[7..n.len() - 10]);
+        }
+        for w in &mut s.watermarks {
+            let mut path = w.image_path.as_str();
+            while let Some(rest) = path.strip_prefix("./") {
+                path = rest;
+            }
+            let path = path.trim_start_matches('/');
+            if path.is_empty() {
+                continue;
+            }
+            for candidate in [format!("styles/{}/{}", s.folder, path), path.to_owned()] {
+                w.image = zip.get(candidate.as_bytes())?;
+                if w.image.is_some() {
+                    break;
+                }
+            }
+        }
+        p.styles.push(s);
+    }
+
+    let Some(model) = zip.get(b"model.dat")? else {
+        return Err(SkpParseError::at_stage(
+            "model.dat not found in ZIP container",
+            ParseStage::ZipExtract,
+        ));
+    };
+    // Annotation assignment needs the definitions graph and global vertex
+    // index, so keep the buffered path for the rare annotated VFF file.
+    // Callback values remain identical; the streaming win applies to the
+    // annotation-free geometry that dominates large models.
+    if has_vff_annotations(&model) {
+        drop(model);
+        let parsed = full_parse(data, o)?;
+        return emit_buffered_model(build_model(parsed, o), visitor);
+    }
+
+    let hs = model_records(&model)?;
+    let mut layer_folder_to_name: BTreeMap<String, String> = BTreeMap::new();
+    let mut page_node: Option<TlvNode> = None;
+    let mut current = CurrentStyle::default();
+    let mut model_properties = ParsedAttrDict::new();
+    let mut line_styles: BTreeMap<EntityId, String> = BTreeMap::new();
+    let mut layer_styles: BTreeMap<String, EntityId> = BTreeMap::new();
+    let total = hs.len() as u64;
+
+    // Pass 1: metadata only (skip 7C15 geometry so its TLV tree is never
+    // materialised), then emit the header before any definition.
+    for (i, h) in hs.iter().enumerate() {
+        let i = i as u64;
+        let mut tag = String::new();
+        let step = (|| -> Result<bool, super::Error> {
+            let Some(rec_start) = usize::try_from(h.offset).ok() else {
+                return Ok(false);
+            };
+            let Some(rec_size) = usize::try_from(h.size).ok() else {
+                return Ok(false);
+            };
+            let Some(rec_end) = rec_start
+                .checked_add(6)
+                .and_then(|start| start.checked_add(rec_size))
+            else {
+                return Ok(false);
+            };
+            if rec_end > model.len() {
+                return Ok(false);
+            }
+            if rec_start + 2 <= model.len()
+                && model[rec_start] == 0x7c
+                && model[rec_start + 1] == 0x15
+            {
+                tag = "7C15".to_owned();
+                return Ok(true);
+            }
+            let one = parse_tlv_recursive(&model, rec_start, rec_end)?;
+            let Some(first) = one.first() else {
+                return Ok(false);
+            };
+            tag = first.tag.as_str().to_owned();
+            if first.tag == "FA01" {
+                for (t, record) in parse_flat(&first.payload) {
+                    if t == "BC34" {
+                        p.camera = view_camera(record);
+                    }
+                }
+            }
+            if first.tag == "0E02" {
+                for (t, behavior) in parse_flat(&first.payload) {
+                    if t != "581B" {
+                        continue;
+                    }
+                    for (field, v) in parse_flat(behavior) {
+                        if field == "5A1B" && v.len() == 4 {
+                            p.root.no_scale_mask = u32::from_le_bytes([v[0], v[1], v[2], v[3]]);
+                        }
+                    }
+                }
+            }
+            if first.tag == "0902" {
+                let mut dicts = ParsedAttrDictionaries::new();
+                extract_attribute_dictionaries(&first.payload, &mut dicts);
+                if let Some(properties) = dicts.remove("ModelProperties") {
+                    model_properties = properties;
+                }
+            }
+            if first.tag == "0602" {
+                for (t, catalog) in parse_flat(&first.payload) {
+                    if t == "7869" {
+                        current = current_style(catalog);
+                    }
+                }
+            }
+            collect_layers_with_styles(
+                &one,
+                &mut p.layer_id_to_name,
+                &mut p.layer_hidden,
+                &mut layer_styles,
+                Some(&mut layer_folder_to_name),
+            )?;
+            collect_line_styles(&one, &mut line_styles)?;
+            collect_material_ids(&one, &mut p.material_id_to_name)?;
+            if page_node.is_none() {
+                page_node = find_page_node(first)?.cloned();
+            }
+            if first.tag == "F601" {
+                collect_model_attribute_dictionaries(first, &mut p.model_attribute_dicts)?;
+                p.root.parsed_dictionaries = p.model_attribute_dicts.clone();
+            }
+            Ok(true)
+        })();
+        match step {
+            Ok(true) => {}
+            Ok(false) => {
+                emit_log(
+                    o,
+                    LogLevel::Debug,
+                    &format!("Failed to parse record at offset {}", h.offset),
+                );
+                continue;
+            }
+            Err(e) => return Err(record_error(e, tag, h, i, total)),
+        }
+        if i.is_multiple_of(PROGRESS_INTERVAL) || i + 1 == total {
+            emit_progress(o, ParseStage::TlvWalk, i + 1, total);
+        }
+    }
+
+    for s in &mut p.styles {
+        s.active = !current.folder.is_empty() && s.folder == current.folder;
+        s.modified = s.active && current.modified;
+        s.working_copy = !current.working_copy.is_empty() && s.folder == current.working_copy;
+    }
+    let meta = match zip.get(b"meta/meta.dat") {
+        Ok(Some(meta)) => read_meta_info(&meta),
+        Ok(None) => MetaInfo::default(),
+        Err(_) => {
+            emit_log(
+                o,
+                LogLevel::Debug,
+                "Failed to read units from meta/meta.dat",
+            );
+            MetaInfo::default()
+        }
+    };
+    p.units = meta.units;
+    p.model_name = meta
+        .name
+        .unwrap_or_else(|| string_property(&model_properties, "Name"));
+    p.model_description = meta
+        .description
+        .unwrap_or_else(|| string_property(&model_properties, "Description"));
+    match parse_pages(page_node.as_ref()) {
+        Ok(pages) => p.pages = pages,
+        Err(_) => emit_log(o, LogLevel::Debug, "Failed to parse pages"),
+    }
+    p.face_colors = model_face_colors(&model);
+    p.color_by_tag = model_color_by_tag(&model);
+    for (layer_name, sid) in layer_styles {
+        if let Some(ls_name) = line_styles.get(&sid) {
+            p.layer_line_styles.insert(layer_name, ls_name.clone());
+        }
+    }
+    let mut real_folders = BTreeSet::new();
+    for folder in p.material_id_to_name.values() {
+        real_folders.insert(folder.clone());
+    }
+    for (folder, m) in raw_materials {
+        let exact_tag = layer_folder_to_name.get(&folder);
+        let is_tag = (exact_tag.is_some() || m.name.starts_with("Layer_"))
+            && !real_folders.contains(&folder);
+        if is_tag {
+            let tag_name = exact_tag.cloned().unwrap_or_else(|| m.name[6..].to_owned());
+            if !p.layer_colors.contains_key(&tag_name) {
+                p.layer_order.push(tag_name.clone());
+            }
+            let rgb = [m.r as u8, m.g as u8, m.b as u8];
+            p.layer_colors.insert(tag_name.clone(), rgb);
+            p.layer_hidden.entry(tag_name).or_insert(false);
+        } else {
+            p.add_material(Arc::clone(&m));
+            if !folder.is_empty() {
+                p.materials_by_folder.insert(folder, m);
+            }
+        }
+    }
+    if let std::collections::btree_map::Entry::Vacant(e) = p.layer_id_to_name.entry(1) {
+        e.insert("Layer0".into());
+        p.layer_default_id = Some(1);
+    }
+    if !p.layer_colors.contains_key("Layer0") {
+        p.layer_order.push("Layer0".into());
+        p.layer_colors.insert("Layer0".into(), [136, 136, 136]);
+    }
+    p.layer_hidden.entry("Layer0".into()).or_insert(false);
+
+    let layer_names = p.layer_id_to_name.clone();
+    let mut root_raw = std::mem::take(&mut p.root);
+    let header_model = build_model(p, o);
+    let header = ModelHeader::from_model(&header_model);
+    drop(header_model);
+    visitor.on_header(header)?;
+
+    // Pass 2: stream one definition at a time from its 7C15 span; the public
+    // Definition is moved into the callback and dropped before the next
+    // record is read. Only the root definition is retained for on_root.
+    for (i, h) in hs.iter().enumerate() {
+        let i = i as u64;
+        let mut tag = String::new();
+        let step = (|| -> Result<Option<Vec<(EntityId, RawDefinition)>>, super::Error> {
+            let Some(rec_start) = usize::try_from(h.offset).ok() else {
+                return Ok(None);
+            };
+            let Some(rec_size) = usize::try_from(h.size).ok() else {
+                return Ok(None);
+            };
+            let Some(rec_end) = rec_start
+                .checked_add(6)
+                .and_then(|start| start.checked_add(rec_size))
+            else {
+                return Ok(None);
+            };
+            if rec_end > model.len() {
+                return Ok(None);
+            }
+            if rec_start + 2 <= model.len()
+                && model[rec_start] == 0x7c
+                && model[rec_start + 1] == 0x15
+            {
+                tag = "7C15".to_owned();
+                let record = SpanNode::try_new(&model, rec_start, rec_size, 0)?;
+                let mut defs = BTreeMap::new();
+                collect_definitions(std::iter::once(record), &mut defs)?;
+                return Ok(Some(defs.into_iter().collect()));
+            }
+            let one = parse_tlv_recursive(&model, rec_start, rec_end)?;
+            let Some(first) = one.first() else {
+                return Ok(None);
+            };
+            tag = first.tag.as_str().to_owned();
+            let mut defs = BTreeMap::new();
+            collect_definitions(&one, &mut defs)?;
+            if first.tag == "F601" {
+                collect_geometry(&first.children, &mut root_raw.builder)?;
+            }
+            Ok(Some(defs.into_iter().collect()))
+        })();
+        let defs = match step {
+            Ok(Some(defs)) => defs,
+            Ok(None) => {
+                emit_log(
+                    o,
+                    LogLevel::Debug,
+                    &format!("Failed to parse record at offset {}", h.offset),
+                );
+                continue;
+            }
+            Err(e) => return Err(record_error(e, tag, h, i, total)),
+        };
+        for (id, mut raw) in defs {
+            resolve_layers(&mut raw, &layer_names, o);
+            let def = definition(id, raw, &layer_names);
+            visitor.on_definition(id, def)?;
+        }
+        if i.is_multiple_of(PROGRESS_INTERVAL) || i + 1 == total {
+            emit_progress(o, ParseStage::TlvWalk, i + 1, total);
+        }
+    }
+    resolve_layers(&mut root_raw, &layer_names, o);
+    visitor.on_root(definition(0, root_raw, &layer_names))?;
+    emit_log(o, LogLevel::Information, "Streaming parse complete");
+    Ok(())
 }
 
 const FACE_FRONT_TAG: [u8; 6] = [0x5C, 0x73, 0x04, 0x00, 0x00, 0x00];

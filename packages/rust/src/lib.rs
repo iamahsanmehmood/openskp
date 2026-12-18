@@ -106,7 +106,10 @@ pub use obj_export::{export_obj, to_mtl, to_obj};
 pub use observability::{
     stage_name, LogLevel, ParseOptions, ParseProgress, ParseStage, PROGRESS_INTERVAL,
 };
-pub use parser::{build_instanced_scene, build_scene, parse_skp, SkpFile};
+pub use parser::{
+    build_instanced_scene, build_scene, parse_skp, parse_skp_streaming, ModelHeader, SkpFile,
+    SkpVisitor,
+};
 pub use ply_export::{export_ply, to_ply_ascii, to_ply_binary};
 pub use scene::{
     world_positions, CurveArc, CurveSetMetadata, GlbPrimitive, GltfMaterial, InstanceNode,

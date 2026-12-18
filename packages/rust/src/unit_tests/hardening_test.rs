@@ -81,6 +81,39 @@ fn span_7c15_nesting_beyond_depth_limit_is_rejected() {
     );
 }
 
+/// Why: `parse_skp_streaming` walks the same untrusted `7C15` spans as
+/// `parse_skp`; a 5,000-level container chain must return a parse error
+/// instead of recursing past `MAX_TLV_DEPTH` or overflowing the Windows
+/// 1 MiB main-thread stack.
+#[test]
+fn streaming_7c15_nesting_beyond_depth_limit_is_rejected() {
+    use openskp::{Definition, EntityId, ModelHeader, ParseOptions, SkpParseError, SkpVisitor};
+    struct Noop;
+    impl SkpVisitor for Noop {
+        fn on_header(&mut self, _header: ModelHeader) -> Result<(), SkpParseError> {
+            Ok(())
+        }
+        fn on_definition(
+            &mut self,
+            _id: EntityId,
+            _definition: Definition,
+        ) -> Result<(), SkpParseError> {
+            Ok(())
+        }
+        fn on_root(&mut self, _root: Definition) -> Result<(), SkpParseError> {
+            Ok(())
+        }
+    }
+    let def = model_tlv(0x157c, &nested_containers(5_000));
+    let model_dat = model_tlv(0x01f9, &model_tlv(0x1770, &model_tlv(0x1771, &def)));
+    let skp = vff_with_model_dat(&model_dat);
+    let result = openskp::parse_skp_streaming(&skp, &ParseOptions::default(), &mut Noop);
+    assert!(
+        result.is_err(),
+        "7C15 nesting past MAX_TLV_DEPTH must be rejected by the streaming span walk"
+    );
+}
+
 /// Why: a `7C15` record whose declared u32 length is truncated or u32::MAX
 /// must be rejected by the span constructor instead of wrapping an index on
 /// 32-bit wasm32, and an end-to-end parse of such a model.dat must not panic or

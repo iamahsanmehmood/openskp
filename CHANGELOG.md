@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `packages/python/src/openskp/legacy.py`, `packages/rust/src/legacy/pages.rs`: files saved by SketchUp 2017 lost all their scenes when these carry every bit of `PAGE_USE_ALL` (`0xFFF`), as the ones Enscape makes do. Bits `0x400` and `0x800` are now accepted (they add no section), and the pid bytes are read although the file declares schema 12 for `CViewPage` and 1 for `CSkpStyle`.
 
+### Added — Rust: streaming definition visitor API (#950)
+
+- `parse_skp_streaming` / `SkpVisitor` / `ModelHeader`: streams each `7C15` component definition (and the root definition) from annotation-free 2021+ VFF files, materialising and dropping one `Definition` at a time. Classic MFC files (SketchUp 3–2020) and VFF files containing `5BCC` dimension or `55F0` text annotations still use the buffered `SkpModel` path, then deliver the same values to the visitor.
+
 ### Changed — Rust: compact internal LegacyValue to 48 bytes (#950)
 
 - `packages/rust/src/legacy/value.rs`: replaced the flat 888-byte internal `LegacyValue` struct with a 48-byte `enum` on 64-bit. The common mesh kinds (`Vertex`, `Edge`, `EdgeUse`, `Loop`, `Curve`) stay inline and rarer/larger classes keep their fields in a boxed `LegacyRich`, with no public API or behavioural change.
