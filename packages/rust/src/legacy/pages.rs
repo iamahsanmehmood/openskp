@@ -252,11 +252,18 @@ pub fn scan_pages_for_layers(
 // matched to its scene.
 //
 // Bit 0x200 (SUSceneSetUseEnvironment, added in SketchUp 2025) adds no section
-// in classic CViewPage records (#836). A record this reader can't fully read,
-// or flags outside 0x3FF, make read_page_list give up (None) and parse_legacy
-// falls back to scan_pages_for_layers - the same order as Python.
+// in classic CViewPage records (#836).
+// SketchUp 2017 itself saves the 2017 layout (pids, the byte after the
+// thumbnail, the style's pid) while still declaring schema 12 for CViewPage
+// and 1 for CSkpStyle, so those bytes go with the pid, not with the schema.
+// An extension can also set every bit of PAGE_USE_ALL (0xFFF); 0x400 and
+// 0x800 add no section either.
+// A record this reader can't fully read, or flags outside 0xFFF, make
+// read_page_list give up (None) and parse_legacy falls back to
+// scan_pages_for_layers - the same order as Python.
 
-const PAGE_KNOWN_FLAGS: u32 = 0x3FF;
+const PAGE_KNOWN_FLAGS: u32 = 0x3FF; // what scan_pages_for_layers passes on as capture flags
+const PAGE_RECORD_FLAGS: u32 = 0xFFF; // what a whole record may carry
 const PAGE_AXES_LEN: usize = 108;
 const PAGE_TRAILER_LEN: usize = 22;
 const SHADOW_INFO_FIXED_LEN: usize = 62; // after the city and country strings
@@ -402,14 +409,14 @@ fn read_page_camera(r: &mut R, page: &mut RawPage) -> Result<()> {
     Ok(())
 }
 
-// A CSkpStyle object's body: no attributes, a pid (schema 2+ in 2017+), GUID,
-// a string, u32, name, description, then its options - each a u32 key and a
+// A CSkpStyle object's body: no attributes, a pid (2017+), GUID, a string,
+// u32, name, description, then its options - each a u32 key and a
 // u32 count of (u32 type, value) pairs.
-fn skip_page_style(r: &mut R, schema: i32, has_pid: bool) -> Result<()> {
+fn skip_page_style(r: &mut R, has_pid: bool) -> Result<()> {
     if r.u16()? != 0 {
         return Err(page_error("style with attributes"));
     }
-    if schema >= 2 && has_pid {
+    if has_pid {
         skip_page_pid(r)?;
     }
     r.skip(16)?;
@@ -482,7 +489,7 @@ fn read_page_record(
     r.utf16()?; // description
     let flags = r.u32()?;
     page.capture_flags = Some(flags);
-    if flags & !PAGE_KNOWN_FLAGS != 0 {
+    if flags & !PAGE_RECORD_FLAGS != 0 {
         return Err(page_error("scene capture flags"));
     }
     if layout.compact {
@@ -507,7 +514,7 @@ fn read_page_record(
             classes.object(r, kind, slot, "CDib")?;
             read_dib_body(r)?;
         }
-        if schema >= 13 {
+        if schema >= 13 || has_pid {
             r.u8()?;
         }
     }
@@ -527,8 +534,8 @@ fn read_page_record(
         )?;
         let (kind, slot) = read_page_tag(r)?;
         if kind == PageTag::Decl || kind == PageTag::ClassRef {
-            let style_schema = classes.object(r, kind, slot, "CSkpStyle")?;
-            skip_page_style(r, style_schema, has_pid)?;
+            classes.object(r, kind, slot, "CSkpStyle")?;
+            skip_page_style(r, has_pid)?;
         }
     }
     if flags & 0x04 != 0 {

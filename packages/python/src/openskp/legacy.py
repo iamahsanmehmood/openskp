@@ -1480,11 +1480,17 @@ def _scan_pages(data: bytes, ar) -> list:
 # with no PNG after it. SketchUp 2025 saving down to a classic version (e.g.
 # VERSION_2017) also sets bit 0x200 (SUSceneSetUseEnvironment, added in 2025)
 # with no extra section in classic CViewPage records, and writes schema 15 in
-# the full (non-compact) layout with thumbnails (#836). A record it can't
-# fully read, or flags outside 0x3FF, make _read_page_list give up, and the
-# narrow _scan_pages above takes over.
+# the full (non-compact) layout with thumbnails (#836).
+# SketchUp 2017 itself saves the 2017 layout (pids, the byte after the
+# thumbnail, the style's pid) while still declaring schema 12 for CViewPage
+# and 1 for CSkpStyle, so those bytes go with the pid, not with the schema.
+# An extension can also set every bit of PAGE_USE_ALL (0xFFF); 0x400 and
+# 0x800 add no section either.
+# A record it can't fully read, or flags outside 0xFFF, make _read_page_list
+# give up, and the narrow _scan_pages above takes over.
 _PAGE_DECL_RE = re.compile(rb'\xff\xff(\x0c|\x0d|\x0f)\x00\x09\x00CViewPage')
-_PAGE_KNOWN_FLAGS = 0x3FF
+_PAGE_KNOWN_FLAGS = 0x3FF       # what _scan_pages passes on as capture flags
+_PAGE_RECORD_FLAGS = 0xFFF      # what a whole record may carry
 # The rendering options' length by SketchUp major version, measured on the
 # model-level copy of the same block in every fixture from 2014 to 2020
 # (and in the 2020 scene); other versions aren't known, so give up there.
@@ -1564,13 +1570,13 @@ def _read_page_camera(r):
             'parallel': perspective == 0, 'ortho_height': ortho_height}
 
 
-def _skip_style(r, schema, has_pid):
-    """A CSkpStyle object's body: no attributes, a pid (schema 2+ in 2017+),
+def _skip_style(r, has_pid):
+    """A CSkpStyle object's body: no attributes, a pid (2017+),
     GUID, a string, u32, name, description, then its options - each a u32 key
     and a u32 count of (u32 type, value) pairs."""
     if r.u16() != 0:
         raise LegacyParseError(f"style with attributes {r.ctx()}")
-    if schema >= 2 and has_pid:
+    if has_pid:
         _skip_pid(r)
     r.raw(16)
     r.utf16()
@@ -1614,7 +1620,7 @@ def _read_page_record(r, classes, ver, forced=None):
     page = {'name': r.utf16(), 'hidden_layer_ids': [], 'hidden_entity_ids': []}
     r.utf16()                                     # description
     flags = page['capture_flags'] = r.u32()
-    if flags & ~_PAGE_KNOWN_FLAGS:
+    if flags & ~_PAGE_RECORD_FLAGS:
         raise LegacyParseError(f"scene capture flags {flags:#x} {r.ctx()}")
     if compact:
         # saved through SketchUp's C API: the camera is there when its flag
@@ -1634,7 +1640,7 @@ def _read_page_record(r, classes, ver, forced=None):
         if kind in ('decl', 'class'):
             classes.object(r, kind, slot, 'CDib')
             _read_dib(None, r)
-        if schema >= 13:
+        if schema >= 13 or has_pid:
             r.u8()
     if flags & 0x02:
         if ver not in _RENDERING_OPTIONS_LEN:
@@ -1642,7 +1648,8 @@ def _read_page_record(r, classes, ver, forced=None):
         r.raw(_RENDERING_OPTIONS_LEN[ver] + ((3 if has_pid else 2) if compact else 0))
         kind, slot = _read_tag(r)
         if kind in ('decl', 'class'):
-            _skip_style(r, classes.object(r, kind, slot, 'CSkpStyle'), has_pid)
+            classes.object(r, kind, slot, 'CSkpStyle')
+            _skip_style(r, has_pid)
     if flags & 0x04:
         r.raw(3 if has_pid else 2)
         r.u32()                                   # time

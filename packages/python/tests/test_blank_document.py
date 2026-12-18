@@ -152,12 +152,12 @@ def test_built_blank_document_reads_back_in_classic_reader(tmp_path):
     assert saved_probe.u32() == 3
     assert saved_probe.utf16() == "OpenSKP Default"
     assert saved_probe.utf16() == "Plain white background with neutral front and back face shading."
-    legacy._skip_style(sr, schema=2, has_pid=True)
+    legacy._skip_style(sr, has_pid=True)
     sel_kind, sel_slot = legacy._read_tag(sr)
     assert (sel_kind, sel_slot) == ("obj", 15)
     work_kind, work_cslot = legacy._read_tag(sr)
     assert (work_kind, work_cslot) == ("class", 14)
-    legacy._skip_style(sr, schema=2, has_pid=True)
+    legacy._skip_style(sr, has_pid=True)
     assert sr.u8() == 0   # active_style_changed == False
 
 

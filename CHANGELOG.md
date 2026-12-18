@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python and Rust: scenes of files saved by SketchUp 2017
+
+- `packages/python/src/openskp/legacy.py`, `packages/rust/src/legacy/pages.rs`: files saved by SketchUp 2017 lost all their scenes when these carry every bit of `PAGE_USE_ALL` (`0xFFF`), as the ones Enscape makes do. Bits `0x400` and `0x800` are now accepted (they add no section), and the pid bytes are read although the file declares schema 12 for `CViewPage` and 1 for `CSkpStyle`.
+
 ### Changed — Rust viewer: drop the parsed model before building the scene (#285)
 
 - `packages/rust/viewer/src/lib.rs`: `convert()` now extracts a small `ViewerMetadata` (version, units, stats, layers, camera, pages) from `parse_skp()` and drops the full `SkpModel` before calling `build_scene()`, avoiding holding both the DOM and the baked scene at the same time. `load()` releases the previous `OUTPUT` before parsing the next file, and `pack()` consumes the `Scene`, copying each texture / primitive and freeing its vectors as it goes, and writing loose-edge lines straight into the binary blob instead of through a temporary `Vec<f32>`. On `wasm32` this reduced measured linear-memory high-water marks from `e853025`: 216.99 -> 129.11 MB (-40.5 %, `coedge_orientation_regression.skp`), 40.96 -> 27.79 MB (-32.2 %, `gondola_v20.skp`), 4.06 -> 3.60 MB (-11.3 %, `capilla_quiroz_v17.skp`).

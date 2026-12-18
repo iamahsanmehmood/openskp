@@ -130,6 +130,72 @@ fn add_scene_round_trips_cameras_hidden_layers_and_selection() {
     assert!(both_scene.hidden_layers.is_empty());
 }
 
+fn replace_once(data: &mut [u8], old: &[u8], new: &[u8]) {
+    assert_eq!(old.len(), new.len());
+    let hits: Vec<usize> = data
+        .windows(old.len())
+        .enumerate()
+        .filter(|(_, w)| *w == old)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(hits.len(), 1);
+    data[hits[0]..hits[0] + new.len()].copy_from_slice(new);
+}
+
+// SketchUp 2017 writes the layout the writer does, but declares schema 12 for
+// CViewPage and 1 for CSkpStyle; scenes an extension made carry every bit of
+// PAGE_USE_ALL (ingelibre/ingetrazo#1951).
+#[test]
+fn scenes_saved_by_sketchup_2017_itself_are_read() {
+    let (mut b, roof, plan) = two_layer_model();
+    for (name, eye, hidden) in [
+        ("Front", [-200.0, -400.0, 150.0], plan),
+        ("Back", [0.0, -500.0, 300.0], roof),
+    ] {
+        b.add_scene(
+            name,
+            eye,
+            [50.0, 50.0, 0.0],
+            &SceneOptions {
+                hidden_layers: vec![hidden],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let mut data = b.to_bytes().unwrap();
+    replace_once(
+        &mut data,
+        b"\xff\xff\x0d\x00\x09\x00CViewPage",
+        b"\xff\xff\x0c\x00\x09\x00CViewPage",
+    );
+    replace_once(
+        &mut data,
+        b"\xff\xff\x02\x00\x09\x00CSkpStyle",
+        b"\xff\xff\x01\x00\x09\x00CSkpStyle",
+    );
+    for name in ["Front", "Back"] {
+        let mut head = vec![0xff, 0xfe, 0xff, name.len() as u8];
+        head.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+        head.extend([0xff, 0xfe, 0xff, 0x00]);
+        let old = [head.as_slice(), &0x7Fu32.to_le_bytes()].concat();
+        let new = [head.as_slice(), &0xFFFu32.to_le_bytes()].concat();
+        replace_once(&mut data, &old, &new);
+    }
+
+    let model = parse_skp(&data, &ParseOptions::default()).unwrap();
+    assert_eq!(model.pages.len(), 2);
+    let (front, back) = (&model.pages[0], &model.pages[1]);
+    assert_eq!((front.name.as_str(), back.name.as_str()), ("Front", "Back"));
+    assert_eq!(front.eye, Some([-200.0, -400.0, 150.0]));
+    assert_eq!(back.eye, Some([0.0, -500.0, 300.0]));
+    assert_eq!(front.hidden_layers, vec!["Plan"]);
+    assert_eq!(back.hidden_layers, vec!["Roof"]);
+    assert_eq!(front.capture_flags, Some(0xFFF));
+    assert_eq!(back.capture_flags, Some(0xFFF));
+    assert!(front.selected && !back.selected);
+}
+
 #[test]
 fn add_scene_handles_slots_past_short_ref_boundary() {
     let (mut b, roof, plan) = two_layer_model();

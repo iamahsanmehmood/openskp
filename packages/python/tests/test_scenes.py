@@ -263,6 +263,34 @@ def test_vff_selected_scene_is_marked():
     assert [(p["name"], p["selected"]) for p in pages] == [("Plan", False), ("3D", True)]
 
 
+def test_scenes_saved_by_sketchup_2017_itself_are_read(tmp_path):
+    """SketchUp 2017 writes the layout the writer does, but declares schema 12
+    for CViewPage and 1 for CSkpStyle; scenes an extension made carry every
+    bit of PAGE_USE_ALL (ingelibre/ingetrazo#1951)."""
+    builder, roof, plan = _two_layer_model()
+    builder.add_scene("Front", (-200.0, -400.0, 150.0), (50.0, 50.0, 0.0), hidden_layers=[plan])
+    builder.add_scene("Back", (0.0, -500.0, 300.0), (150.0, 50.0, 0.0), hidden_layers=[roof])
+    data = builder.to_bytes()
+    for old, new in (
+        (PAGE_DECL, PAGE_DECL.replace(b"\x0d", b"\x0c", 1)),
+        (STYLE_DECL, STYLE_DECL.replace(b"\x02", b"\x01", 1)),
+    ):
+        assert data.count(old) == 1
+        data = data.replace(old, new)
+    for name in ("Front", "Back"):
+        head = (legacy._STR_MARKER + bytes([len(name)]) + name.encode("utf-16-le")
+                + legacy._STR_MARKER + b"\x00")
+        assert data.count(head + struct.pack("<I", 0x7F)) == 1
+        data = data.replace(head + struct.pack("<I", 0x7F), head + struct.pack("<I", 0xFFF))
+
+    pages = _parse(tmp_path, data).pages
+
+    assert [(p.name, p.eye, p.hidden_layers, p.capture_flags, p.selected) for p in pages] == [
+        ("Front", (-200.0, -400.0, 150.0), ["Plan"], 0xFFF, True),
+        ("Back", (0.0, -500.0, 300.0), ["Roof"], 0xFFF, False),
+    ]
+
+
 # ── reader: schema 12 (SketchUp 2015 and older) ──────────────────────────
 
 def _schema12_record(name, flags, camera_eye, hidden_ids, first):
@@ -322,9 +350,9 @@ def test_read_page_list_without_scenes_is_empty():
 
 
 def test_read_page_list_gives_up_on_unknown_capture_flags():
-    # Bit 0x400 sits above _PAGE_KNOWN_FLAGS (0x3FF, including 0x200 environment).
+    # Bit 0x1000 sits above _PAGE_RECORD_FLAGS (0xFFF, SketchUp's PAGE_USE_ALL).
     data = (bytes(8) + struct.pack("<I", 1)
-            + _schema12_record("Front", 0x421, (10.0, -20.0, 5.0), [5], True) + b"\x00\x00")
+            + _schema12_record("Front", 0x1021, (10.0, -20.0, 5.0), [5], True) + b"\x00\x00")
     ar = legacy._Archive(data, 17)
     ar.r.pos = 0
     assert legacy._read_page_list(data, ar) is None
