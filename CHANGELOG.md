@@ -7,19 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed — Instanced exports leave out hidden groups and components (all 6 languages)
+### Changed — Rust: compact internal LegacyValue to 48 bytes (#950)
 
-- **Changed results:** `instanced_glb.export` / `toInstancedGLB` / `ToInstancedGlb` / `toInstancedGlb` /
-  `to_instanced_glb` (and `openskp convert --instanced`), Fragments export (`to_fragments` / `toFragments` /
-  `ToFragments`), and OpenUSD instanced export (`to_usda` / `to_usda_instanced`) now leave out hidden
-  `InstancedNode` placements (`hidden == true`) and everything below them by default, matching flat
-  `build_scene()` / GLB export. Meshes, prototypes, materials, and textures used only by hidden nodes are no
-  longer written to the output file. Files without hidden placements stay byte-for-byte identical, and
-  `build_instanced_scene()` itself stays unchanged (still carrying every node with its `hidden` flag).
-- Pass `include_hidden=True` (Python, C++ `InstancedGlbOptions::include_hidden` / `to_fragments(..., include_hidden=true)`,
-  Rust `InstancedGlbOptions::with_include_hidden(true)` / `FragmentsExportOptions::with_include_hidden(true)` /
-  `UsdOptions { include_hidden: true, .. }`), `includeHidden: true` (TypeScript, Dart), or
-  `IncludeHidden = true` / `includeHidden: true` (.NET) to keep the previous output with hidden placements included.
+- `packages/rust/src/legacy/value.rs`: replaced the flat 888-byte internal `LegacyValue` struct with a 48-byte `enum` on 64-bit. The common mesh kinds (`Vertex`, `Edge`, `EdgeUse`, `Loop`, `Curve`) stay inline and rarer/larger classes keep their fields in a boxed `LegacyRich`, with no public API or behavioural change.
 
 ### Added — Dart: complete SketchUp 2021+ (VFF) writer, VFF reader parity, and 5-way VFF parity CI (#285)
 
@@ -90,6 +80,20 @@ Python's output on the 125 sample files of the repository.
 
 - `cargo add openskp`. 1.11.0 is its first version there; it is the same code as the other 1.11.0 packages.
   Versions 0.1 to 0.5 of that crate name were a different project, now called skpwright.
+
+### Changed — Instanced exports leave out hidden groups and components (all 6 languages)
+
+- **Changed results:** `instanced_glb.export` / `toInstancedGLB` / `ToInstancedGlb` / `toInstancedGlb` /
+  `to_instanced_glb` (and `openskp convert --instanced`), Fragments export (`to_fragments` / `toFragments` /
+  `ToFragments`), and OpenUSD instanced export (`to_usda` / `to_usda_instanced`) now leave out hidden
+  `InstancedNode` placements (`hidden == true`) and everything below them by default, matching flat
+  `build_scene()` / GLB export. Meshes, prototypes, materials, and textures used only by hidden nodes are no
+  longer written to the output file. Files without hidden placements stay byte-for-byte identical, and
+  `build_instanced_scene()` itself stays unchanged (still carrying every node with its `hidden` flag).
+- Pass `include_hidden=True` (Python, C++ `InstancedGlbOptions::include_hidden` / `to_fragments(..., include_hidden=true)`,
+  Rust `InstancedGlbOptions::with_include_hidden(true)` / `FragmentsExportOptions::with_include_hidden(true)` /
+  `UsdOptions { include_hidden: true, .. }`), `includeHidden: true` (TypeScript, Dart), or
+  `IncludeHidden = true` / `includeHidden: true` (.NET) to keep the previous output with hidden placements included.
 
 ## [1.11.0] — 2026-12-16 — all 5 languages
 
