@@ -332,8 +332,11 @@ gltf::Model make_model(const InstancedScene& scene, const InstancedGlbOptions& o
       const auto normal_accessor = add_accessor(model, normal_view, source.normals.size() / 3,
                                                 TINYGLTF_COMPONENT_TYPE_FLOAT, TINYGLTF_TYPE_VEC3);
 
+      // glTF's V runs down the image, SketchUp's up.
+      std::vector<float> uvs = source.uvs;
+      for (std::size_t i = 1; i < uvs.size(); i += 2) uvs[i] = 1.0f - uvs[i];
       const auto uv_offset = append_values(
-          binary, source.uvs, [](ByteBuffer& bytes, float value) { append_f32(bytes, value); });
+          binary, uvs, [](ByteBuffer& bytes, float value) { append_f32(bytes, value); });
       const auto uv_view =
           add_view(model, uv_offset, source.uvs.size() * 4, TINYGLTF_TARGET_ARRAY_BUFFER);
       const auto uv_accessor = add_accessor(model, uv_view, source.uvs.size() / 2,

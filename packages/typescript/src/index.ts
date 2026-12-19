@@ -43,7 +43,7 @@ import {
   assignVffAnnotations,
   RawDimension,
 } from './pages-dimensions';
-import { encodeIndices } from './gltf-indices';
+import { encodeIndices, glbUvs } from './gltf-indices';
 import { createGlb } from './instanced-glb';
 import { buildInstancedSceneFromParsed, InstancedScene } from './instanced';
 import { extractThumbnail, SkpThumbnail } from './thumbnail';
@@ -774,7 +774,7 @@ export function toGLB(scene: SkpScene, options?: GlbOptions): Uint8Array {
     byteOffset += prim.normals.byteLength;
 
     const uvByteOffset = byteOffset;
-    binaryBuffer.set(new Uint8Array(prim.uvs.buffer, prim.uvs.byteOffset, prim.uvs.byteLength), uvByteOffset);
+    binaryBuffer.set(new Uint8Array(glbUvs(prim.uvs).buffer), uvByteOffset);
     byteOffset += prim.uvs.byteLength;
 
     const encoded = encodedIndices[primIndex];

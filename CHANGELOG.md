@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `packages/rust/src/legacy/value.rs`: replaced the flat 888-byte internal `LegacyValue` struct with a 48-byte `enum` on 64-bit. The common mesh kinds (`Vertex`, `Edge`, `EdgeUse`, `Loop`, `Curve`) stay inline and rarer/larger classes keep their fields in a boxed `LegacyRich`, with no public API or behavioural change.
 
+### Fixed — GLB textures were upside down in TypeScript, .NET, Dart, Rust and C++ (#954)
+
+- **Changed results:** the GLB writers (`toGLB` / `toInstancedGLB`, `ToGlb` / `ToInstancedGlb`, `toGlb` / `toInstancedGlb`, `to_glb` / `to_instanced_glb`, `to_glb` / `to_instanced_glb` in C++) now write `TEXCOORD_0` as `(u, 1 - v)`. glTF's V runs down from the image's top-left corner and SketchUp's runs up, so textures were shown upside down in glTF viewers. Python's GLB export, which goes through trimesh, already did this, and the scenes themselves (`uvs`) are unchanged in every language.
+
 ### Added — Dart: complete SketchUp 2021+ (VFF) writer, VFF reader parity, and 5-way VFF parity CI (#285)
 
 - Completed the native SketchUp 2021+ (VFF) writer in Dart (`packages/dart/lib/src/create_vff.dart`, `packages/dart/lib/src/vff_writer/template.dart`, `uv.dart`, `jpeg_average.dart`):

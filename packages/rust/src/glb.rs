@@ -394,7 +394,13 @@ impl GltfBuilder {
         let view = self.add_view(off, normals.len() * 4, Some(TARGET_ARRAY_BUFFER));
         let normal_acc = self.add_accessor(view, normals.len() / 3, COMPONENT_FLOAT, "VEC3", None);
 
-        let off = self.append_f32s(uvs)?;
+        // glTF's V runs down the image, SketchUp's up.
+        let flipped: Vec<f32> = uvs
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| if i % 2 == 1 { 1.0 - v } else { v })
+            .collect();
+        let off = self.append_f32s(&flipped)?;
         let view = self.add_view(off, uvs.len() * 4, Some(TARGET_ARRAY_BUFFER));
         let uv_acc = self.add_accessor(view, uvs.len() / 2, COMPONENT_FLOAT, "VEC2", None);
 

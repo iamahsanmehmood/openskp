@@ -121,7 +121,7 @@ describe('toGLB', () => {
     expect(meshPrimitives.length).toBe(scene.glbPrimitives.length);
 
     // Every primitive must carry TEXCOORD_0, and the decoded values must
-    // exactly match the source GlbPrimitive.uvs that fed the writer - a
+    // exactly match the source GlbPrimitive.uvs that fed the writer (V flipped) - a
     // real round-trip check, not just "some accessor exists."
     for (let i = 0; i < scene.glbPrimitives.length; i++) {
       const prim = scene.glbPrimitives[i];
@@ -133,7 +133,9 @@ describe('toGLB', () => {
       expect(prim.uvs.length).toBe(uvCount * 2);
       const uvView = new DataView(binary.buffer, binary.byteOffset + uvBufferView.byteOffset);
       for (let j = 0; j < prim.uvs.length; j++) {
-        expect(uvView.getFloat32(j * 4, true)).toBeCloseTo(prim.uvs[j], 5);
+        // glTF's V runs down the image, SketchUp's up: V is written as 1 - V.
+        const want = j % 2 === 1 ? 1 - prim.uvs[j] : prim.uvs[j];
+        expect(uvView.getFloat32(j * 4, true)).toBeCloseTo(want, 5);
       }
     }
   });
@@ -356,4 +358,50 @@ describe('toGLB', () => {
       }
     }
   });
+});
+
+describe('GLB texture coordinates (#954)', () => {
+  // A 1 m wall standing on the ground with a default-placed texture: SketchUp
+  // puts the image's bottom edge at the ground. glTF's V runs down from the
+  // image's top-left corner, so the ground corners must get V = 1 and the top
+  // corners V = 0, in both the flat and the instanced GLB.
+  const png = new Uint8Array(
+    fs.readFileSync(path.join(__dirname, '../../python/tests/fixtures/vff_writer/tex.png'))
+  );
+  const builder = create();
+  const tex = builder.addTextureMaterialBytes('Tex', png, { appliedWidth: 39.37, appliedHeight: 39.37 });
+  builder.addFace([[0, 0, 0], [39.37, 0, 0], [39.37, 0, 39.37], [0, 0, 39.37]], { material: tex });
+  const bytes = builder.toBytes();
+
+  function cornerVs(glb: Uint8Array): Array<[number, number]> {
+    const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+    const jsonLength = dv.getUint32(12, true);
+    const json = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + jsonLength)));
+    const bin = 20 + jsonLength + 8;
+    const attrs = json.meshes[0].primitives[0].attributes;
+    const read = (index: number, size: number) => {
+      const acc = json.accessors[index];
+      const view = json.bufferViews[acc.bufferView];
+      const start = bin + (view.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+      return Array.from({ length: acc.count }, (_, k) =>
+        Array.from({ length: size }, (_, c) => dv.getFloat32(start + 4 * (k * size + c), true))
+      );
+    };
+    const positions = read(attrs.POSITION, 3);
+    const uvs = read(attrs.TEXCOORD_0, 2);
+    return positions.map((p, k) => [p[1], uvs[k][1]] as [number, number]); // [height (Y up), V]
+  }
+
+  for (const [name, glb] of [
+    ['toGLB', () => toGLB(buildScene(bytes))],
+    ['toInstancedGLB', () => toInstancedGLB(buildInstancedScene(bytes))],
+  ] as const) {
+    it(`${name} puts the image's bottom edge on the ground`, () => {
+      const corners = cornerVs(glb());
+      expect(corners.length).toBeGreaterThan(0);
+      for (const [height, v] of corners) {
+        expect(v).toBeCloseTo(height < 0.5 ? 1 : 0, 5);
+      }
+    });
+  }
 });

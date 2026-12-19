@@ -100,8 +100,10 @@ Uint8List toInstancedGlb(
       }
 
       final uvByteOffset = byteOffset;
-      for (final v in prim.uvs) {
-        binaryBuffer.setFloat32(byteOffset, v, Endian.little);
+      for (var i = 0; i < prim.uvs.length; i++) {
+        // glTF's V runs down the image, SketchUp's up.
+        final v = prim.uvs[i];
+        binaryBuffer.setFloat32(byteOffset, i.isOdd ? 1.0 - v : v, Endian.little);
         byteOffset += 4;
       }
 
