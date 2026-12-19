@@ -107,6 +107,14 @@ Python's output on the 125 sample files of the repository.
   `UsdOptions { include_hidden: true, .. }`), `includeHidden: true` (TypeScript, Dart), or
   `IncludeHidden = true` / `includeHidden: true` (.NET) to keep the previous output with hidden placements included.
 
+### Fixed — TypeScript: classic files with a radial dimension stopped reading at it (#956)
+
+- `packages/typescript/src/legacy.ts`: a `CDimensionRadial` record ("no reader for class CDimensionRadial") ended the root entity list, so everything after it was lost. The reader now walks the record, including its font and the arc edge SketchUp may write inline. Radial dimensions are not added to `dimensions`. Not yet ported to the other languages.
+
+### Added — TypeScript: `addEdges()` in the classic writer (#957)
+
+- `create()` and component definitions: `addEdges(points, { closed, layer, hiddenEdges, softEdges, smoothEdges })` writes straight edges with no face and no curve. Edges written before a face are reused by it in either direction and keep their layer and flags. Read back with SketchUp's own library. Not yet ported to the other languages.
+
 ## [1.11.0] — 2026-12-16 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.10.0):
