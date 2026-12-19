@@ -229,7 +229,7 @@ namespace OpenSkp
                     byteOffset += prim.Normals.Length * 4;
 
                     var uvByteOffset = byteOffset;
-                    Buffer.BlockCopy(prim.Uvs, 0, binaryBuffer, byteOffset, prim.Uvs.Length * 4);
+                    Buffer.BlockCopy(GlbUv.Flip(prim.Uvs), 0, binaryBuffer, byteOffset, prim.Uvs.Length * 4);
                     byteOffset += prim.Uvs.Length * 4;
 
                     var indByteOffset = byteOffset;

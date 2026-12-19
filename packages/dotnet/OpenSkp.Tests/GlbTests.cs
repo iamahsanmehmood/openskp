@@ -67,6 +67,20 @@ namespace OpenSkp.Tests
         }
 
         [Fact]
+        public void WritesTextureVFromTheTopOfTheImage()
+        {
+            // glTF's V runs down from the image's top-left corner, SketchUp's up (#954).
+            var (json, binary) = ParseGlb(GlbExport.ToGlb(TriangleScene()));
+            var attrs = json.GetProperty("meshes")[0].GetProperty("primitives")[0].GetProperty("attributes");
+            var accessor = json.GetProperty("accessors")[attrs.GetProperty("TEXCOORD_0").GetInt32()];
+            var view = json.GetProperty("bufferViews")[accessor.GetProperty("bufferView").GetInt32()];
+            var offset = view.GetProperty("byteOffset").GetInt32();
+            var written = new float[6];
+            for (var i = 0; i < 6; i++) written[i] = BitConverter.ToSingle(binary, offset + i * 4);
+            Assert.Equal(new float[] { 0, 1, 1, 1, 0, 0 }, written);
+        }
+
+        [Fact]
         public void SerializesSceneAndBinaryData()
         {
             var bytes = GlbExport.ToGlb(TriangleScene());
@@ -187,6 +201,7 @@ namespace OpenSkp.Tests
 
                 // Every primitive must carry TEXCOORD_0, and the decoded
                 // values must exactly match the source GlbPrimitive.Uvs
+                // (with V flipped for glTF)
                 // that fed the writer - a real round-trip check, not
                 // just "some accessor exists."
                 for (var i = 0; i < scene.GlbPrimitives.Count; i++)
@@ -201,7 +216,9 @@ namespace OpenSkp.Tests
                     Assert.Equal(prim.Uvs.Length, uvCount * 2);
                     for (var j = 0; j < prim.Uvs.Length; j++)
                     {
-                        Assert.Equal(prim.Uvs[j], BitConverter.ToSingle(binary, uvOffset + j * 4));
+                        // glTF's V runs down the image, SketchUp's up: V is written as 1 - V.
+                        var want = j % 2 == 1 ? 1f - prim.Uvs[j] : prim.Uvs[j];
+                        Assert.Equal(want, BitConverter.ToSingle(binary, uvOffset + j * 4));
                     }
                 }
             }

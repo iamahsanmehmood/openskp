@@ -62,3 +62,16 @@ export function encodeIndices(indices: Uint32Array): {
     bytesPerIndex: 4,
   };
 }
+
+/**
+ * Texture coordinates as glTF wants them: SketchUp's V runs up the image,
+ * glTF's runs down from the top-left corner, so V becomes 1 - V.
+ */
+export function glbUvs(uvs: Float32Array): Float32Array {
+  const out = new Float32Array(uvs.length);
+  for (let i = 0; i < uvs.length; i += 2) {
+    out[i] = uvs[i];
+    out[i + 1] = 1 - uvs[i + 1];
+  }
+  return out;
+}
