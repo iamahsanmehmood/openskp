@@ -27,7 +27,7 @@ pub mod xml;
 
 pub(crate) use self::build_model::{build_model, build_pages};
 pub(crate) use self::bytes::{read_f64, read_i32, read_u16, read_u32};
-pub(crate) use self::core::full_parse;
+pub(crate) use self::core::{full_parse, stream_parse};
 pub(crate) use self::transforms::{
     fold_scale, multiply_matrices, transform_determinant, transform_normal, transform_point,
 };
