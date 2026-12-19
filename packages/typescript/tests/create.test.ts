@@ -728,6 +728,45 @@ describe('Curved edges', () => {
     expect(() => builder.addArc([0, 0, 0], [0, 0, 1], 10, 0, 0)).toThrow(/must differ/);
   });
 
+  it('addEdges writes separate straight edges without a curve or face', () => {
+    const b = create();
+    const layer = b.addLayer('Outline');
+    b.addEdges(SQUARE, { layer, hiddenEdges: true });
+    const bytes = b.toBytes();
+    const edges = walk(bytes).root.filter(([, name]) => name === 'CEdge');
+    expect(edges).toHaveLength(3);
+    expect(edges.every(([, , e]) => e.curve === null)).toBe(true);
+    const { root } = parseSkp(toBuffer(bytes));
+    expect(root.faces).toHaveLength(0);
+    expect(root.edges.every(e => e.layer === 'Outline' && e.hidden)).toBe(true);
+  });
+
+  it('reuses closed definition edges and preserves their flags when adding a face', () => {
+    const b = create();
+    const panel = b.addComponentDefinition('Panel', def => {
+      def.addEdges(SQUARE, { closed: true, softEdges: true, smoothEdges: true });
+      def.addEdges([SQUARE[1], SQUARE[0]], { hiddenEdges: true });
+      def.addFace(SQUARE);
+    });
+    b.addInstance(panel);
+    const model = parseSkp(toBuffer(b.toBytes()));
+    const def = [...model.definitions.values()].find(d => d.name === 'Panel')!;
+    expect(def.faces).toHaveLength(1);
+    expect(def.edges).toHaveLength(4);
+    expect(def.edges.every(e => e.soft && e.smooth && !e.hidden)).toBe(true);
+  });
+
+  it('rejects invalid edge input before starting root geometry', () => {
+    const b = create();
+    expect(() => b.addEdges([[0, 0, 0]])).toThrow(/at least 2 points/);
+    expect(() => b.addEdges([[0, 0, 0], [0, NaN, 0]])).toThrow(/finite/);
+    expect(() => b.addEdges(SQUARE, { layer: 42 })).toThrow(SkpWriteError);
+    const def = b.addComponentDefinition('Outline', d => d.addEdges(SQUARE));
+    expect(() => def.addEdges(SQUARE)).toThrow(SkpWriteError);
+    b.addInstance(def);
+    expect(parseSkp(toBuffer(b.toBytes())).root.instances).toHaveLength(1);
+  });
+
   it('addPolyline self-parses as an open chain, closed=true connects the loop', () => {
     const open = create();
     open.addPolyline([[0, 0, 0], [10, 10, 0], [20, 0, 0], [30, 10, 0]]);

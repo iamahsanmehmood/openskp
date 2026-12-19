@@ -451,12 +451,18 @@ generations — with zero bundled `.skp` templates or native SDK dependencies:
   file in code (`buildBlankV17()`), readable in SketchUp 2017 and every newer
   release, verified byte-identical to C++ and Python in CI.
 - **`createVff()`** builds a **SketchUp 2021+ (`{25.0.571}`)** modern VFF
-  (ZIP + TLV) file in code (`buildBlankVff()`), supporting the same model-building
+  (ZIP + TLV) file in code (`buildBlankVff()`), supporting a similar model-building
   API (`addScene()` with `hiddenLayers` included) plus `setCamera()`, built-in PNG and
   JPEG textured-material average colour decoding, section-plane `name`/`symbol`/`active`,
   extending an existing VFF `.skp` template (`createVff(template)`), and VFF
   header integrity verification (`checkIntegrity()`), verified entry-by-entry
   byte-identical to Python's `create_vff()` and validated against `SketchUpAPI`.
+
+`create()` and its component definitions support `addEdges(points, options)` for
+independent straight edges. Use `{ closed: true }` to connect the last point to
+the first. To control individual face boundaries, call `addEdges` before
+`addFace`. Reused edges keep their original layer and hidden, soft and smooth
+flags. Use `addPolyline` when the segments should form a SketchUp curve.
 
 `openExisting()` loads an *existing* classic-format file and rebuilds it as a
 new classic builder, so more geometry can be added before saving. See
