@@ -419,3 +419,13 @@ fn attribute_values_round_trip_through_a_written_classic_file_with_their_types()
     let layer_id = face.layer_id.expect("face layer id");
     assert_eq!(parsed.layer_id_to_name[&layer_id], "Roof");
 }
+
+/// Why: the classic slot table retains one `LegacyValue` per entity for the
+/// whole walk; keeping the common mesh variants inline in a 48-byte enum
+/// (with rare/large payloads behind `LegacyRich`) is what lets 50k-face
+/// SketchUp 3-2020 files fit the 256 MiB wasm32 sandbox.
+#[test]
+fn legacy_value_stays_compact() {
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(std::mem::size_of::<openskp::legacy::LegacyValue>(), 48);
+}

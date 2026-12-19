@@ -189,8 +189,7 @@ fn a_free_label_reads_no_paths() {
         .v
         .as_ref()
         .unwrap()
-        .annotation_text
-        .as_ref()
+        .annotation_text()
         .unwrap()
         .geometry;
     assert_eq!(geom.point, Some([1.0, 2.0, 3.0]));
@@ -211,8 +210,7 @@ fn a_vertex_anchored_label_resolves_only_without_extra_or_instance_paths() {
         .v
         .as_ref()
         .unwrap()
-        .annotation_text
-        .as_ref()
+        .annotation_text()
         .unwrap()
         .vertex;
     assert_eq!(v1, Some(9));
@@ -229,8 +227,7 @@ fn a_vertex_anchored_label_resolves_only_without_extra_or_instance_paths() {
         .v
         .as_ref()
         .unwrap()
-        .annotation_text
-        .as_ref()
+        .annotation_text()
         .unwrap()
         .vertex;
     assert_eq!(v2, None);
@@ -266,8 +263,7 @@ fn unanchored_vertex_scan_respects_label_bounds() {
         .v
         .as_ref()
         .unwrap()
-        .annotation_text
-        .as_ref()
+        .annotation_text()
         .unwrap();
     assert_eq!(txt.vertex, None);
     assert_eq!(txt.geometry.label_point, Some([crafted_x, 5.0, 6.0]));
