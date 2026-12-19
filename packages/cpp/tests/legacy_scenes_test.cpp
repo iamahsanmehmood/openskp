@@ -85,7 +85,22 @@ void ExpectTheThreeClassicScenes(const SkpModel& model) {
 }
 
 TEST(LegacyScenes, TheSelectedSceneIsMarked) {
-  ExpectTheThreeClassicScenes(SkpFile::open(test::fixture("classic_scenes_2018.skp")).parse());
+  const auto skp = SkpFile::open(test::fixture("classic_scenes_2018.skp"));
+  const auto model = skp.parse();
+  ExpectTheThreeClassicScenes(model);
+  EXPECT_EQ(model.unread_root_entities, 0u);
+  EXPECT_EQ(model.root().faces.size(), 6u);
+  EXPECT_EQ(model.root().edges.size(), 12u);
+  ASSERT_EQ(model.root().construction_lines.size(), 1u);
+  const auto& gl = model.root().construction_lines[0];
+  EXPECT_EQ(gl.point, (Vec3{0.0, 0.0, 0.0}));
+  EXPECT_EQ(gl.direction, (Vec3{1.0, 0.0, 0.0}));
+  ASSERT_TRUE(gl.start.has_value());
+  ASSERT_TRUE(gl.end.has_value());
+  EXPECT_EQ(*gl.start, (Vec3{0.0, 0.0, 0.0}));
+  EXPECT_EQ(*gl.end, (Vec3{1.0, 0.0, 0.0}));
+  EXPECT_EQ(skp.build_scene().unread_root_entities, 0u);
+  EXPECT_EQ(skp.build_instanced_scene().unread_root_entities, 0u);
 }
 
 // SketchUp 2018 itself declares the scene class with schema 12 and writes the records as

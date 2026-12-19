@@ -1492,7 +1492,8 @@ namespace OpenSkp
                 }
                 s = slot;
             }
-            // optional u32 between the dib and the 2 x f64 applied size
+            // Defensive check for any trailing u32 before the 2 x f64 applied size
+            // (JPEG CDib's trailing quality u32 is now consumed in ReadDib).
             int marker = LegacyBytes.FindBytes(r.Data, LegacyBytes.StrMarker, r.Pos, r.Pos + 28);
             if (marker - r.Pos == 20)
             {
@@ -1576,6 +1577,15 @@ namespace OpenSkp
                 throw new LegacyParseError($"implausible dib length {length} {r.Ctx()}");
             }
             var data = r.Raw((int)length);
+            // SketchUp 6+ (CDib schema 3, FirstDibObject) appends a trailing u32
+            // JPEG quality value (e.g. 90 = 0x5a, 70 = 0x46) to JPEG CDib payloads
+            // (subtype 1) wherever CDib appears — both textured materials and
+            // CThumbnail / CViewPage thumbnails. SketchUp 3-5 omit it, as do PNG (4),
+            // TIFF (3) and TGA (7) payloads in every version.
+            if (subtype == 1 && ar.Ver >= FirstDibObject)
+            {
+                r.U32();
+            }
             return new DibRec { Subtype = subtype, Data = data };
         }
 
