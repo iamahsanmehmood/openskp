@@ -1975,6 +1975,18 @@ class ArchiveWriter {
     return newEntities;
   }
 
+  /** Write independent edges without assigning a curve to the chain. */
+  writeEdges(
+    points: readonly Point3[], vertexSlots: Map<string, number>, edgeRegistry: Map<string, [number, number]>,
+    options: AddPolylineOptions
+  ): number {
+    const [, , newEntities] = this.writeEdgeChain(
+      points, vertexSlots, edgeRegistry, options.closed ?? false,
+      options.hiddenEdges, options.softEdges, options.smoothEdges, undefined, undefined, options.layer
+    );
+    return newEntities;
+  }
+
   /** Write a freeform polyline curve - a chain of straight CEdge records
    * connecting `points` in order, all sharing one CCurve grouping, no
    * face. Returns how many new root-entity-list slots were consumed. */
@@ -2787,6 +2799,18 @@ export class ComponentDefinitionBuilder {
       points, this.vertexSlots, this.edgeRegistry, curveParams,
       options.hiddenEdges ?? false, options.softEdges ?? false, options.smoothEdges ?? false
     );
+  }
+
+  /** Join consecutive points without creating a curve. Existing edges keep their flags and layer. */
+  addEdges(points: readonly Point3[], options: AddPolylineOptions = {}): void {
+    this.checkWritable('edges');
+    this._skp._checkLayerHandle(options.layer);
+    const pts = finitePoints(points, 'edge');
+    if (pts.length < 2) throw new SkpWriteError('edges need at least 2 points');
+    const added = this._skp._definitionWriter().writeEdges(
+      pts, this.vertexSlots, this.edgeRegistry, options
+    );
+    this.newEntityCount += added;
   }
 
   addPolyline(points: readonly Point3[], options: AddPolylineOptions = {}): void {
@@ -3669,6 +3693,19 @@ export class SkpBuilder {
       options.hiddenEdges ?? false, options.softEdges ?? false, options.smoothEdges ?? false
     );
     this.faceCount += 1; // reuses the "at least one root entity" check in toBytes
+  }
+
+  /** Join consecutive points without creating a curve. Existing edges keep their flags and layer. */
+  addEdges(points: readonly Point3[], options: AddPolylineOptions = {}): void {
+    this._checkLayerHandle(options.layer);
+    const pts = finitePoints(points, 'edge');
+    if (pts.length < 2) throw new SkpWriteError('edges need at least 2 points');
+    this.ensureGeometryWriter();
+    const added = (this.geometryWriter as ArchiveWriter).writeEdges(
+      pts, this.vertexSlots, this.edgeRegistry, options
+    );
+    this.newEntityCount += added;
+    if (added > 0) this.faceCount += 1; // Allow an edge-only model in toBytes.
   }
 
   /** Add one freeform polyline curve - a chain of straight edges grouped
