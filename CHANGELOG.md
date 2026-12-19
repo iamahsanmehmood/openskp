@@ -115,6 +115,14 @@ Python's output on the 125 sample files of the repository.
 
 - `create()` and component definitions: `addEdges(points, { closed, layer, hiddenEdges, softEdges, smoothEdges })` writes straight edges with no face and no curve. Edges written before a face are reused by it in either direction and keep their layer and flags. Read back with SketchUp's own library. Not yet ported to the other languages.
 
+### Fixed — TypeScript: classic definitions ending in a construction line (#961)
+
+- `packages/typescript/src/legacy.ts`: when a component definition's last entity was a construction line, its relationship count could be taken for padding after the guide, and the file failed with "definition list misaligned". The reader now checks for a relationship list before guessing the next tag. Not yet ported to the other languages.
+
+### Fixed — TypeScript: classic layers whose colour material has attributes (#962)
+
+- `packages/typescript/src/legacy.ts`: a layer's colour material can carry its own attribute dictionary, and the reader then failed with "expected a string record". It now reads the layer's hidden flag and the material's attribute container and ID exactly, instead of scanning up to eight bytes for the material's name. Not yet ported to the other languages.
+
 ## [1.11.0] — 2026-12-16 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.10.0):
