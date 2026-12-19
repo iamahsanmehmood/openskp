@@ -1562,6 +1562,22 @@ function strictNextTag(ar: Archive, data: Uint8Array, at: number, allowNull = tr
   return false;
 }
 
+/** A final guide can precede the definition's relationship count. Its first
+ * class tag is four bytes past the count, not the end of the guide. */
+function startsRelationshipList(ar: Archive, data: Uint8Array, at: number): boolean {
+  if (at + 6 > data.length) return false;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = view.getUint32(at, true);
+  if (count === 0 || count > 100_000) return false;
+  const tag = view.getUint16(at + 4, true);
+  if (tag === 0xffff) {
+    return at + 10 <= data.length && view.getUint16(at + 8, true) === 13 &&
+      matchesAscii(data, at + 10, 'CRelationship');
+  }
+  const slot = ar.classSlot.get('CRelationship');
+  return slot !== undefined && tag === (0x8000 | slot);
+}
+
 function readConstructionLine(ar: Archive, r: R): any {
   preamble(ar, r);
   const db = drawbase(ar, r);
@@ -1593,7 +1609,8 @@ function readConstructionLine(ar: Archive, r: R): any {
   if (k === null) {
     const dflt = ar.ver === 17 ? 7 : 4;
     const order = [dflt, ...[0, 4, 7].filter((c) => c !== dflt)];
-    // Strong tags first (escape / known class / class definition). A
+    k = order.find(cand => startsRelationshipList(ar, r.data, r.pos + cand)) ?? null;
+    // Otherwise try strong tags (escape / known class / class definition). A
     // following entity at +4 or +7 is unambiguous. The weak (null) pass is
     // the last-in-list case: a construction line that is the last entity in
     // a CComponentDefinition is followed by nrel=0, which looks like a null
@@ -1601,12 +1618,7 @@ function readConstructionLine(ar: Archive, r: R): any {
     // there swallows three bytes of the definition tail and caches 7 for
     // every later guide in the file; the writer uses a 4-byte trailer, so
     // the weak pass prefers 4.
-    for (const cand of order) {
-      if (strictNextTag(ar, r.data, r.pos + cand, false)) {
-        k = cand;
-        break;
-      }
-    }
+    k ??= order.find(cand => strictNextTag(ar, r.data, r.pos + cand, false)) ?? null;
     if (k === null) {
       for (const cand of [4, 0, 7]) {
         if (strictNextTag(ar, r.data, r.pos + cand, true)) {
