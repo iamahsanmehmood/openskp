@@ -732,7 +732,7 @@ export class Archive {
 
 // ── shared record blocks ─────────────────────────────────────────────────
 
-function preamble(ar: Archive, r: R): { attrs: any; pid: number; attrsSlot: number | null } {
+function preamble(ar: Archive, r: R, pidSlot = ar.currentObjSlot): { attrs: any; pid: number; attrsSlot: number | null } {
   const [attrsSlot, , attrs] = ar.readObject(r, 'CAttributeContainer');
   let pid = 0;
   if (ar.hasPid) {
@@ -743,8 +743,8 @@ function preamble(ar: Archive, r: R): { attrs: any; pid: number; attrsSlot: numb
       }
     }
   }
-  if (pid !== 0 && ar.currentObjSlot !== null && !ar.pids.has(ar.currentObjSlot)) {
-    ar.pids.set(ar.currentObjSlot, pid);
+  if (pid !== 0 && pidSlot !== null && !ar.pids.has(pidSlot)) {
+    ar.pids.set(pidSlot, pid);
   }
   return { attrs, pid, attrsSlot: attrsSlot as number | null };
 }
@@ -1193,10 +1193,11 @@ export function extractLegacyTypedAttributeDictionaries(
 function readLayer(ar: Archive, r: R): any {
   const pre = earlyPreamble(ar, r);
   const name = r.utf16();
-  const mid: number[] = [];
-  while (mid.length < 8 && !bytesEqual(r.peek(3), STR_MARKER)) {
-    mid.push(r.raw(1)[0]); // flags: 3 bytes on v16, 4 on v17+
-  }
+  const hidden = r.u8();
+  // The inline colour material has its own attribute container and persistent
+  // ID. Walk the container so its dictionaries occupy their archive slots.
+  // Its ID does not belong to the enclosing layer.
+  if (ar.ver >= FIRST_V4) preamble(ar, r, null);
   r.utf16(); // internal name ("Layer_<name>")
   const flags = r.u16();
   if (flags & 0x00ff) {
@@ -1210,7 +1211,7 @@ function readLayer(ar: Archive, r: R): any {
     r.raw(4); // trailing u32
     const lineStyle = ar.readClayerLineStyle(r);
     ar.skipClayerParentRef(ar.currentObjSlot);
-    return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: tex.rgba, lineStyle, attrs: pre.attrs };
+    return { k: 'layer', name, hidden, rgba: tex.rgba, lineStyle, attrs: pre.attrs };
   }
   const rgba = r.raw(4);
   r.utf16();
@@ -1218,7 +1219,7 @@ function readLayer(ar: Archive, r: R): any {
   const lineStyle = ar.readClayerLineStyle(r);
   ar.skipClayerColourExt();
   ar.skipClayerParentRef(ar.currentObjSlot);
-  return { k: 'layer', name, hidden: mid.length ? mid[0] : 0, rgba: Array.from(rgba), lineStyle, attrs: pre.attrs };
+  return { k: 'layer', name, hidden, rgba: Array.from(rgba), lineStyle, attrs: pre.attrs };
 }
 
 /** A tag's line style (SketchUp 2019 and 2020, "Dash", "Solid Basic", ...).
