@@ -45,6 +45,7 @@ import {
 import { EdgeFlagStore } from './edge-flags';
 import { DefaultVertexStore, type VertexStore } from './vertex-store';
 import { DefaultEdgeStore, type EdgeStore } from './edge-store';
+import { classicRenderingOptions } from './rendering-options';
 import { Material, Texture, ParsedRawData, Style, ViewCamera } from './model';
 import { SkpParseError } from './errors';
 import { ParseOptions, PROGRESS_INTERVAL, emitLog, emitProgress } from './observability';
@@ -3260,11 +3261,11 @@ function cameraEndOffset(data: Uint8Array, ver: number): number | null {
  * the model's first `CCamera` record (SketchUp 4..2020), or `null`. */
 function modelFaceColors(
   data: Uint8Array,
+  camEnd: number | null,
   ver: number
 ): [[number, number, number], [number, number, number]] | null {
   const distance = faceColorsDistanceAfterCamera(ver);
   if (distance === null) return null;
-  const camEnd = cameraEndOffset(data, ver);
   if (camEnd === null || distance > data.length - camEnd) return null;
   const at = camEnd + distance;
   if (8 > data.length - at || data[at + 3] !== 0xff || data[at + 7] !== 0xff) {
@@ -3276,10 +3277,9 @@ function modelFaceColors(
   ];
 }
 
-function modelColorByTag(data: Uint8Array, ver: number): boolean {
+function modelColorByTag(data: Uint8Array, camEnd: number | null, ver: number): boolean {
   const distance = colorByTagDistanceAfterCamera(ver);
   if (distance === null) return false;
-  const camEnd = cameraEndOffset(data, ver);
   if (camEnd === null || distance >= data.length - camEnd) return false;
   const val = data[camEnd + distance];
   return val <= 1 && val === 1;
@@ -4301,15 +4301,16 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
   }
   const styles = readModelStyles(data, tail);
 
+  const camEnd = cameraEndOffset(data, ar.ver);
   let faceColors: [[number, number, number], [number, number, number]] | null;
   try {
-    faceColors = modelFaceColors(data, ar.ver);
+    faceColors = modelFaceColors(data, camEnd, ar.ver);
   } catch {
     faceColors = null;
   }
   let colorByTag: boolean;
   try {
-    colorByTag = modelColorByTag(data, ar.ver);
+    colorByTag = modelColorByTag(data, camEnd, ar.ver);
   } catch {
     colorByTag = false;
   }
@@ -4345,6 +4346,7 @@ export function parseLegacyToRaw(data: Uint8Array, options?: ParseOptions): Pars
     styles,
     faceColors,
     colorByTag,
+    renderingOptions: classicRenderingOptions(data, camEnd, ar.ver),
     modelAttributeDictionaries,
     modelTypedAttributeDictionaries,
     defsDict,

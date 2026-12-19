@@ -1,3 +1,5 @@
+import type { RenderingOptions } from './rendering-options';
+export type { RenderingOptions } from './rendering-options';
 import { foldScale, transformPoint, multiplyMatrices } from './transforms';
 import { TypedAttributeValue } from './blank-document';
 import { extractAttributeDictionaries, isGenericDefinitionName, findNameOverride, stringifyVffAttrValue, summarizeFaceLayers, FaceLayerSummary, ParsedDefinition, VffAttrValue } from './geometry';
@@ -61,6 +63,10 @@ export interface SkpModel {
    * from classic files of SketchUp 4 to 2020; `false` when off or when the
    * file does not give it (SketchUp 3). */
   colorByTag: boolean;
+  /** Current model rendering settings, separate from saved scene styles. */
+  renderingOptions?: RenderingOptions | null;
+  /** Visibility of section planes and cuts, or null if unspecified. */
+  sectionDisplay?: { planes: boolean; cuts: boolean } | null;
   /** The model's unit-system string (e.g. "Millimeter"), read from
    * meta/meta.dat in modern (VFF) files. null for legacy (pre-2021 MFC)
    * files, which carry no equivalent container, or when the tag isn't
@@ -980,6 +986,7 @@ export interface ParsedRawData {
   styles: Style[];
   faceColors?: [[number, number, number], [number, number, number]] | null;
   colorByTag?: boolean;
+  renderingOptions?: RenderingOptions | null;
   modelAttributeDictionaries?: Record<string, Record<string, VffAttrValue>>;
   modelTypedAttributeDictionaries?: ReadonlyArray<[string, Record<string, TypedAttributeValue>]>;
   defsDict: Map<number | string, ParsedDefinition>;
@@ -1077,6 +1084,11 @@ export function buildModelFromParsed(parsed: ParsedRawData): SkpModel {
     faceFrontColor: parsed.faceColors?.[0] ?? null,
     faceBackColor: parsed.faceColors?.[1] ?? null,
     colorByTag: Boolean(parsed.colorByTag),
+    renderingOptions: parsed.renderingOptions ?? null,
+    sectionDisplay: parsed.renderingOptions?.DisplaySectionPlanes !== undefined &&
+      parsed.renderingOptions.DisplaySectionCuts !== undefined
+      ? { planes: parsed.renderingOptions.DisplaySectionPlanes, cuts: parsed.renderingOptions.DisplaySectionCuts }
+      : null,
     attributeDictionaries: modelAttributeDictionaries,
     typedAttributeDictionaries: modelTypedAttributeDictionaries,
     units,

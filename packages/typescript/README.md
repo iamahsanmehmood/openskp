@@ -252,6 +252,23 @@ resolved context if you need to see why a definition produced more than one
 resource. Resource IDs (`mesh_0`, `mesh_1`, …) are stable and deterministic
 for a given file.
 
+### Current rendering settings
+
+For classic (SketchUp 4–2020) and VFF files, `parseSkp()` exposes the model's
+current settings independently of the styles catalog and saved scenes.
+
+```ts
+const model = parseSkp(bytes);
+const mode = model.renderingOptions?.RenderMode;
+const xray = model.renderingOptions?.ModelTransparency;
+const cutsVisible = model.sectionDisplay?.cuts;
+```
+
+`renderingOptions` uses SketchUp option names. Colours are RGBA byte tuples.
+Individual fields can be absent. `sectionDisplay` contains the two booleans
+`planes` and `cuts`. Missing records return `null`, so applications can apply
+their own defaults. Reading these values does not change scene generation.
+
 ### Edge and face visibility
 
 SketchUp does not draw every edge it stores. Three flags suppress an edge:

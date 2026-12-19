@@ -1,3 +1,4 @@
+import { vffRenderingOptions } from './rendering-options';
 import { extractSkpContents, readMetaUnits } from './vff';
 import { iterTopLevelLazy, readU32, parseVarInt, TlvNode } from './parser';
 import { SkpParseError } from './errors';
@@ -363,6 +364,7 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
   const lineStyles = new Map<number, string>();
   let pageNode: TlvNode | null = null;
   let camera: ViewCamera | null = null;
+  let renderingBody: Uint8Array | undefined;
   let currentStyle = { folder: '', workingCopy: '', modified: false };
   let modelAttributeDictionaries: Record<string, Record<string, VffAttrValue>> = {};
 
@@ -434,6 +436,13 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
       if (pageNode === null) {
         pageNode = findPageNode(el);
       }
+      // The model wrapper contains a single 0x733c record. Scene records
+      // use the same inner tag but live under a different wrapper.
+      if (el.tag === 'FB01' && el.payload.length >= 6 &&
+          el.payload[0] === 0x3c && el.payload[1] === 0x73 &&
+          readU32(el.payload, 2) === el.payload.length - 6) {
+        renderingBody = el.payload.subarray(6);
+      }
       if (el.tag === 'FA01') {
         const cam = parseViewCamera(el.payload);
         if (cam !== null) camera = cam;
@@ -476,6 +485,9 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
     s.workingCopy = currentStyle.workingCopy.length > 0 && s.folder === currentStyle.workingCopy;
   }
 
+  const renderingOptions = renderingBody
+    ? vffRenderingOptions(renderingBody, styles.find(s => s.workingCopy) ?? styles.find(s => s.active))
+    : null;
   const layerLineStyles = new Map<string, string>();
   for (const [layerName, sid] of layerStyles.entries()) {
     const lsName = lineStyles.get(sid);
@@ -542,7 +554,8 @@ function parseToRaw(buffer: BinaryInput, options?: ParseOptions): ParsedRawData 
     materialsByFolder,
     styles,
     faceColors: modelFaceColors(modelData),
-    colorByTag: modelColorByTag(modelData),
+    renderingOptions,
+    colorByTag: renderingOptions?.DisplayColorByLayer ?? false,
     modelAttributeDictionaries,
     defsDict,
     unreadRootEntities: 0,
@@ -577,36 +590,6 @@ function modelFaceColors(
     }
   }
   return null;
-}
-
-function modelColorByTag(modelData: Uint8Array): boolean {
-  const view = new DataView(modelData.buffer, modelData.byteOffset, modelData.byteLength);
-  for (let at = 0; at + 12 <= modelData.length; at++) {
-    if (
-      modelData[at] === 0xfb &&
-      modelData[at + 1] === 0x01 &&
-      modelData[at + 6] === 0x3c &&
-      modelData[at + 7] === 0x73
-    ) {
-      const outerLen = view.getUint32(at + 2, true);
-      const innerLen = view.getUint32(at + 8, true);
-      if (outerLen >= 6 && outerLen - 6 === innerLen && at + 12 + innerLen <= modelData.length) {
-        let p = at + 12;
-        const end = p + innerLen;
-        while (p + 6 <= end) {
-          const tag = view.getUint16(p, true);
-          const sz = view.getUint32(p + 2, true);
-          p += 6;
-          if (sz > end - p) break;
-          if (tag === 0x7347 && sz === 1 && modelData[p] <= 1) {
-            return modelData[p] === 1;
-          }
-          p += sz;
-        }
-      }
-    }
-  }
-  return false;
 }
 
 /**
