@@ -1274,7 +1274,7 @@ function textureBlock(
   let dib: any;
   if (ar.ver < FIRST_DIB_OBJECT) {
     s = null;
-    dib = readDib(ar, r);
+    dib = readDibPayload(r);
   } else {
     r.pos -= 1;
     preamble(ar, r);
@@ -1349,6 +1349,14 @@ function readMaterial(ar: Archive, r: R): any {
 }
 
 function readDib(ar: Archive, r: R): any {
+  const dib = readDibPayload(r);
+  // JPEG CDib objects store quality after the image, outside its byte count.
+  // Older inline material images have no object trailer.
+  if (dib.subtype === 1) r.u32();
+  return dib;
+}
+
+function readDibPayload(r: R) {
   const subtype = r.u32();
   const length = r.u32();
   if (length > r.data.length) {
