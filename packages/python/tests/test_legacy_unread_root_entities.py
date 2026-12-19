@@ -23,6 +23,7 @@ FIXTURES = pathlib.Path(__file__).parent / "fixtures"
     [
         "Untitled.skp",
         "capilla_quiroz_v17.skp",
+        "classic_scenes_2018.skp",
         "gondola_v20.skp",
         "legacy_text_arrows_2017.skp",
         "nesting_2017.skp",

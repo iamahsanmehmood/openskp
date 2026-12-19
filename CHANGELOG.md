@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed — Rust: compact internal LegacyValue to 48 bytes (#950)
 
 - `packages/rust/src/legacy/value.rs`: replaced the flat 888-byte internal `LegacyValue` struct with a 48-byte `enum` on 64-bit. The common mesh kinds (`Vertex`, `Edge`, `EdgeUse`, `Loop`, `Curve`) stay inline and rarer/larger classes keep their fields in a boxed `LegacyRich`, with no public API or behavioural change.
+### Fixed — All 6 languages: classic JPEG `CDib` thumbnails
+
+- Classic (pre-2021) SketchUp 6+ `CDib` records carrying JPEG data (`subtype == 1`) append a trailing 4-byte `u32` quality value (for example `90` / `0x5a` or `70` / `0x46`), whereas SketchUp 3–5 and PNG/TIFF/TGA payloads omit it. All six classic readers (Python, TypeScript, .NET, Dart, C++, and Rust) now consume that `u32` inside the `CDib` reader itself (including `CThumbnail` and `CViewPage` thumbnails), rather than only hiding it inside material texture blocks.
+- `classic_scenes_2018.skp` now reads with `unread_root_entities == 0` (6 faces, 12 edges, and 1 guide line matching SketchUp's C API) instead of misreading the leftover `90` as the root entity count (`unread_root_entities == 65`).
 
 ### Changed — Rust viewer: drop the parsed model before building the scene (#285)
 
@@ -768,6 +772,7 @@ Python's output on the 125 sample files of the repository.
   - Optional `models.parquet` table written automatically when `pyarrow` is installed via the new `openskp[parquet]` extra (`parquet = ["pyarrow>=14.0"]`);
   - Isolated one-process-per-file parallel execution with enforced per-file timeouts and deterministic `summary.json` reporting of `unread_root_entities`, reader warnings (`partial_files`), and parse errors or timeouts (`failed_files`), documented in `docs/DATASET.md`.
 - Exposed `SkpModel.name`, `SkpModel.description`, and `Definition.description` on `SkpModel` across 2021+ VFF (`meta/meta.dat` `0x006A`/`0x006B`, `0902` `ModelProperties`, and `7C15 > 7F15`) and classic MFC (`ModelProperties`, file header description, and `CComponentDefinition.description`) files.
+
 ### Changed — all six languages: colorized textures baked in scenes (`build_scene` and `build_instanced_scene`) (#285)
 
 - `build_scene` and `build_instanced_scene` across Python (`openskp.scene`, `openskp.instanced_scene`, `openskp.export.glb`), TypeScript (`src/model.ts`, `src/instanced.ts`, `src/glb-textures.ts`), .NET (`Scene.cs`, `InstancedScene.cs`, `GlbTextures.cs`, `Observability.cs`), Dart (`lib/src/scene.dart`, `lib/src/instanced_scene.dart`, `lib/src/glb_textures.dart`, `lib/src/observability.dart`), C++ (`src/scene.cpp`, `src/instanced_scene.cpp`, `src/glb_textures.cpp`), and Rust (`src/scene_build.rs`, `src/instanced_scene_build.rs`, `src/glb_textures.rs`, `src/observability.rs`) now bake SketchUp's HLS hue-shift (`colorize_type == 0`) and monochrome tint (`colorize_type == 1`) directly into `Scene.textures` and `InstancedScene.textures` once per unique `(texture, colorize_type, target_rgb, avg_color)`, matching `SUTextureGetColorizedImageRep` within `1/255` and reusing the same built-in and optional codecs as GLB export (`Pillow` in Python; `stb_image` + `miniz` + 4:4:4 JPEG in C++; built-in PNG plus optional `SceneOptions.imageCodec` / `SkpParseOptions.ImageCodec` / `ParseOptions.imageCodec` / `ParseOptions::with_image_codec` for JPEG at quality 95 in TypeScript, .NET, Dart, and Rust).
@@ -782,6 +787,7 @@ Python's output on the 125 sample files of the repository.
 - Added `TextEntity.material_id` and `Dimension.material_id` (`material_id` in Python and Rust, `materialId` in TypeScript and Dart, `MaterialId` in .NET) across both classic (pre-2021 MFC `CDrawingElement` material slot) and 2021+ VFF (`07D0 > 07D1` var-int material entity ID) files, matching C++ (#746) and `SUDrawingElementGetMaterial` in `SketchUpAPI`. Each ID resolves through `materials_by_id` (`materialsById` / `MaterialsById` / `material_by_id`) and `Material.id`, and stays unset (`None` / `null`) when the annotation carries no material.
 - Also copied `RawDimension::material_id` onto the 2021+ VFF world-space compatibility list `SkpModel::dimensions` in C++ (`packages/cpp/src/model.cpp`), matching `Definition::dimensions` and the five newly ported readers.
 - **Changed results:** `TextEntity` and `Dimension` records (including `SkpModel.dimensions`) that carry a painted material or SketchUp's default `"*"` annotation material now report its `material_id` across all six languages instead of leaving it unset in Python, TypeScript, .NET, Dart, and Rust (and on `SkpModel::dimensions` in C++).
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: writer options for in-memory textures, dimension text, polyline tags and section planes (#285)
 
 - `add_texture_material_bytes` (`addTextureMaterialBytes` in TypeScript and Dart, `AddTextureMaterialBytes` in .NET) registers a texture material directly from PNG, JPEG, or TIFF bytes in memory across the five classic `.skp` writers (`create()` in Python, TypeScript, .NET, Dart, and Rust — plus PNG and JPEG in Python's 2021+ `create_vff()`), matching C++ (#762, #766) with the same ordering checks and name deduplication as `add_texture_material`. Omitting `filename` stores `name` plus `.png`, `.jpg`, or `.tif` from the image's magic bytes.
@@ -794,6 +800,7 @@ Python's output on the 125 sample files of the repository.
 - `openskp._blank_document_vff.build_blank_vff()` and `openskp.create_vff` (`packages/python/src/openskp/_blank_document_vff.py`, `packages/python/src/openskp/_vff_writer/template.py`) now construct the empty SketchUp 2025 (`{25.0.571}`, model revision `17`, canonical archive `SHA-256 = 4b59a714e863714e5479c9d848cbfc7241f05814f5f6f20e259cfd4653393429`) VFF `.skp` document with OpenSKP's own defaults, matching classic `build_blank_v17()` where shared: no geo-location (`City = ""`, `Country = ""`, `Latitude = 0.0`, `Longitude = 0.0`, `TZOffset = 0.0`, `SUModelIsGeoReferenced == False`, and empty root attribute dictionaries with no `GeoReference`, `temp`, or `GSU_ContributorsInfo`), fixed vernal-equinox shadow time (`2025-03-20T14:00:00Z`, `Light = 75`, `Dark = 35`), perspective start camera derived from integer `3-4-5` and `8-15-17` right triangles (`eye = (90, -120, 80)`, `target = (0, 0, 0)`, `up = (-24/85, 32/85, 15/17)`, `fov = 35°`, `ortho_height = 150` in, `clip = 1..2000` in), `1/10`-scale `0x1585` (`CThumbnail`) definition thumbnail camera (`eye = (9, -12, 8)`, `target = (0, 0, 0)`, `up = (-24/85, 32/85, 15/17)`, `fov = 35°`, `ortho_height = 15` in), `"Verdana"` `10` pt font across `CFontManager`, `CTextStyle`, and `CDimensionStyle`, `"OpenSKP Default"` style (`"Plain white background with neutral front and back face shading."`, pure white `(255, 255, 255)` background, sky and ground off, front face `(242, 242, 242)`, back face `(148, 166, 184)`, `Layer0` `(120, 120, 120)`), decimal inch units (`LengthFormat = 0`, `LengthPrecision = 3`, `AreaPrecision = 3`, `VolumePrecision = 3`), sequential built-in persistent entity IDs `1..16` (`initial_next_id = 17`), empty `meta/meta.dat` saved path and client banner, fixed `2000-01-01T00:00:00Z` blank save timestamp, and deterministic RFC 4122 OID-namespace UUIDv5 identifiers (with random per-file UUIDv4 in `create_vff()` unless `model_guid` or `guid_seed` is passed).
 - Removed `packages/python/tests/fixtures/blank_vff.skp` and replaced its template-comparison tests in `packages/python/tests/test_blank_document_vff.py` with a source-tree guard test and pinned component digests.
 - **Changed results:** 2021+ VFF `.skp` files newly created with `create_vff()` now open with OpenSKP's `35°` perspective start view at `(90, -120, 80)` and the `"OpenSKP Default"` plain white style (`(242, 242, 242)` front / `(148, 166, 184)` back face shading, `(120, 120, 120)` `Layer0` and default new-tag colour, `"Verdana"` `10` pt annotation font, decimal units, empty root attribute dictionaries, and no geo-location) instead of SketchUp's `"Boulder (CO)"` `"[Simple Style]"` template defaults; `create_vff(template=...)` preserves the supplied template's own defaults unchanged.
+
 ### Added — Python, TypeScript, .NET, Dart and Rust: the styles of a classic file (#285)
 
 - `SkpModel.styles` (`Styles` in .NET) is now filled for classic (SketchUp 6–2020) files in Python (`openskp.legacy`), TypeScript (`src/legacy.ts`), .NET (`LegacyStyles.cs`), Dart (`lib/src/legacy_styles.dart`), and Rust (`src/legacy/styles.rs`), matching C++ (#739): `name`, `description`, `items` (`StyleItem` with option `type` and `style.xml`-spelled `value`, including item `2005` Material Transparency), `front_color` and `back_color`, empty `folder`, and the `active`, `working_copy`, and `modified` flags (`[]` on SketchUp 5 and older files without `CSkpStyle` objects).
@@ -807,6 +814,7 @@ Python's output on the 125 sample files of the repository.
 - Python (`create()` and `create_vff()`) now takes the high byte (`value >> 8`) for 16-bit and integer greyscale Pillow modes (`I;16`, `I;16L`, `I;16B`, `I;16N`, and `I`, plus 16-bit PNG `tRNS` transparency) before averaging instead of clipping pixel values above `255` via `convert("RGBA")` / `convert("RGB")`.
 - Fixed C++ test `u8"..."` literals in `packages/cpp/tests/create_test.cpp` and `packages/cpp/tests/dxf_unicode_safety_test.cpp` so `openskp_tests` builds cleanly under both C++17 and C++20 (`char8_t`, including GCC 16's C++20 default and MSVC `/std:c++20`) while keeping the `OpenSkp` library target at C++17.
 - **Changed results:** `Material.color` (`gltf_materials[].pbrMetallicRoughness.baseColorFactor` in `Scene` and `InstancedScene`) on plain textured materials written by `create()` / `open_existing()` now holds the decoded texture's floor-average RGB instead of hardcoded `(255, 255, 255)` whenever that port has a decoder for the image format.
+
 ### Fixed — Python, TypeScript, .NET, Dart and Rust: SketchUp 2018 classic scenes, `Page.selected`, nested-component vertex text labels, and `SkpModel.camera` (#754)
 
 - Classic (pre-2021) scene list reading (`_read_page_list` / `readPageList` / `LegacyPages.ReadPageList` / `read_page_list`) in Python, TypeScript, .NET, Dart, and Rust now tries the layout implied by the `CViewPage` schema and file version first, then the other combinations of `pid` and `compact` (`{true, true}`, `{true, false}`, `{false, true}`, `{false, false}`), taking the first layout that reads every record, ends on the selected-scene ref, and (for a guessed layout) hides only `CLayer` slots — matching C++ (#744) so SketchUp 2018 saves declaring schema 12 in the compact layout return their scenes.
@@ -815,11 +823,13 @@ Python's output on the 125 sample files of the repository.
 - Added `ViewCamera` and `SkpModel.camera` (`camera` / `Camera`) in Python, TypeScript, .NET, and Dart across both 2021+ VFF (`FA01 > 34BC`) and classic pre-2021 files (the document prefix's `CCamera`), and populated `SkpModel::camera` on classic files in Rust, matching C++ (#400, #745) and `SUModelGetCamera`.
 - Fixed a null-slot dereference in `.NET` (`Legacy.ReadEntityListInner`), `Dart` (`_readEntityListInner`), and `TypeScript` (`readEntityListInner`) when `ReadObject` reads a null tag (`0x0000`) while probing classic slot-base candidates (such as `classic_scenes_2018.skp`).
 - **Changed results:** classic files whose `CViewPage` schema byte disagreed with their compact/pid layout now return their scenes; `.NET` and `Dart` no longer throw `SkpParseException` on `classic_scenes_2018.skp`; classic and 2021+ scenes mark the selected scene (`Page.selected`); classic text labels attached to vertices inside components resolve `point`; and `SkpModel.camera` reports the model's saved view across all six languages.
+
 ### Fixed — all six languages: `open_existing()` preserves all model and entity attribute dictionaries (#559)
 
 - `open_existing` (`openExisting` / `SkpEdit.OpenExisting`), `extract_classic_defaults`, `build_blank_v17`, `create`, and the classic MFC reader across Python (`openskp._blank_document`, `openskp.create`, `openskp.edit`, `openskp.legacy`, `openskp.model`), TypeScript (`src/blank-document.ts`, `src/create.ts`, `src/edit.ts`, `src/legacy.ts`, `src/model.ts`), .NET (`BlankDocument.cs`, `Create.cs`, `Edit.cs`, `Legacy.cs`, `Model.cs`), Dart (`lib/src/blank_document.dart`, `lib/src/create.dart`, `lib/src/edit.dart`, `lib/src/legacy.dart`, `lib/src/model.dart`), C++ (`src/blank_document.hpp`, `src/create.cpp`, `src/edit.cpp`, `src/legacy.cpp`, `src/model.cpp`), and Rust (`src/create/blank_document.rs`, `src/create/archive.rs`, `src/create/mod.rs`, `src/edit.rs`, `src/legacy/mod.rs`, `src/model.rs`) now preserve every attribute dictionary on the model and across supported entity owners instead of keeping only `GeoReference`:
   1. **All model attribute dictionaries and all 13 classic `CAttributeNamed` value types:** extracts and writes every non-`ModelProperties` model dictionary (including empty `""` / whitespace dictionary names and 0-key dictionaries) across all 13 classic typed-value tags (`0x00` `Null`/`Empty`, `0x02` `Byte`, `0x03` `Short`, `0x04` `Int32`, `0x05` `Float`, `0x06` `Double` including whole-valued `25.0`, `0x07` `Bool`, `0x08` `Color`, `0x09` `Time`, `0x0A` `String` including `""`, `0x0B` `Array` including nested and empty arrays, `0x0C` `Length`, `0x11` `Point3d`, `0x12` `Vector3d`), handling MFC `0x7FFF` 32-bit class/object slot widening when attributes push blank-document slots past `32,766`.
   2. **Entity attribute dictionaries across definitions, instances, groups, faces, materials, and layers (`Layer0` + custom tags):** reads and replays typed attribute dictionaries on component definitions, group definitions (`is_group`), component instances, groups (`CGroup` replayed via `add_group_instance` so group classification and group/definition dictionaries survive), root and component faces (including classic per-face tag overrides), solid and textured materials (`CMaterial` early preamble), and both `Layer0` (serialized onto the built-in `Layer0` without duplicating `Layer0`) and custom tags.
+
 ### Added — Python: file provenance clean-up (`openskp.scrub` and `openskp scrub`) (#731)
 
 - Added `openskp.scrub(src, dst, *, remove=None, keep=None, dry_run=False)` (`ScrubResult`, `ScrubActionItem`, `ArchiveEntryDiff`, `DEFAULT_SCRUB_CATEGORIES`, `OPTIONAL_SCRUB_CATEGORIES`, `ALL_SCRUB_CATEGORIES`) and the `openskp scrub in.skp out.skp [--remove ...] [--keep ...] [--dry-run] [--json]` CLI subcommand to write a copy of a 2021+ VFF or classic SketchUp 3–2020 MFC `.skp` file without selected provenance traces (never modifying the input file or rebuilding the model through `create()`, `create_vff()`, or `open_existing()`): re-encoding only modified TLV/XML records and recomputing the 4-byte VFF header integrity word while preserving untouched ZIP entries verbatim in 2021+ files, and patching strings, timestamps, GUIDs, `CShadowInfo`, `CSkpStyle` / `CWatermark` / `CSchemaZipFile` tail paths, and slot-preserving `CAttributeContainer` chains at their exact byte spans in classic files.
@@ -843,6 +853,7 @@ Python's output on the 125 sample files of the repository.
 - `SectionPlaneOptions` (`layer`, `hidden`, `locked`) on `SkpBuilder::add_section_plane`, and the new `ComponentDefinitionBuilder::add_section_plane` for a section plane inside a component. The two-argument `add_section_plane(point, normal)` call is unchanged.
 
 Not included: the Python, TypeScript, .NET, Dart and Rust writers.
+
 ### Changed — all six languages: OpenSKP defaults for the classic v17 blank document (#559)
 
 - `build_blank_v17()` and `create` across Python (`openskp._blank_document`), TypeScript (`src/blank-document.ts`), .NET (`BlankDocument.cs`), Dart (`lib/src/blank_document.dart`), C++ (`src/blank_document.hpp`), and Rust (`src/create/blank_document.rs`) now construct the classic SketchUp 2017 (`{17.0.1}`, `6,068` bytes, `SHA-256 = 2952885516eba6a4266678ba84e5b62d0538ca2630a6d1a98c7e218f5eab90a5`) blank document with OpenSKP's own defaults: no geo-location (`City = ""`, `Country = ""`, `Latitude = 0.0`, `Longitude = 0.0`, `TZOffset = 0.0`, `SUModelIsGeoReferenced == false`), fixed vernal-equinox shadow time (`2025-03-20T14:00:00Z`, `Light = 75`, `Dark = 35`), perspective start camera derived from integer `3-4-5` and `8-15-17` right triangles (`eye = (90, -120, 80)`, `target = (0, 0, 0)`, `up = (-24/85, 32/85, 15/17)`, `fov = 35°`, `ortho_height = 150` in, `clip = 1..2000` in), `"Verdana"` `10` pt font across `CDimensionStyle`, `CTextStyle`, `CFontManager`, and inline annotations, `"OpenSKP Default"` style (`"Plain white background with neutral front and back face shading."`, pure white `(255, 255, 255)` background, sky and ground off, front face `(242, 242, 242)`, back face `(148, 166, 184)`, `Layer0` `(120, 120, 120)`), decimal inch units (`LengthFormat = 0`, `LengthPrecision = 3`), `next_persistent_id = 6`, and deterministic RFC 4122 OID-namespace UUIDv5 style and blank-model identifiers (with random per-file UUIDv4 where already randomized).
@@ -1971,6 +1982,7 @@ every port (three leader texts with arrow types 1, 2 and 4 and a two-byte font p
 `openskp.create` plus two documented byte edits; SketchUp 2025 opens it and reports the same
 texts and arrow types), and its test fails on the old code (in TypeScript the old code did not
 even raise: the file parsed with no texts at all).
+
 ### Added — TypeScript, .NET, Dart, C++: `Definition.arcs` and `Edge.curveId` (#462)
 
 The Python entry below, ported: `Definition.arcs` (`arcs`, `Arcs`) maps a curve id
@@ -2085,6 +2097,7 @@ takes a count of 1 for its end marker, so a scene hiding one layer came back
 with none. A record the new reader can't fully read (for example one with an
 attribute dictionary, or capture flags beyond `0x1FF`) falls back to the
 narrow scan.
+
 ### Fixed — TypeScript: curved surfaces shade smoothly across smooth edges
 
 SketchUp draws the faces either side of an edge flagged smooth (Soften/Smooth
@@ -2094,6 +2107,7 @@ came out faceted in GLB and every other mesh export. Corners joined through a
 smooth edge between two faces that face the same way now share one vertex
 normal, the normalised sum of their faces' normals; hard edges keep their
 crease, and a definition without smooth edges is unchanged.
+
 ### Added — TypeScript: `InstancedScene.layerColors` and `InstancedNode.ownLayer`
 
 `buildInstancedScene` already reports each node's effective layer and each
@@ -2108,6 +2122,7 @@ Each node's `layer` is the effective one, inherited from its parent when the
 instance has none, so it cannot tell an inherited layer from an explicit
 assignment of the same layer. `ownLayer` is the layer the instance carries
 itself, absent when it inherits.
+
 ### Fixed — all five ports: a VFF (2021+) scene that doesn't save its camera is kept (#447)
 
 SketchUp lets a scene leave "Camera Location" unticked. Such a scene saves no
@@ -2403,6 +2418,7 @@ keep a shared, value-less placeholder so later back-refs still resolve).
 On that file the parse fits in 2.5 GB and runs about three times faster;
 the parsed model and the instanced scene are identical on all 25 real
 files tested.
+
 ### Fixed — Python: SketchUp 3 files parse (openskp#284's V3 signature)
 
 A SketchUp 3 `.skp` died on its very first material (`expected a string record`).
@@ -2440,6 +2456,7 @@ saying so, instead of the whole package failing to import. `pip install
 openskp` still installs `mapbox_earcut` as before, so normal installs are
 unchanged. Tests block the module in a fresh interpreter to reproduce the real
 import failure, and check the fallback and the warn-once behaviour.
+
 ### Fixed — TypeScript: parsing a large SketchUp 2021+ file no longer builds the whole definitions tree at once
 
 `iterTopLevelLazy` streamed top-level records one at a time, but in real
@@ -2463,6 +2480,7 @@ page list names it by the entity id each page carries in `6F54` > `DC05` >
 `DE05`). Verified against SketchUp 2026's own `active_view.camera` and
 `pages.selected_page` on a three-scene model; the `Untitled.skp` fixture and
 a synthetic page list cover them.
+
 ### Added — C++: every style.xml item, the style description, watermarks, and the current style
 
 `Style` only carried the two face colors. It now also has `description`
@@ -2497,6 +2515,7 @@ New Python regression test (`test_legacy_texture_attributes.py`) patches the
 writer to emit a real container on a texture - the byte shape of the
 reporter's private files - and fails with the reported error on the previous
 code.
+
 ### Fixed — All languages: style face colors read from the wrong items, with R and B swapped
 
 `styles[].front_color` / `back_color` came from style.xml items 4000/4001,
@@ -2521,6 +2540,7 @@ the new id, so a descending run re-bases `O(log n)` times instead of on
 every write and memory stays proportional to the id span. New tests cover
 100,000 descending ids, a single far jump below, and interleaved
 ascending/descending runs cross-checked against a plain `Map`.
+
 ### Added — C++: model attribute dictionaries, instance entity IDs, and face layers (VFF)
 
 Three things a renderer importing `.skp` files needs to match what the
@@ -2590,6 +2610,7 @@ know - as `Null`. `AA38` is real: a SketchUp 2024 file with
 kinds stringify exactly as the integer / float they used to decode to, so
 `properties`, scene, JSON and IFC output are unchanged. Python, TypeScript,
 .NET and Dart readers are not touched here.
+
 ### Fixed — Python: legacy definition names could fail to anchor when the GUID prefix runs shorter than expected
 
 `_read_definition` reads a 16-byte GUID immediately followed by the name
@@ -2612,6 +2633,7 @@ inspection) and would hit the same failure mode on an equivalently-skewed
 file - not yet ported, tracked in openskp#285. C++'s legacy reader has no
 equivalent mechanism at all; unclear yet whether it needs one or already
 handles both files' layout some other way - needs its own look.
+
 ### Fixed — Python: legacy V6 files with attribute dictionaries failed to parse
 
 Part of openskp#284's version-compatibility sweep: a SketchUp 6 file's
@@ -2683,6 +2705,7 @@ scene/JSON/IFC still stringify every named dictionary (the reader does
 not skip dictionaries by name). Regression tests lock VFF
 integer/float/point/array decode and a writer round-trip of
 int32/double/string.
+
 ### Fixed — `pip install -e ".[dev]"` and the web viewer's "Upload SKP" both broken on a fresh clone
 
 Reported (openskp#375): following this project's own documented setup
@@ -2702,6 +2725,7 @@ never updated when `flatbuffers` became a real dependency for Fragments
 export/import - added the missing entry. Verified all three fixes
 together in a real browser: the viewer now loads a sample file and
 renders it with zero console errors.
+
 ### Fixed — legacy: zero-material v18 files with a custom layer ahead of Layer0
 
 Legacy files with fewer than two materials bootstrap the slot base by walking
@@ -2734,6 +2758,7 @@ bytes of the definition tail, and then cached that 7 for every later
 guide in the file (this project's writer, and real SketchUp 2025, use 4).
 The strong-tag pass is unchanged; the null pass now prefers 4. Same
 change in Python's `legacy._read_constructionline`.
+
 ### Added — Read VFF (2021+) construction lines/points (Python + C++)
 
 VFF files store guide lines under definition list `9113` → `6942` / `6A42`
@@ -2744,6 +2769,7 @@ VFF files store guide lines under definition list `9113` → `6942` / `6A42`
 against a SketchUp-authored VFF layout; tests lock the tag layout with
 synthetic TLV so the fixture does not have to carry a real document path
 or template.
+
 ### Fixed — C++: face UV basis and pin scale now match Python / real SketchUp
 
 Python's writer already parameterized a face's texture matrix in SketchUp's
@@ -2763,6 +2789,7 @@ matches Python on all four copies of the basis, stores applied size per
 textured-material slot, and scales pins in both `SkpBuilder::add_face` and
 `ComponentDefinitionBuilder::add_face`. Regression tests lock the vertex-order
 matrix, the downward `(−X, +Y)` matrix, and a 10-inch tile's 5× scale.
+
 ### Added — C++: named dictionaries on `CLayer`
 
 `SkpBuilder::add_layer` now accepts `LayerOptions::extra_dictionaries` and

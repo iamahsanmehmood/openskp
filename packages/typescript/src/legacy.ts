@@ -1283,7 +1283,8 @@ function textureBlock(
       throw new LegacyParseError(`texture object is not a dib ${r.ctx()}`);
     }
   }
-  // optional u32 between the dib and the 2 x f64 applied size
+  // Defensive check for any trailing u32 before the 2 x f64 applied size
+  // (JPEG CDib's trailing quality u32 is now consumed in readDib).
   const marker = findBytes(r.data, STR_MARKER, r.pos, r.pos + 28);
   if (marker - r.pos === 20) {
     r.u32();
@@ -1355,6 +1356,14 @@ function readDib(ar: Archive, r: R): any {
     throw new LegacyParseError(`implausible dib length ${length} ${r.ctx()}`);
   }
   const data = r.raw(length);
+  // SketchUp 6+ (CDib schema 3, FIRST_DIB_OBJECT) appends a trailing u32
+  // JPEG quality value (e.g. 90 = 0x5a, 70 = 0x46) to JPEG CDib payloads
+  // (subtype 1) wherever CDib appears — both textured materials and
+  // CThumbnail / CViewPage thumbnails. SketchUp 3-5 omit it, as do PNG (4),
+  // TIFF (3) and TGA (7) payloads in every version.
+  if (subtype === 1 && ar.ver >= FIRST_DIB_OBJECT) {
+    r.u32();
+  }
   return { k: 'dib', subtype, data };
 }
 

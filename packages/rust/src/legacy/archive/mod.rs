@@ -880,12 +880,20 @@ impl<'a> Archive<'a> {
             "CMaterial" => self.read_material(v)?,
             "CDib" => {
                 v.k = LegacyKind::Dib;
-                self.r.u32()?;
+                let subtype = self.r.u32()?;
                 let z = self.r.u32()?;
                 if z as usize > self.r.d.len() {
                     return Err(Error::runtime("implausible dib length"));
                 }
                 v.blob = Some(self.r.raw(z as usize)?.into());
+                // SketchUp 6+ (CDib schema 3, FIRST_DIB_OBJECT) appends a trailing u32
+                // JPEG quality value (e.g. 90 = 0x5a, 70 = 0x46) to JPEG CDib payloads
+                // (subtype 1) wherever CDib appears — both textured materials and
+                // CThumbnail / CViewPage thumbnails. SketchUp 3-5 omit it, as do PNG (4),
+                // TIFF (3) and TGA (7) payloads in every version.
+                if subtype == 1 && self.ver >= FIRST_DIB_OBJECT {
+                    self.r.u32()?;
+                }
             }
             "CFaceTextureCoords" => self.read_ftc(v)?,
             "CCamera" => {

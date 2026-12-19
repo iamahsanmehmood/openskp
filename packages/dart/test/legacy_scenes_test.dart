@@ -48,7 +48,22 @@ void main() {
   }
 
   test('the selected scene is marked', () {
-    expectTheThreeClassicScenes(load('classic_scenes_2018.skp'));
+    final skp = SkpFile.open(
+      '${Directory.current.path}/test/fixtures/classic_scenes_2018.skp',
+    );
+    final model = skp.parse();
+    expectTheThreeClassicScenes(model);
+    expect(model.unreadRootEntities, 0);
+    expect(model.root.faces.length, 6);
+    expect(model.root.edges.length, 12);
+    expect(model.root.constructionLines.length, 1);
+    final gl = model.root.constructionLines.single;
+    expect(gl.point, (0.0, 0.0, 0.0));
+    expect(gl.direction, (1.0, 0.0, 0.0));
+    expect(gl.start, (0.0, 0.0, 0.0));
+    expect(gl.end, (1.0, 0.0, 0.0));
+    expect(skp.buildScene().unreadRootEntities, 0);
+    expect(skp.buildInstancedScene().unreadRootEntities, 0);
   });
 
   test('a schema-12 list in the compact layout is read', () {
