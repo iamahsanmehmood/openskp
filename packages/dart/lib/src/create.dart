@@ -452,7 +452,7 @@ Point3 _normalize3(Point3 v) {
 /// without hand-deriving the matrix.
 Matrix3x3 rotationMatrix3x3(Point3 axis, double angle) {
   final length = sqrt(axis.$1 * axis.$1 + axis.$2 * axis.$2 + axis.$3 * axis.$3);
-  if (length < 1e-9) {
+  if (!length.isFinite || length < 1e-9) {
     throw SkpWriteError('rotation axis must not be the zero vector');
   }
   final x = axis.$1 / length, y = axis.$2 / length, z = axis.$3 / length;
@@ -705,7 +705,7 @@ double _spanOf(List<Point3> points) {
     nz += (x0 - x1) * (y0 + y1);
   }
   final length = sqrt(nx * nx + ny * ny + nz * nz);
-  if (length < 1e-9) {
+  if (!length.isFinite || length < 1e-9) {
     throw SkpWriteError('face points are collinear or degenerate; cannot compute a plane');
   }
   nx /= length;
@@ -727,9 +727,12 @@ double _spanOf(List<Point3> points) {
   // failing loudly. Tolerance scales with the face's own size.
   final span = _spanOf(points);
   final tol = (span > 1.0 ? span : 1.0) * 1e-6;
+  if (!d.isFinite || !span.isFinite || !tol.isFinite) {
+    throw SkpWriteError('face points overflow plane calculation');
+  }
   for (final p in points) {
     final dist = nx * p.$1 + ny * p.$2 + nz * p.$3 - d;
-    if (dist.abs() > tol) {
+    if (!dist.isFinite || dist.abs() > tol) {
       throw SkpWriteError(
         'face points are not coplanar (point $p is ${dist.abs()} units off '
         'the fitted plane) - openskp.create only supports planar faces',
@@ -769,7 +772,7 @@ bool _isCoplanar(List<Point3> points) {
     nz += (x0 - x1) * (y0 + y1);
   }
   final length = sqrt(nx * nx + ny * ny + nz * nz);
-  if (length < 1e-9) {
+  if (!length.isFinite || length < 1e-9) {
     throw SkpWriteError('face points are collinear or degenerate; cannot compute a plane');
   }
   nx /= length;
@@ -787,7 +790,13 @@ bool _isCoplanar(List<Point3> points) {
   final d = nx * cx + ny * cy + nz * cz;
   final span = _spanOf(points);
   final tol = (span > 1.0 ? span : 1.0) * 1e-6;
-  return points.every((p) => (nx * p.$1 + ny * p.$2 + nz * p.$3 - d).abs() <= tol);
+  if (!d.isFinite || !span.isFinite || !tol.isFinite) {
+    throw SkpWriteError('face points overflow plane calculation');
+  }
+  return points.every((p) {
+    final dist = nx * p.$1 + ny * p.$2 + nz * p.$3 - d;
+    return dist.isFinite && dist.abs() <= tol;
+  });
 }
 
 final Random _rnd = Random.secure();

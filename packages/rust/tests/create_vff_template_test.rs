@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use openskp::create::{DefinitionOptions, FaceOptions, InstanceOptions};
+use openskp::create::{DefinitionOptions, FaceOptions, GroupInstanceOptions, InstanceOptions};
 use openskp::create_vff::{
     build_blank_vff, check_integrity, compute_integrity_word, create_vff, create_vff_with_template,
     read_stored_integrity_word, VffCameraOptions, VffCreateOptions, VffSceneOptions, VffTemplate,
@@ -292,4 +292,56 @@ fn integrity_helpers_accept_full_vff_files_and_reject_invalid_input() {
     assert!(compute_integrity_word(b"").is_err());
     assert!(read_stored_integrity_word(b"").is_err());
     assert!(check_integrity(b"not a VFF file").is_err());
+}
+
+#[test]
+fn root_add_group_instance_round_trips() {
+    let mut builder = create_vff(seeded()).expect("builder");
+    let tag = builder.add_layer("Placed", None, true, &[]).expect("layer");
+    let defn = {
+        let mut d = builder
+            .add_component_definition(
+                "Block",
+                &DefinitionOptions {
+                    is_group: true,
+                    ..Default::default()
+                },
+            )
+            .expect("def");
+        d.add_face(
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [0.0, 10.0, 0.0],
+            ],
+            &FaceOptions::default(),
+        )
+        .expect("face");
+        d.close().expect("close")
+    };
+    builder
+        .add_group_instance(
+            &defn,
+            &GroupInstanceOptions {
+                name: Some("RootGroup".to_owned()),
+                translation: [25.0, 5.0, 0.0],
+                layer: Some(tag),
+                hidden: true,
+                ..Default::default()
+            },
+        )
+        .expect("root add_group_instance");
+    let bytes = builder.to_bytes().expect("serialize");
+    assert!(check_integrity(&bytes).expect("integrity"));
+    let model = parse_skp(&bytes, &ParseOptions::default()).expect("parse");
+    assert_eq!(model.root().instances.len(), 1);
+    let inst = &model.root().instances[0];
+    assert_eq!(inst.name, "RootGroup");
+    assert_eq!(inst.layer, "Placed");
+    assert!(inst.hidden);
+    let ref_idx = inst.ref_idx.expect("ref_idx");
+    let parsed_def = model.definitions.get(&ref_idx).expect("definition");
+    assert_eq!(parsed_def.name, "Block");
+    assert!(parsed_def.is_group);
 }

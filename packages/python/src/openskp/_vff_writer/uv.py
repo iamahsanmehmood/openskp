@@ -82,7 +82,7 @@ def invert3(matrix: Sequence[float]) -> List[float]:
     """Inverse of a row-major 3x3; raises on a singular matrix."""
     a, b, c, d, e, f, g, h, i = (float(v) for v in matrix)
     det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
-    if abs(det) < 1e-15:
+    if not math.isfinite(det) or abs(det) < 1e-15:
         raise ValueError("texture placement is degenerate (singular matrix)")
     inv = [
         (e * i - f * h) / det,
@@ -95,6 +95,8 @@ def invert3(matrix: Sequence[float]) -> List[float]:
         (b * g - a * h) / det,
         (a * e - b * d) / det,
     ]
+    if not all(math.isfinite(v) for v in inv):
+        raise ValueError("texture placement is degenerate (non-finite inverse)")
     return [v + 0.0 for v in inv]
 
 
@@ -107,7 +109,7 @@ def _solve_affine(
         raise ValueError("texture positioning needs exactly 3 (point, uv) pairs")
     (x0, y0), (x1, y1), (x2, y2) = points
     det = x0 * (y1 - y2) - y0 * (x1 - x2) + (x1 * y2 - x2 * y1)
-    if abs(det) < 1e-15:
+    if not math.isfinite(det) or abs(det) < 1e-15:
         raise ValueError("texture pins must not be collinear")
     v0, v1, v2 = (float(v) for v in values)
     a = (v0 * (y1 - y2) - y0 * (v1 - v2) + (v1 * y2 - v2 * y1)) / det
@@ -117,6 +119,8 @@ def _solve_affine(
         - y0 * (x1 * v2 - x2 * v1)
         + v0 * (x1 * y2 - x2 * y1)
     ) / det
+    if not (math.isfinite(a) and math.isfinite(b) and math.isfinite(c)):
+        raise ValueError("texture pins produce non-finite texture placement")
     return a + 0.0, b + 0.0, c + 0.0
 
 

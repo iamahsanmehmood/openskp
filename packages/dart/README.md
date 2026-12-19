@@ -67,15 +67,16 @@ Enable mobile (iOS/Android), desktop, and web developers to parse and build 3D S
   The DXF writer is verified against real desktop AutoCAD, not just
   lenient DXF readers. Also COLLADA 1.4.1 (`.dae`) and Google Earth KMZ,
   placed on the globe from the model's own SketchUp geo-location.
-- **Write support**: build new classic-format `.skp` files from scratch:
-  geometry (including true, editable circular/arc curves, freeform
+- **Write support**: build new `.skp` files from scratch in either modern
+  **SketchUp 2021+ VFF** (`createVff()`) or classic **SketchUp 2017** MFC
+  (`create()`): geometry (including true, editable circular/arc curves, freeform
   polylines, faces with holes cut out, and non-planar auto-triangulation),
-  materials (solid + PNG/JPEG textures), layers, nested component
-  definitions and groups, instance rotation/visibility, scenes, and custom
-  attribute dictionaries — or load and extend an existing file with
-  `openExisting()`. `createVff()` writes SketchUp 2021+ files (faces, solid
-  materials, tags, components and groups so far). No SDK at runtime; checked byte-for-byte in CI against
-  the SDK-validated Python writer (see
+  materials (solid + PNG/JPEG textures with positioned UVs), layers/tags, nested
+  component definitions and groups, instance rotation/visibility, custom
+  attribute dictionaries, texts, linear dimensions, guides, section planes, and
+  scenes (`createVff()` also extends existing 2021+ VFF templates;
+  `openExisting()` extends classic files). No SDK at runtime; checked
+  byte-for-byte in CI against the SDK-validated C++ and Python writers (see
   [Writer validation](https://github.com/iamahsanmehmood/openskp/blob/main/docs/LANGUAGE_PARITY.md#writer-validation)
   and [Writing](#-writing) below).
 
@@ -285,26 +286,28 @@ void main() {
 }
 ```
 
-### SketchUp 2021+ files
+### Writing modern SketchUp 2021+ (VFF) files
 
-`createVff()` writes the modern format instead. It covers faces and holes,
-solid materials, tags, component definitions and instances, and groups;
-textures, curves, attributes, texts, dimensions, guides, section planes and
-scenes are not in it yet, so use `create()` for those.
+`createVff()` writes native **SketchUp 2021+ VFF** `.skp` files from a
+code-built empty SketchUp 2025 document (`buildBlankVff()`), or extends an
+existing 2021+ `.skp` file passed via `template:`, preserving existing archive
+entries, materials, tags, definitions, and scenes:
 
 ```dart
-import 'dart:io';
 import 'package:openskp/openskp.dart';
 
 void main() {
   final builder = createVff();
-  final red = builder.addMaterial('Red', [255, 0, 0]);
-  final roof = builder.addLayer('Roof', color: [180, 60, 40]);
+  final brick = builder.addMaterial('Brick', [200, 60, 45]);
+  final walls = builder.addLayer('Walls', color: [180, 60, 40]);
+
   builder.addFace(
-    [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 100.0, 0.0), (0.0, 100.0, 0.0)],
-    material: red, layer: roof,
+    const [(0, 0, 0), (60, 0, 0), (60, 40, 0), (0, 40, 0)],
+    material: brick,
+    layer: walls,
   );
-  File('output_2025.skp').writeAsBytesSync(builder.toBytes());
+  builder.addScene('Iso', (120, -120, 90), (30, 20, 0));
+  builder.save('output_vff.skp');
 }
 ```
 
