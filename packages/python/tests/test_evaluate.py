@@ -283,7 +283,23 @@ def test_evaluate_reordered_cube_and_split_components_score_perfect(
 def test_evaluate_reports_unread_root_entities_on_partial_classic_file(
     tmp_path: pathlib.Path,
 ) -> None:
-    partial_path = FIXTURES / "classic_scenes_2018.skp"
+    # Build a classic file whose root entity list stops early at a corrupted
+    # second CText string marker, leaving unread root entities behind.
+    b_partial = create()
+    _add_box(b_partial, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0)
+    b_partial.add_text("AlphaNote", (0.0, 0.0, 0.0))
+    b_partial.add_text("BrokenNote", (5.0, 0.0, 0.0))
+    _add_box(b_partial, 20.0, 0.0, 0.0, 30.0, 10.0, 10.0)
+    raw = bytearray(b_partial.to_bytes())
+    marker = b"\x01\xff\xfe\xff\x0aB\x00r\x00o\x00"
+    at = raw.find(marker)
+    assert at >= 0
+    raw[at : at + 4] = b"\x00\x00\x00\x00"
+    partial_path = tmp_path / "partial.skp"
+    partial_path.write_bytes(raw)
+    expected_unread = openskp.SkpFile.open(partial_path).parse().unread_root_entities
+    assert expected_unread > 0
+
     b_clean = create()
     with b_clean.add_component_definition("Box") as d_box:
         _add_box(d_box, 0.0, 0.0, 0.0, 10.0, 10.0, 10.0)
@@ -295,13 +311,13 @@ def test_evaluate_reports_unread_root_entities_on_partial_classic_file(
     rep_cand = evaluate_model(partial_path, reference=clean_path, num_points=64, units="m")
     assert rep_cand.opens is True
     assert rep_cand.metrics is not None and rep_cand.reference_metrics is not None
-    assert rep_cand.metrics.unread_root_entities == 65
+    assert rep_cand.metrics.unread_root_entities == expected_unread
     assert rep_cand.reference_metrics.unread_root_entities == 0
     txt_cand = rep_cand.format_text()
-    assert "PARTIAL READ: 65 unread root entities" in txt_cand
-    assert "candidate=65" in txt_cand
+    assert f"PARTIAL READ: {expected_unread} unread root entities" in txt_cand
+    assert f"candidate={expected_unread}" in txt_cand
     payload_cand = rep_cand.to_dict()
-    assert payload_cand["metrics"]["unread_root_entities"] == 65
+    assert payload_cand["metrics"]["unread_root_entities"] == expected_unread
     assert payload_cand["reference_metrics"]["unread_root_entities"] == 0
     json.dumps(payload_cand, allow_nan=False)
 
@@ -310,13 +326,13 @@ def test_evaluate_reports_unread_root_entities_on_partial_classic_file(
     assert rep_ref.opens is True
     assert rep_ref.metrics is not None and rep_ref.reference_metrics is not None
     assert rep_ref.metrics.unread_root_entities == 0
-    assert rep_ref.reference_metrics.unread_root_entities == 65
+    assert rep_ref.reference_metrics.unread_root_entities == expected_unread
     txt_ref = rep_ref.format_text()
-    assert "reference=65" in txt_ref
+    assert f"reference={expected_unread}" in txt_ref
     assert "PARTIAL READ" in txt_ref
     payload_ref = rep_ref.to_dict()
     assert payload_ref["metrics"]["unread_root_entities"] == 0
-    assert payload_ref["reference_metrics"]["unread_root_entities"] == 65
+    assert payload_ref["reference_metrics"]["unread_root_entities"] == expected_unread
 
 
 def test_surface_bvh_matches_brute_force_on_real_fixture() -> None:

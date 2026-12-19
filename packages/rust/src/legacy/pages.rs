@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::archive::Archive;
 use super::reader::{decode_utf16le, header_major, R};
-use super::{LegacySlotEntry, LegacySlotTable};
+use super::{LegacySlotEntry, LegacySlotTable, FIRST_DIB_OBJECT};
 use crate::internal::{read_u32, Error, RawPage, Result};
 use crate::model::EntityId;
 
@@ -94,13 +94,17 @@ fn read_camera_body(r: &mut R, ver: i32) -> Result<()> {
     r.skip(if ver >= 6 { 33 } else { 8 })
 }
 
-fn read_dib_body(r: &mut R) -> Result<()> {
-    r.u32()?;
+fn read_dib_body(r: &mut R, ver: i32) -> Result<()> {
+    let subtype = r.u32()?;
     let z = r.u32()?;
     if z as usize > r.d.len() {
         return Err(Error::runtime("implausible dib length"));
     }
-    r.skip(z as usize)
+    r.skip(z as usize)?;
+    if subtype == 1 && ver >= FIRST_DIB_OBJECT {
+        r.u32()?;
+    }
+    Ok(())
 }
 
 /// Best-effort scan for CViewPage (scene) records in a legacy (pre-2021 MFC)
@@ -171,7 +175,9 @@ pub fn scan_pages_for_layers(
             skip_typed_ref(&mut slots, &mut r, "CCamera", &|rr| {
                 read_camera_body(rr, scan_ver)
             })?;
-            skip_typed_ref(&mut slots, &mut r, "CDib", &read_dib_body)?;
+            skip_typed_ref(&mut slots, &mut r, "CDib", &|rr| {
+                read_dib_body(rr, scan_ver)
+            })?;
             let mut hidden_ids = Vec::new();
             if flags & PAGE_HIDDEN_LAYERS_BIT != 0 {
                 loop {
@@ -512,7 +518,7 @@ fn read_page_record(
         let (kind, slot) = read_page_tag(r)?;
         if kind == PageTag::Decl || kind == PageTag::ClassRef {
             classes.object(r, kind, slot, "CDib")?;
-            read_dib_body(r)?;
+            read_dib_body(r, ver)?;
         }
         if schema >= 13 || has_pid {
             r.u8()?;

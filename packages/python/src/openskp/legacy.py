@@ -1041,7 +1041,8 @@ def _texture_block(ar, r):
         s, n, dib = ar.read_object(r, expect='CDib')
         if not (isinstance(dib, dict) and dib.get('k') == 'dib'):
             raise LegacyParseError(f"texture object is not a dib {r.ctx()}")
-    # optional u32 between the dib and the 2 x f64 applied size
+    # Defensive check for any trailing u32 before the 2 x f64 applied size
+    # (JPEG CDib's trailing quality u32 is now consumed in _read_dib_body).
     marker = r.data.find(_STR_MARKER, r.pos, r.pos + 28)
     if marker - r.pos == 20:
         r.u32()
@@ -1090,14 +1091,26 @@ def _read_material(ar, r):
     return out
 
 
-def _read_dib(ar, r):
+def _read_dib_body(r, ver: int):
     subtype = r.u32()
     length = r.u32()
     if length > len(r.data):
         raise LegacyParseError(f"implausible dib length {length} {r.ctx()}")
     data = r.raw(length)
-    ar.dib_bytes += length
+    # SketchUp 6+ (CDib schema 3, _FIRST_DIB_OBJECT) appends a trailing u32
+    # JPEG quality value (e.g. 90 = 0x5a, 70 = 0x46) to JPEG CDib payloads
+    # (subtype 1) wherever CDib appears — both textured materials and
+    # CThumbnail / CViewPage thumbnails. SketchUp 3-5 omit it, as do PNG (4),
+    # TIFF (3) and TGA (7) payloads in every version.
+    if subtype == 1 and ver >= _FIRST_DIB_OBJECT:
+        r.u32()
     return {'k': 'dib', 'subtype': subtype, 'data': data}
+
+
+def _read_dib(ar, r):
+    dib = _read_dib_body(r, ar.ver)
+    ar.dib_bytes += len(dib['data'])
+    return dib
 
 
 def _read_ftc(ar, r):
@@ -1414,7 +1427,7 @@ def _scan_pages(data: bytes, ar) -> list:
         try:
             r = _R(data, flags_pos + 4)
             _skip_typed_ref(ar, r, 'CCamera', _read_camera)
-            _skip_typed_ref(ar, r, 'CDib', _read_dib)
+            _skip_typed_ref(ar, r, 'CDib', lambda a, rr: _read_dib_body(rr, a.ver))
             hidden_ids = []
             if flags & _PAGE_HIDDEN_LAYERS_BIT:
                 while True:
@@ -1639,7 +1652,7 @@ def _read_page_record(r, classes, ver, forced=None):
         kind, slot = _read_tag(r)
         if kind in ('decl', 'class'):
             classes.object(r, kind, slot, 'CDib')
-            _read_dib(None, r)
+            _read_dib_body(r, ver)
         if schema >= 13 or has_pid:
             r.u8()
     if flags & 0x02:

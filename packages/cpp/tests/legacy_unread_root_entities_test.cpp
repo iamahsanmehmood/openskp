@@ -13,8 +13,9 @@ namespace {
 // partial read isn't silent.
 
 TEST(LegacyUnreadRootEntities, CompleteFilesReportNone) {
-  for (const char* name : {"legacy_annotations.skp", "capilla_quiroz_v17.skp", "gondola_v20.skp",
-                           "legacy_text_arrows_2017.skp", "nesting_2017.skp", "SU_File.skp"}) {
+  for (const char* name :
+       {"legacy_annotations.skp", "capilla_quiroz_v17.skp", "classic_scenes_2018.skp",
+        "gondola_v20.skp", "legacy_text_arrows_2017.skp", "nesting_2017.skp", "SU_File.skp"}) {
     std::vector<std::pair<LogLevel, std::string>> logs;
     ParseOptions options;
     options.log = [&](LogLevel level, std::string_view message) {
