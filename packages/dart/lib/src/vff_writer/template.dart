@@ -1,15 +1,16 @@
 /// Template document model for the VFF (SketchUp 2021+) writer.
 ///
 /// Parses `model.dat` into a TLV record tree, edits the sections it owns
-/// (materials, layers, definitions, entity containers, next-id), and re-encodes
-/// the tree so both the code-built blank document and any SketchUp-written VFF
-/// document can serve as the template while preserving unknown sections.
+/// (materials, layers, definitions, entity containers, camera, pages, next-id),
+/// and re-encodes the tree so both the code-built blank document and any
+/// SketchUp-written VFF document can serve as the template while preserving
+/// unknown sections.
 ///
 /// Ported from `openskp._vff_writer.template` (Python).
 library;
 
 import 'dart:convert';
-import 'dart:math' show Random, max, min;
+import 'dart:math' show Random, max, min, pi;
 import 'dart:typed_data';
 
 import 'package:xml/xml.dart';
@@ -20,6 +21,12 @@ import '../blank_document_vff.dart'
         VffRgb,
         buildPlainPng,
         defaultNewLayerColorRgb,
+        defaultVffCameraEye,
+        defaultVffCameraFov,
+        defaultVffCameraOrthoHeight,
+        defaultVffCameraPerspective,
+        defaultVffCameraTarget,
+        defaultVffCameraUp,
         defaultVffThumbnailCameraEye,
         defaultVffThumbnailCameraFov,
         defaultVffThumbnailCameraOrthoHeight,
@@ -27,6 +34,19 @@ import '../blank_document_vff.dart'
         defaultVffThumbnailCameraTarget,
         defaultVffThumbnailCameraUp;
 import '../create.dart' show Point3, SkpWriteError;
+import '../model.dart'
+    show
+        AttrArray,
+        AttrBool,
+        AttrDouble,
+        AttrFloat,
+        AttrInt32,
+        AttrLength,
+        AttrNull,
+        AttrPoint3d,
+        AttrString,
+        AttrTimestamp,
+        AttrVector3d;
 import 'archive.dart'
     show ZipEntry, buildSkp, entriesOf, headerOffset, zipLocal;
 import 'tlv.dart'
@@ -36,15 +56,24 @@ import 'tlv.dart'
         findSublist,
         parseRecords,
         vffDecodeIdList,
+        vffF32,
         vffF64s,
+        vffHypot3,
+        vffI32,
         vffIdList,
         vffNewellNormal,
         vffReadVarint,
         vffRecord,
+        vffSum3,
+        vffU16,
         vffU32,
         vffU8,
         vffUnitNormal,
         vffVarint;
+import 'uv.dart' show uvAttribute, uvMatrixFromPins;
+
+/// Ordered attribute dictionary `(name, [(key, value), ...])` for VFF encoding.
+typedef VffAttributeDict = (String, List<(String, Object?)>);
 
 // ── TLV Tags (16-bit little-endian values) ───────────────────────────────
 
@@ -55,7 +84,10 @@ const int tMaterials = 0x01F7;
 const int tLayers = 0x01F8;
 const int tDefinitions = 0x01F9;
 const int tCameraModel = 0x01FA;
+const int tRendering = 0x01FB;
+const int tAxes = 0x01FC;
 const int tFonts = 0x01FD;
+const int tShadows = 0x0204;
 const int tStyles = 0x0206;
 const int tPagesModel = 0x0207;
 
@@ -63,6 +95,7 @@ const int tNextIdWrap = 0x03E8;
 const int tNextIdVal = 0x03E9;
 
 const int tEntityBase = 0x05DC;
+const int tAttrBlock = 0x05DD;
 const int tEntityId = 0x05DE;
 const int tDrawing = 0x07D0;
 const int tFrontMaterial = 0x07D1;
@@ -122,6 +155,68 @@ const int tLayerTail = 0x3C90;
 
 const int tGroup = 0x1D4C;
 
+const int tCurve = 0x4A38;
+const int tCurveCount = 0x4A39;
+const int tCurveFlag = 0x4A3A;
+const int tCurveFirst = 0x4A3B;
+const int tCurveLast = 0x4A3C;
+const int tArcCurve = 0x4C2C;
+const int tArcFrame = 0x4C2D;
+
+const int tText = 0x55F0;
+const int tTextString = 0x55F1;
+const int tTextEmpty = 0x55FF;
+const int tTextZeroA = 0x55F2;
+const int tTextZeroB = 0x55F3;
+const int tTextAnchor = 0x55F4;
+const int tTextVector = 0x55F5;
+const int tTextOne = 0x55F6;
+const int tTextUp = 0x55F7;
+const int tTextZero = 0x55F8;
+const int tTextFont = 0x55F9;
+const int tTextArrow = 0x55FA;
+const int tTextLeaderFlagA = 0x55FB;
+const int tTextLeaderFlag = 0x55FC;
+const int tTextLeaderType = 0x55FD;
+const int tTextScreen = 0x55FE;
+
+const int tDimension = 0x5BCC;
+const int tDimensionHead = 0x59D8;
+const int tDimensionHeadEmpty = 0x59D9;
+const int tDimensionFont = 0x59DA;
+const int tDimensionHeadFlag = 0x59DB;
+const int tDimensionHeadArrow = 0x59DC;
+const int tDimStart = 0x5BCD;
+const int tDimEnd = 0x5BCE;
+const int tDimNormal = 0x5BCF;
+const int tDimXaxis = 0x5BD0;
+const int tDimOne = 0x5BD1;
+const int tDimOffset = 0x5BD2;
+const int tDimZero = 0x5BD3;
+const int tDimArrow = 0x5BD4;
+const int tConnection = 0x5208;
+const int tConnectionType = 0x5209;
+const int tConnectionPoint = 0x520A;
+const int tConnectionRefA = 0x520B;
+const int tConnectionRefB = 0x520C;
+const int tConnectionRef = 0x53FC;
+const int tConnectionVertex = 0x53FD;
+const int tConnectionPath = 0x53FE;
+
+const int tSection = 0x445C;
+const int tSectionPlane = 0x445D;
+const int tSectionName = 0x445E;
+const int tSectionSymbol = 0x445F;
+
+const int tAnnotationBase = 0x4268;
+const int tGuideLine = 0x4269;
+const int tGuideBody = 0x426A;
+const int tGuideStipple = 0x426B;
+const int tGuidePoint = 0x426C;
+const int tGuidePosition = 0x426D;
+const int tGuideAnchor = 0x426E;
+const int tGuideTail = 0x426F;
+
 const int tCamera = 0x34BC;
 const int tCameraEye = 0x34BD;
 const int tCameraTarget = 0x34BE;
@@ -144,8 +239,54 @@ const int tCameraTailFlag = 0x34CE;
 
 const int tPageList = 0x6D60;
 const int tPageItems = 0x6D61;
-const int tPage = 0x7148;
+const int tPageSelected = 0x6D62;
 const int tPageBase = 0x6F54;
+const int tPageName = 0x6F55;
+const int tPage = 0x7148;
+const int tPageProperties = 0x7149;
+const int tPageCamera = 0x714A;
+const int tPageFlagsEmpty = 0x714B;
+const int tPageStyle = 0x714C;
+const int tPageRendering = 0x714D;
+const int tPageShadows = 0x714E;
+const int tPageAxes = 0x714F;
+const int tPageHiddenLayers = 0x7150;
+const int tPageEmptyB = 0x7151;
+const int tPageAnimation = 0x7152;
+const int tPageDisplayName = 0x7153;
+const int tPageTransition = 0x7154;
+const int tPageDelay = 0x7155;
+const int tPageThumbnailFlag = 0x7157;
+const int tPageEmptyA = 0x7159;
+const int tPageStyleFlags = 0x715B;
+const int tPageEnvIbl = 0x7B0F;
+const int tPageEnvDraw = 0x7B10;
+const int tPageEnvRotation = 0x7B11;
+const int tPageEnvReflection = 0x7B12;
+const int tPageEnvSkyExposure = 0x7B13;
+const int tPageEnvAoEnable = 0x7B14;
+const int tPageEnvAoDistance = 0x7B15;
+const int tPageEnvAoIntensity = 0x7B16;
+
+const int tAttrEmpty = 0x36B0;
+const int tAttrList = 0x36B1;
+const int tAttrSet = 0x36B2;
+const int tAttrDict = 0x36B3;
+const int tAttrName = 0x36B4;
+const int tAttrEntries = 0x36B5;
+const int tAttrKey = 0x36B6;
+const int tAttrTrailer = 0x36B7;
+
+const int tValue = 0x38A4;
+const int tValueInt = 0x38A7;
+const int tValueDouble = 0x38A9;
+const int tValueBool = 0x38AA;
+const int tValueTime = 0x38AC;
+const int tValueString = 0x38AD;
+const int tValueArray = 0x38AE;
+const int tValueLength = 0x38AF;
+const int tValuePoint3d = 0x38B4;
+const int tValueVector3d = 0x38B5;
 
 const int tDefinition = 0x157C;
 const int tDefinitionGuid = 0x157D;
@@ -436,6 +577,134 @@ int? _findEntityId(VffRecord rec) {
   return null;
 }
 
+// ── Attribute dictionaries (TLV) ─────────────────────────────────────────
+
+VffRecord _attributeValue(Object? value, [int depth = 0]) {
+  if (depth > 64) {
+    throw SkpWriteError('attribute array nesting exceeds maximum depth');
+  }
+  final children = <VffRecord>[];
+  if (value == null || value is AttrNull) {
+    // Empty 0x38A4 record.
+  } else if (value is bool) {
+    children.add(vffRecord(tValueBool, vffU8(value ? 1 : 0)));
+  } else if (value is AttrBool) {
+    children.add(vffRecord(tValueBool, vffU8(value.value ? 1 : 0)));
+  } else if (value is AttrTimestamp) {
+    if (value.value < 0 || value.value > 0xFFFFFFFF) {
+      throw SkpWriteError('Timestamp must be in [0, 2**32)');
+    }
+    children.add(vffRecord(tValueTime, vffU32(value.value)));
+  } else if (value is AttrLength) {
+    if (!value.value.isFinite) {
+      throw SkpWriteError('attribute Length values must be finite');
+    }
+    children.add(vffRecord(tValueLength, vffF64s([value.value])));
+  } else if (value is int) {
+    if (value < -2147483648 || value > 2147483647) {
+      throw SkpWriteError('attribute integers must fit a signed 32-bit value');
+    }
+    children.add(vffRecord(tValueInt, vffI32(value)));
+  } else if (value is AttrInt32) {
+    if (value.value < -2147483648 || value.value > 2147483647) {
+      throw SkpWriteError('attribute integers must fit a signed 32-bit value');
+    }
+    children.add(vffRecord(tValueInt, vffI32(value.value)));
+  } else if (value is double) {
+    if (!value.isFinite) {
+      throw SkpWriteError('attribute Float values must be finite');
+    }
+    children.add(vffRecord(tValueDouble, vffF64s([value])));
+  } else if (value is AttrDouble) {
+    if (!value.value.isFinite) {
+      throw SkpWriteError('attribute Float values must be finite');
+    }
+    children.add(vffRecord(tValueDouble, vffF64s([value.value])));
+  } else if (value is AttrFloat) {
+    if (!value.value.isFinite) {
+      throw SkpWriteError('attribute Float values must be finite');
+    }
+    children.add(vffRecord(tValueDouble, vffF64s([value.value])));
+  } else if (value is String) {
+    children.add(vffRecord(tValueString, _utf8Bytes(value)));
+  } else if (value is AttrString) {
+    children.add(vffRecord(tValueString, _utf8Bytes(value.value)));
+  } else if (value is AttrPoint3d) {
+    if (!value.x.isFinite || !value.y.isFinite || !value.z.isFinite) {
+      throw SkpWriteError('attribute Point3d values must be finite');
+    }
+    children.add(vffRecord(tValuePoint3d, vffF64s([value.x, value.y, value.z])));
+  } else if (value is AttrVector3d) {
+    if (!value.x.isFinite || !value.y.isFinite || !value.z.isFinite) {
+      throw SkpWriteError('attribute Vector3d values must be finite');
+    }
+    children.add(vffRecord(tValueVector3d, vffF64s([value.x, value.y, value.z])));
+  } else if (value is AttrArray) {
+    children.add(
+      VffRecord(
+        tValueArray,
+        children: [
+          for (final elem in value.items) _attributeValue(elem, depth + 1),
+        ],
+      ),
+    );
+  } else if (value is List) {
+    children.add(
+      VffRecord(
+        tValueArray,
+        children: [
+          for (final elem in value) _attributeValue(elem, depth + 1),
+        ],
+      ),
+    );
+  } else {
+    throw SkpWriteError(
+      'unsupported attribute value type: ${value.runtimeType}',
+    );
+  }
+  return VffRecord(tValue, children: children);
+}
+
+VffRecord _attributeDictionary(String name, List<(String, Object?)> entries) {
+  final pairs = <VffRecord>[];
+  for (final (key, val) in entries) {
+    pairs.add(vffRecord(tAttrKey, _utf8Bytes(key)));
+    pairs.add(_attributeValue(val));
+  }
+  return VffRecord(
+    tAttrDict,
+    children: [
+      vffRecord(tAttrEmpty),
+      vffRecord(tAttrName, _utf8Bytes(name)),
+      VffRecord(tAttrEntries, children: pairs),
+      vffRecord(tAttrTrailer, vffU32(0)),
+    ],
+  );
+}
+
+VffRecord? _attributeContainer({
+  List<VffAttributeDict> attributeDicts = const [],
+  VffRecord? uv,
+}) {
+  if (uv == null && attributeDicts.isEmpty) return null;
+  final children = <VffRecord>[
+    for (final (name, entries) in attributeDicts)
+      _attributeDictionary(name, entries),
+  ];
+  if (uv != null) {
+    children.add(uv);
+  }
+  return VffRecord(
+    tAttrBlock,
+    children: [
+      VffRecord(
+        tAttrList,
+        children: [VffRecord(tAttrSet, children: children)],
+      ),
+    ],
+  );
+}
+
 // ── Material XML & folder naming ─────────────────────────────────────────
 
 String _xmlNumber(double value) {
@@ -447,6 +716,57 @@ String _xmlNumber(double value) {
   return text;
 }
 
+/// Format a finite float64 losslessly and identically to Python's `_xml_double`.
+String _xmlDouble(double value) {
+  if (value == 0.0) return '0';
+  final sign = value < 0.0 ? '-' : '';
+  final text = value.abs().toString().toLowerCase();
+  String mant;
+  int exp10;
+  final eIdx = text.indexOf('e');
+  if (eIdx >= 0) {
+    mant = text.substring(0, eIdx);
+    exp10 = int.parse(text.substring(eIdx + 1));
+  } else {
+    mant = text;
+    exp10 = 0;
+  }
+  String digits;
+  final dotIdx = mant.indexOf('.');
+  if (dotIdx >= 0) {
+    final intPart = mant.substring(0, dotIdx);
+    final fracPart = mant.substring(dotIdx + 1);
+    digits = intPart + fracPart;
+    exp10 += intPart.length - 1;
+  } else {
+    digits = mant;
+    exp10 += mant.length - 1;
+  }
+  var leading = 0;
+  while (leading < digits.length && digits.codeUnitAt(leading) == 0x30) {
+    leading++;
+  }
+  digits = digits.substring(leading).replaceFirst(RegExp(r'0+$'), '');
+  exp10 -= leading;
+  if (digits.isEmpty) return '0';
+  if (exp10 >= -4 && exp10 < 16) {
+    if (exp10 < 0) {
+      return '${sign}0.${'0' * (-exp10 - 1)}$digits';
+    }
+    final pos = exp10 + 1;
+    if (pos >= digits.length) {
+      return '$sign$digits${'0' * (pos - digits.length)}';
+    }
+    return '$sign${digits.substring(0, pos)}.${digits.substring(pos)}';
+  }
+  final eSign = exp10 >= 0 ? '+' : '-';
+  final eAbs = exp10.abs();
+  if (digits.length == 1) {
+    return '$sign${digits}e$eSign$eAbs';
+  }
+  return '$sign${digits[0]}.${digits.substring(1)}e$eSign$eAbs';
+}
+
 String _xmlAttr(String value) {
   return value
       .replaceAll('&', '&amp;')
@@ -456,13 +776,15 @@ String _xmlAttr(String value) {
       .replaceAll("'", '&apos;');
 }
 
+String _xmlCdata(String value) =>
+    '<![CDATA[${value.replaceAll(']]>', ']]]]><![CDATA[>')}]]>';
+
 /// Reject characters XML 1.0 cannot hold, before they reach a file.
 void validateXmlName(String name, String kind) {
   final units = name.codeUnits;
   for (var i = 0; i < units.length; i++) {
     final code = units[i];
     if (code >= 0xD800 && code <= 0xDBFF) {
-      // Valid surrogate pair if followed by a low surrogate.
       if (i + 1 < units.length &&
           units[i + 1] >= 0xDC00 &&
           units[i + 1] <= 0xDFFF) {
@@ -488,6 +810,145 @@ void validateXmlName(String name, String kind) {
   }
 }
 
+String _xmlAttrValueLine(
+  Object? value,
+  String tag,
+  String keyAttr,
+  String indent, [
+  int depth = 0,
+]) {
+  if (depth > 64) {
+    throw SkpWriteError('attribute array nesting exceeds maximum depth');
+  }
+  if (value == null || value is AttrNull) {
+    return '$indent<$tag$keyAttr type="0"/>\n';
+  }
+  if (value is bool) {
+    return '$indent<$tag$keyAttr type="7">${value ? 1 : 0}</$tag>\n';
+  }
+  if (value is AttrBool) {
+    return '$indent<$tag$keyAttr type="7">${value.value ? 1 : 0}</$tag>\n';
+  }
+  if (value is AttrTimestamp) {
+    if (value.value < 0 || value.value > 0xFFFFFFFF) {
+      throw SkpWriteError('Timestamp must be in [0, 2**32)');
+    }
+    return '$indent<$tag$keyAttr type="9">${value.value}</$tag>\n';
+  }
+  if (value is AttrLength) {
+    if (!value.value.isFinite) {
+      throw SkpWriteError('attribute Length values must be finite');
+    }
+    return '$indent<$tag$keyAttr type="12">${_xmlDouble(value.value)}</$tag>\n';
+  }
+  if (value is int) {
+    if (value < -2147483648 || value > 2147483647) {
+      throw SkpWriteError('attribute integers must fit a signed 32-bit value');
+    }
+    return '$indent<$tag$keyAttr type="4">$value</$tag>\n';
+  }
+  if (value is AttrInt32) {
+    if (value.value < -2147483648 || value.value > 2147483647) {
+      throw SkpWriteError('attribute integers must fit a signed 32-bit value');
+    }
+    return '$indent<$tag$keyAttr type="4">${value.value}</$tag>\n';
+  }
+  if (value is double) {
+    if (!value.isFinite) {
+      throw SkpWriteError('attribute Float values must be finite');
+    }
+    return '$indent<$tag$keyAttr type="6">${_xmlDouble(value)}</$tag>\n';
+  }
+  if (value is AttrDouble) {
+    if (!value.value.isFinite) {
+      throw SkpWriteError('attribute Float values must be finite');
+    }
+    return '$indent<$tag$keyAttr type="6">${_xmlDouble(value.value)}</$tag>\n';
+  }
+  if (value is AttrFloat) {
+    if (!value.value.isFinite) {
+      throw SkpWriteError('attribute Float values must be finite');
+    }
+    return '$indent<$tag$keyAttr type="6">${_xmlDouble(value.value)}</$tag>\n';
+  }
+  if (value is String) {
+    validateXmlName(value, 'attribute string');
+    return '$indent<$tag$keyAttr type="10">${_xmlCdata(value)}</$tag>\n';
+  }
+  if (value is AttrString) {
+    validateXmlName(value.value, 'attribute string');
+    return '$indent<$tag$keyAttr type="10">${_xmlCdata(value.value)}</$tag>\n';
+  }
+  if (value is AttrPoint3d) {
+    if (!value.x.isFinite || !value.y.isFinite || !value.z.isFinite) {
+      throw SkpWriteError('attribute Point3d values must be finite');
+    }
+    return '$indent<$tag$keyAttr type="17">\n'
+        '$indent  <point x="${_xmlDouble(value.x)}" '
+        'y="${_xmlDouble(value.y)}" z="${_xmlDouble(value.z)}"/>\n'
+        '$indent</$tag>\n';
+  }
+  if (value is AttrVector3d) {
+    if (!value.x.isFinite || !value.y.isFinite || !value.z.isFinite) {
+      throw SkpWriteError('attribute Vector3d values must be finite');
+    }
+    return '$indent<$tag$keyAttr type="18">\n'
+        '$indent  <vector x="${_xmlDouble(value.x)}" '
+        'y="${_xmlDouble(value.y)}" z="${_xmlDouble(value.z)}"/>\n'
+        '$indent</$tag>\n';
+  }
+  if (value is AttrArray || value is List) {
+    final items = value is AttrArray ? value.items : (value as List);
+    if (items.isEmpty) {
+      return '$indent<$tag$keyAttr type="11" count="0"/>\n';
+    }
+    final sb = StringBuffer()
+      ..write('$indent<$tag$keyAttr type="11" count="${items.length}">\n');
+    for (final element in items) {
+      sb.write(_xmlAttrValueLine(element, 'value', '', '$indent  ', depth + 1));
+    }
+    sb.write('$indent</$tag>\n');
+    return sb.toString();
+  }
+  throw SkpWriteError('unsupported attribute value type: ${value.runtimeType}');
+}
+
+String _materialAttributeDictionariesXml(List<VffAttributeDict> attributeDicts) {
+  if (attributeDicts.isEmpty) return '';
+  final sb = StringBuffer()
+    ..write('    <n0:AttributeDictionaries count="${attributeDicts.length}">\n');
+  for (final (dictName, entries) in attributeDicts) {
+    validateXmlName(dictName, 'attribute dictionary');
+    if (entries.isEmpty) {
+      sb.write(
+        '      <n0:AttributeDictionary name="${_xmlAttr(dictName)}" count="0"/>\n',
+      );
+      continue;
+    }
+    sb.write(
+      '      <n0:AttributeDictionary name="${_xmlAttr(dictName)}" count="${entries.length}">\n',
+    );
+    for (final (key, val) in entries) {
+      validateXmlName(key, 'attribute key');
+      sb.write(
+        _xmlAttrValueLine(
+          val,
+          'n0:Attribute',
+          ' key="${_xmlAttr(key)}"',
+          '        ',
+          0,
+        ),
+      );
+    }
+    sb.write('      </n0:AttributeDictionary>\n');
+  }
+  sb.write('    </n0:AttributeDictionaries>\n');
+  return sb.toString();
+}
+
+int _packedAverage(VffRgb rgb) =>
+    (0xFF << 24) | ((rgb.$3 & 0xFF) << 16) | ((rgb.$2 & 0xFF) << 8) | (rgb.$1 & 0xFF);
+
 String _pbrBlock(double xScale, double yScale) {
   return '    <mat:pbrMR xScale="${_xmlNumber(xScale)}" yScale="${_xmlNumber(yScale)}">\n'
       '      <mat:enable_metalness>0</mat:enable_metalness>\n'
@@ -503,12 +964,30 @@ String _pbrBlock(double xScale, double yScale) {
       '    </mat:pbrMR>\n';
 }
 
-/// Build a `material.xml` entry matching SketchUp 2025's solid/layer layout.
+/// Texture metadata embedded inside `material.xml`.
+class VffTextureXmlSpec {
+  final double width;
+  final double height;
+  final String filename;
+  final String basename;
+
+  const VffTextureXmlSpec({
+    required this.width,
+    required this.height,
+    required this.filename,
+    required this.basename,
+  });
+}
+
+/// Build a `material.xml` entry matching SketchUp 2025's solid/textured/layer
+/// layout, including optional `<n0:AttributeDictionaries>`.
 Uint8List materialXml(
   String name, {
   VffRgb rgb = (255, 255, 255),
   bool layerColor = false,
   double opacity = 1.0,
+  VffTextureXmlSpec? texture,
+  List<VffAttributeDict> attributeDicts = const [],
 }) {
   validateXmlName(name, 'material');
   final red = rgb.$1.clamp(0, 255);
@@ -525,15 +1004,42 @@ Uint8List materialXml(
     transAttr = _xmlNumber(1.0 - clampedOpacity);
     useTrans = '1';
   }
-  final block = _pbrBlock(1.0, 1.0);
+  final String typeAttr;
+  final String hasTexture;
+  final String block;
+  if (texture == null) {
+    typeAttr = '0';
+    hasTexture = '0';
+    block = _pbrBlock(1.0, 1.0);
+  } else {
+    validateXmlName(texture.filename, 'texture file');
+    validateXmlName(texture.basename, 'texture file');
+    final packed = _packedAverage((red, green, blue));
+    typeAttr = '1';
+    hasTexture = '1';
+    block = '    <mat:texture textureFilename="${_xmlAttr(texture.filename)}" '
+        'xScale="${_xmlNumber(texture.width)}" yScale="${_xmlNumber(texture.height)}" '
+        'avgColor="$packed">\n'
+        '      <mat:images>\n'
+        '        <mat:image id="1" path="./${_xmlAttr(texture.basename)}" '
+        'file_name="${_xmlAttr(texture.basename)}"/>\n'
+        '      </mat:images>\n'
+        '    </mat:texture>\n'
+        '${_pbrBlock(texture.width, texture.height)}';
+  }
+  final attrsBlock = _materialAttributeDictionariesXml(attributeDicts);
+  final typesNs = attrsBlock.isNotEmpty
+      ? ' xmlns:n0="http://sketchup.google.com/schemas/1.0/types"'
+      : '';
   final text = '<?xml version="1.0" encoding="UTF-8" standalone="no" ?>\n'
       '<materialDocument xmlns="http://sketchup.google.com/schemas/sketchup/1.0/material" '
       'xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material">\n'
-      '  <mat:material name="${_xmlAttr(name)}" type="0" workflow="0" '
+      '  <mat:material name="${_xmlAttr(name)}" type="$typeAttr" workflow="0" '
       'colorRed="$red" colorGreen="$green" colorBlue="$blue" '
       'colorizeType="0" trans="$transAttr" useTrans="$useTrans" '
-      'pbrPromoState="$promo" hasTexture="0">\n'
+      'pbrPromoState="$promo" hasTexture="$hasTexture"$typesNs>\n'
       '$block'
+      '$attrsBlock'
       '  </mat:material>\n'
       '</materialDocument>\n';
   return _utf8Bytes(text);
@@ -578,7 +1084,7 @@ String _materialFolderFor(String name, Set<String> taken) {
   return '${fallback}_$counter';
 }
 
-// ── Template options & existing-definition metadata ──────────────────────
+// ── Template options, camera/scene state & existing-def metadata ─────────
 
 /// Internal deterministic/override options passed into [VffTemplate].
 class VffTemplateOptions {
@@ -613,6 +1119,40 @@ class ExistingVffDefinitionInfo {
   });
 }
 
+class _VffCameraState {
+  final Point3 eye;
+  final Point3 target;
+  final Point3 up;
+  final bool perspective;
+  final double fov;
+  final double orthoHeight;
+
+  const _VffCameraState({
+    required this.eye,
+    required this.target,
+    required this.up,
+    required this.perspective,
+    required this.fov,
+    required this.orthoHeight,
+  });
+}
+
+class VffSceneState extends _VffCameraState {
+  final String name;
+  final List<int> hiddenLayers;
+
+  const VffSceneState({
+    required this.name,
+    required super.eye,
+    required super.target,
+    required super.up,
+    required super.perspective,
+    required super.fov,
+    required super.orthoHeight,
+    required this.hiddenLayers,
+  });
+}
+
 // ── VffTemplate ──────────────────────────────────────────────────────────
 
 /// A VFF document (from [buildBlankVff] or a user template) parsed into an
@@ -636,6 +1176,7 @@ class VffTemplate {
   final Map<String, int> materials = {};
   final Map<int, String> materialIds = {};
   final Map<String, String> _materialNames = {};
+  final Map<int, (double, double)> textureSizes = {};
   final List<String> materialFolders = [];
   final Set<String> _materialFolderKeys = {};
 
@@ -644,6 +1185,9 @@ class VffTemplate {
   Uint8List? _thumbnailPng;
   int? fontId;
   int? styleId;
+
+  final List<VffSceneState> scenes = [];
+  _VffCameraState? camera;
 
   late List<ExistingVffDefinitionInfo> definitions;
   final List<ZipEntry> newEntries = [];
@@ -753,7 +1297,6 @@ class VffTemplate {
       for (var i = 0; i < 16; i++) {
         bytes[i] = _secureRandom.nextInt(256);
       }
-      // RFC 4122 v4 in Windows bytes_le order:
       bytes[7] = (bytes[7] & 0x0F) | 0x40;
       bytes[8] = (bytes[8] & 0x3F) | 0x80;
       return bytes;
@@ -793,7 +1336,9 @@ class VffTemplate {
         }
         return Uint8List.fromList(supplied);
       }
-      throw const FormatException('modelGuid must be a hex String or 16-byte Uint8List');
+      throw const FormatException(
+        'modelGuid must be a hex String or 16-byte Uint8List',
+      );
     }
     return guidBytes();
   }
@@ -1044,12 +1589,18 @@ class VffTemplate {
     String name,
     VffRgb rgb, {
     double opacity = 1.0,
+    List<VffAttributeDict> attributeDicts = const [],
   }) {
     validateXmlName(name, 'material');
     final existing = materials[name];
     if (existing != null) return existing;
     final uniqueName = _uniqueMaterialName(name);
-    final xml = materialXml(uniqueName, rgb: rgb, opacity: opacity);
+    final xml = materialXml(
+      uniqueName,
+      rgb: rgb,
+      opacity: opacity,
+      attributeDicts: attributeDicts,
+    );
     final folder = _materialFolderFor(uniqueName, _materialFolderKeys);
     final id = allocId();
     _materialList().children!.add(_materialRecord(id, folder, 0));
@@ -1062,11 +1613,56 @@ class VffTemplate {
     return id;
   }
 
+  /// Append an image-textured material and its two archive entries.
+  int addTextureMaterial(
+    String name,
+    Uint8List image,
+    String imageName,
+    double width,
+    double height,
+    double opacity,
+    VffRgb averageRgb,
+    String textureFilename, {
+    List<VffAttributeDict> attributeDicts = const [],
+  }) {
+    final existing = materials[name];
+    if (existing != null) return existing;
+    if (width <= 0.0 || height <= 0.0) {
+      throw SkpWriteError("a texture's applied size must be positive");
+    }
+    final uniqueName = _uniqueMaterialName(name);
+    final xml = materialXml(
+      uniqueName,
+      rgb: averageRgb,
+      opacity: opacity,
+      texture: VffTextureXmlSpec(
+        width: width,
+        height: height,
+        filename: textureFilename,
+        basename: imageName,
+      ),
+      attributeDicts: attributeDicts,
+    );
+    final folder = _materialFolderFor(uniqueName, _materialFolderKeys);
+    final id = allocId();
+    _materialList().children!.add(_materialRecord(id, folder, 0));
+    materialIds[id] = uniqueName;
+    materialFolders.add(folder);
+    _materialFolderKeys.add(folder.toLowerCase());
+    materials[uniqueName] = id;
+    _materialNames[uniqueName.toLowerCase()] = uniqueName;
+    textureSizes[id] = (width, height);
+    _addEntry('materials/$folder/$imageName', image, flag: 0x0000);
+    _addEntry('materials/$folder/material.xml', xml);
+    return id;
+  }
+
   /// Register a tag/layer and emit its `Layer_<name>/material.xml` entry.
   int addLayer(
     String name, {
     VffRgb? color,
     bool hidden = false,
+    List<VffAttributeDict> attributeDicts = const [],
   }) {
     validateXmlName(name, 'tag');
     final existing = layers[name];
@@ -1075,6 +1671,7 @@ class VffTemplate {
     if (existingCaseName != null) {
       return layers[existingCaseName]!;
     }
+    final attrRec = _attributeContainer(attributeDicts: attributeDicts);
     final colour = color ?? _defaultLayerColor;
     final id = allocId();
     final materialId = allocId();
@@ -1084,7 +1681,7 @@ class VffTemplate {
     final layer = VffRecord(
       tLayer,
       children: [
-        _entityBase(id),
+        _entityBase(id, attrRec),
         vffRecord(tLayerName, _utf8Bytes(name)),
         vffRecord(tLayerHidden, vffU8(hidden ? 1 : 0)),
         VffRecord(
@@ -1136,6 +1733,293 @@ class VffTemplate {
     newEntries.add(ZipEntry(name, data, flag: flag));
   }
 
+  // -- scenes & start camera ----------------------------------------------
+
+  static Point3 _orthogonalUp(Point3 up, Point3 direction) {
+    final length = vffHypot3(direction.$1, direction.$2, direction.$3);
+    if (!length.isFinite) {
+      throw SkpWriteError('scene camera values must be finite numbers');
+    }
+    if (length == 0.0) {
+      throw SkpWriteError('scene camera eye and target coincide');
+    }
+    final dx = direction.$1 / length;
+    final dy = direction.$2 / length;
+    final dz = direction.$3 / length;
+    final dot = vffSum3(up.$1 * dx, up.$2 * dy, up.$3 * dz);
+    final px = up.$1 - dot * dx;
+    final py = up.$2 - dot * dy;
+    final pz = up.$3 - dot * dz;
+    final plen = vffHypot3(px, py, pz);
+    if (!plen.isFinite) {
+      throw SkpWriteError('scene camera values must be finite numbers');
+    }
+    if (plen < 1e-9) {
+      throw SkpWriteError(
+        'scene up vector is zero or parallel to the view direction',
+      );
+    }
+    return (px / plen, py / plen, pz / plen);
+  }
+
+  static Point3 _defaultUp(Point3 eye, Point3 target) {
+    final direction = (
+      target.$1 - eye.$1,
+      target.$2 - eye.$2,
+      target.$3 - eye.$3,
+    );
+    final length = vffHypot3(direction.$1, direction.$2, direction.$3);
+    if (!length.isFinite || length == 0.0) {
+      throw SkpWriteError('scene camera values must be finite numbers');
+    }
+    final dz = direction.$3 / length;
+    final seed = dz.abs() > 0.999 ? (0.0, 1.0, 0.0) : (0.0, 0.0, 1.0);
+    return _orthogonalUp(seed, direction);
+  }
+
+  void addScene(
+    String name,
+    Point3 eye,
+    Point3 target,
+    Point3? up, {
+    required bool perspective,
+    required double fov,
+    required double orthoHeight,
+    required List<int> hiddenLayers,
+  }) {
+    if (name.isEmpty) {
+      throw SkpWriteError('a scene needs a name');
+    }
+    if (scenes.any((s) => s.name == name)) {
+      throw SkpWriteError("a scene named '$name' already exists");
+    }
+    if (!(fov > 0.0 && fov < 180.0)) {
+      throw SkpWriteError('scene field of view must be between 0 and 180 degrees');
+    }
+    if (!(orthoHeight > 0.0)) {
+      throw SkpWriteError('scene ortho_height must be positive');
+    }
+    final dedupHidden = <int>[];
+    final seen = <int>{};
+    for (final id in hiddenLayers) {
+      if (!layerIds.containsKey(id)) {
+        throw SkpWriteError('unknown layer handle: $id');
+      }
+      if (seen.add(id)) dedupHidden.add(id);
+    }
+    final direction = (
+      target.$1 - eye.$1,
+      target.$2 - eye.$2,
+      target.$3 - eye.$3,
+    );
+    if (direction.$1 == 0.0 && direction.$2 == 0.0 && direction.$3 == 0.0) {
+      throw SkpWriteError('scene camera eye and target coincide');
+    }
+    final corrected = up == null
+        ? _defaultUp(eye, target)
+        : _orthogonalUp(up, direction);
+    scenes.add(
+      VffSceneState(
+        name: name,
+        eye: eye,
+        target: target,
+        up: corrected,
+        perspective: perspective,
+        fov: fov,
+        orthoHeight: orthoHeight,
+        hiddenLayers: dedupHidden,
+      ),
+    );
+  }
+
+  void setCamera(
+    Point3 eye,
+    Point3 target,
+    Point3? up, {
+    bool perspective = true,
+    double fov = 35.0,
+    double orthoHeight = 200.0,
+  }) {
+    final direction = (
+      target.$1 - eye.$1,
+      target.$2 - eye.$2,
+      target.$3 - eye.$3,
+    );
+    final corrected = up == null
+        ? _defaultUp(eye, target)
+        : _orthogonalUp(up, direction);
+    camera = _VffCameraState(
+      eye: eye,
+      target: target,
+      up: corrected,
+      perspective: perspective,
+      fov: fov,
+      orthoHeight: orthoHeight,
+    );
+  }
+
+  VffRecord _cameraTemplate() {
+    final section = sections[tCameraModel];
+    if (section == null) {
+      throw SkpWriteError('the template has no camera section');
+    }
+    var cam = section.child(tCamera);
+    if (cam == null && section.payload.isNotEmpty) {
+      try {
+        final nodes = parseRecords(section.payload, containers: const {tCamera});
+        for (final node in nodes) {
+          if (node.tag == tCamera) {
+            cam = node;
+            break;
+          }
+        }
+      } on FormatException {
+        cam = null;
+      }
+    }
+    if (cam == null || cam.children == null) {
+      throw SkpWriteError('the template camera record is malformed');
+    }
+    return cam;
+  }
+
+  VffRecord _cameraRecord(_VffCameraState cam) {
+    final tmpl = _cameraTemplate();
+    final replacements = <int, Uint8List>{
+      tCameraEye: vffF64s([cam.eye.$1, cam.eye.$2, cam.eye.$3]),
+      tCameraTarget: vffF64s([cam.target.$1, cam.target.$2, cam.target.$3]),
+      tCameraUp: vffF64s([cam.up.$1, cam.up.$2, cam.up.$3]),
+      tCameraPerspective: vffU8(cam.perspective ? 1 : 0),
+      tCameraFov: vffF64s([cam.fov]),
+      tCameraHeight: vffF64s([cam.orthoHeight]),
+    };
+    final children = <VffRecord>[
+      for (final child in tmpl.children ?? const <VffRecord>[])
+        VffRecord(child.tag, payload: replacements[child.tag] ?? child.payload),
+    ];
+    return VffRecord(tCamera, children: children);
+  }
+
+  VffRecord? _buildPages() {
+    if (scenes.isEmpty) return null;
+    final section = sections[tPagesModel];
+    if (section == null) return null;
+    if (section.children == null) {
+      try {
+        section.children = parseRecords(
+          section.payload,
+          containers: const {tPageList, tPageItems, tPage, tPageBase},
+        );
+      } on FormatException {
+        section.children = [];
+      }
+      section.payload = Uint8List(0);
+    }
+    var listRecord = section.child(tPageList);
+    if (listRecord == null) {
+      listRecord = VffRecord(
+        tPageList,
+        children: [VffRecord(tPageItems, children: [])],
+      );
+      section.children!.add(listRecord);
+    }
+    var items = listRecord.child(tPageItems);
+    if (items == null) {
+      items = VffRecord(tPageItems, children: []);
+      listRecord.children ??= [];
+      listRecord.children!.add(items);
+    }
+    items.children ??= [];
+
+    final pageIds = <int>[];
+    for (final existing in items.children!) {
+      final base = existing.child(tPageBase);
+      final id = base != null ? _findEntityId(base) : null;
+      if (id != null) pageIds.add(id);
+    }
+    final stylePayload = styleId != null ? vffVarint(styleId!) : Uint8List(0);
+    final renderingPayload = sections[tRendering]?.payload ?? Uint8List(0);
+    final shadowsPayload = sections[tShadows]?.payload ?? Uint8List(0);
+    final axesPayload = sections[tAxes]?.payload ?? Uint8List(0);
+
+    for (final scene in scenes) {
+      final pageId = allocId();
+      final hiddenPayload = vffIdList(scene.hiddenLayers);
+      final page = VffRecord(
+        tPage,
+        children: [
+          VffRecord(
+            tPageBase,
+            children: [
+              _entityBase(pageId),
+              vffRecord(tPageName, _utf8Bytes(scene.name)),
+            ],
+          ),
+          vffRecord(tPageProperties, vffU32(1 | 2 | 4 | 8 | 32)),
+          VffRecord(tPageCamera, children: [_cameraRecord(scene)]),
+          vffRecord(tPageFlagsEmpty),
+          vffRecord(tPageStyle, stylePayload),
+          vffRecord(tPageRendering, renderingPayload),
+          vffRecord(tPageShadows, shadowsPayload),
+          VffRecord(
+            tPageStyleFlags,
+            children: [
+              vffRecord(tPageEnvIbl, vffU8(0)),
+              vffRecord(tPageEnvDraw, vffU8(0)),
+              vffRecord(tPageEnvRotation, vffF32(0.0)),
+              vffRecord(tPageEnvReflection, vffF32(1.0)),
+              vffRecord(tPageEnvSkyExposure, vffF32(1.0)),
+              vffRecord(tPageEnvAoEnable, vffU8(0)),
+              vffRecord(tPageEnvAoDistance, vffF32(0.0)),
+              vffRecord(tPageEnvAoIntensity, vffF32(0.0)),
+            ],
+          ),
+          vffRecord(tPageAxes, axesPayload),
+          vffRecord(tPageHiddenLayers, hiddenPayload),
+          vffRecord(tPageEmptyA),
+          vffRecord(tPageEmptyB),
+          vffRecord(tPageAnimation, vffU8(1)),
+          vffRecord(tPageDisplayName, _utf8Bytes(scene.name)),
+          vffRecord(tPageTransition, vffF64s([-1.0])),
+          vffRecord(tPageDelay, vffF64s([-1.0])),
+          vffRecord(tPageThumbnailFlag, vffU8(1)),
+        ],
+      );
+      items.children!.add(page);
+      pageIds.add(pageId);
+    }
+    if (pageIds.isNotEmpty) {
+      final selected = listRecord.child(tPageSelected);
+      if (selected == null) {
+        listRecord.children ??= [];
+        listRecord.children!.add(
+          vffRecord(tPageSelected, vffVarint(pageIds.first)),
+        );
+      } else {
+        selected.payload = vffVarint(pageIds.first);
+      }
+    }
+    return section;
+  }
+
+  void _patchModelCamera() {
+    final cam = camera ??
+        const _VffCameraState(
+          eye: defaultVffCameraEye,
+          target: defaultVffCameraTarget,
+          up: defaultVffCameraUp,
+          perspective: defaultVffCameraPerspective,
+          fov: defaultVffCameraFov,
+          orthoHeight: defaultVffCameraOrthoHeight,
+        );
+    final section = sections[tCameraModel];
+    if (section == null) return;
+    section.children = [_cameraRecord(cam)];
+    section.payload = Uint8List(0);
+  }
+
+  // -- meta.dat & final build ---------------------------------------------
+
   Uint8List _metaBytes() {
     final metaEntry = _byName['meta/meta.dat'];
     if (metaEntry == null) {
@@ -1182,6 +2066,10 @@ class VffTemplate {
 
   /// Finalize the edited document and assemble the complete `.skp` bytes.
   Uint8List build() {
+    _buildPages();
+    if (camera != null) {
+      _patchModelCamera();
+    }
     final nextSection = sections[tNextId]!;
     nextSection.children = [
       VffRecord(
@@ -1214,7 +2102,6 @@ class VffTemplate {
       }
     }
 
-    // Keep meta/meta.dat at index 2 by synthesizing missing thumbnails.
     if (thumbnails.length < 2) {
       final fallbackPng = _thumbnailPng ?? buildPlainPng();
       final existingNames = {for (final e in thumbnails) e.name};
@@ -1246,7 +2133,8 @@ class VffTemplate {
 
 // ── Entity containers ────────────────────────────────────────────────────
 
-/// Build vertices/edges/faces/instances/groups inside one `0x1388` container.
+/// Build vertices/edges/faces/curves/instances/groups/annotations inside one
+/// `0x1388` container.
 class VffEntityEditor {
   final VffTemplate template;
   final bool fresh;
@@ -1266,9 +2154,13 @@ class VffEntityEditor {
     this.template, {
     VffRecord? container,
     this.containerId,
-    VffRecord? attributes,
+    List<VffAttributeDict> attributes = const [],
   })  : fresh = container == null,
-        container = container ?? _blankContainer(containerId, attributes) {
+        container = container ??
+            _blankContainer(
+              containerId,
+              _attributeContainer(attributeDicts: attributes),
+            ) {
     for (final child in this.container.children ?? const <VffRecord>[]) {
       if (_poolTagSet.contains(child.tag) && child.children != null) {
         _pools[child.tag] = child;
@@ -1365,6 +2257,58 @@ class VffEntityEditor {
     return (id, true);
   }
 
+  List<double> _uvPlacement(
+    List<(Point3, (double, double))> pins,
+    int? material,
+    Point3 normal,
+  ) {
+    final size = material != null ? template.textureSizes[material] : null;
+    final (tileW, tileH) = size ?? (1.0, 1.0);
+    try {
+      return uvMatrixFromPins(pins, normal, tileW, tileH);
+    } on FormatException catch (exc) {
+      throw SkpWriteError(exc.message);
+    }
+  }
+
+  VffRecord? _faceAttributeBlock(
+    List<VffAttributeDict> attributes,
+    List<(Point3, (double, double))>? frontUv,
+    List<(Point3, (double, double))>? backUv,
+    int? material,
+    int? backMaterial,
+    Point3 normal,
+  ) {
+    VffRecord? uvCoords;
+    if (frontUv != null || backUv != null) {
+      final frontMatrix =
+          frontUv == null ? null : _uvPlacement(frontUv, material, normal);
+      final backMatrix =
+          backUv == null ? null : _uvPlacement(backUv, backMaterial, normal);
+      uvCoords = uvAttribute(front: frontMatrix, back: backMatrix);
+    }
+    return _attributeContainer(attributeDicts: attributes, uv: uvCoords);
+  }
+
+  /// Throw before geometry is added if attributes/UV cannot be encoded.
+  void validateFaceAttributes(
+    List<VffAttributeDict> attributes,
+    List<(Point3, (double, double))>? frontUv,
+    List<(Point3, (double, double))>? backUv,
+    int? material,
+    int? backMaterial,
+    Point3 normal,
+  ) {
+    _faceAttributeBlock(
+      attributes,
+      frontUv,
+      backUv,
+      material,
+      backMaterial,
+      normal,
+    );
+  }
+
   /// Emit a `0x0DAC` face record (and its loops/edges/vertices).
   int addFace(
     List<Point3> outer, {
@@ -1374,6 +2318,9 @@ class VffEntityEditor {
     bool hidden = false,
     List<List<Point3>> holes = const [],
     int edgeFlags = 0x06,
+    List<(Point3, (double, double))>? frontUv,
+    List<(Point3, (double, double))>? backUv,
+    List<VffAttributeDict> attributes = const [],
   }) {
     if (outer.length < 3) {
       throw const FormatException('a face needs at least three points');
@@ -1408,6 +2355,15 @@ class VffEntityEditor {
       }
     }
 
+    final attributeBlock = _faceAttributeBlock(
+      attributes,
+      frontUv,
+      backUv,
+      material,
+      backMaterial,
+      normal,
+    );
+
     final loops = <VffRecord>[];
     for (final ring in rings) {
       final uses = <VffRecord>[];
@@ -1436,7 +2392,13 @@ class VffEntityEditor {
     final id = template.allocId();
     final flags = 0x06 | (hidden ? 0x01 : 0);
     final children = <VffRecord>[
-      _drawing(id, material: material, layer: layer, flags: flags),
+      _drawing(
+        id,
+        material: material,
+        layer: layer,
+        flags: flags,
+        attributes: attributeBlock,
+      ),
       vffRecord(tPlane, vffF64s([normal.$1, normal.$2, normal.$3, planeD])),
       VffRecord(tLoops, children: loops),
     ];
@@ -1457,13 +2419,21 @@ class VffEntityEditor {
     int? material,
     int? layer,
     bool hidden = false,
+    List<VffAttributeDict> attributes = const [],
   }) {
+    final attrBlock = _attributeContainer(attributeDicts: attributes);
     final id = template.allocId();
     final flags = 0x06 | (hidden ? 0x01 : 0);
     final instance = VffRecord(
       tInstance,
       children: [
-        _drawing(id, material: material, layer: layer, flags: flags),
+        _drawing(
+          id,
+          material: material,
+          layer: layer,
+          flags: flags,
+          attributes: attrBlock,
+        ),
         vffRecord(tInstanceName, _utf8Bytes(name)),
         vffRecord(tInstanceTransform, vffF64s(matrix13)),
         vffRecord(tInstanceDefinition, vffVarint(definitionContainerId)),
@@ -1480,8 +2450,7 @@ class VffEntityEditor {
     return id;
   }
 
-  /// Emit a `0x1D4C` group placement (wrapping an ordinary `0x1964` instance)
-  /// inside `0x138D`.
+  /// Emit a `0x1D4C` group placement inside `0x138D`.
   int addGroup(
     int definitionContainerId,
     List<double> matrix13, {
@@ -1490,22 +2459,28 @@ class VffEntityEditor {
     int? material,
     int? layer,
     bool hidden = false,
+    List<VffAttributeDict> attributes = const [],
   }) {
+    final attrBlock = _attributeContainer(attributeDicts: attributes);
     final id = template.allocId();
     final flags = 0x06 | (hidden ? 0x01 : 0);
     final instance = VffRecord(
       tInstance,
       children: [
-        _drawing(id, material: material, layer: layer, flags: flags),
+        _drawing(
+          id,
+          material: material,
+          layer: layer,
+          flags: flags,
+          attributes: attrBlock,
+        ),
         vffRecord(tInstanceName, _utf8Bytes(name)),
         vffRecord(tInstanceTransform, vffF64s(matrix13)),
         vffRecord(tInstanceDefinition, vffVarint(definitionContainerId)),
         vffRecord(tInstanceGuid, template.guidBytes()),
       ],
     );
-    _pool(tGroups)
-        .children!
-        .add(VffRecord(tGroup, children: [instance]));
+    _pool(tGroups).children!.add(VffRecord(tGroup, children: [instance]));
     order.add(id);
     if (definitionBounds != null) {
       for (final corner in _boxCorners(definitionBounds)) {
@@ -1513,6 +2488,458 @@ class VffEntityEditor {
       }
     }
     return id;
+  }
+
+  int _requireFontId() {
+    final font = template.fontId;
+    if (font == null) {
+      throw SkpWriteError('the template has no font record to reference');
+    }
+    return font;
+  }
+
+  static VffRecord _freeConnection(Point3 point) {
+    return VffRecord(
+      tConnection,
+      children: [
+        vffRecord(tConnectionType, vffU32(1)),
+        vffRecord(tConnectionPoint, vffF64s([point.$1, point.$2, point.$3])),
+        VffRecord(
+          tConnectionRefA,
+          children: [
+            VffRecord(tConnectionRef, children: [vffRecord(tConnectionPath)]),
+          ],
+        ),
+        VffRecord(
+          tConnectionRefB,
+          children: [
+            VffRecord(tConnectionRef, children: [vffRecord(tConnectionPath)]),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Emit a `0x55F0` text annotation inside `0x1398`.
+  int addText(
+    String text,
+    Point3 point,
+    Point3 labelPoint, {
+    int leaderType = 2,
+    int arrowType = 3,
+    (double, double)? screenPosition,
+    bool displayLeader = true,
+    int? layer,
+    bool hidden = false,
+  }) {
+    final font = _requireFontId();
+    final id = template.allocId();
+    final (sx, sy) = screenPosition ?? (0.0, 0.0);
+    final item = VffRecord(
+      tText,
+      children: [
+        _drawing(id, layer: layer, flags: 0x06 | (hidden ? 0x01 : 0)),
+        vffRecord(tTextString, _utf8Bytes(text)),
+        vffRecord(tTextEmpty),
+        vffRecord(tTextZeroA, vffF64s([sx])),
+        vffRecord(tTextZeroB, vffF64s([sy])),
+        VffRecord(tTextAnchor, children: [_freeConnection(point)]),
+        vffRecord(
+          tTextVector,
+          vffF64s([labelPoint.$1, labelPoint.$2, labelPoint.$3]),
+        ),
+        vffRecord(tTextOne, vffU8(1)),
+        vffRecord(tTextUp, vffF64s([0.0, 0.0, 1.0])),
+        vffRecord(tTextZero, vffU8(0)),
+        vffRecord(tTextFont, vffVarint(font)),
+        vffRecord(tTextArrow, vffU32(arrowType)),
+        vffRecord(tTextLeaderFlagA, vffU32(1)),
+        vffRecord(tTextLeaderFlag, vffU8(displayLeader ? 1 : 0)),
+        vffRecord(tTextLeaderType, vffU32(leaderType)),
+        vffRecord(tTextScreen, vffU32(screenPosition != null ? 1 : 0)),
+      ],
+    );
+    _pool(tTexts).children!.add(item);
+    order.add(id);
+    return id;
+  }
+
+  /// Emit a `0x5BCC` linear dimension inside `0x1399`.
+  int addDimension(
+    Point3 p1,
+    Point3 p2,
+    Point3 normal,
+    Point3 xaxis,
+    double offset, {
+    int? layer,
+    bool hidden = false,
+    String text = '',
+  }) {
+    final font = _requireFontId();
+    final id = template.allocId();
+    final item = VffRecord(
+      tDimension,
+      children: [
+        VffRecord(
+          tDimensionHead,
+          children: [
+            _drawing(id, layer: layer, flags: 0x06 | (hidden ? 0x01 : 0)),
+            vffRecord(tDimensionHeadEmpty, _utf8Bytes(text)),
+            vffRecord(tDimensionFont, vffVarint(font)),
+            vffRecord(tDimensionHeadFlag, vffU8(0)),
+            vffRecord(tDimensionHeadArrow, vffU32(3)),
+          ],
+        ),
+        VffRecord(tDimStart, children: [_freeConnection(p1)]),
+        VffRecord(tDimEnd, children: [_freeConnection(p2)]),
+        vffRecord(tDimNormal, vffF64s([normal.$1, normal.$2, normal.$3])),
+        vffRecord(tDimXaxis, vffF64s([xaxis.$1, xaxis.$2, xaxis.$3])),
+        vffRecord(tDimOne, vffU32(1)),
+        vffRecord(tDimZero, vffF64s([0.0])),
+        vffRecord(tDimOffset, vffF64s([offset])),
+        vffRecord(tDimArrow, vffU32(3)),
+      ],
+    );
+    _pool(tDimensions).children!.add(item);
+    order.add(id);
+    return id;
+  }
+
+  /// Emit a `0x4269` construction line inside `0x1391`.
+  int addGuideLine(
+    Point3 point,
+    Point3 direction,
+    double startParam,
+    double endParam, {
+    int? layer,
+    bool hidden = false,
+  }) {
+    final id = template.allocId();
+    final item = VffRecord(
+      tGuideLine,
+      children: [
+        VffRecord(
+          tAnnotationBase,
+          children: [
+            _drawing(id, layer: layer, flags: 0x06 | (hidden ? 0x01 : 0)),
+          ],
+        ),
+        vffRecord(
+          tGuideBody,
+          vffF64s([
+            point.$1,
+            point.$2,
+            point.$3,
+            direction.$1,
+            direction.$2,
+            direction.$3,
+            startParam,
+            endParam,
+          ]),
+        ),
+        vffRecord(tGuideStipple, vffU16(0xFFFF)),
+      ],
+    );
+    _pool(tGuideLines).children!.add(item);
+    order.add(id);
+    return id;
+  }
+
+  /// Emit a `0x426C` construction point inside `0x1392`.
+  int addGuidePoint(
+    Point3 position, {
+    int? layer,
+    bool hidden = false,
+  }) {
+    final id = template.allocId();
+    final item = VffRecord(
+      tGuidePoint,
+      children: [
+        VffRecord(
+          tAnnotationBase,
+          children: [
+            _drawing(id, layer: layer, flags: 0x06 | (hidden ? 0x01 : 0)),
+          ],
+        ),
+        vffRecord(
+          tGuidePosition,
+          vffF64s([position.$1, position.$2, position.$3]),
+        ),
+        vffRecord(tGuideAnchor, vffF64s([0.0, 0.0, 0.0])),
+        vffRecord(tGuideTail, vffU8(0)),
+      ],
+    );
+    _pool(tGuidePoints).children!.add(item);
+    order.add(id);
+    _extendBounds(position);
+    return id;
+  }
+
+  /// Emit a `0x445C` section plane inside `0x1393`.
+  int addSectionPlane(
+    Point3 point,
+    Point3 normal, {
+    String name = '',
+    String symbol = '',
+    bool active = false,
+    int? layer,
+    bool hidden = false,
+    bool locked = false,
+  }) {
+    final nlen = vffHypot3(normal.$1, normal.$2, normal.$3);
+    if (!nlen.isFinite || nlen == 0.0) {
+      throw SkpWriteError('addSectionPlane: normal must be nonzero');
+    }
+    final a = normal.$1 / nlen;
+    final b = normal.$2 / nlen;
+    final c = normal.$3 / nlen;
+    final d = -(a * point.$1 + b * point.$2 + c * point.$3);
+    if (!d.isFinite) {
+      throw SkpWriteError(
+        'addSectionPlane: section plane offset must be finite',
+      );
+    }
+    final id = template.allocId();
+    final flags = 0x06 | (hidden ? 0x01 : 0) | (locked ? 0x20 : 0);
+    final item = VffRecord(
+      tSection,
+      children: [
+        _drawing(id, layer: layer, flags: flags),
+        vffRecord(tSectionPlane, vffF64s([a, b, c, d])),
+        vffRecord(tSectionName, _utf8Bytes(name)),
+        vffRecord(tSectionSymbol, _utf8Bytes(symbol)),
+      ],
+    );
+    _pool(tSectionPlanes).children!.add(item);
+    order.add(id);
+    if (active) {
+      activeSection = id;
+    }
+    return id;
+  }
+
+  /// Create `CCurve` / `CArcCurve` records over the not-yet-existing edges of
+  /// [points], matching `template.py::EntityEditor.add_curve_edges`.
+  (int, List<int>) addCurveEdges(
+    List<Point3> points, {
+    bool closed = false,
+    List<double>? arcFrame,
+    int? layer,
+    int flags = 0x06,
+  }) {
+    if (points.length < 2) {
+      throw const FormatException('a curve needs at least two points');
+    }
+    final count = closed ? points.length : points.length - 1;
+    if (count == 1) {
+      final startPt = points[0];
+      final endPt = points[1];
+      if (startPt == endPt) {
+        throw const FormatException('a curve has a repeated adjacent point');
+      }
+      final start = addVertex(startPt);
+      final end = addVertex(endPt);
+      final (edgeId, _) = addEdge(start, end, layer, flags: flags);
+      return (0, [edgeId]);
+    }
+    final tempIds = <Point3, int>{};
+    var nextTemp = -1;
+
+    int simVertexId(Point3 p) {
+      final existing = vertices[p];
+      if (existing != null) return existing;
+      return tempIds.putIfAbsent(p, () => nextTemp--);
+    }
+
+    final added = <(int, int)>{};
+    final segNew = <bool>[];
+    for (var i = 0; i < count; i++) {
+      final start = points[i % points.length];
+      final end = points[(i + 1) % points.length];
+      if (start == end) {
+        throw const FormatException('a curve has a repeated adjacent point');
+      }
+      final a = simVertexId(start);
+      final b = simVertexId(end);
+      final key = a <= b ? (a, b) : (b, a);
+      final exists = (a >= 0 && b >= 0 && edges.containsKey(key)) || added.contains(key);
+      if (exists) {
+        segNew.add(false);
+      } else {
+        added.add(key);
+        segNew.add(true);
+      }
+    }
+
+    var runs = <List<int>>[];
+    var current = <int>[];
+    for (var i = 0; i < segNew.length; i++) {
+      if (segNew[i]) {
+        current.add(i);
+      } else if (current.isNotEmpty) {
+        runs.add(current);
+        current = <int>[];
+      }
+    }
+    if (current.isNotEmpty) {
+      runs.add(current);
+    }
+    if (closed &&
+        runs.length >= 2 &&
+        runs.first.first == 0 &&
+        runs.last.last == count - 1) {
+      runs = [
+        [...runs.last, ...runs.first],
+        ...runs.sublist(1, runs.length - 1),
+      ];
+    }
+    runs = [for (final r in runs) if (r.length >= 2) r];
+
+    final curveForSeg = <int, int>{};
+    final runCurves = <(int, List<int>, List<double>?)>[];
+    for (final run in runs) {
+      final curveId = template.allocId();
+      var frame = arcFrame;
+      if (frame != null && !(run.length == count && run.first == 0)) {
+        final startAngle = frame[14];
+        final endAngle = frame[15];
+        final sweep = endAngle - startAngle;
+        final first = run.first;
+        var a0 = startAngle + sweep * (first / count);
+        var a1 = startAngle + sweep * ((first + run.length) / count);
+        if (closed && first + run.length > count) {
+          a0 -= 2.0 * pi;
+          a1 -= 2.0 * pi;
+        }
+        frame = [
+          ...frame.sublist(0, 14),
+          a0,
+          a1,
+        ];
+      }
+      runCurves.add((curveId, run, frame));
+      for (final idx in run) {
+        curveForSeg[idx] = curveId;
+      }
+    }
+
+    final edgeIds = <int>[];
+    final runEdges = <int, List<int>>{
+      for (final (curveId, _, _) in runCurves) curveId: <int>[],
+    };
+    for (var i = 0; i < count; i++) {
+      final start = addVertex(points[i % points.length]);
+      final end = addVertex(points[(i + 1) % points.length]);
+      final curveId = curveForSeg[i];
+      final (edgeId, _) = addEdge(
+        start,
+        end,
+        layer,
+        flags: flags,
+        curve: curveId,
+      );
+      edgeIds.add(edgeId);
+      if (curveId != null) {
+        runEdges[curveId]!.add(edgeId);
+      }
+    }
+
+    final firstCurve = runCurves.isNotEmpty ? runCurves.first.$1 : 0;
+    for (final (curveId, _, frame) in runCurves) {
+      final curveEdgeList = runEdges[curveId]!;
+      final curveRecord = VffRecord(
+        tCurve,
+        children: [
+          _entityBase(curveId),
+          vffRecord(tCurveCount, vffU32(curveEdgeList.length)),
+          vffRecord(tCurveFlag, vffU8(0)),
+          vffRecord(tCurveFirst, vffVarint(curveEdgeList.first)),
+          vffRecord(tCurveLast, vffVarint(curveEdgeList.last)),
+        ],
+      );
+      if (frame != null) {
+        _pool(tArcCurves).children!.add(
+              VffRecord(
+                tArcCurve,
+                children: [curveRecord, vffRecord(tArcFrame, vffF64s(frame))],
+              ),
+            );
+      } else {
+        _pool(tCurves).children!.add(curveRecord);
+      }
+    }
+    return (firstCurve, edgeIds);
+  }
+
+  /// Attach or replace dictionaries in the model's `0x05DD` attribute block.
+  void addModelAttributes(List<VffAttributeDict> attributeDicts) {
+    if (attributeDicts.isEmpty) return;
+    VffRecord? drawing;
+    for (final child in container.children ?? const <VffRecord>[]) {
+      if (child.tag == tDrawing) {
+        drawing = child;
+        break;
+      }
+    }
+    if (drawing == null) {
+      throw const FormatException('the model container has no drawing element');
+    }
+    final entityRecords = parseRecords(
+      drawing.payload,
+      containers: const {tEntityBase, tAttrBlock, tAttrList, tAttrSet, tAttrDict},
+    );
+    VffRecord? entity;
+    for (final candidate in entityRecords) {
+      if (candidate.tag == tEntityBase) {
+        entity = candidate;
+        break;
+      }
+    }
+    if (entity == null) {
+      throw const FormatException('the model drawing element is malformed');
+    }
+    entity.children ??= [];
+    final existing = entity.child(tAttrBlock);
+    if (existing == null) {
+      entity.children!
+          .add(_attributeContainer(attributeDicts: attributeDicts)!);
+      drawing.payload = encodeRecords(entityRecords);
+      return;
+    }
+    VffRecord? attributeSet;
+    for (final candidate in existing.children ?? const <VffRecord>[]) {
+      if (candidate.tag == tAttrList) {
+        attributeSet = candidate.child(tAttrSet);
+        if (attributeSet != null) break;
+      }
+    }
+    if (attributeSet == null) {
+      attributeSet = VffRecord(tAttrSet, children: []);
+      existing.children = [
+        VffRecord(tAttrList, children: [attributeSet]),
+        ...(existing.children ?? const <VffRecord>[]),
+      ];
+    }
+    final kids = attributeSet.children ?? <VffRecord>[];
+    for (final (name, entries) in attributeDicts) {
+      final replacement = _attributeDictionary(name, entries);
+      final nameBytes = _utf8Bytes(name);
+      var replaced = false;
+      for (var i = 0; i < kids.length; i++) {
+        if (kids[i].tag != tAttrDict) continue;
+        final nameNode = kids[i].child(tAttrName);
+        if (nameNode != null && _bytesEqual(nameNode.payload, nameBytes)) {
+          kids[i] = replacement;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) {
+        kids.add(replacement);
+      }
+    }
+    attributeSet.children = kids;
+    drawing.payload = encodeRecords(entityRecords);
   }
 
   /// Write pools, order list, flags, and bounding box back into [container].
@@ -1612,6 +3039,14 @@ class VffEntityEditor {
     container.children = children;
     return container;
   }
+}
+
+bool _bytesEqual(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 List<Point3> _boxCorners(List<double> b) {

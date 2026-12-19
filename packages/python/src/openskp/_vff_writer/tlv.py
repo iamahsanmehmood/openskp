@@ -16,6 +16,7 @@ of the tags) were checked against files written by SketchUp 2025 itself.
 
 from __future__ import annotations
 
+import math
 import struct
 from typing import Iterable, List, Optional, Sequence
 
@@ -201,7 +202,8 @@ def newell_normal(points: Sequence[Sequence[float]]) -> List[float]:
 
 
 def unit_normal(normal: Sequence[float]) -> List[float]:
-    length = (normal[0] ** 2 + normal[1] ** 2 + normal[2] ** 2) ** 0.5
-    if length == 0:
+    nx, ny, nz = normal[0], normal[1], normal[2]
+    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if not math.isfinite(length) or length == 0:
         raise ValueError("degenerate polygon: zero-area normal")
-    return [normal[0] / length, normal[1] / length, normal[2] / length]
+    return [nx / length, ny / length, nz / length]

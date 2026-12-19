@@ -24,7 +24,7 @@ matrix.
 | Python | [1.11.0 on PyPI](https://pypi.org/project/openskp/) | Reference implementation — ahead on OpenUSD export, the health report, `diff`, `quantities`, `evaluate`, face graphs and point clouds, the dataset builder, the provenance report and `openskp scrub`, single-surface GLB, `IFCELEMENTASSEMBLY` / 3-arg IFC classifier, and GLB sidecar metadata |
 | TypeScript | [1.11.0 on npm](https://www.npmjs.com/package/openskp) | Full 1.11.0 reader, scene, writer, and exporter parity, plus the 2021+ VFF writer (`createVff`), `purge` / `repair`, and the `npx openskp` CLI, except the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
 | .NET | [1.11.0 on NuGet](https://www.nuget.org/packages/OpenSkp) | Full 1.11.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`SkpCreate.NewVffFile()`), except the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
-| Dart | [1.11.0 on pub.dev](https://pub.dev/packages/openskp) | Full 1.11.0 reader, scene, writer, and exporter parity plus the core of the 2021+ VFF writer (`createVff`) (`openskp_fragments` remains git/path-only) — see [Cross-language porting backlog](#cross-language-porting-backlog) |
+| Dart | [1.11.0 on pub.dev](https://pub.dev/packages/openskp) | Full 1.11.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`createVff()`) (`openskp_fragments` remains git/path-only) — see [Cross-language porting backlog](#cross-language-porting-backlog) |
 | C++ | [1.11.0 on GitHub releases](https://github.com/iamahsanmehmood/openskp/releases?q=cpp-) | Full 1.11.0 reader, scene, writer, and exporter parity plus `Definition::no_scale_mask` and classic `set_camera`; missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
 | Rust | [1.11.0 on crates.io](https://crates.io/crates/openskp) | Full 1.11.0 reader, scene, writer, and exporter parity plus the 2021+ VFF writer (`create_vff()`) and `Definition::no_scale_mask`; missing the items in [Cross-language porting backlog](#cross-language-porting-backlog) |
 
@@ -43,14 +43,14 @@ across languages after **1.11.0** (see
 [`docs/LANGUAGE_PARITY.md`](docs/LANGUAGE_PARITY.md) for the full matrix):
 
 - **Writer for 2021+ VFF files** — Python (`create_vff`), TypeScript
-  (`createVff`), .NET (`SkpCreate.NewVffFile()`) and Rust (`create_vff()`) write
-  modern SketchUp 2021+ VFF files (faces, holes, solid and textured materials,
-  UVs, tags, component definitions/instances, nested groups, curves, attribute
-  dictionaries, texts, dimensions, guides, section planes, scenes and the start
-  camera) from an empty SketchUp 2025 document built in code. Dart's `createVff()`
-  has the core of it (faces, holes, solid materials, tags, components and groups);
-  the rest of it in Dart, all of it in C++ — and adding VFF `add_image`, dimensions attached to existing
-  vertices, and `open_existing()` for VFF files — remains open.
+  (`createVff`), .NET (`SkpCreate.NewVffFile()`), Dart (`createVff()`) and Rust
+  (`create_vff()`) write modern SketchUp 2021+ VFF files (faces, holes, solid
+  and textured materials, UVs, tags, component definitions/instances, nested
+  groups, curves, attribute dictionaries, texts, dimensions, guides, section
+  planes, scenes and the start camera) from an empty SketchUp 2025 document
+  built in code; porting it to C++ — and adding VFF `add_image`, dimensions
+  attached to existing vertices, and `open_existing()` for VFF files — remains
+  open.
 - **Command-line tool (`openskp info` / `openskp convert`)** — Python
   ([#570](https://github.com/iamahsanmehmood/openskp/issues/570)) and TypeScript
   (`npx openskp`, [#571](https://github.com/iamahsanmehmood/openskp/issues/571))
@@ -65,9 +65,9 @@ across languages after **1.11.0** (see
   OpenUSD (`.usda`) export ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)).
 - **Single-surface GLB** (`single_surface`, for path tracers) — Python-only.
 - **Smaller cross-port items** — `Definition.no_scale_mask` in Python, TypeScript,
-  .NET, and Dart (present in C++ and Rust); reading 2021+ section planes in Dart;
-  which section plane cuts ([#920](https://github.com/iamahsanmehmood/openskp/issues/920))
-  in TypeScript, .NET, Dart and C++.
+  .NET, and Dart (present in C++ and Rust); which section plane cuts
+  ([#920](https://github.com/iamahsanmehmood/openskp/issues/920)) in TypeScript,
+  .NET, Dart and C++.
 
 **Good first contribution?** Most of these have a real, SDK-verified Python or
 C++ implementation to port from — the hard research is already done. See

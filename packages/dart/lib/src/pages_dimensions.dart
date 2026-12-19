@@ -398,9 +398,15 @@ RawDimension? _parseOne5Bcc(
   var layer = '';
   int? materialId;
   var hidden = false;
+  var textStr = '';
   final baseB = _tlvFindInt(body, 0x59D8);
   if (baseB != null) {
-    final drawB = _tlvFindInt(_tlvItemsInt(baseB), 0x07D0);
+    final baseItems = _tlvItemsInt(baseB);
+    final textB = _tlvFindInt(baseItems, 0x59D9);
+    if (textB != null && textB.isNotEmpty) {
+      textStr = utf8.decode(textB, allowMalformed: true);
+    }
+    final drawB = _tlvFindInt(baseItems, 0x07D0);
     if (drawB != null) {
       final props = _tlvItemsInt(drawB);
       materialId = _drawingMaterial(props);
@@ -462,7 +468,8 @@ RawDimension? _parseOne5Bcc(
     ..offsetVector = offsetVector
     ..layer = layer
     ..materialId = materialId
-    ..hidden = hidden;
+    ..hidden = hidden
+    ..text = textStr;
 }
 
 TextEntity? _parseVffText(
