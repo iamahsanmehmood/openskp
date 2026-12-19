@@ -90,14 +90,21 @@ class _Leaf {
 // that only exists to hold several separately-meshed parts). Mirrors
 // Python's/C++'s/.NET's/TypeScript's own collect_leaves exactly, using
 // the real nameIsGenerated flag.
-void _collectLeaves(InstancedNode node, InstancedNode root, List<double> parentMatrix, List<_Leaf> out) {
+void _collectLeaves(
+  InstancedNode node,
+  InstancedNode root,
+  List<double> parentMatrix,
+  List<_Leaf> out, {
+  required bool includeHidden,
+}) {
+  if (!includeHidden && node.hidden == true) return;
   final world = _mat4Mul(parentMatrix, node.matrix);
   final isNamedWrapper = !identical(node, root) && !node.nameIsGenerated;
   if (node.meshResourceId != null || isNamedWrapper) {
     out.add(_Leaf(node, world));
   }
   for (final child in node.children) {
-    _collectLeaves(child, root, world, out);
+    _collectLeaves(child, root, world, out, includeHidden: includeHidden);
   }
 }
 
@@ -221,7 +228,14 @@ class FragmentExportOptions {
   /// zlib-deflated. Default: false.
   final bool raw;
 
-  const FragmentExportOptions({this.modelId, this.raw = false});
+  /// Include nodes with `hidden == true` and their subtrees. Default: false.
+  final bool includeHidden;
+
+  const FragmentExportOptions({
+    this.modelId,
+    this.raw = false,
+    this.includeHidden = false,
+  });
 }
 
 /// Export an [InstancedScene] (from `InstancedSceneBuilder.build`)
@@ -232,8 +246,15 @@ class FragmentExportOptions {
 /// baking for full visual parity with the real ThatOpen `IfcImporter`'s
 /// own output shape.
 Uint8List toFragments(InstancedScene scene, [FragmentExportOptions options = const FragmentExportOptions()]) {
+  final includeHidden = options.includeHidden;
   final leaves = <_Leaf>[];
-  _collectLeaves(scene.sceneHierarchy, scene.sceneHierarchy, _identityMatrix, leaves);
+  _collectLeaves(
+    scene.sceneHierarchy,
+    scene.sceneHierarchy,
+    _identityMatrix,
+    leaves,
+    includeHidden: includeHidden,
+  );
 
   final resourceById = {for (final r in scene.meshResources) r.id: r};
 
@@ -606,7 +627,12 @@ Uint8List toFragments(InstancedScene scene, [FragmentExportOptions options = con
   // through, not just a flat list. Matches Python's/C++'s/.NET's/
   // TypeScript's own build_spatial_node/buildSpatialNode exactly.
   int buildSpatialNode(InstancedNode node) {
-    final childOffsets = [for (final child in node.children) buildSpatialNode(child)];
+    final childOffsets = (!includeHidden && node.hidden == true)
+        ? <int>[]
+        : [
+            for (final child in node.children)
+              if (includeHidden || child.hidden != true) buildSpatialNode(child),
+          ];
     final childrenVec = builder.writeList(childOffsets);
 
     int? categoryOffset;

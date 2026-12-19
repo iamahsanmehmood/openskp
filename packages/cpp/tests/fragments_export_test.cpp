@@ -538,5 +538,79 @@ TEST(FromFragments, ReconstructsEveryTriangleOfAPrimitiveSplitAcrossMultipleShel
   EXPECT_EQ(total_triangles_back, kExpectedTriangles);
 }
 
+TEST(ToFragments, OmitsHiddenNodesByDefaultAndRestoresWithIncludeHidden) {
+  auto collect_names = [](const InstancedNode& root) {
+    std::vector<std::string> names;
+    std::function<void(const InstancedNode&)> walk = [&](const InstancedNode& n) {
+      names.push_back(n.name);
+      for (const auto& c : n.children) walk(c);
+    };
+    walk(root);
+    return names;
+  };
+
+  for (const char* fixture : {"instanced_hidden_vff.skp", "instanced_hidden_classic.skp"}) {
+    SCOPED_TRACE(fixture);
+    const auto scene = SkpFile::open(test::fixture(fixture)).build_instanced_scene();
+    const auto vis = from_fragments(to_fragments(scene, /*raw=*/true));
+    const auto all = from_fragments(to_fragments(scene, /*raw=*/true, /*include_hidden=*/true));
+    const auto vis_names = collect_names(vis.scene_hierarchy);
+    const auto all_names = collect_names(all.scene_hierarchy);
+
+    EXPECT_NE(std::find(vis_names.begin(), vis_names.end(), "VisibleComp"), vis_names.end());
+    EXPECT_NE(std::find(vis_names.begin(), vis_names.end(), "NestedVisible"), vis_names.end());
+    EXPECT_EQ(std::find(vis_names.begin(), vis_names.end(), "HiddenComp"), vis_names.end());
+    EXPECT_EQ(std::find(vis_names.begin(), vis_names.end(), "HiddenGroup"), vis_names.end());
+    EXPECT_EQ(std::find(vis_names.begin(), vis_names.end(), "NestedHidden"), vis_names.end());
+    EXPECT_EQ(std::find(vis_names.begin(), vis_names.end(), "NestedHiddenGroup"), vis_names.end());
+
+    EXPECT_NE(std::find(all_names.begin(), all_names.end(), "HiddenComp"), all_names.end());
+    EXPECT_NE(std::find(all_names.begin(), all_names.end(), "HiddenGroup"), all_names.end());
+  }
+
+  // Hidden-only shell and material omitted by default.
+  auto b = create();
+  const int vis_mat = b->add_material("VisColor", Color3{40, 180, 60});
+  const int hid_mat = b->add_material("HidColor", Color3{220, 40, 40});
+  FaceOptions vis_face;
+  vis_face.material = vis_mat;
+  vis_face.back_material = vis_mat;
+  auto& vis_def = b->add_component_definition("VisBox");
+  vis_def.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}}, vis_face);
+  vis_def.close();
+  FaceOptions hid_face;
+  hid_face.material = hid_mat;
+  hid_face.back_material = hid_mat;
+  auto& hid_def = b->add_component_definition("HidBox");
+  hid_def.add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}}, hid_face);
+  hid_def.close();
+  InstanceOptions vis_inst;
+  vis_inst.name = "VisInst";
+  b->add_instance(vis_def, vis_inst);
+  InstanceOptions hid_inst;
+  hid_inst.name = "HidInst";
+  hid_inst.translation = {30, 0, 0};
+  hid_inst.hidden = true;
+  b->add_instance(hid_def, hid_inst);
+
+  const auto synth = SkpFile::from_buffer(b->to_bytes()).build_instanced_scene();
+  const auto raw_vis = to_fragments(synth, /*raw=*/true);
+  const auto raw_all = to_fragments(synth, /*raw=*/true, /*include_hidden=*/true);
+  const auto* m_vis = parse_raw(raw_vis);
+  const auto* m_all = parse_raw(raw_all);
+  EXPECT_EQ(m_vis->local_ids()->size(), 1u);
+  EXPECT_EQ(m_vis->meshes()->shells()->size(), 1u);
+  EXPECT_EQ(m_vis->meshes()->materials()->size(), 1u);
+  EXPECT_EQ(m_all->local_ids()->size(), 2u);
+  EXPECT_EQ(m_all->meshes()->shells()->size(), 2u);
+  EXPECT_EQ(m_all->meshes()->materials()->size(), 2u);
+
+  // File without hidden nodes is byte-for-byte identical.
+  const auto far_scene =
+      SkpFile::open(test::fixture("far_loose_edges_2017.skp")).build_instanced_scene();
+  EXPECT_EQ(to_fragments(far_scene, /*raw=*/true),
+            to_fragments(far_scene, /*raw=*/true, /*include_hidden=*/true));
+}
+
 }  // namespace
 }  // namespace openskp

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'glb_textures.dart' show SkpImageCodec, resolveGltfTextures;
 import 'instanced_scene.dart';
 import 'observability.dart' show SkpLogLevel;
+import 'scene.dart' show SceneTexture;
 
 /// glTF's chunk-length fields are uint32 - a GLB file's total size (and
 /// each individual chunk) is hard-capped at 4GB by the format itself, not
@@ -39,16 +40,125 @@ const int _glbSizeLimit = 0xFFFFFFFF;
 /// [onLog]: optional callback receiving warnings (for example, when a
 /// non-PNG/JPEG texture kept via `ParseOptions(originalTextures: true)` is
 /// omitted from the GLB).
+///
+/// [includeHidden]: include hidden component/group placements
+/// (`InstancedNode.hidden == true`) and everything below them. Off by default,
+/// matching `toGlb`: hidden nodes and any meshes, materials, or textures used
+/// only by them are omitted.
 Uint8List toInstancedGlb(
   InstancedScene scene, {
   bool textures = false,
   SkpImageCodec? imageCodec,
   void Function(SkpLogLevel level, String message)? onLog,
+  bool includeHidden = false,
 }) {
-  final resources = scene.meshResources;
-  final rawMaterials = scene.gltfMaterials;
+  bool hasHiddenNode(InstancedNode node) {
+    if (node.hidden == true) return true;
+    for (final child in node.children) {
+      if (hasHiddenNode(child)) return true;
+    }
+    return false;
+  }
+
+  Set<String> collectVisibleResourceIds(InstancedNode root) {
+    final used = <String>{};
+    void walk(InstancedNode node) {
+      if (node.hidden == true) return;
+      if (node.meshResourceId != null) used.add(node.meshResourceId!);
+      for (final child in node.children) {
+        walk(child);
+      }
+    }
+
+    walk(root);
+    return used;
+  }
+
+  final allResources = scene.meshResources;
+  final allMaterials = scene.gltfMaterials;
+  final allTextures = scene.textures;
+  final filterHidden = !includeHidden && hasHiddenNode(scene.sceneHierarchy);
+
+  var resources = allResources;
+  var rawMaterials = allMaterials;
+  var rawTextures = allTextures;
+  Map<int, int>? matIndexMap;
+
+  if (filterHidden) {
+    final visibleIds = collectVisibleResourceIds(scene.sceneHierarchy);
+    resources = [
+      for (final r in allResources)
+        if (visibleIds.contains(r.id)) r,
+    ];
+
+    final usedMatIndices = <int>{};
+    for (final res in resources) {
+      for (final prim in res.primitives) {
+        if (prim.materialIndex >= 0 && prim.materialIndex < allMaterials.length) {
+          usedMatIndices.add(prim.materialIndex);
+        }
+      }
+    }
+    matIndexMap = <int, int>{};
+    final keptRawMaterials = <Map<String, dynamic>>[];
+    for (var i = 0; i < allMaterials.length; i++) {
+      if (usedMatIndices.contains(i)) {
+        matIndexMap[i] = keptRawMaterials.length;
+        keptRawMaterials.add(allMaterials[i]);
+      }
+    }
+
+    final usedTexIndices = <int>{};
+    for (final mat in keptRawMaterials) {
+      final pbr = mat['pbrMetallicRoughness'];
+      if (pbr is Map<String, dynamic>) {
+        final texRef = pbr['baseColorTexture'];
+        if (texRef is Map<String, dynamic>) {
+          final idx = texRef['index'];
+          if (idx is int && idx >= 0 && idx < allTextures.length) {
+            usedTexIndices.add(idx);
+          }
+        }
+      }
+    }
+    final texIndexMap = <int, int>{};
+    final keptTextures = <SceneTexture>[];
+    for (var i = 0; i < allTextures.length; i++) {
+      if (usedTexIndices.contains(i)) {
+        texIndexMap[i] = keptTextures.length;
+        keptTextures.add(allTextures[i]);
+      }
+    }
+
+    rawTextures = keptTextures;
+    rawMaterials = [
+      for (final mat in keptRawMaterials)
+        () {
+          final pbr = mat['pbrMetallicRoughness'];
+          if (pbr is Map<String, dynamic>) {
+            final texRef = pbr['baseColorTexture'];
+            if (texRef is Map<String, dynamic>) {
+              final idx = texRef['index'];
+              if (idx is int) {
+                final mapped = texIndexMap[idx];
+                if (mapped != null && mapped != idx) {
+                  final newMat = Map<String, dynamic>.from(mat);
+                  final newPbr = Map<String, dynamic>.from(pbr);
+                  newPbr['baseColorTexture'] =
+                      Map<String, dynamic>.from(texRef)..['index'] = mapped;
+                  newMat['pbrMetallicRoughness'] = newPbr;
+                  return newMat;
+                }
+              }
+            }
+          }
+          return mat;
+        }(),
+    ];
+  }
+
   final (sceneTextures, materials) = resolveGltfTextures(
-    scene.textures,
+    rawTextures,
     rawMaterials,
     textures,
     onLog,
@@ -174,7 +284,9 @@ Uint8List toInstancedGlb(
           'POSITION': posAccessorIdx, 'NORMAL': normAccessorIdx, 'TEXCOORD_0': uvAccessorIdx,
         },
         'indices': indAccessorIdx,
-        'material': prim.materialIndex,
+        'material': matIndexMap != null
+            ? (matIndexMap[prim.materialIndex] ?? prim.materialIndex)
+            : prim.materialIndex,
       });
     }
 
@@ -199,7 +311,7 @@ Uint8List toInstancedGlb(
     return true;
   }
 
-  int emitNode(InstancedNode node) {
+  int emitNode(InstancedNode node, {bool isRoot = false}) {
     final idx = gltfNodes.length;
     final gltfNode = <String, dynamic>{};
     if (node.name.isNotEmpty) {
@@ -212,18 +324,28 @@ Uint8List toInstancedGlb(
     // anyway just costs bytes on every node of a large scene.
     if (!isIdentity(node.matrix)) gltfNode['matrix'] = node.matrix;
 
+    if (filterHidden && isRoot && node.hidden == true) {
+      gltfNodes.add(gltfNode);
+      return idx;
+    }
+
     final meshIdx = node.meshResourceId != null ? meshIndexById[node.meshResourceId] : null;
     if (meshIdx != null) gltfNode['mesh'] = meshIdx;
 
     gltfNodes.add(gltfNode);
 
     if (node.children.isNotEmpty) {
-      gltfNode['children'] = node.children.map(emitNode).toList();
+      final childIndices = <int>[];
+      for (final child in node.children) {
+        if (filterHidden && child.hidden == true) continue;
+        childIndices.add(emitNode(child));
+      }
+      if (childIndices.isNotEmpty) gltfNode['children'] = childIndices;
     }
     return idx;
   }
 
-  final rootIdx = emitNode(scene.sceneHierarchy);
+  final rootIdx = emitNode(scene.sceneHierarchy, isRoot: true);
 
   final gltfImages = <Map<String, dynamic>>[];
   final gltfTextures = <Map<String, dynamic>>[];
@@ -272,6 +394,7 @@ void exportInstancedGlb(
   bool textures = false,
   SkpImageCodec? imageCodec,
   void Function(SkpLogLevel level, String message)? onLog,
+  bool includeHidden = false,
 }) {
   File(path).writeAsBytesSync(
     toInstancedGlb(
@@ -279,6 +402,7 @@ void exportInstancedGlb(
       textures: textures,
       imageCodec: imageCodec,
       onLog: onLog,
+      includeHidden: includeHidden,
     ),
   );
 }

@@ -85,6 +85,41 @@ struct Leaf<'a> {
     world: Mat4,
 }
 
+/// Options for [`to_fragments_with_options`] / [`export_fragments_with_options`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FragmentsExportOptions {
+    /// Return uncompressed FlatBuffers bytes instead of zlib-compressing them
+    /// (RFC 1950). `false` by default.
+    pub raw: bool,
+    /// Include hidden nodes (`InstancedNode::hidden == Some(true)`) and
+    /// everything under them. `false` by default: hidden nodes and any
+    /// geometry or materials used only by them are left out.
+    pub include_hidden: bool,
+}
+
+impl FragmentsExportOptions {
+    /// Default options (`raw: false`, `include_hidden: false`).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets whether the FlatBuffers payload is left uncompressed.
+    pub fn with_raw(mut self, raw: bool) -> Self {
+        self.raw = raw;
+        self
+    }
+
+    /// Sets whether hidden nodes and their subtrees are included.
+    pub fn with_include_hidden(mut self, include: bool) -> Self {
+        self.include_hidden = include;
+        self
+    }
+}
+
+fn is_hidden(node: &InstancedNode) -> bool {
+    node.hidden == Some(true)
+}
+
 /// Every node worth tracking as its own item, with its world transform:
 /// one that carries a mesh, or a real (not generated) named wrapper other
 /// than the root (e.g. a group "W-2" holding separately-meshed parts).
@@ -93,15 +128,19 @@ fn collect_leaves<'a>(
     node: &'a InstancedNode,
     is_root: bool,
     parent: &Mat4,
+    include_hidden: bool,
     out: &mut Vec<Leaf<'a>>,
 ) {
+    if !include_hidden && is_hidden(node) {
+        return;
+    }
     let world = mat4_mul(parent, &node.matrix);
     let is_named_wrapper = !is_root && !node.name_is_generated;
     if node.mesh_resource_id.is_some() || is_named_wrapper {
         out.push(Leaf { node, world });
     }
     for child in &node.children {
-        collect_leaves(child, false, &world, out);
+        collect_leaves(child, false, &world, include_hidden, out);
     }
 }
 
@@ -330,18 +369,28 @@ impl<'a> GeometryWriter<'a> {
     }
 }
 
-/// One `SpatialStructure` per node of the ORIGINAL tree (not just the
-/// tracked items), children first.
+/// One `SpatialStructure` per kept node of the tree (not just the tracked
+/// items), children first.
 fn build_spatial_node(
     fbb: &mut Builder,
     node: &InstancedNode,
     item_index_by_node: &HashMap<*const InstancedNode, u32>,
+    include_hidden: bool,
 ) -> Offset {
-    let child_offsets: Vec<Offset> = node
-        .children
-        .iter()
-        .map(|child| build_spatial_node(fbb, child, item_index_by_node))
-        .collect();
+    let mut child_offsets = Vec::new();
+    if include_hidden || !is_hidden(node) {
+        for child in &node.children {
+            if !include_hidden && is_hidden(child) {
+                continue;
+            }
+            child_offsets.push(build_spatial_node(
+                fbb,
+                child,
+                item_index_by_node,
+                include_hidden,
+            ));
+        }
+    }
     let children = fbb.create_vector_of_offsets(&child_offsets);
     let category = if node.layer.is_empty() {
         Offset::NULL
@@ -359,9 +408,28 @@ fn build_spatial_node(
 /// `raw = false` (ThatOpen's own IfcImporter convention) zlib-compresses
 /// the output (RFC 1950); the real Fragments loader auto-detects either
 /// form. `raw = true` returns the uncompressed FlatBuffers bytes.
+///
+/// Hidden nodes (`InstancedNode::hidden == Some(true)`) and their subtrees are
+/// left out by default; use [`to_fragments_with_options`] with
+/// [`FragmentsExportOptions::include_hidden`] set to `true` to keep them.
 pub fn to_fragments(scene: &InstancedScene, raw: bool) -> Vec<u8> {
+    to_fragments_with_options(scene, &FragmentsExportOptions::new().with_raw(raw))
+}
+
+/// Builds a `.frag` (FlatBuffers) buffer from an instanced scene using
+/// explicit [`FragmentsExportOptions`].
+pub fn to_fragments_with_options(
+    scene: &InstancedScene,
+    options: &FragmentsExportOptions,
+) -> Vec<u8> {
     let mut leaves = Vec::new();
-    collect_leaves(&scene.scene_hierarchy, true, &IDENTITY_GLTF, &mut leaves);
+    collect_leaves(
+        &scene.scene_hierarchy,
+        true,
+        &IDENTITY_GLTF,
+        options.include_hidden,
+        &mut leaves,
+    );
 
     let mut resource_by_id: HashMap<&str, &InstancedMeshResource> = HashMap::new();
     for r in &scene.mesh_resources {
@@ -561,7 +629,12 @@ pub fn to_fragments(scene: &InstancedScene, raw: bool) -> Vec<u8> {
     // general-purpose JSON sidecar.
     let metadata = fbb.create_string(&json::metadata(&scene.layer_hidden, &generated_name_guids));
 
-    let root_spatial = build_spatial_node(fbb, &scene.scene_hierarchy, &item_index_by_node);
+    let root_spatial = build_spatial_node(
+        fbb,
+        &scene.scene_hierarchy,
+        &item_index_by_node,
+        options.include_hidden,
+    );
 
     let model = schema::create_model(
         fbb,
@@ -582,7 +655,7 @@ pub fn to_fragments(scene: &InstancedScene, raw: bool) -> Vec<u8> {
     schema::finish_model_buffer(fbb, model);
 
     let data = builder.into_finished_data();
-    if raw {
+    if options.raw {
         data
     } else {
         crate::deflate::zlib_compress(&data, ZLIB_LEVEL)
@@ -590,11 +663,26 @@ pub fn to_fragments(scene: &InstancedScene, raw: bool) -> Vec<u8> {
 }
 
 /// Exports an instanced scene to a `.frag` file, creating its parent
-/// directories.
+/// directories. Hidden nodes and their subtrees are left out by default; use
+/// [`export_fragments_with_options`] to override.
 pub fn export_fragments(
     scene: &InstancedScene,
     output_path: impl AsRef<Path>,
     raw: bool,
+) -> io::Result<()> {
+    export_fragments_with_options(
+        scene,
+        output_path,
+        &FragmentsExportOptions::new().with_raw(raw),
+    )
+}
+
+/// Exports an instanced scene to a `.frag` file using explicit
+/// [`FragmentsExportOptions`], creating its parent directories.
+pub fn export_fragments_with_options(
+    scene: &InstancedScene,
+    output_path: impl AsRef<Path>,
+    options: &FragmentsExportOptions,
 ) -> io::Result<()> {
     let output_path = output_path.as_ref();
     if let Some(parent) = output_path.parent() {
@@ -602,7 +690,7 @@ pub fn export_fragments(
             std::fs::create_dir_all(parent)?;
         }
     }
-    std::fs::write(output_path, to_fragments(scene, raw))
+    std::fs::write(output_path, to_fragments_with_options(scene, options))
 }
 
 // ---------------------------------------------------------------------------

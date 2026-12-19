@@ -22,6 +22,10 @@ struct InstancedGlbOptions {
   /// non-PNG/JPEG texture kept via ParseOptions::original_textures is omitted
   /// from the GLB).
   std::function<void(LogLevel, std::string_view)> log;
+  /// Include hidden component/group placements (InstancedNode::hidden == true)
+  /// and everything below them. Off by default, matching to_glb(): hidden
+  /// nodes and any meshes, materials, or textures used only by them are omitted.
+  bool include_hidden{false};
 };
 
 /// Serialize an InstancedScene as a binary glTF 2.0 (GLB) asset,

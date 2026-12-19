@@ -58,7 +58,142 @@ def _gltf_matrix_to_numpy(m, scale: float = _M_TO_MM):
     )
 
 
-def _instanced_node_to_dict(node) -> Dict[str, Any]:
+def _has_hidden_node(node) -> bool:
+    if node.hidden:
+        return True
+    return any(_has_hidden_node(child) for child in node.children)
+
+
+def _collect_visible_resource_ids(root) -> set:
+    used: set = set()
+
+    def walk(node) -> None:
+        if node.hidden:
+            return
+        if node.mesh_resource_id is not None:
+            used.add(node.mesh_resource_id)
+        for child in node.children:
+            walk(child)
+
+    walk(root)
+    return used
+
+
+def _mul4_col(a, b):
+    out = [0.0] * 16
+    for col in range(4):
+        c4 = col * 4
+        b0, b1, b2, b3 = b[c4], b[c4 + 1], b[c4 + 2], b[c4 + 3]
+        out[c4] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3
+        out[c4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3
+        out[c4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3
+        out[c4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3
+    return tuple(out)
+
+
+def _compute_visible_bounds(root, kept_resources):
+    from ..instanced_scene import IDENTITY_GLTF, SceneBounds
+
+    resource_by_id = {r.id: r for r in kept_resources}
+    local_box_cache: Dict[str, Any] = {}
+
+    def local_box(resource_id: str):
+        if resource_id in local_box_cache:
+            return local_box_cache[resource_id]
+        res = resource_by_id.get(resource_id)
+        box = None
+        if res:
+            lo = [float("inf")] * 3
+            hi = [float("-inf")] * 3
+            for prim in res.primitives:
+                for i in range(0, len(prim.positions), 3):
+                    for k in range(3):
+                        v = prim.positions[i + k]
+                        if v < lo[k]:
+                            lo[k] = v
+                        if v > hi[k]:
+                            hi[k] = v
+            if lo[0] != float("inf"):
+                box = (lo, hi)
+        local_box_cache[resource_id] = box
+        return box
+
+    b_min = [float("inf")] * 3
+    b_max = [float("-inf")] * 3
+
+    def accumulate(node, parent) -> None:
+        if node.hidden:
+            return
+        world = _mul4_col(parent, node.matrix)
+        if node.mesh_resource_id is not None:
+            box = local_box(node.mesh_resource_id)
+            if box:
+                lo, hi = box
+                for c in range(8):
+                    x = hi[0] if c & 1 else lo[0]
+                    y = hi[1] if c & 2 else lo[1]
+                    z = hi[2] if c & 4 else lo[2]
+                    wx = world[0] * x + world[4] * y + world[8] * z + world[12]
+                    wy = world[1] * x + world[5] * y + world[9] * z + world[13]
+                    wz = world[2] * x + world[6] * y + world[10] * z + world[14]
+                    if wx < b_min[0]:
+                        b_min[0] = wx
+                    if wy < b_min[1]:
+                        b_min[1] = wy
+                    if wz < b_min[2]:
+                        b_min[2] = wz
+                    if wx > b_max[0]:
+                        b_max[0] = wx
+                    if wy > b_max[1]:
+                        b_max[1] = wy
+                    if wz > b_max[2]:
+                        b_max[2] = wz
+        for child in node.children:
+            accumulate(child, world)
+
+    accumulate(root, IDENTITY_GLTF)
+    if b_min[0] == float("inf"):
+        return None
+    return SceneBounds(
+        min=(b_min[0], b_min[1], b_min[2]),
+        max=(b_max[0], b_max[1], b_max[2]),
+        size=(b_max[0] - b_min[0], b_max[1] - b_min[1], b_max[2] - b_min[2]),
+        center=((b_min[0] + b_max[0]) / 2, (b_min[1] + b_max[1]) / 2, (b_min[2] + b_max[2]) / 2),
+    )
+
+
+def _write_empty_glb(output_path: str, root_name: str) -> None:
+    import struct
+
+    doc = {
+        "asset": {"version": "2.0", "generator": "OpenSKP Instanced Exporter"},
+        "scene": 0,
+        "scenes": [{"name": "OpenSKP Instanced Scene", "nodes": [0]}],
+        "nodes": [{"name": root_name or "ROOT"}],
+    }
+    json_bytes = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    pad = (-len(json_bytes)) % 4
+    if pad:
+        json_bytes += b" " * pad
+    total_len = 12 + 8 + len(json_bytes)
+    with open(output_path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, total_len))
+        f.write(struct.pack("<II", len(json_bytes), 0x4E4F534A))
+        f.write(json_bytes)
+
+
+def _instanced_node_to_dict(node, *, include_hidden: bool = True, is_root: bool = True) -> Dict[str, Any]:
+    if not include_hidden and node.hidden:
+        return {
+            "name": node.name,
+            "definition_name": node.definition_name,
+            "layer": node.layer,
+            "position_mm": list(node.position_mm),
+            "properties": dict(node.properties),
+            "attribute_dictionaries": {k: dict(v) for k, v in node.attribute_dictionaries.items()},
+            "mesh_resource_id": None,
+            "children": [],
+        }
     return {
         "name": node.name,
         "definition_name": node.definition_name,
@@ -71,7 +206,11 @@ def _instanced_node_to_dict(node) -> Dict[str, Any]:
         # reached this export at all.
         "attribute_dictionaries": {k: dict(v) for k, v in node.attribute_dictionaries.items()},
         "mesh_resource_id": node.mesh_resource_id,
-        "children": [_instanced_node_to_dict(c) for c in node.children],
+        "children": [
+            _instanced_node_to_dict(c, include_hidden=include_hidden, is_root=False)
+            for c in node.children
+            if include_hidden or not c.hidden
+        ],
     }
 
 
@@ -84,6 +223,7 @@ def export(
     textures: bool = False,
     unpainted_faces: str = "style",
     single_surface: bool = False,
+    include_hidden: bool = False,
 ) -> str:
     """Export a parsed SkpFile to GLB (binary glTF 2.0), preserving
     SketchUp's component/group instancing instead of baking it out.
@@ -119,6 +259,10 @@ def export(
             path tracers such as Blender Cycles. Where front and back have
             different paint (or different texture placement), the front side
             wins. ``False`` by default, leaving the default output unchanged.
+        include_hidden: Include hidden faces and hidden group/component
+            placements (and everything under them). ``False`` by default,
+            matching :func:`openskp.export.glb.export`: hidden nodes and any
+            meshes, materials, or textures used only by them are left out.
 
     Returns:
         Absolute path to the written GLB file.
@@ -152,9 +296,17 @@ def export(
         parsed,
         original_textures=textures,
         unpainted_faces=unpainted_faces,
+        include_hidden=include_hidden,
         _bake_colorized_textures=textures,
         _single_surface=bool(single_surface),
     )
+
+    filter_hidden = (not include_hidden) and _has_hidden_node(scene_obj.scene_hierarchy)
+    if filter_hidden:
+        visible_ids = _collect_visible_resource_ids(scene_obj.scene_hierarchy)
+        kept_resources = [r for r in scene_obj.mesh_resources if r.id in visible_ids]
+    else:
+        kept_resources = scene_obj.mesh_resources
 
     trimesh_scene = trimesh.Scene()
     material_cache = _GltfMaterialCache(
@@ -170,7 +322,7 @@ def export(
     # auto-created identity-transform node) - only graph edges built below
     # place anything, so a resource referenced by zero nodes costs nothing.
     geometry_names: Dict[str, list] = {}
-    for res in scene_obj.mesh_resources:
+    for res in kept_resources:
         names = []
         for i, prim in enumerate(res.primitives):
             name = f"{res.id}_{i}"
@@ -183,7 +335,17 @@ def export(
 
     node_counter = [0]
 
-    def emit(node, parent_frame: str) -> None:
+    def emit(node, parent_frame: str, *, is_root: bool = False) -> None:
+        if filter_hidden and node.hidden:
+            if is_root:
+                frame = f"n{node_counter[0]}"
+                node_counter[0] += 1
+                trimesh_scene.graph.update(
+                    frame_to=frame,
+                    frame_from=parent_frame,
+                    matrix=_gltf_matrix_to_numpy(node.matrix, scale),
+                )
+            return
         frame = f"n{node_counter[0]}"
         node_counter[0] += 1
         trimesh_scene.graph.update(
@@ -199,11 +361,14 @@ def export(
         for child in node.children:
             emit(child, frame)
 
-    emit(scene_obj.scene_hierarchy, "world")
+    emit(scene_obj.scene_hierarchy, "world", is_root=True)
 
     output_dir = os.path.dirname(os.path.abspath(output_path))
     os.makedirs(output_dir, exist_ok=True)
-    trimesh_scene.export(output_path, file_type="glb")
+    if trimesh_scene.geometry:
+        trimesh_scene.export(output_path, file_type="glb")
+    else:
+        _write_empty_glb(output_path, scene_obj.scene_hierarchy.name)
 
     stem = os.path.splitext(os.path.basename(output_path))[0]
     layer_colors = parsed["layer_colors"]
@@ -212,24 +377,30 @@ def export(
         for name, c in layer_colors.items()
     ]
 
+    export_bounds = (
+        _compute_visible_bounds(scene_obj.scene_hierarchy, kept_resources)
+        if filter_hidden
+        else scene_obj.bounds
+    )
+
     metadata = {
         "format_version": "1.0",
         "source_file": stem,
         "model_source": "sketchup",
         "sketchup_version": parsed["version"],
         "instanced": True,
-        "total_mesh_resources": len(scene_obj.mesh_resources),
+        "total_mesh_resources": len(kept_resources),
         "total_layers": len(layers_list),
         "layers": layers_list,
         "layer_hidden": dict(scene_obj.layer_hidden),
         "bounds": (
             {
-                "min": list(scene_obj.bounds.min),
-                "max": list(scene_obj.bounds.max),
-                "size": list(scene_obj.bounds.size),
-                "center": list(scene_obj.bounds.center),
+                "min": list(export_bounds.min),
+                "max": list(export_bounds.max),
+                "size": list(export_bounds.size),
+                "center": list(export_bounds.center),
             }
-            if scene_obj.bounds is not None
+            if export_bounds is not None
             else None
         ),
         "mesh_resources": [
@@ -240,9 +411,11 @@ def export(
                 "variant_key": r.variant_key,
                 "primitive_count": len(r.primitives),
             }
-            for r in scene_obj.mesh_resources
+            for r in kept_resources
         ],
-        "scene_hierarchy": _instanced_node_to_dict(scene_obj.scene_hierarchy),
+        "scene_hierarchy": _instanced_node_to_dict(
+            scene_obj.scene_hierarchy, include_hidden=not filter_hidden
+        ),
     }
 
     json_path = os.path.join(output_dir, f"{stem}_metadata.json")

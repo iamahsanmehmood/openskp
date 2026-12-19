@@ -27,6 +27,12 @@ namespace OpenSkp
         /// <see cref="ImageCodec"/>, colorized JPEG textures keep their source bytes
         /// (with EXIF <c>APP1</c> stripped) and tinted material factor with one warning.</summary>
         public ISkpImageCodec? ImageCodec { get; set; }
+
+        /// <summary>Include hidden component/group placements (<see cref="InstancedNode.Hidden"/>
+        /// equal to <c>true</c>) and everything below them. Off by default, matching
+        /// <see cref="GlbExport"/>: hidden nodes and any meshes, materials, or textures
+        /// used only by them are omitted.</summary>
+        public bool IncludeHidden { get; set; }
     }
 
     /// <summary>Binary glTF (.glb) export for an <see cref="InstancedScene"/>,
@@ -49,15 +55,131 @@ namespace OpenSkp
     {
         private const long GlbSizeLimit = uint.MaxValue;
 
+        private static bool HasHiddenNode(InstancedNode node)
+        {
+            if (node.Hidden == true) return true;
+            foreach (var child in node.Children)
+            {
+                if (HasHiddenNode(child)) return true;
+            }
+            return false;
+        }
+
+        private static HashSet<string> CollectVisibleResourceIds(InstancedNode root)
+        {
+            var used = new HashSet<string>();
+            void Walk(InstancedNode node)
+            {
+                if (node.Hidden == true) return;
+                if (node.MeshResourceId != null) used.Add(node.MeshResourceId);
+                foreach (var child in node.Children) Walk(child);
+            }
+            Walk(root);
+            return used;
+        }
+
         /// <summary>Serializes an InstancedScene to binary glTF 2.0 (GLB)
         /// bytes.</summary>
         public static byte[] ToInstancedGlb(InstancedScene scene, InstancedGlbOptions? options = null)
         {
             if (scene == null) throw new ArgumentNullException(nameof(scene));
-            var resources = scene.MeshResources ?? new List<InstancedMeshResource>();
-            var rawMaterials = scene.GltfMaterials ?? new List<object>();
+            var allResources = scene.MeshResources ?? new List<InstancedMeshResource>();
+            var allMaterials = scene.GltfMaterials ?? new List<object>();
+            var allTextures = scene.Textures ?? new List<SceneTexture>();
+            var includeHidden = options?.IncludeHidden == true;
+            var filterHidden = !includeHidden && HasHiddenNode(scene.SceneHierarchy);
+
+            List<InstancedMeshResource> resources = allResources;
+            List<object> rawMaterials = allMaterials;
+            List<SceneTexture> rawTextures = allTextures;
+            Dictionary<int, int>? matIndexMap = null;
+
+            if (filterHidden)
+            {
+                var visibleIds = CollectVisibleResourceIds(scene.SceneHierarchy);
+                resources = new List<InstancedMeshResource>();
+                foreach (var r in allResources)
+                {
+                    if (visibleIds.Contains(r.Id)) resources.Add(r);
+                }
+
+                var usedMatIndices = new HashSet<int>();
+                foreach (var res in resources)
+                {
+                    foreach (var prim in res.Primitives)
+                    {
+                        if (prim.MaterialIndex >= 0 && prim.MaterialIndex < allMaterials.Count)
+                        {
+                            usedMatIndices.Add(prim.MaterialIndex);
+                        }
+                    }
+                }
+                matIndexMap = new Dictionary<int, int>();
+                var keptRawMaterials = new List<object>();
+                for (var i = 0; i < allMaterials.Count; i++)
+                {
+                    if (usedMatIndices.Contains(i))
+                    {
+                        matIndexMap[i] = keptRawMaterials.Count;
+                        keptRawMaterials.Add(allMaterials[i]);
+                    }
+                }
+
+                var usedTexIndices = new HashSet<int>();
+                foreach (var matObj in keptRawMaterials)
+                {
+                    if (matObj is Dictionary<string, object> mat
+                        && mat.TryGetValue("pbrMetallicRoughness", out var pbrObj)
+                        && pbrObj is Dictionary<string, object> pbr
+                        && pbr.TryGetValue("baseColorTexture", out var texRefObj)
+                        && texRefObj is Dictionary<string, object> texRef
+                        && texRef.TryGetValue("index", out var idxObj))
+                    {
+                        var texIdx = Convert.ToInt32(idxObj);
+                        if (texIdx >= 0 && texIdx < allTextures.Count) usedTexIndices.Add(texIdx);
+                    }
+                }
+                var texIndexMap = new Dictionary<int, int>();
+                var keptTextures = new List<SceneTexture>();
+                for (var i = 0; i < allTextures.Count; i++)
+                {
+                    if (usedTexIndices.Contains(i))
+                    {
+                        texIndexMap[i] = keptTextures.Count;
+                        keptTextures.Add(allTextures[i]);
+                    }
+                }
+
+                rawTextures = keptTextures;
+                rawMaterials = new List<object>(keptRawMaterials.Count);
+                foreach (var matObj in keptRawMaterials)
+                {
+                    if (matObj is Dictionary<string, object> mat
+                        && mat.TryGetValue("pbrMetallicRoughness", out var pbrObj)
+                        && pbrObj is Dictionary<string, object> pbr
+                        && pbr.TryGetValue("baseColorTexture", out var texRefObj)
+                        && texRefObj is Dictionary<string, object> texRef
+                        && texRef.TryGetValue("index", out var idxObj))
+                    {
+                        var texIdx = Convert.ToInt32(idxObj);
+                        if (texIndexMap.TryGetValue(texIdx, out var mapped) && mapped != texIdx)
+                        {
+                            var newMat = new Dictionary<string, object>(mat);
+                            var newPbr = new Dictionary<string, object>(pbr)
+                            {
+                                ["baseColorTexture"] = new Dictionary<string, object>(texRef) { ["index"] = mapped },
+                            };
+                            newMat["pbrMetallicRoughness"] = newPbr;
+                            rawMaterials.Add(newMat);
+                            continue;
+                        }
+                    }
+                    rawMaterials.Add(matObj);
+                }
+            }
+
             var (sceneTextures, materials) = GlbTextures.ResolveGltfTextures(
-                scene.Textures ?? new List<SceneTexture>(),
+                rawTextures,
                 rawMaterials,
                 options?.Textures == true,
                 options?.OnLog,
@@ -206,7 +328,9 @@ namespace OpenSkp
                             ["TEXCOORD_0"] = uvAccessorIdx,
                         },
                         ["indices"] = indAccessorIdx,
-                        ["material"] = prim.MaterialIndex,
+                        ["material"] = matIndexMap != null && matIndexMap.TryGetValue(prim.MaterialIndex, out var mappedMat)
+                            ? mappedMat
+                            : prim.MaterialIndex,
                     });
                 }
 
@@ -225,7 +349,7 @@ namespace OpenSkp
             // shared mesh.
             var gltfNodes = new List<Dictionary<string, object>>();
 
-            int EmitNode(InstancedNode node)
+            int EmitNode(InstancedNode node, bool isRoot)
             {
                 var idx = gltfNodes.Count;
                 var gltfNode = new Dictionary<string, object>();
@@ -237,6 +361,12 @@ namespace OpenSkp
                 // scene.
                 if (!IsIdentity(node.Matrix)) gltfNode["matrix"] = node.Matrix;
 
+                if (filterHidden && isRoot && node.Hidden == true)
+                {
+                    gltfNodes.Add(gltfNode);
+                    return idx;
+                }
+
                 if (node.MeshResourceId != null && meshIndexById.TryGetValue(node.MeshResourceId, out var meshIdx))
                 {
                     gltfNode["mesh"] = meshIdx;
@@ -247,13 +377,17 @@ namespace OpenSkp
                 if (node.Children.Count > 0)
                 {
                     var childIndices = new List<object>();
-                    foreach (var child in node.Children) childIndices.Add(EmitNode(child));
-                    gltfNodes[idx]["children"] = childIndices;
+                    foreach (var child in node.Children)
+                    {
+                        if (filterHidden && child.Hidden == true) continue;
+                        childIndices.Add(EmitNode(child, false));
+                    }
+                    if (childIndices.Count > 0) gltfNodes[idx]["children"] = childIndices;
                 }
                 return idx;
             }
 
-            var rootIdx = EmitNode(scene.SceneHierarchy);
+            var rootIdx = EmitNode(scene.SceneHierarchy, true);
 
             var gltfImages = new List<object>();
             var gltfTextures = new List<object>();

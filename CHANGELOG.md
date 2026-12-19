@@ -85,6 +85,20 @@ Python's output on the 125 sample files of the repository.
 - `cargo add openskp`. 1.11.0 is its first version there; it is the same code as the other 1.11.0 packages.
   Versions 0.1 to 0.5 of that crate name were a different project, now called skpwright.
 
+### Changed — Instanced exports leave out hidden groups and components (all 6 languages)
+
+- **Changed results:** `instanced_glb.export` / `toInstancedGLB` / `ToInstancedGlb` / `toInstancedGlb` /
+  `to_instanced_glb` (and `openskp convert --instanced`), Fragments export (`to_fragments` / `toFragments` /
+  `ToFragments`), and OpenUSD instanced export (`to_usda` / `to_usda_instanced`) now leave out hidden
+  `InstancedNode` placements (`hidden == true`) and everything below them by default, matching flat
+  `build_scene()` / GLB export. Meshes, prototypes, materials, and textures used only by hidden nodes are no
+  longer written to the output file. Files without hidden placements stay byte-for-byte identical, and
+  `build_instanced_scene()` itself stays unchanged (still carrying every node with its `hidden` flag).
+- Pass `include_hidden=True` (Python, C++ `InstancedGlbOptions::include_hidden` / `to_fragments(..., include_hidden=true)`,
+  Rust `InstancedGlbOptions::with_include_hidden(true)` / `FragmentsExportOptions::with_include_hidden(true)` /
+  `UsdOptions { include_hidden: true, .. }`), `includeHidden: true` (TypeScript, Dart), or
+  `IncludeHidden = true` / `includeHidden: true` (.NET) to keep the previous output with hidden placements included.
+
 ## [1.11.0] — 2026-12-16 — all 5 languages
 
 > What most readers will notice, from the entries below (everything since 1.10.0):
