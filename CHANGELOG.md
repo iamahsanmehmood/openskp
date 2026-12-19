@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Rust: compact internal LegacyValue to 48 bytes (#950)
+
+- `packages/rust/src/legacy/value.rs`: replaced the flat 888-byte internal `LegacyValue` struct with a 48-byte `enum` on 64-bit. The common mesh kinds (`Vertex`, `Edge`, `EdgeUse`, `Loop`, `Curve`) stay inline and rarer/larger classes keep their fields in a boxed `LegacyRich`, with no public API or behavioural change.
+
 ### Added — Dart: complete SketchUp 2021+ (VFF) writer, VFF reader parity, and 5-way VFF parity CI (#285)
 
 - Completed the native SketchUp 2021+ (VFF) writer in Dart (`packages/dart/lib/src/create_vff.dart`, `packages/dart/lib/src/vff_writer/template.dart`, `uv.dart`, `jpeg_average.dart`):
