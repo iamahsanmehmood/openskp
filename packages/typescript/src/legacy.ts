@@ -498,7 +498,7 @@ export class Archive {
     if (name === 'CComponentDefinition' && value && this.onDefinitionDone) {
       this.onDefinitionDone(slot, value);
     }
-    if (name === 'CDimensionLinear' || name === 'CText') {
+    if (name === 'CDimensionLinear' || name === 'CDimensionRadial' || name === 'CText') {
       this.annotWatermark = this.nextSlot;
     }
     return [slot, name, value];
@@ -1676,6 +1676,21 @@ function readSkFont(ar: Archive, r: R): any {
   return { k: 'font' };
 }
 
+/** Walk radial dimensions so subsequent entities remain readable. The public
+ * linear dimension model cannot represent these annotations. */
+function readDimRadial(ar: Archive, r: R) {
+  preamble(ar, r);
+  const db = drawbase(ar, r);
+  const text = r.utf16();
+  ar.readObject(r, 'CSkFont');
+  r.raw(5);
+  // The arc edge can be written inline on first use, allocating archive slots.
+  ar.readObject(r);
+  r.f64s(2); // leader parameters
+  r.u8(); // flag
+  return { k: 'dimradial', db, text };
+}
+
 export function readDimLinear(ar: Archive, r: R): any {
   preamble(ar, r);
   const db = drawbase(ar, r);
@@ -2257,6 +2272,7 @@ export const READERS: Record<string, (ar: Archive, r: R) => any> = {
   CSectionPlane: readSectionPlane,
   CSkFont: readSkFont,
   CDimensionLinear: readDimLinear,
+  CDimensionRadial: readDimRadial,
   CText: readText,
   CCustomLineStyle: readCustomLineStyle,
 };
