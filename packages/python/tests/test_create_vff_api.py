@@ -57,6 +57,7 @@ def test_shared_method_signatures_match_create():
         "to_bytes", "save", "add_material", "add_texture_material",
         "add_texture_material_bytes", "add_layer",
         "add_face", "add_component_definition", "add_group", "add_instance",
+        "add_group_instance",
         "add_circle", "add_arc", "add_polyline", "add_text", "add_dimension",
         "add_construction_line", "add_construction_point", "add_section_plane",
         "add_scene", "set_guid", "set_document_options",
@@ -280,3 +281,111 @@ def test_a_rejected_radius_leaves_the_builder_usable(tmp_path, factory):
     arcs = list(model.root.arcs.values())
     assert len(arcs) == 1
     assert arcs[0].x_axis == pytest.approx((5.0, 0.0, 0.0))
+
+
+@pytest.mark.parametrize("factory", [create, create_vff], ids=["create", "create_vff"])
+def test_root_add_group_instance_round_trips_and_validates(tmp_path, factory):
+    builder = factory()
+    red = builder.add_material("Red", (200, 40, 40))
+    tag = builder.add_layer("Placed")
+    with builder.add_component_definition("Block", is_group=True) as defn:
+        defn.add_face([(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)])
+
+    builder.add_group_instance(
+        defn,
+        name="RootGroup",
+        translation=(25.0, 5.0, 0.0),
+        material=red,
+        layer=tag,
+        attributes={"slot": "A1"},
+        hidden=True,
+    )
+    model = parse_bytes(tmp_path, builder.to_bytes())
+    assert len(model.root.instances) == 1
+    inst = model.root.instances[0]
+    assert inst.name == "RootGroup"
+    assert inst.layer == "Placed"
+    assert inst.hidden is True
+    assert inst.attribute_dictionaries.get("attributes") == {"slot": "A1"}
+    assert model.definitions[inst.ref_idx].name == "Block"
+    assert model.definitions[inst.ref_idx].is_group is True
+
+    # Open definition and foreign definition are both rejected.
+    b2 = factory()
+    open_def = b2.add_component_definition("Open")
+    with pytest.raises(SkpWriteError):
+        b2.add_group_instance(open_def)
+    with pytest.raises(SkpWriteError):
+        b2.add_group_instance(defn)
+
+
+@pytest.mark.parametrize("factory", [create, create_vff], ids=["create", "create_vff"])
+def test_huge_coordinates_and_overflows_raise_skp_write_error(tmp_path, factory):
+    from openskp.create import AttrFloat
+
+    builder = factory()
+    mat = builder.add_material("Red", (200, 0, 0))
+    with builder.add_component_definition("Unit") as unit:
+        unit.add_face([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)])
+
+    overflow_faces = [
+        [(0.0, 0.0, 0.0), (1e300, 0.0, 0.0), (0.0, 1.0, 0.0)],
+        [(1e300, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)],
+        [(0.0, 0.0, 0.0), (1e300, 0.0, 0.0), (1e300, 1e300, 0.0), (0.0, 1e300, 0.0)],
+        [(-1e308, 0.0, 0.0), (1e308, 0.0, 0.0), (1e308, 1e308, 0.0), (-1e308, 1e308, 0.0)],
+        [(0.0, 0.0, 0.0), (1e155, 0.0, 0.0), (0.0, 1.0, 0.0)],
+        [(0, 0, 0), (10**400, 0, 0), (0, 1, 0)],
+    ]
+    for pts in overflow_faces:
+        with pytest.raises(SkpWriteError):
+            builder.add_face(pts)
+
+    with pytest.raises(SkpWriteError):
+        builder.add_face(
+            [(0.0, 0.0, 0.0), (1e300, 0.0, 0.0), (1e300, 1.0, 0.0), (0.0, 1.0, 1.0)],
+            auto_triangulate=True,
+        )
+
+    with pytest.raises(SkpWriteError):
+        builder.add_circle((1e308, 0.0, 0.0), (0.0, 0.0, 1.0), 1e308, 8)
+
+    with pytest.raises(SkpWriteError):
+        builder.add_scene("Huge", (-1e308, 0.0, 0.0), (1e308, 0.0, 0.0))
+
+    with pytest.raises(SkpWriteError):
+        builder.add_face(
+            [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0)],
+            material=mat,
+            front_uv=[
+                ((0.0, 0.0, 0.0), (0.0, 0.0)),
+                ((10.0, 0.0, 0.0), (1e300, 0.0)),
+                ((0.0, 10.0, 0.0), (0.0, 1e300)),
+            ],
+        )
+
+    if factory is create_vff:
+        with pytest.raises(SkpWriteError):
+            builder.add_face(
+                [(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (0.0, 10.0, 0.0)],
+                material=mat,
+                front_uv=[
+                    ((0.0, 0.0, 0.0), (0.0, 0.0)),
+                    ((1e300, 0.0, 0.0), (1.0, 0.0)),
+                    ((0.0, 1e300, 0.0), (0.0, 1.0)),
+                ],
+            )
+
+    with pytest.raises(SkpWriteError):
+        builder.add_instance(unit, rotation=((1e300, 0.0, 0.0), 1.0))
+
+    if factory is create:
+        with pytest.raises(SkpWriteError):
+            builder.add_face(
+                [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+                attributes={"big": AttrFloat(1e300)},
+            )
+
+    # All rejected calls leave the builder usable.
+    builder.add_face([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)])
+    model = parse_bytes(tmp_path, builder.to_bytes())
+    assert len(model.root.faces) == 1

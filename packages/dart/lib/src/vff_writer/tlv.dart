@@ -8,7 +8,7 @@
 /// Ported from `openskp._vff_writer.tlv`.
 library;
 
-import 'dart:math' show sqrt;
+import 'dart:math' show max, min, sqrt;
 import 'dart:typed_data';
 
 import '../create.dart' show Point3;
@@ -296,10 +296,84 @@ Point3 vffNewellNormal(List<Point3> points) {
   return (nx, ny, nz);
 }
 
+const double _splitF64 = 134217729.0; // 2^27 + 1 (Veltkamp-Dekker split)
+
+(double, double) _twoSum(double a, double b) {
+  final s = a + b;
+  final v = s - a;
+  return (s, a - (s - v) + (b - v));
+}
+
+(double, double) _twoProd(double a, double b) {
+  final p = a * b;
+  final ca = _splitF64 * a;
+  final ah = ca - (ca - a);
+  final al = a - ah;
+  final cb = _splitF64 * b;
+  final bh = cb - (cb - b);
+  final bl = b - bh;
+  return (p, ah * bh - p + ah * bl + al * bh + al * bl);
+}
+
+double _pow2(int exp) {
+  final bd = ByteData(8)..setUint64(0, (exp + 1023) << 52, Endian.little);
+  return bd.getFloat64(0, Endian.little);
+}
+
+int _ilogbPositive(double v) {
+  final bd = ByteData(8)..setFloat64(0, v, Endian.little);
+  final rawExp = (bd.getUint64(0, Endian.little) >> 52) & 0x7FF;
+  if (rawExp == 0) return -1022;
+  return rawExp - 1023;
+}
+
+/// Neumaier compensated 3-term float64 sum (matches Python 3.12+ `sum`).
+double vffSum3(double a, double b, double c) {
+  if (!a.isFinite || !b.isFinite || !c.isFinite) {
+    return a + b + c;
+  }
+  var s = a;
+  var cs = 0.0;
+  for (final x in [b, c]) {
+    final t = s + x;
+    cs += s.abs() >= x.abs() ? s - t + x : x - t + s;
+    s = t;
+  }
+  return s + cs;
+}
+
+/// Compensated 3D Euclidean norm (matches Python `math.hypot(x, y, z)` to 0.5 ULP).
+double vffHypot3(double x, double y, double z) {
+  if (!x.isFinite || !y.isFinite || !z.isFinite) {
+    if (x.isInfinite || y.isInfinite || z.isInfinite) return double.infinity;
+    return double.nan;
+  }
+  final ax = x.abs();
+  final ay = y.abs();
+  final az = z.abs();
+  final mx = max(ax, max(ay, az));
+  if (mx == 0.0) return 0.0;
+  final exp = max(-1022, min(1022, _ilogbPositive(mx)));
+  final scale = _pow2(-exp);
+  final sx = ax * scale;
+  final sy = ay * scale;
+  final sz = az * scale;
+  final (p1, e1) = _twoProd(sx, sx);
+  final (p2, e2) = _twoProd(sy, sy);
+  final (p3, e3) = _twoProd(sz, sz);
+  final (s1, se1) = _twoSum(p1, p2);
+  final (s2, se2) = _twoSum(s1, p3);
+  final lo = e1 + e2 + e3 + se1 + se2;
+  final hi = sqrt(s2);
+  final (h2, he2) = _twoProd(hi, hi);
+  final rem = s2 - h2 - he2 + lo;
+  return (hi + rem / (2.0 * hi)) * _pow2(exp);
+}
+
 /// Normalize a 3D vector, throwing [FormatException] on zero length.
 Point3 vffUnitNormal(Point3 normal) {
   final (nx, ny, nz) = normal;
-  final length = sqrt(nx * nx + ny * ny + nz * nz);
+  final length = sqrt(vffSum3(nx * nx, ny * ny, nz * nz));
   if (!length.isFinite || length == 0.0) {
     throw const FormatException('degenerate polygon: zero-area normal');
   }

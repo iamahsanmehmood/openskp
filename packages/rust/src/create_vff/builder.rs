@@ -1464,6 +1464,40 @@ impl VffBuilder {
         Ok(())
     }
 
+    /// Place one group instance (the file's group wrapper) in the model root.
+    pub fn add_group_instance(
+        &mut self,
+        definition: &DefinitionHandle,
+        options: &GroupInstanceOptions,
+    ) -> Result<(), SkpWriteError> {
+        self.validate_material(options.material)?;
+        self.validate_layer(options.layer)?;
+        let matrix = matrix13(options.translation, options.matrix3x3, options.rotation)?;
+        let attributes = resolve_attributes(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
+        let name = options
+            .name
+            .clone()
+            .unwrap_or_else(|| definition.name.clone());
+        self.root.add_instance(
+            &mut self.template,
+            definition.id,
+            &matrix,
+            definition.bounds,
+            &name,
+            options.material,
+            options.layer,
+            options.hidden,
+            &attributes,
+            true,
+        )?;
+        Ok(())
+    }
+
     /// Add a leader or screen text to the model root.
     pub fn add_text(
         &mut self,

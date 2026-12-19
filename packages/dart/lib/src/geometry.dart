@@ -798,6 +798,35 @@ class Geometry {
             hidden: cpHidden,
           ));
         }
+      } else if (tag == '5C44') {
+        // VFF section plane (9313 -> 5C44 -> 5D44 plane, 5E44 name, 5F44 symbol, D007 drawbase).
+        final planeNode = findChildTag(el.children, '5D44');
+        final nameNode = findChildTag(el.children, '5E44');
+        final symbolNode = findChildTag(el.children, '5F44');
+        final flagsNode = findChildTag(el.children, 'D307');
+        final spHidden = flagsNode != null &&
+            flagsNode.payload.isNotEmpty &&
+            (flagsNode.payload[0] & 0x01) != 0;
+        final layerNode = findChildTag(el.children, 'D207');
+        final spLayer = layerNode != null && layerNode.payload.isNotEmpty
+            ? Tlv.parseVarInt(layerNode.payload, 0, layerNode.payload.length)
+                .toString()
+            : '';
+        final plane = planeNode != null && planeNode.payload.length == 32
+            ? <double>[
+                Tlv.readF64(planeNode.payload, 0),
+                Tlv.readF64(planeNode.payload, 8),
+                Tlv.readF64(planeNode.payload, 16),
+                Tlv.readF64(planeNode.payload, 24),
+              ]
+            : const <double>[0.0, 0.0, 1.0, 0.0];
+        builder.sectionPlanes.add(SectionPlane(
+          plane: plane,
+          name: nameNode != null ? Tlv.decodeUtf8(nameNode.payload) : '',
+          label: symbolNode != null ? Tlv.decodeUtf8(symbolNode.payload) : '',
+          hidden: spHidden,
+          layer: spLayer,
+        ));
       } else if (el.children.isNotEmpty) {
         extractGeometryFromNodes(el.children, builder);
       }
@@ -1088,10 +1117,82 @@ class Geometry {
       transparency: trans,
       colorized: colorized,
       colorizeType: colorizeType,
+      attributeDictionaries: _parseMaterialXmlAttributeDictionaries(matElem),
     );
 
     mat.texture = _extractTexture(zip, xmlName, matElem);
     return mat;
+  }
+
+  static Object? _decodeMaterialXmlAttrValue(XmlElement el, int depth) {
+    if (depth > 64) return null;
+    final vtype = (el.getAttribute('type') ?? '').trim();
+    if (vtype == '0') return null;
+    if (vtype == '11') {
+      return [
+        for (final ch in el.childElements)
+          _decodeMaterialXmlAttrValue(ch, depth + 1),
+      ];
+    }
+    if (vtype == '17' || vtype == '18') {
+      for (final ch in el.childElements) {
+        final local = ch.name.local;
+        if (local == 'point' || local == 'vector') {
+          final x = double.tryParse(ch.getAttribute('x') ?? '0');
+          final y = double.tryParse(ch.getAttribute('y') ?? '0');
+          final z = double.tryParse(ch.getAttribute('z') ?? '0');
+          if (x == null || y == null || z == null) return null;
+          return <double>[x, y, z];
+        }
+      }
+      return null;
+    }
+    final txt = el.innerText;
+    if (vtype == '10' || vtype.isEmpty) return txt;
+    if (vtype == '7') {
+      final low = txt.trim().toLowerCase();
+      return low != '0' && low != 'false' && low.isNotEmpty;
+    }
+    if (vtype == '2' || vtype == '3' || vtype == '4' || vtype == '9') {
+      return int.tryParse(txt.trim());
+    }
+    if (vtype == '5' || vtype == '6' || vtype == '12') {
+      return double.tryParse(txt.trim());
+    }
+    if (vtype == '8') {
+      final parsed = int.tryParse(txt.trim());
+      if (parsed == null) return null;
+      final packed = parsed & 0xFFFFFFFF;
+      return <int>[
+        packed & 0xFF,
+        (packed >> 8) & 0xFF,
+        (packed >> 16) & 0xFF,
+        (packed >> 24) & 0xFF,
+      ];
+    }
+    return txt;
+  }
+
+  static Map<String, Map<String, Object?>>
+      _parseMaterialXmlAttributeDictionaries(XmlElement matElem) {
+    final out = <String, Map<String, Object?>>{};
+    for (final ch in matElem.childElements) {
+      if (ch.name.local != 'AttributeDictionaries') continue;
+      for (final ad in ch.childElements) {
+        if (ad.name.local != 'AttributeDictionary') continue;
+        final dname = ad.getAttribute('name');
+        if (dname == null) continue;
+        final entries = <String, Object?>{};
+        for (final attrEl in ad.childElements) {
+          if (attrEl.name.local != 'Attribute') continue;
+          final akey = attrEl.getAttribute('key');
+          if (akey == null) continue;
+          entries[akey] = _decodeMaterialXmlAttrValue(attrEl, 0);
+        }
+        out[dname] = entries;
+      }
+    }
+    return out;
   }
 
   static RawTexture? _extractTexture(
