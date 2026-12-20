@@ -52,7 +52,9 @@ The same in [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 
 **Want to help?** Start with a [good first issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22), or ask in [Discussions](https://github.com/iamahsanmehmood/openskp/discussions).
 
-[Quick Start](#-quick-start) · [Features](#-features) · [Add-ons](#-add-ons-for-blender-freecad-and-unreal) · [Built by AI](#-built-by-ai-too) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
+**Need it built for you?** The maintainer takes [paid custom work](#-custom-work-and-paid-support).
+
+[Quick Start](#-quick-start) · [Features](#-features) · [Add-ons](#-add-ons-for-blender-freecad-and-unreal) · [Custom work](#-custom-work-and-paid-support) · [Built by AI](#-built-by-ai-too) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
 
 </div>
 
@@ -228,6 +230,24 @@ Use `.skp` files inside the tools you already work with. All three add-ons are b
 | **[Unreal Engine](https://github.com/iamahsanmehmood/unreal-openskp)** | [![release](https://img.shields.io/github/v/release/iamahsanmehmood/unreal-openskp?include_prereleases&label=)](https://github.com/iamahsanmehmood/unreal-openskp/releases) | Unreal Engine 5.8 on Windows 11 (a first preview; not yet confirmed on Linux) | Import only, by [Noor Ali](https://github.com/nooraliqureshi) and Ahsan Mehmood. One Static Mesh per component, materials with textures and transparency, the model's hierarchy as actors, tags as Layers. | The [zip](https://github.com/iamahsanmehmood/unreal-openskp/releases): copy its `OpenSKP` folder into your project's `Plugins` folder |
 
 Each add-on has its own guide, changelog and issue tracker in its repository; please report anything specific to Blender, FreeCAD or Unreal there. Each add-on moves to a new OpenSKP version with its own next release.
+
+---
+
+## 💼 Custom work and paid support
+
+OpenSKP is free and MIT-licensed, and that does not change. Bug reports and questions stay free too: use [Issues](https://github.com/iamahsanmehmood/openskp/issues) and [Discussions](https://github.com/iamahsanmehmood/openskp/discussions) as before.
+
+If you need something built on top of it, I take paid work. I'm Ahsan, the maintainer.
+
+| You need | What I do |
+|:---------|:----------|
+| **SketchUp files in your product** | Import and export in your web app, desktop app or server, using the OpenSKP package for your language |
+| **A converter or a batch pipeline** | SKP to GLB, IFC, DXF, Fragments or your own format, run on your files and checked against them |
+| **A feature or a fix on your schedule** | Built for your deadline and, if you agree, released here for everyone |
+| **A plugin or add-on** | SketchUp extensions in Ruby, and add-ons for Blender and FreeCAD |
+| **AI that works with 3D and CAD files** | MCP servers and agents that let Claude or ChatGPT read and change models |
+
+**Get in touch:** [Upwork](https://www.upwork.com/freelancers/~013b870f45cd7e4345) or [Fiverr](https://www.fiverr.com/me_ahsanmehmood). Tell me what files you have and what you want out of them, and I'll reply with a fixed price.
 
 ---
 
