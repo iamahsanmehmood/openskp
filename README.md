@@ -187,6 +187,7 @@ Beyond the production apps above, other developers have built OpenSKP into their
 | [ARCA](https://github.com/enygma-id/arca) | BIM-to-GIS converter (GeoJSON, GLB, CityJSON, CityGML) | Converts SketchUp models through an OpenSKP adapter |
 | [acoustic-spaces](https://github.com/naelolaiz/acoustic-spaces) | Room-acoustics simulation research | Reads the SketchUp room models of an acoustics dataset |
 | [sketchup-to-pdf-converter](https://helggaa.github.io/sketchup-to-pdf-converter/) | Browser `.skp` viewer and PDF exporter | Built with React, Three.js and OpenSKP |
+| [SKP Older](https://skpolder.com/) | Browser tool that converts newer `.skp` files to the SketchUp 2017 format, without uploading them | Reads with the npm package and writes the 2017 file with its classic writer |
 
 ### Readers ported from OpenSKP or checked against it
 
