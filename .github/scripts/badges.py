@@ -99,7 +99,10 @@ def pub_30_days():
 def github_release_downloads(repo):
     total, page = 0, 1
     while True:
-        rel = get_json(f"https://api.github.com/repos/{OWNER}/{repo}/releases?per_page=100&page={page}")
+        # Unauthenticated requests from shared runners hit GitHub's rate limit.
+        token = os.environ.get("GITHUB_TOKEN")
+        auth = {"Authorization": f"Bearer {token}"} if token else {}
+        rel = get_json(f"https://api.github.com/repos/{OWNER}/{repo}/releases?per_page=100&page={page}", auth)
         total += sum(a["download_count"] for r in rel for a in r["assets"])
         if len(rel) < 100:
             return total

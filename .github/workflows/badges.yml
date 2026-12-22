@@ -39,6 +39,8 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           if git fetch -q --depth 1 origin badges; then git checkout -q -b badges FETCH_HEAD; else git checkout -q --orphan badges; fi
       - name: Download counts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/badges.py downloads out
       - name: View counts
         env:
