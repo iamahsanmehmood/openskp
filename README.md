@@ -608,11 +608,17 @@ Antigravity:
 </tr>
 </table>
 
+**A whole building, through an MCP server.** [SAIE](https://github.com/iamahsanmehmood/saie) gives AI agents 93 tools for SketchUp models and does its offline `.skp` reading and writing with OpenSKP. An agent used it to build this two-storey villa, 1,201 placed parts in one `.skp` file, without SketchUp. [Watch the two-minute film](https://github.com/iamahsanmehmood/saie#built-with-saie).
+
+<div align="center">
+<img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="The villa lifted apart into roof, upper floor and ground floor, with its rooms, stairs and furniture"/>
+</div>
+
 See [AI-Generated Models](docs/AI_MODELING.md) for the full write-up —
 why this works, more examples (including real code excerpts and exact
 component/material counts), how to point your own AI coding agent at
 OpenSKP today, and open directions for contributors (a render/validate
-feedback loop, evaluating an MCP server, more showcase models).
+feedback loop, more showcase models).
 
 ---
 
