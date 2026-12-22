@@ -563,7 +563,13 @@ El escritor de arriba es, a propósito, una API genérica y bien documentada: si
 </tr>
 </table>
 
-Consulta [Modelos generados por IA](docs/AI_MODELING.md) para el texto completo: por qué funciona, más ejemplos (con fragmentos de código reales y los conteos exactos de componentes y materiales), cómo apuntar hoy tu propio agente de programación con IA a OpenSKP, y líneas abiertas para quien quiera contribuir (un ciclo de render y validación, evaluar un servidor MCP, más modelos de muestra).
+**Un edificio completo, a través de un servidor MCP.** [SAIE](https://github.com/iamahsanmehmood/saie) da a los agentes de IA 93 herramientas para modelos de SketchUp y usa OpenSKP para leer y escribir archivos `.skp` sin conexión. Un agente lo usó para construir esta casa de dos plantas, con 1201 piezas colocadas en un solo archivo `.skp`, sin SketchUp. [Mira la película de dos minutos (en inglés)](https://github.com/iamahsanmehmood/saie#built-with-saie).
+
+<div align="center">
+<img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="La casa separada en techo, planta alta y planta baja, con sus habitaciones, escalera y muebles"/>
+</div>
+
+Consulta [Modelos generados por IA](docs/AI_MODELING.md) para el texto completo: por qué funciona, más ejemplos (con fragmentos de código reales y los conteos exactos de componentes y materiales), cómo apuntar hoy tu propio agente de programación con IA a OpenSKP, y líneas abiertas para quien quiera contribuir (un ciclo de render y validación, más modelos de muestra).
 
 ---
 
