@@ -1301,6 +1301,64 @@ TEST(Create, DimensionTextOverrideRoundTrips) {
   EXPECT_TRUE(model.root().dimensions[1].text.empty());
 }
 
+void expect_vec3(const std::optional<Vec3>& actual, const Vec3& expected) {
+  ASSERT_TRUE(actual);
+  for (int i = 0; i < 3; ++i) EXPECT_NEAR((*actual)[i], expected[i], 1e-9);
+}
+
+TEST(Create, DimensionMeasureAxisRoundTrips) {
+  // SketchUp's X/Y/Z dimensions measure the span's component along an axis: the frame X axis
+  // with the plane-X constraint. A diagonal span keeps both endpoints and the axis.
+  auto builder = create();
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+  DimensionOptions along_x;
+  along_x.measure_axis = Point3{-2, 0, 0};
+  builder->add_dimension({0, 0, 0}, {10, 4, 6}, Point3{0, 0, 3}, along_x);
+  DimensionOptions along_z;
+  along_z.measure_axis = Point3{0, 0, 1};
+  // The offset's component along the axis is dropped, as for an aligned dimension.
+  builder->add_dimension({1, 2, 3}, {4, 6, 8}, Point3{-5, 0, 7}, along_z);
+  builder->add_dimension({0, 0, 0}, {3, 4, 0}, Point3{0, 0, 2}, DimensionOptions{});
+
+  SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().dimensions.size(), 3u);
+  const auto& x = model.root().dimensions[0];
+  expect_vec3(x.a, {0, 0, 0});
+  expect_vec3(x.b, {10, 4, 6});
+  EXPECT_EQ(x.axis, 1);
+  expect_vec3(x.axis_direction, {-1, 0, 0});
+  expect_vec3(x.offset_vector, {0, 0, 3});
+
+  const auto& z = model.root().dimensions[1];
+  expect_vec3(z.b, {4, 6, 8});
+  EXPECT_EQ(z.axis, 1);
+  expect_vec3(z.axis_direction, {0, 0, 1});
+  expect_vec3(z.offset_vector, {-5, 0, 0});
+
+  // Without a measure axis the frame X axis is the span, as before.
+  const auto& aligned = model.root().dimensions[2];
+  EXPECT_EQ(aligned.axis, 1);
+  expect_vec3(aligned.axis_direction, {0.6, 0.8, 0});
+}
+
+TEST(Create, DimensionMeasureAxisRejectsDegenerateAxes) {
+  auto builder = create();
+  auto& definition = builder->add_component_definition("Dims");
+  DimensionOptions zero;
+  zero.measure_axis = Point3{0, 0, 0};
+  EXPECT_THROW(builder->add_dimension({0, 0, 0}, {10, 0, 0}, Point3{0, 3, 0}, zero), SkpWriteError);
+  DimensionOptions across;
+  across.measure_axis = Point3{0, 1, 0};
+  EXPECT_THROW(builder->add_dimension({0, 0, 0}, {10, 0, 0}, Point3{0, 0, 3}, across),
+               SkpWriteError);
+  DimensionOptions infinite;
+  infinite.measure_axis = Point3{INFINITY, 0, 0};
+  EXPECT_THROW(builder->add_dimension({0, 0, 0}, {10, 0, 0}, Point3{0, 3, 0}, infinite),
+               SkpWriteError);
+  EXPECT_THROW(definition.add_dimension({0, 0, 0}, {10, 0, 0}, Point3{0, 3, 0}, across),
+               SkpWriteError);
+}
+
 TEST(Create, SectionPlaneNormalizesANonUnitNormal) {
   auto builder = create();
   builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});

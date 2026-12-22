@@ -117,6 +117,11 @@ struct DimensionOptions {
   /// Text shown instead of the measured length (SketchUp's Dimension#text); empty = the
   /// auto-computed measurement.
   std::string text;
+  /// Direction the dimension measures along, like SketchUp's X/Y/Z dimensions; unset = p2 - p1.
+  /// Written as the native frame X axis with the plane-X constraint, so the dimension line runs
+  /// this way and shows the span's component along it. Needs an offset vector; only the offset's
+  /// component perpendicular to this axis places the line.
+  std::optional<Point3> measure_axis;
 };
 
 /// Drawing properties for section planes.

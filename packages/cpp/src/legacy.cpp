@@ -1356,6 +1356,8 @@ struct Archive {
       geometry.normal = normal;
       geometry.plane_x = x;
       geometry.offset = read_f64(placement, 52);
+      geometry.axis = static_cast<int>(axis);
+      geometry.axis_direction = dimension_axis_direction(axis, normal, x);
       // X/Y-constrained dimensions use their plane frame, independent of the
       // order of the measured endpoints. Preserve other modes without guessing.
       if (axis == 1) {

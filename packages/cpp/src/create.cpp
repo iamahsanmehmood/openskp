@@ -1095,24 +1095,42 @@ class ArchiveWriter {
   // (generated via SketchUpAPI and harvested - see docs/dimension-record-notes.md): connection
   // type 1 with the point stored inline in each connection block and null object refs. Free
   // dimensions render in any orientation; anchored (type 2) dimensions are a future refinement.
+  //
+  // `measure_axis` (with an offset vector) is the direction the dimension measures along, as
+  // SketchUp's X/Y/Z dimensions do: it becomes the frame X axis, which the plane-X constraint
+  // makes the measured direction, so the line runs that way and shows the span's component.
   static std::tuple<Point3, Point3, double> prepare_dimension(
-      Point3 p1, Point3 p2, double offset, std::optional<Point3> offset_vector = std::nullopt) {
+      Point3 p1, Point3 p2, double offset, std::optional<Point3> offset_vector = std::nullopt,
+      std::optional<Point3> measure_axis = std::nullopt) {
     for (int i = 0; i < 3; ++i) {
       if (!std::isfinite(p1[i]) || !std::isfinite(p2[i]))
         throw SkpWriteError("add_dimension coordinates must be finite");
     }
     if (p1 == p2) throw SkpWriteError("add_dimension endpoints coincide");
+    if (measure_axis && !offset_vector)
+      throw SkpWriteError("add_dimension measure axis needs an offset vector");
     Point3 normal{0, 0, 1}, xaxis{1, 0, 0};
     if (offset_vector) {
+      Point3 span{};
       for (int i = 0; i < 3; ++i) {
         if (!std::isfinite((*offset_vector)[i]))
           throw SkpWriteError("add_dimension coordinates must be finite");
-        xaxis[i] = p2[i] - p1[i];
+        span[i] = p2[i] - p1[i];
+      }
+      xaxis = span;
+      if (measure_axis) {
+        for (double v : *measure_axis)
+          if (!std::isfinite(v)) throw SkpWriteError("add_dimension measure axis must be finite");
+        xaxis = *measure_axis;
       }
       const double length = std::hypot(xaxis[0], xaxis[1], xaxis[2]);
       if (!std::isfinite(length) || length == 0)
-        throw SkpWriteError("add_dimension segment length must be finite and nonzero");
+        throw SkpWriteError(measure_axis
+                                ? "add_dimension measure axis must be nonzero"
+                                : "add_dimension segment length must be finite and nonzero");
       for (double& v : xaxis) v /= length;
+      if (measure_axis && span[0] * xaxis[0] + span[1] * xaxis[1] + span[2] * xaxis[2] == 0)
+        throw SkpWriteError("add_dimension measured length along the axis is zero");
       // Only the component perpendicular to the measured segment places the line.
       normal = cross3(xaxis, *offset_vector);
       offset = std::hypot(normal[0], normal[1], normal[2]);
@@ -1133,7 +1151,8 @@ class ArchiveWriter {
   void write_dimension(Point3 p1, Point3 p2, double offset,
                        std::optional<Point3> offset_vector = std::nullopt,
                        const DimensionOptions& options = {}) {
-    auto [normal, xaxis, resolved_offset] = prepare_dimension(p1, p2, offset, offset_vector);
+    auto [normal, xaxis, resolved_offset] =
+        prepare_dimension(p1, p2, offset, offset_vector, options.measure_axis);
     offset = resolved_offset;
     new_of_known_class("CDimensionLinear", kDimensionLinearSchema);
     preamble();
@@ -3420,7 +3439,7 @@ void SkpBuilder::add_dimension(Point3 p1, Point3 p2, Point3 offset_vector) {
 void SkpBuilder::add_dimension(Point3 p1, Point3 p2, Point3 offset_vector,
                                const DimensionOptions& options) {
   detail::check_layer_handle(*this, options.layer);
-  detail::ArchiveWriter::prepare_dimension(p1, p2, 0.0, offset_vector);
+  detail::ArchiveWriter::prepare_dimension(p1, p2, 0.0, offset_vector, options.measure_axis);
   impl_->ensure_geometry_writer();
   impl_->geometry_writer->write_dimension(p1, p2, 0.0, offset_vector, options);
   impl_->new_entity_count += 1;
