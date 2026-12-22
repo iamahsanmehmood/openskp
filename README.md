@@ -18,8 +18,12 @@ Python · TypeScript · .NET · Dart · C++ · Rust
 [![crates.io](https://img.shields.io/crates/v/openskp.svg?logo=rust&logoColor=white&label=crates.io)](https://crates.io/crates/openskp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 <br>
+[![Total downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fiamahsanmehmood%2Fopenskp%2Fbadges%2Fdownloads-total.json)](https://github.com/iamahsanmehmood/openskp/blob/badges/downloads.json)
 [![PyPI downloads](https://static.pepy.tech/badge/openskp/month)](https://pepy.tech/projects/openskp)
 [![npm downloads](https://img.shields.io/npm/dm/openskp.svg?logo=npm&logoColor=white)](https://www.npmjs.com/package/openskp)
+[![NuGet downloads](https://img.shields.io/nuget/dt/OpenSkp.svg?logo=nuget&logoColor=white&label=nuget%20downloads)](https://www.nuget.org/packages/OpenSkp)
+[![pub.dev downloads](https://img.shields.io/pub/dm/openskp.svg?logo=dart&logoColor=white&label=pub.dev%20downloads)](https://pub.dev/packages/openskp)
+[![crates.io downloads](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fiamahsanmehmood%2Fopenskp%2Fbadges%2Fdownloads-crates.json)](https://crates.io/crates/openskp)
 [![Contributors](https://img.shields.io/github/contributors/iamahsanmehmood/openskp.svg)](https://github.com/iamahsanmehmood/openskp/graphs/contributors)
 [![GitHub Stars](https://img.shields.io/github/stars/iamahsanmehmood/openskp?style=social)](https://github.com/iamahsanmehmood/openskp)
 

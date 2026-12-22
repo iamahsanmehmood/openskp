@@ -1,0 +1,53 @@
+# Updates the JSON files behind the README's download badges (and, once the
+# TRAFFIC_TOKEN secret exists, view badges for the OpenSKP repositories) once a
+# day. The files live on the `badges` branch, never on main; shields.io reads
+# them from there. See .github/scripts/badges.py.
+#
+# View counts: GitHub keeps them private, so this job needs a fine-grained
+# token saved as the repository secret TRAFFIC_TOKEN, with read-only
+# "Administration" access to the repositories listed in badges.py. Without the
+# secret the view step is skipped.
+name: badges
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: badges
+  cancel-in-progress: false
+
+jobs:
+  badges:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Get the badges branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q out
+          cd out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin badges; then git checkout -q -b badges FETCH_HEAD; else git checkout -q --orphan badges; fi
+      - name: Download counts
+        run: python3 .github/scripts/badges.py downloads out
+      - name: View counts
+        env:
+          TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+        run: python3 .github/scripts/badges.py views out
+      - name: Save them on the badges branch
+        working-directory: out
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "Unchanged."; exit 0; fi
+          git commit -q -m "badges: update counts"
+          git push -q origin badges
