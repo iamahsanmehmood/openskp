@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Web viewer: the villa from the film is the sample model
+
+- `examples/web-viewer/viewer.js` opens `samples/villa.skp` (the two-storey villa of the README film, written by OpenSKP) instead of `modern_house.skp`, seen from its garden side. `modern_house.skp` stays in `samples/`.
+- Light and shadows follow the size of the loaded model: a warmer, stronger sun whose shadow area is fitted to the model, and the ground grid sits below models that reach under the ground instead of cutting through them.
+- Untextured glass and water materials (by name, or with an opacity already below 1) are drawn see-through.
+- Embedded mode (`?embed=1`): meshes are merged by material, clicking does not select, drawing stops while the viewer is off screen or the tab is hidden, the model does not turn for visitors who ask for reduced motion, and the page that embeds it is told with a `postMessage` (`openskp-viewer-ready`) when the model is on screen.
+
 ### Fixed — Rust: classic guide line followed by an entity written earlier
 
 - `packages/rust/src/legacy/archive/mod.rs`: when the first construction line of a file was followed in its list by a back-reference (an edge a face had already written), the length of the line's trailer was guessed as 0. Its bytes were then read as null list items: the file failed far from the cause, or a list ended early and lost its last entities without any error. The back-reference is now recognised. Not yet ported to the other languages.
