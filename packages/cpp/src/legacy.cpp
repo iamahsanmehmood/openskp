@@ -2808,7 +2808,6 @@ namespace {
 
 constexpr size_t kPageAxesLen = 108;
 constexpr size_t kPageTrailerLen = 22;
-constexpr size_t kShadowInfoFixedLen = 62;  // after the city and country strings
 
 // The rendering options' length by SketchUp major version, measured on the model-level copy of the
 // same block in every fixture from 2014 to 2020 (and in the 2020 scene); other versions aren't
@@ -2852,6 +2851,42 @@ int style_value_size(uint32_t type) {
 struct PageError : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
+
+// The CShadowInfo fields scenes and the model share: the time to "Use sun for shading". A scene
+// has its "Display shadows" byte after them; the model's is in its rendering options (see
+// read_model_shadow_info). nullopt when the values make no sense: the record is read to its end
+// all the same, so a scene keeps the rest of its data.
+std::optional<ShadowInfo> read_shadow_fields(R& r) {
+  bool valid = true;
+  const auto flag = [&] {
+    const auto v = r.u8();
+    valid = valid && v <= 1;
+    return v != 0;
+  };
+  ShadowInfo info;
+  info.shadow_time = r.u32();
+  info.daylight_savings = flag();
+  info.city = r.utf16();
+  info.country = r.utf16();
+  info.longitude = r.f64();
+  info.latitude = r.f64();
+  info.tz_offset = r.f64();
+  const double x = r.f64(), y = r.f64(), z = r.f64();
+  const auto north = north_angle_from_vector(x, y, z);
+  info.north_angle = north.value_or(0.0);
+  info.display_north = flag();
+  info.display_on_all_faces = flag();
+  info.display_on_ground_plane = flag();
+  info.edges_cast_shadows = flag();
+  info.light = r.u32();
+  info.dark = r.u32();
+  info.use_sun_for_all_shading = flag();
+  if (!valid || !north || !(std::abs(info.longitude) <= 180.5) ||
+      !(std::abs(info.latitude) <= 90.5) || !(std::abs(info.tz_offset) <= 25.0) ||
+      info.light > 100 || info.dark > 100)
+    return std::nullopt;
+  return info;
+}
 
 enum class PageTag { null_tag, decl, class_ref, obj };
 
@@ -3024,11 +3059,9 @@ RawPage read_page_record(Archive& ar, R& r, PageClasses& classes,
   }
   if (flags & 0x04) {
     r.raw(has_pid ? 3 : 2);
-    r.u32();  // time
-    r.u8();
-    r.utf16();  // city
-    r.utf16();  // country
-    r.raw(kShadowInfoFixedLen);
+    page.shadow_info = read_shadow_fields(r);
+    const bool display_shadows = r.u8() != 0;
+    if (page.shadow_info) page.shadow_info->display_shadows = display_shadows;
   }
   if (flags & 0x08) r.raw(kPageAxesLen + 1 + (has_pid ? 1 : 0));
   if (flags & 0x10) page.hidden_entity_ids = read_page_refs(r, r.u32());
@@ -3183,6 +3216,26 @@ std::optional<std::size_t> camera_end_offset(const ByteBuffer& data, int ver) {
   const auto tail = static_cast<std::size_t>(ver >= 6 ? 33 : 10);
   if (tail > data.size() - p) return std::nullopt;
   return p + tail;
+}
+
+// The model's shadow settings: the first CShadowInfo after the root entities. "Display shadows" is
+// not in it but in the rendering options, two bytes ahead of "Color by Tag" (SketchUp 4 and later).
+std::optional<ShadowInfo> read_model_shadow_info(const ByteBuffer& data, size_t start, int ver) {
+  for (size_t i = start + 5; i + 3 <= data.size(); ++i) {  // the city, after the time and a flag
+    if (data[i] != 0xFF || data[i + 1] != 0xFE || data[i + 2] != 0xFF || data[i - 1] > 1) continue;
+    try {
+      R r{data, i - 5};
+      auto info = read_shadow_fields(r);
+      if (!info) continue;
+      const int distance = color_by_tag_distance_after_camera(ver);
+      const auto cam_end = camera_end_offset(data, ver);
+      if (distance >= 0 && cam_end && *cam_end + size_t(distance) < data.size())
+        info->display_shadows = data[*cam_end + size_t(distance) - 2] == 1;
+      return info;
+    } catch (const std::exception&) {
+    }
+  }
+  return std::nullopt;
 }
 
 std::optional<std::pair<Color3, Color3>> model_face_colors(const ByteBuffer& data, int ver) {
@@ -3886,6 +3939,7 @@ RawParsed parse_legacy(const ByteBuffer& data, const ParseOptions& o) {
     } catch (...) {
       out.pages.clear();
     }
+    out.shadow_info = read_model_shadow_info(data, ar.r.p, ar.ver);
     out.styles = read_model_styles(data, ar.r.p);
     out.units_options = read_units_options(data);
     emit_progress(o, ParseStage::legacy_defs, out.definitions.size(), out.definitions.size());

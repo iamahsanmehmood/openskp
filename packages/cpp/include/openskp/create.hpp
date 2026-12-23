@@ -527,6 +527,8 @@ struct DocumentOptions {
   std::uint64_t next_persistent_id = 0;
   /// Root model behavior, used when a file is loaded as a component.
   std::uint32_t no_scale_mask = 0;
+  /// Shadow and sun settings; unset keeps the blank document's (shadows off, no location).
+  std::optional<ShadowInfo> shadow_info;
 };
 
 /// Active model camera configuration for `SkpBuilder::set_camera`.
@@ -563,6 +565,8 @@ struct SceneOptions {
   double ortho_height = 200.0;
   /// Layer handles (from `add_layer`) hidden when this scene is active.
   std::vector<int> hidden_layers;
+  /// The scene's shadow and sun settings; unset uses the model's.
+  std::optional<ShadowInfo> shadow_info;
 };
 
 /// Accumulates geometry and writes it into a new legacy-format (v17) `.skp` file. Construct via

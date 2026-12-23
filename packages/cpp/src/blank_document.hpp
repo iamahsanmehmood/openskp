@@ -525,9 +525,10 @@ struct ClassicDefaults {
   double longitude = kDefaultLongitude;
   double latitude = kDefaultLatitude;
   double tz_offset = kDefaultTzOffset;
-  double north_angle = 0.0;
-  double north_dir_x = 1.0;
-  double north_dir_y = 0.0;
+  // North as the unit vector (sin a, cos a, 0) of its angle a, clockwise from +Y.
+  double north_x = 0.0;
+  double north_y = 1.0;
+  double north_z = 0.0;
   bool display_north = false;
   bool display_on_all_faces = true;
   bool display_on_ground_plane = true;
@@ -605,6 +606,7 @@ struct BlankDocument {
   std::size_t camera_body_len = 0;
   std::size_t rendering_options_offset = 0;
   std::size_t rendering_options_len = 0;
+  std::size_t display_shadows_offset = 0;
   std::vector<RenderingOptionField> rendering_option_fields;
   std::size_t material_count_pos = 0;
   std::size_t material_insert_pos = 0;
@@ -835,6 +837,7 @@ class BlankArchiveBuilder {
     ro_rgba(kDefaultForegroundColor, 1014);       // ForegroundColor
     ro_rgba(kDefaultHighlightColor, 7000);        // HighlightColor
     ro_rgba(kDefaultConstructionColor, 7002);     // ConstructionColor
+    doc.display_shadows_offset = buf.size();
     ro_u8(d.display_shadows ? 1 : 0);             // DisplayShadows
     ro_u8(d.display_instance_axes ? 1 : 0);       // DisplayInstanceAxes
     ro_u8(0, 7011);                               // DisplayColorByLayer (Color by Tag)
@@ -1009,9 +1012,9 @@ class BlankArchiveBuilder {
     f64(d.longitude);
     f64(d.latitude);
     f64(d.tz_offset);
-    f64(d.north_angle);
-    f64(d.north_dir_x);
-    f64(d.north_dir_y);
+    f64(d.north_x);
+    f64(d.north_y);
+    f64(d.north_z);
     u8(d.display_north ? 1 : 0);
     u8(d.display_on_all_faces ? 1 : 0);
     u8(d.display_on_ground_plane ? 1 : 0);
@@ -2377,9 +2380,9 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
           const double lon = blank_read_f64_le(raw, ep);
           const double lat = blank_read_f64_le(raw, ep + 8u);
           const double tz = blank_read_f64_le(raw, ep + 16u);
-          const double na = blank_read_f64_le(raw, ep + 24u);
-          const double nx = blank_read_f64_le(raw, ep + 32u);
-          const double ny = blank_read_f64_le(raw, ep + 40u);
+          const double nx = blank_read_f64_le(raw, ep + 24u);
+          const double ny = blank_read_f64_le(raw, ep + 32u);
+          const double nz = blank_read_f64_le(raw, ep + 40u);
           const std::uint8_t f0 = raw[ep + 48u];
           const std::uint8_t f1 = raw[ep + 49u];
           const std::uint8_t f2 = raw[ep + 50u];
@@ -2389,8 +2392,8 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
           const std::uint8_t use_sun = raw[ep + 60u];
           const std::uint16_t next_u16 = blank_read_u16_le(raw, ep + 61u);
           const double nlen = std::hypot(nx, ny);
-          if (std::isfinite(lon) && std::isfinite(lat) && std::isfinite(tz) && std::isfinite(na) &&
-              std::isfinite(nx) && std::isfinite(ny) && lon >= -180.5 && lon <= 180.5 &&
+          if (std::isfinite(lon) && std::isfinite(lat) && std::isfinite(tz) && std::isfinite(nx) &&
+              std::isfinite(ny) && std::isfinite(nz) && lon >= -180.5 && lon <= 180.5 &&
               lat >= -90.5 && lat <= 90.5 && tz >= -24.5 && tz <= 24.5 && nlen >= 0.99 &&
               nlen <= 1.01 && f0 <= 1u && f1 <= 1u && f2 <= 1u && f3 <= 1u && use_sun <= 1u &&
               light <= 100u && dark <= 100u && next_u16 == 0u) {
@@ -2401,9 +2404,9 @@ inline ClassicDefaults extract_classic_defaults(const ByteBuffer& raw) {
             defaults.longitude = lon;
             defaults.latitude = lat;
             defaults.tz_offset = tz;
-            defaults.north_angle = na;
-            defaults.north_dir_x = nx;
-            defaults.north_dir_y = ny;
+            defaults.north_x = nx;
+            defaults.north_y = ny;
+            defaults.north_z = nz;
             defaults.display_north = f0 != 0u;
             defaults.display_on_all_faces = f1 != 0u;
             defaults.display_on_ground_plane = f2 != 0u;

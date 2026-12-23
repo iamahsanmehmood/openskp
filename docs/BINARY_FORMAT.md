@@ -238,7 +238,20 @@ Top-level `0402` wraps a `9065` (`ShadowInfo`) container matching classic
 | `9565` | 8B: `float64` | `Longitude` (degrees) |
 | `9665` | 8B: `float64` | `Latitude` (degrees) |
 | `9765` | 8B: `float64` | `TZOffset` (hours from UTC) |
-| `9865` | 24B: 3×`float64` | `NorthAngle` (degrees) followed by 2D unit north vector `(dx, dy)` |
+| `9865` | 24B: 3×`float64` | North as a unit vector `(sin a, cos a, 0)`; `NorthAngle` is `a` in degrees, clockwise from +Y |
+| `9965` | 1B: `uint8` | `DisplayShadows` |
+| `9A65` | 1B: `uint8` | `DisplayNorth` |
+| `9B65` | 1B: `uint8` | `DisplayOnAllFaces` |
+| `9C65` | 1B: `uint8` | `DisplayOnGroundPlane` |
+| `9D65` | 1B: `uint8` | `EdgesCastShadows` |
+| `9E65` | 4B: `uint32` LE | `Light` (0-100) |
+| `9F65` | 4B: `uint32` LE | `Dark` (0-100) |
+| `A065` | 1B: `uint8` | `UseSunForAllShading` |
+
+A scene that saves its shadows (`0x04` in `4971`) holds the same `9065` record in `4871 > 4E71`.
+Classic files (SketchUp 3 to 2020) store the fields in the same order without tags, except
+`DisplayShadows`: from SketchUp 4 the model's is in `CRenderingOptions`, two bytes before `DisplayColorByLayer`; a
+scene's is the byte after `UseSunForAllShading`.
 
 Geo-referencing state (`SUModelIsGeoReferenced`) is stored alongside `9065` in
 the root model's `GeoReference` attribute dictionary (`UsesGeoReferencing`,
@@ -842,7 +855,7 @@ Every byte of the `6,068`-byte classic v17 blank document is listed below in fil
 | 3537 (`0x0dd1`) | 8 | default | `CShadowInfo.Longitude` (`f64 = 0.0` deg) | Zero longitude (`0.0°`) for an unlocated model. |
 | 3545 (`0x0dd9`) | 8 | default | `CShadowInfo.Latitude` (`f64 = 0.0` deg) | Zero latitude (`0.0°`) for an unlocated model. |
 | 3553 (`0x0de1`) | 8 | default | `CShadowInfo.TZOffset` (`f64 = 0.0` h) | UTC (`0.0` hours) matches `longitude = 0.0`. |
-| 3561 (`0x0de9`) | 24 | default | `CShadowInfo` `NorthAngle` (`0.0`) + north direction `(1.0, 0.0)` (`3 x f64`) | Model `+Y` (green axis) points due north (`NorthAngle = 0°`). |
+| 3561 (`0x0de9`) | 24 | default | `CShadowInfo` north unit vector `(0.0, 1.0, 0.0)` (`3 x f64`) | Model `+Y` (green axis) points due north (`NorthAngle = 0°`). |
 | 3585 (`0x0e01`) | 4 | default | `CShadowInfo`: `DisplayNorth=0`, `DisplayOnAllFaces=1`, `DisplayOnGroundPlane=1`, `EdgesCastShadows=0` (`4 x u8`) | Standard face and ground shadow receivers ready when shadows are enabled, without north-arrow or edge-shadow clutter. |
 | 3589 (`0x0e05`) | 8 | default | `CShadowInfo.Light` (`u32 = 75`) and `CShadowInfo.Dark` (`u32 = 35`) | `75 / 35` sun-to-ambient balance keeps shadowed faces readable without harsh black shadows. |
 | 3597 (`0x0e0d`) | 1 | default | `CShadowInfo.UseSunForAllShading` (`u8 = 0`) | Camera headlamp shading stays active while shadows are off. |

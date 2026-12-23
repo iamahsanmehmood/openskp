@@ -741,6 +741,46 @@ inline constexpr std::uint32_t PAGE_USE_SECTION_PLANES = 0x040u;
 inline constexpr std::uint32_t PAGE_USE_HIDDEN_GEOMETRY = 0x080u;
 inline constexpr std::uint32_t PAGE_USE_HIDDEN_OBJECTS = 0x100u;
 
+/// Shadow and sun settings (SketchUp's `ShadowInfo`), of the model or of a scene.
+struct ShadowInfo {
+  bool display_shadows{};
+  bool display_north{};
+  bool display_on_all_faces{true};
+  bool display_on_ground_plane{true};
+  bool edges_cast_shadows{};
+  /// "Use sun for shading" while shadows are off.
+  bool use_sun_for_all_shading{};
+  bool daylight_savings{};
+  /// Brightness of lit and of shaded surfaces, 0-100.
+  std::uint32_t light{80};
+  std::uint32_t dark{45};
+  /// Location of the model, in degrees; east and north are positive.
+  double latitude{};
+  double longitude{};
+  /// Hours from UTC, without daylight saving.
+  double tz_offset{};
+  /// Degrees from the green axis (+Y) to north, clockwise seen from above, in [0, 360).
+  double north_angle{};
+  /// Local date and time as a Unix time: the clock reading taken as if it were UTC.
+  std::uint32_t shadow_time{};
+  std::string city;
+  std::string country;
+
+  bool operator==(const ShadowInfo& o) const {
+    return display_shadows == o.display_shadows && display_north == o.display_north &&
+           display_on_all_faces == o.display_on_all_faces &&
+           display_on_ground_plane == o.display_on_ground_plane &&
+           edges_cast_shadows == o.edges_cast_shadows &&
+           use_sun_for_all_shading == o.use_sun_for_all_shading &&
+           daylight_savings == o.daylight_savings && light == o.light && dark == o.dark &&
+           latitude == o.latitude && longitude == o.longitude && tz_offset == o.tz_offset &&
+           north_angle == o.north_angle && shadow_time == o.shadow_time && city == o.city &&
+           country == o.country;
+  }
+
+  bool operator!=(const ShadowInfo& o) const { return !(*this == o); }
+};
+
 /// A saved scene (SketchUp's "Scenes" tabs; "pages" in the SDK).
 struct Page {
   /// Scene name as shown on its tab.
@@ -772,6 +812,8 @@ struct Page {
   /// Which properties the scene saves ("Properties to save" in SketchUp's Scenes panel), as the
   /// u32 the file stores, or unset when unknown.
   std::optional<std::uint32_t> capture_flags;
+  /// The scene's shadow settings; unset when it doesn't save them (`use_shadow_info()`).
+  std::optional<ShadowInfo> shadow_info;
 
   /// The scene saves its camera ("Camera Location"), `0x001`.
   std::optional<bool> use_camera() const noexcept { return flag_(PAGE_USE_CAMERA); }
@@ -807,7 +849,8 @@ struct Page {
     return name == o.name && eye == o.eye && target == o.target && up == o.up && fov == o.fov &&
            parallel == o.parallel && ortho_height == o.ortho_height &&
            hidden_layers == o.hidden_layers && hidden_entity_ids == o.hidden_entity_ids &&
-           selected == o.selected && capture_flags == o.capture_flags;
+           selected == o.selected && capture_flags == o.capture_flags &&
+           shadow_info == o.shadow_info;
   }
 
   bool operator!=(const Page& o) const { return !(*this == o); }
@@ -975,6 +1018,9 @@ class OPENSKP_EXPORT SkpModel {
   /// the file at this view whichever scene is selected, even when the scene
   /// was not updated.
   std::optional<ViewCamera> camera;
+  /// The model's current shadow and sun settings, from files of either format. Unset when the
+  /// file's record can't be read. `display_shadows` stays false for files of SketchUp 3.
+  std::optional<ShadowInfo> shadow_info;
   /// How many top-level entities of a classic (pre-2021) file the reader
   /// couldn't read. It keeps what it read before the first root record it
   /// can't parse and drops that record and everything after it, so a nonzero
