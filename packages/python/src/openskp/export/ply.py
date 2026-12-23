@@ -156,6 +156,7 @@ def to_ply_binary(scene: Scene) -> bytes:
 
     vert_offset = 0
     for prim in scene.surface_primitives:
+        positions = world_positions(prim)
         tri_count = len(prim.indices) // 3
         for i in range(tri_count):
             i0 = prim.indices[i * 3] + vert_offset
