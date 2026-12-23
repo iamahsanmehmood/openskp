@@ -828,15 +828,15 @@ class BlankArchiveBuilder {
       rgba(color);
     };
 
-    ro_u32(2, 2001);                              // RenderMode: ShadedWithTextures
-    ro_u8(0, 2004);                               // ModelTransparency (X-ray)
-    ro_u8(1, 2005);                               // MaterialTransparency
-    ro_u8(0, 1012);                               // JitterEdges
-    ro_u32(1, 1000);                              // EdgeDisplayMode: show edges
-    ro_rgba(kDefaultBackgroundColor, 4000);       // BackgroundColor
-    ro_rgba(kDefaultForegroundColor, 1014);       // ForegroundColor
-    ro_rgba(kDefaultHighlightColor, 7000);        // HighlightColor
-    ro_rgba(kDefaultConstructionColor, 7002);     // ConstructionColor
+    ro_u32(2, 2001);                           // RenderMode: ShadedWithTextures
+    ro_u8(0, 2004);                            // ModelTransparency (X-ray)
+    ro_u8(1, 2005);                            // MaterialTransparency
+    ro_u8(0, 1012);                            // JitterEdges
+    ro_u32(1, 1000);                           // EdgeDisplayMode: show edges
+    ro_rgba(kDefaultBackgroundColor, 4000);    // BackgroundColor
+    ro_rgba(kDefaultForegroundColor, 1014);    // ForegroundColor
+    ro_rgba(kDefaultHighlightColor, 7000);     // HighlightColor
+    ro_rgba(kDefaultConstructionColor, 7002);  // ConstructionColor
     doc.display_shadows_offset = buf.size();
     ro_u8(d.display_shadows ? 1 : 0);             // DisplayShadows
     ro_u8(d.display_instance_axes ? 1 : 0);       // DisplayInstanceAxes
