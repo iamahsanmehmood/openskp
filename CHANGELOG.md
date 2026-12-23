@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Rust: classic guide line followed by an entity written earlier
+
+- `packages/rust/src/legacy/archive/mod.rs`: when the first construction line of a file was followed in its list by a back-reference (an edge a face had already written), the length of the line's trailer was guessed as 0. Its bytes were then read as null list items: the file failed far from the cause, or a list ended early and lost its last entities without any error. The back-reference is now recognised. Not yet ported to the other languages.
+
 ### Fixed — Python and Rust: scenes of files saved by SketchUp 2017
 
 - `packages/python/src/openskp/legacy.py`, `packages/rust/src/legacy/pages.rs`: files saved by SketchUp 2017 lost all their scenes when these carry every bit of `PAGE_USE_ALL` (`0xFFF`), as the ones Enscape makes do. Bits `0x400` and `0x800` are now accepted (they add no section), and the pid bytes are read although the file declares schema 12 for `CViewPage` and 1 for `CSkpStyle`.
