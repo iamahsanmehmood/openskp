@@ -36,6 +36,7 @@ set(
   legacy_image_guid_and_def_count_test.cpp
   scene_without_camera_test.cpp
   scene_capture_flags_test.cpp
+  shadow_info_test.cpp
   scene_hidden_entities_test.cpp
   scene_pages_test.cpp
   scene_hidden_and_back_uv_test.cpp

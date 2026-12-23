@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `packages/rust/src/legacy/archive/mod.rs`: a label anchored to an entity that nothing had referenced yet carries that entity in full, and the reader failed with "entity ref is a new object" (a label in a component definition took the whole file with it). The entity is now read in place, as a dimension's is. Not yet ported to the other languages.
 
+### Fixed — Rust: classic guide line followed by an entity written earlier
+
+- `packages/rust/src/legacy/archive/mod.rs`: when the first construction line of a file was followed in its list by a back-reference (an edge a face had already written), the length of the line's trailer was guessed as 0. Its bytes were then read as null list items: the file failed far from the cause, or a list ended early and lost its last entities without any error. The back-reference is now recognised. Not yet ported to the other languages.
+
+### Added — C++: shadow and sun settings of the model and its scenes
+
+- `SkpModel::shadow_info` and `Page::shadow_info` read SketchUp's `ShadowInfo` (time, location, north angle, switches, light and dark) from classic and 2021+ files; `DocumentOptions::shadow_info` and `SceneOptions::shadow_info` write it. Checked against SketchUp 2026's own library in both directions.
+- Fixed: `open_existing` dropped all of a classic file's shadow settings when its north was turned. The record stores north as one unit vector, not as an angle and a vector.
+
 ### Fixed — Python and Rust: scenes of files saved by SketchUp 2017
 
 - `packages/python/src/openskp/legacy.py`, `packages/rust/src/legacy/pages.rs`: files saved by SketchUp 2017 lost all their scenes when these carry every bit of `PAGE_USE_ALL` (`0xFFF`), as the ones Enscape makes do. Bits `0x400` and `0x800` are now accepted (they add no section), and the pid bytes are read although the file declares schema 12 for `CViewPage` and 1 for `CSkpStyle`.

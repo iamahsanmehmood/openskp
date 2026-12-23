@@ -163,7 +163,9 @@ project rather than in this repo:
   just one layer up from OpenSKP itself.
 - **An MCP server.** IngeTrazo also ships one (`docs/ai-bridge.md` in
   their repo) exposing the same recipe-execution engine to an external
-  MCP client. Worth a look before building a second one from scratch.
+  MCP client. [SAIE](https://github.com/iamahsanmehmood/saie) is a
+  second one: 93 tools, with offline `.skp` reading and writing through
+  OpenSKP. Worth a look before building another from scratch.
 - **More showcase models** — different shapes, different levels of
   geometric complexity, ideally with the prompt that produced them
   alongside the code and a real screenshot. IngeTrazo's own AI Assistant

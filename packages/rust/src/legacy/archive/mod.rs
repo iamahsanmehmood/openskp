@@ -319,8 +319,12 @@ impl<'a> Archive<'a> {
     // The walker slot of the back-reference at the cursor, without moving it;
     // None when the next tag is anything else.
     fn peek_backref(&self) -> Option<u64> {
+        self.backref_at(self.r.p)
+    }
+
+    // peek_backref() at any position.
+    fn backref_at(&self, p: usize) -> Option<u64> {
         let d = self.r.d;
-        let p = self.r.p;
         if p + 2 > d.len() {
             return None;
         }
@@ -365,6 +369,41 @@ impl<'a> Archive<'a> {
                 .is_some_and(|e| e.cls);
         }
         false
+    }
+
+    // True when the guide line whose doubles end at `at` is followed by its
+    // usual four-byte field (0, or 0x0000FFFF) and then a back-reference to an
+    // entity already read, i.e. its list goes on with an edge or the like that
+    // was written earlier. strict_next_tag() can't accept a back-reference on
+    // its own, but this one names what it points at. A build that writes no
+    // trailer can end a definition here instead (u32 0, u16, GUID, name), so
+    // the definition tail's name marker rules that out.
+    fn listed_after_trailer(&self, at: usize) -> bool {
+        let d = self.r.d;
+        if !matches!(d.get(at..at + 4), Some([0, 0, 0, 0] | [0xff, 0xff, 0, 0])) {
+            return false;
+        }
+        if matches!(d.get(at + 22..at + 25), Some([0xff, 0xfe, 0xff])) {
+            return false;
+        }
+        self.backref_at(at + 4)
+            .and_then(|slot| self.slots.get(&slot))
+            .is_some_and(|e| {
+                !e.cls
+                    && matches!(
+                        &*e.name,
+                        "CEdge"
+                            | "CFace"
+                            | "CComponentInstance"
+                            | "CGroup"
+                            | "CImage"
+                            | "CText"
+                            | "CDimensionLinear"
+                            | "CConstructionLine"
+                            | "CConstructionPoint"
+                            | "CSectionPlane"
+                    )
+            })
     }
 
     // The textured-material payload: an embedded CDib plus applied size,
@@ -1230,8 +1269,10 @@ impl<'a> Archive<'a> {
         // by version: 7 bytes on the v17 calibration corpus, 4 on v16
         // and on a real v18, 0 on another real v17. Self-calibrate on
         // the first guide line of the file - the length that lands on
-        // a legitimate next tag (strict forms only) - and cache it for
-        // the rest of the file.
+        // a legitimate next tag (strict forms, or a back-reference behind
+        // the four-byte field) - and cache it for the rest of the file.
+        // A wrong guess reads the trailer as null list items, which can end
+        // a list early without any error.
         if self.cline_tail.is_none() {
             let dflt: usize = if self.ver == 17 { 7 } else { 4 };
             let mut order = vec![dflt];
@@ -1246,10 +1287,17 @@ impl<'a> Archive<'a> {
             // CComponentDefinition is followed by nrel=0, which looks
             // like a null tag at every candidate - prefer 4 there.
             let p = self.r.p;
-            let k = order
-                .iter()
-                .copied()
-                .find(|&c| self.strict_next_tag(p + c, false))
+            // Asked before the other lengths: the zeros of a four-byte field
+            // pass for null items, and its 0xFFFF for a class definition.
+            let four = !self.strict_next_tag(p + dflt, false) && self.listed_after_trailer(p);
+            let k = four
+                .then_some(4)
+                .or_else(|| {
+                    order
+                        .iter()
+                        .copied()
+                        .find(|&c| self.strict_next_tag(p + c, false))
+                })
                 .or_else(|| {
                     [4usize, 0, 7]
                         .into_iter()

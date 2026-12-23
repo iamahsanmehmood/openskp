@@ -184,6 +184,28 @@ void patch_style_items(ByteBuffer& tail, std::size_t pos, std::size_t item_count
 
 // Current rendering options are also stored outside the style manager, using the offsets recorded
 // while building the blank document's CRenderingOptions record.
+// The CShadowInfo fields scenes and the model share, ending with "Use sun for shading".
+ByteBuffer pack_shadow_fields(const ShadowInfo& s) {
+  ByteBuffer out;
+  append_u32(out, s.shadow_time);
+  out.push_back(s.daylight_savings);
+  for (const std::string& text : {s.city, s.country}) {
+    const ByteBuffer encoded = encode_utf16_ascii_or_utf8(text);
+    out.insert(out.end(), encoded.begin(), encoded.end());
+  }
+  constexpr double kRadians = 0.017453292519943295;
+  for (double v : {s.longitude, s.latitude, s.tz_offset, std::sin(s.north_angle * kRadians),
+                   std::cos(s.north_angle * kRadians), 0.0})
+    append_f64(out, v);
+  for (bool v :
+       {s.display_north, s.display_on_all_faces, s.display_on_ground_plane, s.edges_cast_shadows})
+    out.push_back(v);
+  append_u32(out, s.light);
+  append_u32(out, s.dark);
+  out.push_back(s.use_sun_for_all_shading);
+  return out;
+}
+
 void patch_rendering_options(ByteBuffer& prefix, const BlankDocument& doc,
                              const DocumentOptions& options) {
   for (const auto& field : doc.rendering_option_fields) {
@@ -243,6 +265,16 @@ std::u16string utf8_to_utf16(const std::string& s) {
     }
   }
   return out;
+}
+
+void check_shadow_info(const ShadowInfo& s) {
+  if (!std::isfinite(s.latitude) || std::abs(s.latitude) > 90.0 || !std::isfinite(s.longitude) ||
+      std::abs(s.longitude) > 180.0 || !std::isfinite(s.tz_offset) ||
+      std::abs(s.tz_offset) > 24.0 || !std::isfinite(s.north_angle) || s.light > 100 ||
+      s.dark > 100)
+    throw SkpWriteError("shadow settings are out of range");
+  utf8_to_utf16(s.city);  // throws when it isn't UTF-8
+  utf8_to_utf16(s.country);
 }
 
 std::array<std::uint8_t, 16> random_uuid_bytes() {
@@ -2308,6 +2340,7 @@ struct SkpBuilder::Impl {
     double fov = 35.0;
     double ortho_height = 200.0;
     std::vector<int> hidden_layers;
+    std::optional<ShadowInfo> shadow_info;
   };
 
   std::optional<detail::CameraBodyParams> custom_camera;
@@ -2448,6 +2481,8 @@ struct SkpBuilder::Impl {
       detail::write_u32_at(prefix, u.at("AreaUnit"), document_options->length_unit);
       detail::write_u32_at(prefix, u.at("VolumeUnit"), document_options->length_unit);
       detail::patch_rendering_options(prefix, doc, *document_options);
+      if (document_options->shadow_info)
+        prefix[doc.display_shadows_offset] = document_options->shadow_info->display_shadows;
     }
     if (custom_camera) {
       const ByteBuffer cam_body = detail::pack_camera_body(*custom_camera);
@@ -2534,10 +2569,20 @@ struct SkpBuilder::Impl {
           sw.backref(sb.style_slot);
         }
         sw.buf.insert(sw.buf.end(), 3, 0);
-        sw.buf.insert(sw.buf.end(), shadow_ptr, shadow_ptr + shadow_len);
-        static constexpr std::uint8_t kAxesHeader[15] = {0x01, 0,    0, 0, 0, 0, 0, 0,
-                                                         0x01, 0x01, 0, 0, 0, 0, 0};
-        sw.buf.insert(sw.buf.end(), kAxesHeader, kAxesHeader + 15);
+        const auto& shadow =
+            sc.shadow_info || !document_options ? sc.shadow_info : document_options->shadow_info;
+        if (shadow) {
+          const ByteBuffer fields = detail::pack_shadow_fields(*shadow);
+          sw.buf.insert(sw.buf.end(), fields.begin(), fields.end());
+          sw.buf.push_back(shadow->display_shadows);
+        } else {
+          sw.buf.insert(sw.buf.end(), shadow_ptr, shadow_ptr + shadow_len);
+          sw.buf.push_back(0x01);  // use sun for shading
+          sw.buf.push_back(0x00);  // display shadows
+        }
+        static constexpr std::uint8_t kAxesHeader[13] = {0,    0, 0, 0, 0, 0, 0x01,
+                                                         0x01, 0, 0, 0, 0, 0};
+        sw.buf.insert(sw.buf.end(), kAxesHeader, kAxesHeader + 13);
         static constexpr double kAxesDoubles[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
         for (double v : kAxesDoubles) detail::append_f64(sw.buf, v);
         sw.buf.push_back(0);
@@ -2702,6 +2747,14 @@ struct SkpBuilder::Impl {
                  tail.begin() + static_cast<std::ptrdiff_t>(count_pos + 6));
       tail.insert(tail.begin() + static_cast<std::ptrdiff_t>(count_pos + 4), splice_buf.begin(),
                   splice_buf.end());
+    }
+    // Last, as the strings change its length; nothing patched above comes before it.
+    if (document_options && document_options->shadow_info) {
+      const auto at = tail.begin() + static_cast<std::ptrdiff_t>(doc.shadow_info_tail_rel);
+      const auto next =
+          tail.erase(at, at + static_cast<std::ptrdiff_t>(doc.shadow_info_len + 1));  // + use sun
+      const ByteBuffer fields = detail::pack_shadow_fields(*document_options->shadow_info);
+      tail.insert(next, fields.begin(), fields.end());
     }
     out.insert(out.end(), tail.begin(), tail.end());
     return out;
@@ -2999,7 +3052,9 @@ void SkpBuilder::add_scene(const std::string& name, const SceneOptions& options)
   const detail::CameraBodyParams cp =
       validate_camera(options.eye, options.target, options.up, options.perspective, options.fov,
                       options.ortho_height);
+  if (options.shadow_info) detail::check_shadow_info(*options.shadow_info);
   Impl::StoredScene sc;
+  sc.shadow_info = options.shadow_info;
   sc.name = name;
   sc.eye = cp.eye;
   sc.target = cp.target;
@@ -3519,6 +3574,7 @@ void SkpBuilder::set_document_options(const DocumentOptions& options) {
   for (const auto& item : options.style_items)
     if (!std::isfinite(item.second) || item.second < -2147483648.0 || item.second > 4294967295.0)
       throw SkpWriteError("style scalar is out of range");
+  if (options.shadow_info) detail::check_shadow_info(*options.shadow_info);
   if (options.next_persistent_id && (impl_->material_count || impl_->layer_writer ||
                                      impl_->definition_writer || impl_->geometry_writer))
     throw SkpWriteError("configure persistent IDs before adding entities");

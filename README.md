@@ -29,11 +29,17 @@ Python · TypeScript · .NET · Dart · C++ · Rust
 
 ### [Try it in your browser](https://iamahsanmehmood.github.io/openskp/) · [Documentation](https://iamahsanmehmood.github.io/openskp/docs/) · [openskp.com](https://openskp.com) · [Discussions](https://github.com/iamahsanmehmood/openskp/discussions)
 
-<img src="assets/demo.gif" width="760" alt="A house model read from a .skp file, turning around"/>
+<img src="assets/demo.gif" width="760" alt="One villa: OpenSKP reads the .skp file, converts it to GLB, IFC, DXF and more, and writes it again from code"/>
 
-<sub>[modern_house.skp](examples/web-viewer/samples/modern_house.skp): written with [a Python script](examples/web-viewer/samples/make_modern_house.py), read and converted to GLB by OpenSKP, without SketchUp.</sub>
+<sub>One villa, read, converted and written again from code by OpenSKP, without SketchUp. The 3D pictures are rendered in Blender. A smaller model to try: [modern_house.skp](examples/web-viewer/samples/modern_house.skp), written with [a Python script](examples/web-viewer/samples/make_modern_house.py).</sub>
 
 </div>
+
+**Watch OpenSKP in 90 seconds:**
+
+https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
+
+<sub>Music: "Cipher" by Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
 ```bash
 pip install openskp
@@ -608,11 +614,17 @@ Antigravity:
 </tr>
 </table>
 
+**A whole building, through an MCP server.** [SAIE](https://github.com/iamahsanmehmood/saie) gives AI agents 93 tools for SketchUp models and does its offline `.skp` reading and writing with OpenSKP. An agent used it to build this two-storey villa, 1,201 placed parts in one `.skp` file, without SketchUp. [Watch the two-minute film](https://github.com/iamahsanmehmood/saie#built-with-saie).
+
+<div align="center">
+<img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="The villa lifted apart into roof, upper floor and ground floor, with its rooms, stairs and furniture"/>
+</div>
+
 See [AI-Generated Models](docs/AI_MODELING.md) for the full write-up —
 why this works, more examples (including real code excerpts and exact
 component/material counts), how to point your own AI coding agent at
 OpenSKP today, and open directions for contributors (a render/validate
-feedback loop, evaluating an MCP server, more showcase models).
+feedback loop, more showcase models).
 
 ---
 
