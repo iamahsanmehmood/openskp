@@ -3,7 +3,6 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
-#include <iterator>
 #include <optional>
 #include <string>
 
@@ -78,8 +77,7 @@ TEST(ShadowInfo, ReadsModelAndScenesSavedBySketchUp) {
 
 // Values that make no sense drop the scene's shadows, not the scenes.
 TEST(ShadowInfo, KeepsAScenesOtherDataWhenItsShadowsAreInvalid) {
-  std::ifstream in(test::fixture("sdk_shadow_info_2017.skp"), std::ios::binary);
-  ByteBuffer bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  auto bytes = test::read_fixture("sdk_shadow_info_2017.skp");
   const std::array<std::uint8_t, 8> brightness{12, 0, 0, 0, 34, 0, 0, 0};  // the scene's
   const auto at = std::search(bytes.begin(), bytes.end(), brightness.begin(), brightness.end());
   ASSERT_NE(at, bytes.end());

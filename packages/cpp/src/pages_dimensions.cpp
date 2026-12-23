@@ -1028,29 +1028,29 @@ std::optional<double> north_angle_from_vector(double x, double y, double z) {
 
 std::optional<ShadowInfo> parse_shadow_info(const ByteBuffer& payload) {
   const auto items = tlv_items_int(payload);
-  const auto field = [&](int tag, std::size_t size) {
+  const auto field = [&](std::uint16_t tag, std::size_t size) {
     auto value = tlv_find_int(items, tag);
     if (value && value->size() != size) value.reset();
     return value;
   };
   ShadowInfo info;
   bool complete = true;
-  const auto flag = [&](int tag, bool& out) {
+  const auto flag = [&](std::uint16_t tag, bool& out) {
     const auto v = field(tag, 1);
     if (v) out = (*v)[0] != 0;
     complete = complete && v;
   };
-  const auto number = [&](int tag, std::uint32_t& out) {
+  const auto number = [&](std::uint16_t tag, std::uint32_t& out) {
     const auto v = field(tag, 4);
     if (v) out = read_u32(*v, 0);
     complete = complete && v;
   };
-  const auto real = [&](int tag, double& out) {
+  const auto real = [&](std::uint16_t tag, double& out) {
     const auto v = field(tag, 8);
     if (v) out = read_f64(*v, 0);
     complete = complete && v && std::isfinite(out);
   };
-  const auto text = [&](int tag, std::string& out) {
+  const auto text = [&](std::uint16_t tag, std::string& out) {
     if (const auto v = tlv_find_int(items, tag))
       out.assign(reinterpret_cast<const char*>(v->data()), v->size());
   };
