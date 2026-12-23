@@ -31,11 +31,17 @@ Python · TypeScript · .NET · Dart · C++ · Rust
 
 ### [ブラウザで試す](https://iamahsanmehmood.github.io/openskp/) · [ドキュメント](https://iamahsanmehmood.github.io/openskp/docs/) · [openskp.com](https://openskp.com) · [ディスカッション](https://github.com/iamahsanmehmood/openskp/discussions)
 
-<img src="assets/demo.gif" width="760" alt=".skp ファイルから読み込んだ家のモデルが回転している"/>
+<img src="assets/demo.gif" width="760" alt="1 棟の住宅: OpenSKP が .skp ファイルを読み込み、GLB、IFC、DXF などに変換し、コードからもう一度書き出す"/>
 
-<sub>[modern_house.skp](examples/web-viewer/samples/modern_house.skp): [Python スクリプト](examples/web-viewer/samples/make_modern_house.py)で作り、SketchUp なしで OpenSKP が読み込んで GLB に変換したもの。</sub>
+<sub>1 棟の住宅を、SketchUp なしで OpenSKP が読み込み、変換し、コードからもう一度書き出したもの。3D 画像は Blender でレンダリング。試すための小さなモデル: [modern_house.skp](examples/web-viewer/samples/modern_house.skp)（[Python スクリプト](examples/web-viewer/samples/make_modern_house.py)で作成）。</sub>
 
 </div>
+
+**90 秒でわかる OpenSKP（英語音声）:**
+
+https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
+
+<sub>音楽: "Cipher"、Kevin MacLeod (incompetech.com)、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。</sub>
 
 ```bash
 pip install openskp
@@ -563,7 +569,13 @@ SketchUp 2021 以降のファイルを書く `create_vff()` やブラウザ内�
 </tr>
 </table>
 
-詳しい解説は [AI 生成モデル](docs/AI_MODELING.md) を参照してください。なぜうまくいくのか、さらに多くの例（実際のコードの抜粋やコンポーネント/マテリアルの正確な数を含む）、今日から自分の AI コーディングエージェントを OpenSKP に向ける方法、コントリビューター向けの未着手の方向性（レンダリング/検証のフィードバックループ、MCP サーバーの評価、ショーケースモデルの追加）をまとめています。
+**MCP サーバーを通じて、建物をまるごと。** [SAIE](https://github.com/iamahsanmehmood/saie) は、SketchUp モデル用の 93 個のツールを AI エージェントに提供し、オフラインでの `.skp` の読み書きに OpenSKP を使っています。エージェントはこれを使い、SketchUp なしで、この 2 階建ての住宅（配置された部品 1,201 個）を 1 つの `.skp` ファイルとして作りました。[2 分の動画を見る（英語）](https://github.com/iamahsanmehmood/saie#built-with-saie)。
+
+<div align="center">
+<img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="屋根、2 階、1 階に分けて持ち上げた住宅。部屋、階段、家具が見える"/>
+</div>
+
+詳しい解説は [AI 生成モデル](docs/AI_MODELING.md) を参照してください。なぜうまくいくのか、さらに多くの例（実際のコードの抜粋やコンポーネント/マテリアルの正確な数を含む）、今日から自分の AI コーディングエージェントを OpenSKP に向ける方法、コントリビューター向けの未着手の方向性（レンダリング/検証のフィードバックループ、ショーケースモデルの追加）をまとめています。
 
 ---
 

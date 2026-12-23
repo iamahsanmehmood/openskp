@@ -202,6 +202,7 @@ struct RawPage {
   std::vector<EntityId> hidden_entity_ids;
   bool selected{};
   std::optional<std::uint32_t> capture_flags;
+  std::optional<ShadowInfo> shadow_info;
 };
 
 struct RawDimension {
@@ -243,6 +244,7 @@ struct RawParsed {
   std::map<EntityId, std::string> layer_id_to_name;
   std::vector<RawPage> pages;
   std::optional<ViewCamera> camera;
+  std::optional<ShadowInfo> shadow_info;
   // See SkpModel::unread_root_entities.
   std::size_t unread_root_entities{};
   std::vector<RawDimension> dimensions;
@@ -581,6 +583,12 @@ struct RawCamera {
 
 RawCamera parse_camera(const ByteBuffer& record);
 std::vector<RawPage> parse_pages(const TlvNode*);
+// A 6590 record's payload (VFF): the model's (0204 > 6590) or a scene's (7148 > 714E > 6590).
+// nullopt when a field is missing or makes no sense.
+std::optional<ShadowInfo> parse_shadow_info(const ByteBuffer& payload);
+// Files store north as a vector: (sin a, cos a, 0) for the angle a, clockwise from +Y.
+// nullopt unless it is a horizontal unit vector.
+std::optional<double> north_angle_from_vector(double x, double y, double z);
 
 struct EarPoint {
   double x{};
