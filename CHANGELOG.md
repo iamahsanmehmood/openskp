@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Rust: classic text labels whose anchor is written inside the label
+
+- `packages/rust/src/legacy/archive/mod.rs`: a label anchored to an entity that nothing had referenced yet carries that entity in full, and the reader failed with "entity ref is a new object" (a label in a component definition took the whole file with it). The entity is now read in place, as a dimension's is. Not yet ported to the other languages.
+
 ### Fixed — Rust: classic guide line followed by an entity written earlier
 
 - `packages/rust/src/legacy/archive/mod.rs`: when the first construction line of a file was followed in its list by a back-reference (an edge a face had already written), the length of the line's trailer was guessed as 0. Its bytes were then read as null list items: the file failed far from the cause, or a list ended early and lost its last entities without any error. The back-reference is now recognised. Not yet ported to the other languages.
