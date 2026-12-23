@@ -301,6 +301,8 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
     dim.plane_x = dm.plane_x;
     dim.normal = dm.normal;
     dim.offset_vector = dm.offset_vector;
+    dim.axis = dm.axis;
+    dim.axis_direction = dm.axis_direction;
     dim.text = dm.text;
     dim.layer = dm.layer;
     resolve_layer(dim.layer);
