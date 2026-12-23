@@ -31,11 +31,17 @@ Python · TypeScript · .NET · Dart · C++ · Rust
 
 ### [Experimente no navegador](https://iamahsanmehmood.github.io/openskp/) · [Documentação](https://iamahsanmehmood.github.io/openskp/docs/) · [openskp.com](https://openskp.com) · [Discussões](https://github.com/iamahsanmehmood/openskp/discussions)
 
-<img src="assets/demo.gif" width="760" alt="Um modelo de casa lido de um arquivo .skp, girando"/>
+<img src="assets/demo.gif" width="760" alt="Uma casa: o OpenSKP lê o arquivo .skp, converte para GLB, IFC, DXF e outros formatos, e o escreve de novo a partir de código"/>
 
-<sub>[modern_house.skp](examples/web-viewer/samples/modern_house.skp): criado com [um script em Python](examples/web-viewer/samples/make_modern_house.py), lido e convertido para GLB pelo OpenSKP, sem o SketchUp.</sub>
+<sub>Uma casa lida, convertida e escrita de novo a partir de código pelo OpenSKP, sem o SketchUp. As imagens 3D foram renderizadas no Blender. Um modelo menor para testar: [modern_house.skp](examples/web-viewer/samples/modern_house.skp), criado com [um script em Python](examples/web-viewer/samples/make_modern_house.py).</sub>
 
 </div>
+
+**Veja o OpenSKP em 90 segundos (em inglês):**
+
+https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
+
+<sub>Música: "Cipher", de Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
 ```bash
 pip install openskp
