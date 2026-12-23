@@ -37,7 +37,7 @@ Python · TypeScript · .NET · Dart · C++ · Rust
 
 **Watch OpenSKP in 90 seconds:**
 
-https://github.com/user-attachments/assets/5ee5e4df-17bf-4ca9-9e5c-6073995657fc
+https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 
 <sub>Music: "Cipher" by Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
