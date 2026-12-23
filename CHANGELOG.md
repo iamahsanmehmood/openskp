@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Rust: classic guide line followed by an entity written earlier
+
+- `packages/rust/src/legacy/archive/mod.rs`: when the first construction line of a file was followed in its list by a back-reference (an edge a face had already written), the length of the line's trailer was guessed as 0. Its bytes were then read as null list items: the file failed far from the cause, or a list ended early and lost its last entities without any error. The back-reference is now recognised. Not yet ported to the other languages.
+
 ### Added — C++: shadow and sun settings of the model and its scenes
 
 - `SkpModel::shadow_info` and `Page::shadow_info` read SketchUp's `ShadowInfo` (time, location, north angle, switches, light and dark) from classic and 2021+ files; `DocumentOptions::shadow_info` and `SceneOptions::shadow_info` write it. Checked against SketchUp 2026's own library in both directions.
