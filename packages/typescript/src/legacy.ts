@@ -1545,6 +1545,31 @@ function readRelationship(ar: Archive, r: R): any {
   return { k: 'relationship', refs: [a, b] };
 }
 
+const LISTED_KINDS = new Set([
+  'CEdge', 'CFace', 'CComponentInstance', 'CGroup', 'CImage', 'CText',
+  'CDimensionLinear', 'CConstructionLine', 'CConstructionPoint', 'CSectionPlane',
+]);
+
+/** True when the guide line whose doubles end at `at` is followed by its usual
+ * four-byte field (0, or 0x0000FFFF) and then a back-reference to an entity
+ * already read, i.e. its list goes on with an edge or the like that was
+ * written earlier. strictNextTag() can't accept a back-reference on its own,
+ * but this one names what it points at. A build that writes no trailer can end
+ * a definition here instead (u32 0, u16, GUID, name), so the definition tail's
+ * name marker rules that out. */
+function listedAfterTrailer(ar: Archive, data: Uint8Array, at: number): boolean {
+  if (at + 10 > data.length) return false;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const field = view.getUint32(at, true);
+  if (field !== 0 && field !== 0xffff) return false;
+  if (bytesEqual(data.subarray(at + 22, at + 25), STR_MARKER)) return false;
+  let slot = view.getUint16(at + 4, true);
+  if (slot === 0x7fff) slot = view.getUint32(at + 6, true);
+  // A class tag has its top bit set, so it is never a slot number
+  const ent = ar.slots.get(slot);
+  return ent !== undefined && ent[0] !== 'class' && LISTED_KINDS.has(ent[1] as string);
+}
+
 /** True when the u16 at `at` starts an object read in one of the
  * UNAMBIGUOUS forms: null, escape, class definition, or a class-ref to a
  * class already known. Plain object back-refs are excluded on purpose -
@@ -1605,12 +1630,18 @@ function readConstructionLine(ar: Archive, r: R): any {
   // version: 7 bytes on the v17 calibration corpus, 4 on v16 and on a real
   // v18, 0 on another real v17. Self-calibrate on the first guide line of
   // the file - the length that lands on a legitimate next tag (strict
-  // forms only) - and cache it for the rest of the file.
+  // forms, or a back-reference behind the four-byte field) - and cache it
+  // for the rest of the file. A wrong guess reads the trailer as null list
+  // items, which can end a list early without any error.
   let k = ar.clineTail;
   if (k === null) {
     const dflt = ar.ver === 17 ? 7 : 4;
     const order = [dflt, ...[0, 4, 7].filter((c) => c !== dflt)];
     k = order.find(cand => startsRelationshipList(ar, r.data, r.pos + cand)) ?? null;
+    // Asked before the other lengths: the zeros of a four-byte field pass
+    // for null items, and its 0xFFFF for a class definition.
+    const four = !strictNextTag(ar, r.data, r.pos + dflt, false) && listedAfterTrailer(ar, r.data, r.pos);
+    if (k === null && four) k = 4;
     // Otherwise try strong tags (escape / known class / class definition). A
     // following entity at +4 or +7 is unambiguous. The weak (null) pass is
     // the last-in-list case: a construction line that is the last entity in
@@ -1881,7 +1912,9 @@ function readText(ar: Archive, r: R): any {
       view.getFloat64(fontEnd + 40, true),
     ];
     r.raw(16 + 32);
-    connect = entityRef(ar, r);
+    // The anchored entity itself is written in full here too when the
+    // label is the first thing to point at it.
+    [connect] = pathRefFull(ar, r);
     const [extra, first, second, firstNew] = connectionPathsFull(ar, r);
     paths = [extra, first as number[], second as number[]];
     if (connKind === 2 && extra === null && first.length === 0 && second.length === 0) {
