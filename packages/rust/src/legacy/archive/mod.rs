@@ -1382,7 +1382,9 @@ impl<'a> Archive<'a> {
                 read_f64(self.r.d, font_end + 40)?,
             ];
             self.r.skip(16 + 32)?;
-            let connect = self.entity_ref(false)?;
+            // The anchored entity itself is written in full here too when the
+            // label is the first thing to point at it.
+            let connect = self.entity_ref(true)?;
             let paths = self.connection_paths_full()?;
             let empty_paths =
                 paths.extra.is_none() && paths.first.is_empty() && paths.second.is_empty();
