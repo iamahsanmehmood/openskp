@@ -745,6 +745,10 @@ RawParsed full_parse(const ByteBuffer& data, const ParseOptions& o) {
       if (tag == "FA01")
         for (auto& [t, record] : parse_flat(one[0].payload))
           if (t == "BC34") p.camera = view_camera(record);
+      // The model's shadow settings: 0402 > 9065.
+      if (tag == "0402")
+        for (auto& [t, record] : parse_flat(one[0].payload))
+          if (t == "9065") p.shadow_info = parse_shadow_info(record);
       if (tag == "0002" && !p.units_options) p.units_options = units_options(one[0].payload);
       if (tag == "0E02")
         for (const auto& [t, behavior] : parse_flat(one[0].payload))

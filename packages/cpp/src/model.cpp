@@ -231,6 +231,7 @@ std::vector<Page> build_pages(const RawParsed& p) {
     }
     page.hidden_entity_ids = pg.hidden_entity_ids;
     page.capture_flags = pg.capture_flags;
+    page.shadow_info = pg.shadow_info;
     out.push_back(std::move(page));
   }
   return out;
@@ -288,6 +289,7 @@ SkpModel build_model(RawParsed&& p, const ParseOptions& o) {
   // unknown ids (stale refs) are dropped.
   m.pages = build_pages(p);
   m.camera = p.camera;
+  m.shadow_info = std::move(p.shadow_info);
   m.unread_root_entities = p.unread_root_entities;
   // Convert model-level linear dimensions (VFF; world space).
   for (auto& dm : p.dimensions) {

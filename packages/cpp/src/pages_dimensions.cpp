@@ -1014,6 +1014,70 @@ std::vector<EntityId> parse_id_runs(const std::optional<ByteBuffer>& runs) {
   return ids;
 }
 
+std::optional<double> north_angle_from_vector(double x, double y, double z) {
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+      std::abs(std::hypot(x, y) - 1.0) > 1e-3 || std::abs(z) > 1e-3)
+    return std::nullopt;
+  constexpr double kDegrees = 57.29577951308232;
+  double angle = std::atan2(x, y) * kDegrees;
+  // the sine and cosine of whole degrees don't come back exact
+  if (std::abs(angle - std::round(angle)) < 1e-9) angle = std::round(angle);
+  if (angle < 0.0) angle += 360.0;
+  return angle;
+}
+
+std::optional<ShadowInfo> parse_shadow_info(const ByteBuffer& payload) {
+  const auto items = tlv_items_int(payload);
+  const auto field = [&](std::uint16_t tag, std::size_t size) {
+    auto value = tlv_find_int(items, tag);
+    if (value && value->size() != size) value.reset();
+    return value;
+  };
+  ShadowInfo info;
+  bool complete = true;
+  const auto flag = [&](std::uint16_t tag, bool& out) {
+    const auto v = field(tag, 1);
+    if (v) out = (*v)[0] != 0;
+    complete = complete && v;
+  };
+  const auto number = [&](std::uint16_t tag, std::uint32_t& out) {
+    const auto v = field(tag, 4);
+    if (v) out = read_u32(*v, 0);
+    complete = complete && v;
+  };
+  const auto real = [&](std::uint16_t tag, double& out) {
+    const auto v = field(tag, 8);
+    if (v) out = read_f64(*v, 0);
+    complete = complete && v && std::isfinite(out);
+  };
+  const auto text = [&](std::uint16_t tag, std::string& out) {
+    if (const auto v = tlv_find_int(items, tag))
+      out.assign(reinterpret_cast<const char*>(v->data()), v->size());
+  };
+  number(0x6591, info.shadow_time);
+  flag(0x6592, info.daylight_savings);
+  text(0x6593, info.city);
+  text(0x6594, info.country);
+  real(0x6595, info.longitude);
+  real(0x6596, info.latitude);
+  real(0x6597, info.tz_offset);
+  const auto north = field(0x6598, 24);
+  const auto angle = north ? north_angle_from_vector(read_f64(*north, 0), read_f64(*north, 8),
+                                                     read_f64(*north, 16))
+                           : std::nullopt;
+  flag(0x6599, info.display_shadows);
+  flag(0x659a, info.display_north);
+  flag(0x659b, info.display_on_all_faces);
+  flag(0x659c, info.display_on_ground_plane);
+  flag(0x659d, info.edges_cast_shadows);
+  number(0x659e, info.light);
+  number(0x659f, info.dark);
+  flag(0x65a0, info.use_sun_for_all_shading);
+  if (!complete || !angle) return std::nullopt;
+  info.north_angle = *angle;
+  return info;
+}
+
 std::vector<RawPage> parse_pages(const TlvNode* node) {
   std::vector<RawPage> pages;
   if (!node) return pages;
@@ -1063,6 +1127,10 @@ std::vector<RawPage> parse_pages(const TlvNode* node) {
           page.parallel = cam.parallel;
           page.ortho_height = cam.ortho_height;
         }
+
+        if (auto shadow_wrap = tlv_find_int(items, 0x714e))
+          if (auto shadow = tlv_find_int(tlv_items_int(*shadow_wrap), 0x6590))
+            page.shadow_info = parse_shadow_info(*shadow);
 
         page.hidden_layer_ids = parse_id_runs(tlv_find_int(items, 0x7150));
         page.hidden_entity_ids = parse_id_runs(tlv_find_int(items, 0x714b));
