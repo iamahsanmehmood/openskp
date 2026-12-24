@@ -217,7 +217,13 @@ struct RawDimension {
   bool hidden{};
   std::string text;
   std::uint64_t native_pid{};
+  int axis{};
+  std::optional<Vec3> axis_direction;
 };
+
+// Unit direction an axis-constrained linear dimension measures along: the frame X axis (1) or
+// the plane Y axis, normal x X (2). Unset for other modes or a degenerate frame.
+std::optional<Vec3> dimension_axis_direction(std::uint32_t axis, const Vec3& normal, const Vec3& x);
 
 struct RawParsed {
   std::string version{"unknown"};

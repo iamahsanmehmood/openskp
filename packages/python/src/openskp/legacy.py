@@ -1208,6 +1208,32 @@ def _read_relationship(ar, r):
     return {'k': 'relationship', 'refs': (a, b)}
 
 
+def _listed_after_trailer(ar, data, at) -> bool:
+    """True when the guide line whose doubles end at ``at`` is followed by
+    its usual four-byte field (0, or 0x0000FFFF) and then a back-reference
+    to an entity already read, i.e. its list goes on with an edge or the
+    like that was written earlier. _strict_next_tag() can't accept a
+    back-reference on its own, but this one names what it points at. A build
+    that writes no trailer can end a definition here instead (u32 0, u16,
+    GUID, name), so the definition tail's name marker rules that out."""
+    if data[at:at + 4] not in (b'\x00\x00\x00\x00', b'\xff\xff\x00\x00'):
+        return False
+    if data[at + 22:at + 25] == _STR_MARKER:
+        return False
+    tag = data[at + 4:at + 10]
+    if len(tag) < 6:
+        return False
+    slot = struct.unpack_from('<H', tag)[0]
+    if slot == 0x7FFF:
+        slot = struct.unpack_from('<I', tag, 2)[0]
+    # A class tag has its top bit set, so it is never a slot number
+    ent = ar.slots.get(slot)
+    return ent is not None and ent[0] != 'class' and ent[1] in (
+        'CEdge', 'CFace', 'CComponentInstance', 'CGroup', 'CImage', 'CText',
+        'CDimensionLinear', 'CConstructionLine', 'CConstructionPoint', 'CSectionPlane',
+    )
+
+
 def _strict_next_tag(ar, data, at, allow_null=True) -> bool:
     """True when the u16 at ``at`` starts an object read in one of the
     UNAMBIGUOUS forms: null, escape, class definition, or a class-ref to a
@@ -1249,8 +1275,10 @@ def _read_constructionline(ar, r):
     # version: 7 bytes on the v17 calibration corpus, 4 on v16 and on a
     # real v18, 0 on another real v17 (also 0 on a real SketchUp 2025
     # build). Self-calibrate on the first guide line of the file — the
-    # length that lands on a legitimate next tag (strict forms only) — and
-    # cache it for the rest of the file.
+    # length that lands on a legitimate next tag (strict forms, or a
+    # back-reference behind the four-byte field) — and cache it for the
+    # rest of the file. A wrong guess reads the trailer as null list items,
+    # which can end a list early without any error.
     k = getattr(ar, '_cline_tail', None)
     if k is None:
         default = 7 if ar.ver == 17 else 4
@@ -1265,10 +1293,16 @@ def _read_constructionline(ar, r):
         # project's own writer (and real SketchUp 2025) uses a 4-byte
         # trailer, so the weak pass prefers 4.
         k = None
-        for cand in order:
-            if _strict_next_tag(ar, r.data, r.pos + cand, allow_null=False):
-                k = cand
-                break
+        # Asked before the other lengths: the zeros of a four-byte field pass
+        # for null items, and its 0xFFFF for a class definition.
+        if (not _strict_next_tag(ar, r.data, r.pos + default, allow_null=False)
+                and _listed_after_trailer(ar, r.data, r.pos)):
+            k = 4
+        else:
+            for cand in order:
+                if _strict_next_tag(ar, r.data, r.pos + cand, allow_null=False):
+                    k = cand
+                    break
         if k is None:
             for cand in (4, 0, 7):
                 if _strict_next_tag(ar, r.data, r.pos + cand, allow_null=True):
@@ -1979,7 +2013,9 @@ def _read_text(ar, r):
         conn_kind = struct.unpack_from('<I', r.data, font_end + 16)[0]
         conn_params = struct.unpack_from('<3d', r.data, font_end + 24)
         r.raw(16 + 32)
-        connect = _entity_ref(ar, r)
+        # The anchored entity itself is written in full here too when the
+        # label is the first thing to point at it.
+        connect, _ = _path_ref_full(ar, r)
         extra, first, second, first_new = _connection_paths_full(ar, r)
         paths = (extra, first, second)
         if conn_kind == 2 and extra is None and not first and not second:

@@ -326,6 +326,8 @@ std::optional<RawDimension> parse_one_5bcc(const ByteBuffer& model_dat, std::siz
     const auto axis = read_u32(*axis_bytes, 0);
     const Vec3& normal = *d.plane_x;
     const Vec3& x = *d.normal;
+    d.axis = static_cast<int>(axis);
+    d.axis_direction = dimension_axis_direction(axis, normal, x);
     if (axis == 1) {
       d.offset_vector = Vec3{(normal[1] * x[2] - normal[2] * x[1]) * d.offset,
                              (normal[2] * x[0] - normal[0] * x[2]) * d.offset,
@@ -382,6 +384,8 @@ Dimension public_dimension(const RawDimension& d) {
   dim.plane_x = d.plane_x;
   dim.normal = d.normal;
   dim.offset_vector = d.offset_vector;
+  dim.axis = d.axis;
+  dim.axis_direction = d.axis_direction;
   dim.layer = d.layer;
   dim.material_id = d.material_id;
   dim.hidden = d.hidden;
@@ -729,6 +733,20 @@ class InstancePathResolver {
 };
 
 }  // namespace
+
+std::optional<Vec3> dimension_axis_direction(std::uint32_t axis, const Vec3& normal,
+                                             const Vec3& x) {
+  Vec3 d = x;
+  if (axis == 2) {
+    d = Vec3{normal[1] * x[2] - normal[2] * x[1], normal[2] * x[0] - normal[0] * x[2],
+             normal[0] * x[1] - normal[1] * x[0]};
+  } else if (axis != 1) {
+    return std::nullopt;
+  }
+  const double length = std::hypot(d[0], d[1], d[2]);
+  if (!std::isfinite(length) || length == 0) return std::nullopt;
+  return Vec3{d[0] / length, d[1] / length, d[2] / length};
+}
 
 // Accumulate every vertex's persistent id (hex) -> (x, y, z) inches. A
 // vertex is a "C409" record: "DC05" holds its persistent id (the "DE05"

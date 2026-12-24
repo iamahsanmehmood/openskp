@@ -445,5 +445,30 @@ TEST(LegacyDimensionGeometry, CapillaQuirozClassicDimensionsAllResolve) {
   expect_point(model.root().dimensions[13].a, expected_mid);
 }
 
+TEST(LegacyDimensionGeometry, CapillaQuirozConstrainedDimensionsMeasureTheirSpan) {
+  // SketchUp 2017 stores plane-X (1) and plane-Y (2) constrained dimensions; Y is normal x X.
+  const auto model = SkpFile::from_buffer(test::read_fixture("capilla_quiroz_v17.skp")).parse();
+  int counts[3] = {};
+  for (const auto& d : model.root().dimensions) {
+    ASSERT_GE(d.axis, 0);
+    ASSERT_LE(d.axis, 2);
+    ++counts[d.axis];
+    if (d.axis == 0) {
+      EXPECT_FALSE(d.axis_direction);
+      continue;
+    }
+    ASSERT_TRUE(d.axis_direction);
+    if (!d.a || !d.b) continue;
+    const Vec3 span{(*d.b)[0] - (*d.a)[0], (*d.b)[1] - (*d.a)[1], (*d.b)[2] - (*d.a)[2]};
+    const double length = std::hypot(span[0], span[1], span[2]);
+    const auto& m = *d.axis_direction;
+    EXPECT_NEAR(std::hypot(m[0], m[1], m[2]), 1.0, 1e-9);
+    EXPECT_NEAR(std::abs(span[0] * m[0] + span[1] * m[1] + span[2] * m[2]), length, 1e-6);
+  }
+  EXPECT_EQ(counts[0], 6);
+  EXPECT_EQ(counts[1], 11);
+  EXPECT_EQ(counts[2], 11);
+}
+
 }  // namespace
 }  // namespace openskp

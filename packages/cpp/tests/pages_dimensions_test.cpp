@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstring>
 #include <gtest/gtest.h>
 
@@ -67,6 +68,42 @@ TEST(PagesDimensions, UntitledFixtureHas13Dimensions) {
     EXPECT_TRUE(d.normal.has_value());
     EXPECT_TRUE(d.plane_x.has_value());
   }
+}
+
+TEST(PagesDimensions, UntitledFixtureAxisDirectionsFollowTheVffFrame) {
+  // VFF 5BCF is the plane normal and 5BD0 the X axis (the legacy order is the reverse).
+  auto model = SkpFile::open(test::fixture("Untitled.skp")).parse();
+  ASSERT_EQ(model.dimensions.size(), 13u);
+  for (auto& d : model.dimensions) {
+    EXPECT_EQ(d.axis, 1);
+    ASSERT_TRUE(d.a && d.b && d.axis_direction && d.normal);
+    const Vec3 span{(*d.b)[0] - (*d.a)[0], (*d.b)[1] - (*d.a)[1], (*d.b)[2] - (*d.a)[2]};
+    const auto& m = *d.axis_direction;
+    for (int i = 0; i < 3; ++i) EXPECT_NEAR(m[i], (*d.normal)[i], 1e-9);
+    EXPECT_NEAR(std::abs(span[0] * m[0] + span[1] * m[1] + span[2] * m[2]),
+                std::hypot(span[0], span[1], span[2]), 1e-6);
+  }
+}
+
+TEST(PagesDimensions, PlaneYConstrainedRecordMeasuresNormalCrossX) {
+  // A synthetic 5BCC record constrained to plane Y (5BD1 = 2): it measures along normal x X.
+  auto point_block = [](std::uint16_t wrap_tag, double x, double y, double z) {
+    auto inner = test::concat({tlv(0x5209, ByteBuffer{1, 0, 0, 0}), tlv(0x520a, vec3(x, y, z))});
+    return tlv(wrap_tag, tlv(0x5208, inner));
+  };
+  auto body = test::concat({point_block(0x5bcd, 0, 0, 0), point_block(0x5bce, 3, 0, 9),
+                            tlv(0x5bcf, vec3(0, -1, 0)), tlv(0x5bd0, vec3(1, 0, 0)),
+                            tlv(0x5bd1, ByteBuffer{2, 0, 0, 0}), tlv(0x5bd2, test::f64s({2.5}))});
+  auto blob = test::concat({ByteBuffer(8, 0), tlv(0x5bcc, body), ByteBuffer(8, 0)});
+  const auto dims = parse_dimensions(blob, {}, {});
+  ASSERT_EQ(dims.size(), 1u);
+  EXPECT_EQ(dims[0].axis, 2);
+  ASSERT_TRUE(dims[0].axis_direction);
+  EXPECT_NEAR((*dims[0].axis_direction)[0], 0.0, 1e-12);
+  EXPECT_NEAR((*dims[0].axis_direction)[1], 0.0, 1e-12);
+  EXPECT_NEAR((*dims[0].axis_direction)[2], 1.0, 1e-12);
+  ASSERT_TRUE(dims[0].offset_vector);
+  EXPECT_NEAR((*dims[0].offset_vector)[0], -2.5, 1e-12);
 }
 
 TEST(PagesDimensions, DimensionFreePointsSynthetic) {

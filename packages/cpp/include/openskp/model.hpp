@@ -670,6 +670,13 @@ struct Dimension {
   std::optional<EntityId> material_id;
   /// Native persistent ID; zero when absent. Legacy archive slots are not persistent IDs.
   std::uint64_t persistent_id{};
+  /// Native axis constraint (VFF 5BD1 / legacy axis word): 0 measures `b - a` (aligned), 1 the
+  /// plane X axis and 2 the plane Y axis (normal x X), as SketchUp's X/Y/Z dimensions do.
+  int axis{};
+  /// Unit direction a constrained dimension (`axis` 1 or 2) measures along, resolved from the
+  /// native frame in the space of `offset_vector`: its length is |(b - a) . axis_direction|, and
+  /// it need not be parallel to `b - a`. Unset for aligned dimensions or an incomplete frame.
+  std::optional<Vec3> axis_direction;
 };
 
 /// A construction/guide line (SketchUp's Construction Line tool).
