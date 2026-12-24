@@ -565,6 +565,12 @@ O escritor acima é, de propósito, uma API genérica e bem documentada: sem `ad
 <img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="A casa separada em telhado, andar superior e térreo, com cômodos, escada e móveis"/>
 </div>
 
+**Uma casa inteira, a partir de 25 desenhos digitalizados.** Outro agente leu com o SAIE os desenhos do levantamento de 1963 da Robie House, de Frank Lloyd Wright, gravou a casa em um arquivo `.skp` com o OpenSKP e a mediu contra as pranchas: 95 % das arestas da planta do pavimento principal ficam a até 50 mm de uma linha desenhada. [Filme, história, modelo e desenhos (em inglês)](https://openskp.com/blog/robie-house-from-25-drawings.html).
+
+<div align="center">
+<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-house.jpg" width="720" alt="A Robie House, construída por um agente de IA a partir de desenhos digitalizados"/></a>
+</div>
+
 Veja [Modelos gerados por IA](docs/AI_MODELING.md) para o texto completo: por que isso funciona, mais exemplos (incluindo trechos de código reais e as contagens exatas de componentes/materiais), como apontar hoje o seu próprio agente de programação com IA para o OpenSKP e direções em aberto para contribuidores (um ciclo de renderização/validação, mais modelos de demonstração).
 
 ---

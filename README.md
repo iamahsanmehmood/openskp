@@ -621,6 +621,12 @@ Antigravity:
 <img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="The villa lifted apart into roof, upper floor and ground floor, with its rooms, stairs and furniture"/>
 </div>
 
+**A whole house, from 25 scanned drawings.** Another agent read the 1963 survey drawings of Frank Lloyd Wright's Robie House with SAIE, wrote the house as a `.skp` file through OpenSKP, and measured it against the sheets: 95 % of the edges on the main floor plan lie within 50 mm of a drawn line. [Film, story, model and drawings](https://openskp.com/blog/robie-house-from-25-drawings.html).
+
+<div align="center">
+<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-house.jpg" width="720" alt="The Robie House, built by an AI agent from scanned drawings"/></a>
+</div>
+
 See [AI-Generated Models](docs/AI_MODELING.md) for the full write-up —
 why this works, more examples (including real code excerpts and exact
 component/material counts), how to point your own AI coding agent at
