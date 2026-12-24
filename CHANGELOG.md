@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — Web viewer: the villa from the film is the sample model
+
+- `examples/web-viewer/viewer.js` opens `samples/villa.skp` (the two-storey villa of the README film, written by OpenSKP) instead of `modern_house.skp`, seen from its garden side. `modern_house.skp` stays in `samples/`.
+- Light and shadows follow the size of the loaded model: a warmer, stronger sun whose shadow area is fitted to the model, and the ground grid sits below models that reach under the ground instead of cutting through them.
+- Untextured glass and water materials (by name, or with an opacity already below 1) are drawn see-through.
+- Embedded mode (`?embed=1`): meshes are merged by material, clicking does not select, drawing stops while the viewer is off screen or the tab is hidden, the model does not turn for visitors who ask for reduced motion, and the page that embeds it is told with a `postMessage` (`openskp-viewer-ready`) when the model is on screen.
+
 ### Fixed — Python: binary PLY faces of models with several primitives (#981)
 
 - `packages/python/src/openskp/export/ply.py`: `to_ply_binary` moved the face indices on by the last primitive's vertex count instead of the current one's, so faces pointed at the wrong vertices when the counts differ. `to_ply_ascii` was not affected.

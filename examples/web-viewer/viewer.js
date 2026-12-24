@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   parseSkp,
   buildScene,
@@ -64,6 +65,14 @@ const DEFAULT_FACE_SRGB = [236 / 255, 234 / 255, 228 / 255];
 const isEmbed = new URLSearchParams(window.location.search).get('embed') === '1';
 if (isEmbed) document.body.classList.add('embed');
 let axesHelper = null;
+let gridHelper = null;
+let mainLight = null;
+
+// The model shown before the visitor opens one: the villa from the OpenSKP
+// film. Its garden side faces the viewer, a little closer than a plain fit,
+// because the lawn around the house would otherwise make it look small.
+const SAMPLE = { url: 'samples/villa.skp', name: 'villa.skp', dir: [-0.62, 0.4, -0.95], closer: isEmbed ? 0.68 : 0.76 };
+if (isEmbed) edgeMaterial.opacity = 0.4; // small picture: thinner-looking outlines
 
 // Three.js Texture objects decoded from currentScene.textures, keyed by index
 // into that array - built lazily so a texture shared by several materials is
@@ -187,35 +196,36 @@ function initViewport() {
   controls.dampingFactor = 0.05;
   controls.maxPolarAngle = Math.PI / 2 + 0.1; // allow looking slightly below ground
   if (isEmbed) {
-    controls.autoRotate = true;
+    controls.autoRotate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     controls.autoRotateSpeed = 0.8;
     // Stop for good the moment the visitor takes control.
     controls.addEventListener('start', () => { controls.autoRotate = false; });
   }
 
   // Lighting
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.35);
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
   scene.add(ambientLight);
 
   // Sky/ground light: lifts faces turned away from the key light so unlit
   // sides read as a darker shade of the material, not as near-black.
-  const hemiLight = new THREE.HemisphereLight(0xdfe8ff, 0x3a3428, 0.75);
+  const hemiLight = new THREE.HemisphereLight(0xdfe8ff, 0x6b6250, 1.5);
   scene.add(hemiLight);
 
-  const mainLight = new THREE.DirectionalLight(0xffffff, 0.8);
+  mainLight = new THREE.DirectionalLight(0xfff1dc, 2.4);
   mainLight.position.set(20, 40, 20);
   mainLight.castShadow = true;
   mainLight.shadow.mapSize.width = 2048;
   mainLight.shadow.mapSize.height = 2048;
   mainLight.shadow.bias = -0.0001;
   scene.add(mainLight);
+  scene.add(mainLight.target);
 
   const fillLight = new THREE.DirectionalLight(0x90b0ff, 0.4);
   fillLight.position.set(-20, 20, -20);
   scene.add(fillLight);
 
   // Helpers (Grid & Axes)
-  const gridHelper = new THREE.GridHelper(50, 50, 0x3a3d46, 0x1b1c21);
+  gridHelper = new THREE.GridHelper(50, 50, 0x3a3d46, 0x1b1c21);
   gridHelper.position.y = -0.01; // slightly lower than ground
   scene.add(gridHelper);
 
@@ -234,8 +244,8 @@ function initViewport() {
   // Resize Handler
   window.addEventListener('resize', onWindowResize);
 
-  // Viewport Click Handler
-  renderer.domElement.addEventListener('pointerdown', onPointerDown);
+  // Viewport Click Handler. Embedded, there is no panel to show a selection in.
+  if (!isEmbed) renderer.domElement.addEventListener('pointerdown', onPointerDown);
 
   // Start animation loop
   animate();
@@ -243,8 +253,16 @@ function initViewport() {
 
 function animate() {
   requestAnimationFrame(animate);
+  if (document.hidden || !onScreen) return;
   controls.update();
   renderer.render(scene, camera);
+}
+
+// An embedded viewer stops drawing while it is scrolled out of view.
+let onScreen = true;
+if (isEmbed && 'IntersectionObserver' in window) {
+  new IntersectionObserver((entries) => { onScreen = entries[entries.length - 1].isIntersecting; })
+    .observe(canvasContainer);
 }
 
 function onWindowResize() {
@@ -515,7 +533,7 @@ function toggleLayer(layerName, visible) {
 }
 
 // Fit camera view to bounding box of loaded model
-function zoomToFit() {
+function zoomToFit(view = currentLoadedFilename === SAMPLE.name ? SAMPLE : null) {
   modelGroup.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(modelGroup);
   if (box.isEmpty()) return;
@@ -532,7 +550,7 @@ function zoomToFit() {
   const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
   let cameraZ = sphere.radius / Math.sin(Math.min(vfov, hfov) / 2);
 
-  cameraZ *= 1.05; // a little breathing room around the sphere
+  cameraZ *= view ? view.closer : 1.05; // a little breathing room around the sphere
 
   // The camera's near/far planes and OrbitControls' zoom-out limit were
   // fixed constants (near=0.1, far=1000, no maxDistance) sized for the
@@ -557,9 +575,26 @@ function zoomToFit() {
   if (scene.fog) scene.fog.density = 3 / camera.far;
 
   // Animate camera to look at the model center
-  const viewDir = new THREE.Vector3(0.7, 0.5, 0.7).normalize();
+  const viewDir = new THREE.Vector3(...(view ? view.dir : [0.7, 0.5, 0.7])).normalize();
   camera.position.copy(center).addScaledVector(viewDir, cameraZ);
   controls.target.copy(center);
+
+  // Keep the grid under models that reach below the ground, and give the sun a
+  // shadow area of the model's own size, on the side the model is seen from.
+  // Far enough below the model not to flicker through a flat lawn.
+  gridHelper.position.y = Math.min(0, box.min.y) - Math.max(0.01, box.max.distanceTo(box.min) * 0.004);
+  if (axesHelper) axesHelper.visible = !isEmbed && !view;
+  const sun = mainLight.shadow.camera;
+  mainLight.target.position.copy(center);
+  mainLight.position.copy(center).addScaledVector(
+    new THREE.Vector3(viewDir.x * 0.2 + viewDir.z * 0.8, 1.1, viewDir.z * 0.7 - viewDir.x * 0.5).normalize(), sphere.radius * 2);
+  sun.left = sun.bottom = -sphere.radius;
+  sun.right = sun.top = sphere.radius;
+  sun.near = sphere.radius * 0.5;
+  sun.far = sphere.radius * 3.5;
+  sun.updateProjectionMatrix();
+  mainLight.shadow.normalBias = sphere.radius / 1000;
+
   camera.lookAt(center);
   controls.update();
 }
@@ -584,6 +619,39 @@ function buildEdgeOverlay(geometry) {
   edges.raycast = () => {};
   edges.visible = showEdges;
   return edges;
+}
+
+// The embedded viewer has no layer or property panel, so parts that look the
+// same can be drawn as one. A house of 2,000 parts then takes a few dozen draw
+// calls instead of 4,000, which keeps it smooth on phones.
+function mergeForEmbed() {
+  const groups = new Map();
+  const lines = [];
+  modelGroup.updateMatrixWorld(true);
+  modelGroup.children.slice().forEach((mesh) => {
+    if (!mesh.isMesh || mesh.material.map || !mesh.visible) return;
+    const m = mesh.material;
+    const key = [m.color.getHex(), m.opacity, m.side].join();
+    const g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    g.deleteAttribute('uv');
+    if (!groups.has(key)) groups.set(key, { mesh, parts: [] });
+    groups.get(key).parts.push(g);
+    mesh.children.forEach((c) => { if (c.userData.isEdgeOverlay) lines.push(c.geometry.clone().applyMatrix4(mesh.matrixWorld)); });
+    modelGroup.remove(mesh);
+  });
+  groups.forEach(({ mesh, parts }) => {
+    const all = new THREE.Mesh(mergeGeometries(parts), mesh.material);
+    all.castShadow = mesh.castShadow;
+    all.receiveShadow = true;
+    all.userData = { isSkpMesh: true };
+    modelGroup.add(all);
+  });
+  if (lines.length) {
+    const edges = new THREE.LineSegments(mergeGeometries(lines), edgeMaterial);
+    edges.userData = { isEdgeOverlay: true };
+    edges.visible = showEdges;
+    modelGroup.add(edges);
+  }
 }
 
 function setEdgesVisible(visible) {
@@ -713,13 +781,18 @@ function loadSkpBuffer(arrayBuffer, filename) {
           }
         }
 
+        // Glass and water: a plain see-through colour, without a texture.
+        if (baseColorTextureIndex === null && colorFactor[3] < 1) {
+          Object.assign(materialOptions, { transparent: true, opacity: colorFactor[3], depthWrite: false, roughness: 0.1 });
+        }
+
         const material = new THREE.MeshStandardMaterial(materialOptions);
 
         const mesh = new THREE.Mesh(geometry, material);
         if (prim.origin && (prim.origin[0] !== 0 || prim.origin[1] !== 0 || prim.origin[2] !== 0)) {
           mesh.position.set(prim.origin[0], prim.origin[1], prim.origin[2]);
         }
-        mesh.castShadow = true;
+        mesh.castShadow = !material.transparent || Boolean(material.map);
         mesh.receiveShadow = true;
         mesh.add(buildEdgeOverlay(geometry));
 
@@ -740,6 +813,8 @@ function loadSkpBuffer(arrayBuffer, filename) {
         modelGroup.add(mesh);
       });
 
+      if (isEmbed) mergeForEmbed();
+
       // Fit Viewport
       zoomToFit();
 
@@ -749,6 +824,9 @@ function loadSkpBuffer(arrayBuffer, filename) {
       statMeshes.textContent = `Meshes: ${prims.length}`;
       
       btnExport.disabled = false;
+
+      // Lets a page that embeds the viewer swap its still picture for the model.
+      if (isEmbed && window.parent !== window) window.parent.postMessage({ type: 'openskp-viewer-ready' }, '*');
 
     } catch (err) {
       console.error(err);
@@ -1288,14 +1366,12 @@ initViewport();
 initDragAndDrop();
 setLoader(false);
 
-// Load a real sample model by default so a first-time visitor sees something
-// rendered immediately instead of an empty drop zone: a small house written
-// by OpenSKP's own writer (samples/make_modern_house.py), so the first thing
-// on screen is a file this project both wrote and read back. Every face has
-// an explicit material, so it renders the same in SketchUp and here.
+// Load a real sample model by default, so a first-time visitor sees something
+// rendered immediately instead of an empty drop zone: the villa from the
+// OpenSKP film, an .skp written by OpenSKP itself and read back here.
 // Failure here (e.g. a deployment that doesn't bundle samples/) just falls
 // back to the normal empty "drop a file" state, silently.
-fetch('samples/modern_house.skp')
+fetch(SAMPLE.url)
   .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(res.status)))
-  .then((buffer) => loadSkpBuffer(buffer, 'modern_house.skp'))
+  .then((buffer) => loadSkpBuffer(buffer, SAMPLE.name))
   .catch((err) => console.warn('Default sample model did not load:', err));
