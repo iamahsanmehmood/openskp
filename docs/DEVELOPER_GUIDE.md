@@ -842,6 +842,10 @@ builder.add_face(
 )
 ```
 
+The picture is embedded in the file. Of its path, only the file name is
+stored, so a shared file does not show your folders; pass `filename` to
+store something else.
+
 The in-plane 2D basis this uses for a tilted face - the face's own first
 edge direction as one axis, the plane normal crossed with that as the
 other - was found by comparing an SDK-authored file's own computed

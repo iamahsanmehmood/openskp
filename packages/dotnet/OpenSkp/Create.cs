@@ -3748,7 +3748,10 @@ namespace OpenSkp
         /// still divides by it). appliedWidth and opacity sit after
         /// appliedHeight (not alongside it) so an existing positional call
         /// passing appliedHeight as the 3rd argument keeps meaning what it
-        /// always meant.</summary>
+        /// always meant.
+        ///
+        /// filename, if given, is the stored texture path; null stores the
+        /// file name of imagePath without its folder.</summary>
         public int AddTextureMaterial(
             string name, string imagePath, double? appliedHeight = null, double? appliedWidth = null, double? opacity = null, string? filename = null,
             IReadOnlyDictionary<string, object>? attributes = null, string attributeDictName = "attributes", IReadOnlyList<AttributeDict>? attributeDicts = null)
@@ -3769,7 +3772,7 @@ namespace OpenSkp
             var resolvedDicts = ComponentDefinitionBuilder.BuildAttributeDicts(attributes, attributeDictName, attributeDicts);
             byte[] imageBytes = System.IO.File.ReadAllBytes(imagePath);
             int subtype = CreateMath.DetectImageSubtype(imageBytes);
-            int slot = _materialWriter.WriteTexturedMaterial(name, imageBytes, filename ?? imagePath, subtype, appliedHeight, appliedWidth, opacity, resolvedDicts);
+            int slot = _materialWriter.WriteTexturedMaterial(name, imageBytes, filename ?? VffCreateMath.PathBasename(imagePath), subtype, appliedHeight, appliedWidth, opacity, resolvedDicts);
             MaterialsByName[name] = slot;
             AppliedSizes[slot] = (appliedWidth ?? 1.0, appliedHeight ?? 1.0);
             _materialCount += 1;

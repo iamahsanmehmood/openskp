@@ -640,8 +640,8 @@ pub struct TextureMaterialOptions {
     pub applied_height: Option<f64>,
     pub applied_width: Option<f64>,
     pub opacity: Option<f64>,
-    /// Stored `CTexture` path; `None` keeps `image_path` (or `name` + `.png`/`.jpg`/`.tif` for
-    /// `add_texture_material_bytes`).
+    /// Stored `CTexture` path; `None` stores the file name of `image_path` without its folder (or
+    /// `name` + `.png`/`.jpg`/`.tif` for `add_texture_material_bytes`).
     pub filename: Option<String>,
 }
 
@@ -654,7 +654,7 @@ pub struct ImageOptions {
     pub rotation: Option<Rotation>,
     pub layer: Option<i32>,
     pub hidden: bool,
-    /// Stored `CTexture` path; `None` keeps `image_path`.
+    /// Stored `CTexture` path; `None` stores the file name of `image_path` without its folder.
     pub filename: Option<String>,
 }
 
@@ -1570,7 +1570,10 @@ impl SkpBuilder {
         })?;
         let mut resolved = options.clone();
         if resolved.filename.is_none() {
-            resolved.filename = Some(path_str.into_owned());
+            // Never the folder: it would put the author's own folders into every shared file.
+            resolved.filename = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
         }
         self.add_texture_material_bytes_opt(
             name,

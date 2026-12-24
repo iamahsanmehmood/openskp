@@ -3448,6 +3448,9 @@ class SkpBuilder implements GeometryHost {
   /// [_ArchiveWriter.writeTexturedMaterial]'s own comment for why it
   /// matters even for `addFace`'s `frontUv`/`backUv` pinning (a positioned
   /// mapping still divides by it).
+  ///
+  /// When [filename] is omitted, the file name of [imagePath] is stored
+  /// without its folder.
   int addTextureMaterial(
     String name,
     String imagePath, {
@@ -3481,7 +3484,7 @@ class SkpBuilder implements GeometryHost {
     final slot = _materialWriter.writeTexturedMaterial(
       name,
       imageBytes,
-      filename ?? imagePath,
+      filename ?? imagePath.split(RegExp(r'[\\/]')).last,
       subtype,
       appliedHeight: appliedHeight,
       appliedWidth: appliedWidth,

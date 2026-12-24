@@ -7,8 +7,9 @@ use openskp::create::{DefinitionOptions, FaceOptions, GroupInstanceOptions, Inst
 use openskp::create_vff::{
     build_blank_vff, check_integrity, compute_integrity_word, create_vff, create_vff_with_template,
     read_stored_integrity_word, VffCameraOptions, VffCreateOptions, VffSceneOptions, VffTemplate,
+    VffTextureOptions,
 };
-use openskp::{parse_skp, ParseOptions};
+use openskp::{parse_skp, ParseOptions, SkpFile};
 
 fn seeded() -> VffCreateOptions {
     VffCreateOptions {
@@ -344,4 +345,29 @@ fn root_add_group_instance_round_trips() {
     let parsed_def = model.definitions.get(&ref_idx).expect("definition");
     assert_eq!(parsed_def.name, "Block");
     assert!(parsed_def.is_group);
+}
+
+#[test]
+fn folder_of_a_texture_is_not_stored() {
+    const PNG: &str = "../python/tests/fixtures/vff_writer/tex.png";
+    let mut builder = create_vff(seeded()).expect("builder");
+    builder
+        .add_texture_material("Tex", PNG, &VffTextureOptions::default())
+        .expect("texture");
+    let chosen = VffTextureOptions {
+        filename: Some("C:/Textures/tex.png".to_owned()),
+        ..Default::default()
+    };
+    builder
+        .add_texture_material("Chosen", PNG, &chosen)
+        .expect("texture with a chosen name");
+    let model = SkpFile::from_buffer(builder.to_bytes().expect("bytes"))
+        .parse(&ParseOptions::default())
+        .expect("parse");
+    let stored: Vec<_> = model
+        .materials
+        .iter()
+        .map(|m| m.texture.as_ref().expect("texture").filename.as_str())
+        .collect();
+    assert_eq!(stored, ["tex.png", "C:/Textures/tex.png"]);
 }

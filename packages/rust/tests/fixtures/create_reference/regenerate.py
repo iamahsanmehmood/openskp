@@ -18,8 +18,8 @@ What it does:
      of writing non-reproducible files.
   2. Builds OpenSkp via CMake with `src/create.cpp` swapped for the patched copy, and links it
      into `oracle_driver`. `--cxx` picks a C++ compiler explicitly.
-  3. Runs the driver from packages/rust (texture paths are relative and embedded verbatim in the
-     files) and writes the files here. Any scenario that fails makes the script fail.
+  3. Runs the driver from packages/rust (texture paths are relative; the files store only the
+     image's file name) and writes the files here. Any scenario that fails makes the script fail.
 
 Only the standard library is used. Pass `--out DIR` to write somewhere else and compare.
 """

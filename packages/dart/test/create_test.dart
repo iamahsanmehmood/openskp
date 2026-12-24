@@ -495,6 +495,30 @@ void main() {
       }
     });
 
+    test('the folder of a texture or image is not stored', () {
+      final tmpDir = Directory.systemTemp.createTempSync('private-folder-');
+      final pngPath = '${tmpDir.path}${Platform.pathSeparator}tex.png';
+      File(pngPath).writeAsBytesSync(makeFakePng());
+      try {
+        final builder = create();
+        final tex = builder.addTextureMaterial('Brick', pngPath);
+        builder.addTextureMaterial('Chosen', pngPath, filename: 'C:/Textures/tex.png');
+        builder.addImage(pngPath, 48, 36);
+        builder.addFace(square, material: tex);
+        final bytes = builder.toBytes();
+        // The classic format stores text as UTF-16: every other byte is zero.
+        final text = String.fromCharCodes(bytes.where((b) => b != 0));
+        expect(text.contains('private-folder'), isFalse);
+        final names = {
+          for (final m in SkpFile.fromBuffer(bytes).parse().materials) m.name: m.texture?.filename,
+        };
+        expect(names['Brick'], 'tex.png');
+        expect(names['Chosen'], 'C:/Textures/tex.png');
+      } finally {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
     test('default applied height is 1.0, not the corrupted sentinel', () {
       // Regression test for a real bug: until 2026-08-28, an omitted
       // appliedHeight wrote a corrupted internal sentinel byte pattern

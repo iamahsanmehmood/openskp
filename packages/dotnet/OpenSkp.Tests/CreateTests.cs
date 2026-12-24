@@ -325,6 +325,41 @@ namespace OpenSkp.Tests
         }
 
         [Fact]
+        public void FolderOfATextureOrImageIsNotStored()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "private-folder-" + Guid.NewGuid());
+            Directory.CreateDirectory(folder);
+            string pngPath = Path.Combine(folder, "tex.png");
+            File.WriteAllBytes(pngPath, TinyPng());
+            try
+            {
+                var classic = SkpCreate.NewFile();
+                int brick = classic.AddTextureMaterial("Brick", pngPath);
+                classic.AddTextureMaterial("Chosen", pngPath, filename: "C:/Textures/tex.png");
+                classic.AddImage(pngPath, 48, 36);
+                classic.AddFace(Square(), material: brick);
+                byte[] bytes = classic.ToBytes();
+                Assert.DoesNotContain("private-folder", System.Text.Encoding.Unicode.GetString(bytes));
+                Assert.DoesNotContain("private-folder", System.Text.Encoding.Unicode.GetString(bytes, 1, bytes.Length - 1));
+                var materials = SkpFile.Parse(bytes).Materials;
+                Assert.Equal("tex.png", materials.Single(m => m.Name == "Brick").Texture!.Filename);
+                Assert.Equal("C:/Textures/tex.png", materials.Single(m => m.Name == "Chosen").Texture!.Filename);
+
+                var vff = SkpCreate.NewVffFile();
+                int tex = vff.AddTextureMaterial("Brick", pngPath);
+                vff.AddTextureMaterial("Chosen", pngPath, filename: "C:/Textures/tex.png");
+                vff.AddFace(Square(), material: tex);
+                var stored = SkpFile.Parse(vff.ToBytes()).Materials;
+                Assert.Equal("tex.png", stored.Single(m => m.Name == "Brick").Texture!.Filename);
+                Assert.Equal("C:/Textures/tex.png", stored.Single(m => m.Name == "Chosen").Texture!.Filename);
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
+        [Fact]
         public void TexturedMaterialDefaultAppliedHeightIsOneNotCorrupted()
         {
             // Regression test for a real bug: until 2026-08-28, an omitted

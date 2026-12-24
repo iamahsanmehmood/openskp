@@ -6,8 +6,8 @@
 //! `SkpBuilder::use_deterministic_ids` uses). Several of those files are also byte-identical to
 //! the Python writer's own references - see the driver's header.
 //!
-//! Texture paths are relative to the crate root (cargo's test working directory) because the
-//! path string is embedded verbatim in the file.
+//! Texture paths are relative to the crate root (cargo's test working directory). Only the file
+//! name is stored in the file.
 
 use std::f64::consts::PI;
 

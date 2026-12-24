@@ -13,9 +13,11 @@
 // scenario) as bytes (n*16 + i) & 0xFF with the v4 version/variant bits applied, and
 // `std::time(nullptr)` becomes 1700000000, which is exactly what
 // `SkpBuilder::use_deterministic_ids(1700000000)` does on the Rust side - then runs it from the
-// crate root (texture paths are relative and embedded verbatim in the files).
+// crate root (texture paths are relative; the files store only the image's file name).
 //
-// The files are generated with the C++ writer of openskp v1.5.0. (Run against v1.4.0, this same
+// The files are generated with the C++ writer of openskp v1.5.0, except textures, uv_positioning,
+// image and image_jpeg_with_material: they come from the writer after 1.11.0, which stores a
+// texture's file name without its folder. (Run against v1.4.0, this same
 // driver reproduces the earlier files byte for byte, minus the 1.5.0-only scenarios at the end.)
 //
 // Up to 1.4.0, single_face, multi_face_shared_edge, materials_and_layers, holes,

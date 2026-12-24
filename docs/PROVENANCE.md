@@ -89,6 +89,8 @@ From `model_path`, `texture_path`, `definition_path`, `image_path`, `style_path`
 
 ## Clean-Up Before Sharing (`openskp.scrub` / `openskp scrub`)
 
+Files written by OpenSKP up to 1.11.0 hold the full path of every texture that was added from a file. Later versions store only the file name. SketchUp itself still stores full paths.
+
 `openskp.scrub(src, dst, *, remove=None, keep=None, dry_run=False)` writes a copy of `src` to `dst` without chosen provenance traces:
 
 - **2021+ VFF files**: re-encodes only the modified records inside `meta/meta.dat`, `model.dat`, and affected `materials/*/material.xml` and `styles/*/style.xml` entries, preserves the raw compressed stream, compression method, flags, and extra fields of every untouched ZIP entry verbatim, and recomputes the 4-byte VFF header integrity word.

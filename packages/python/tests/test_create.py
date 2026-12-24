@@ -1466,9 +1466,29 @@ class TestTextures:
         ar, root, layers, materials = legacy._walk(data)
         mat_by_slot = {s: v for s, v in materials}
         assert mat_by_slot[tex]["name"] == "Brick"
-        assert mat_by_slot[tex]["tex_file"] == str(png_path)
+        assert mat_by_slot[tex]["tex_file"] == "tex.png"
         face = [v for (_, n, v) in root if n == "CFace"][0]
         assert face["db"]["mat"] == tex
+
+    def test_folder_of_a_texture_or_image_is_not_stored(self, tmp_path):
+        folder = tmp_path / "private-folder"
+        folder.mkdir()
+        png_path = folder / "tex.png"
+        png_path.write_bytes(_make_test_png(size=4, rgb=(200, 50, 50)))
+
+        builder = create()
+        tex = builder.add_texture_material("Brick", str(png_path))
+        builder.add_texture_material("PathObject", png_path)
+        builder.add_texture_material("Chosen", str(png_path), filename="C:/Textures/tex.png")
+        builder.add_image(str(png_path), width=48, height=36)
+        builder.add_face(SQUARE, material=tex)
+        data = builder.to_bytes()
+
+        assert "private-folder".encode("utf-16-le") not in data
+        assert b"private-folder" not in data
+        _, _, _, materials = legacy._walk(data)
+        stored = [v["tex_file"] for _, v in materials]
+        assert stored == ["tex.png", "tex.png", "C:/Textures/tex.png", "tex.png"]
 
     def test_texture_material_default_applied_height_is_one_not_corrupted(self, tmp_path):
         # Regression test for a real bug: until 2026-08-28, an omitted
@@ -1535,7 +1555,7 @@ class TestTextures:
         ar, root, layers, materials = legacy._walk(data)
         mat_by_slot = {s: v for s, v in materials}
         assert mat_by_slot[tex]["name"] == "Photo"
-        assert mat_by_slot[tex]["tex_file"] == str(jpg_path)
+        assert mat_by_slot[tex]["tex_file"] == jpg_path.name
         face = [v for (_, n, v) in root if n == "CFace"][0]
         assert face["db"]["mat"] == tex
 
@@ -1625,8 +1645,8 @@ class TestTextures:
         data = builder.to_bytes()
         ar, root, layers, materials = legacy._walk(data)
         mat_by_slot = {s: v for s, v in materials}
-        assert mat_by_slot[t1]["tex_file"] == str(png1)
-        assert mat_by_slot[t2]["tex_file"] == str(png2)
+        assert mat_by_slot[t1]["tex_file"] == png1.name
+        assert mat_by_slot[t2]["tex_file"] == png2.name
 
     def test_add_image_places_a_real_image_entity_not_a_plain_textured_face(self, tmp_path):
         png_path = tmp_path / "photo.png"

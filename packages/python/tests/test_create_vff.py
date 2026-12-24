@@ -984,6 +984,23 @@ def test_texture_filename_override_and_special_names(tmp_path):
     assert any(entry.endswith("/té#xt ure.png") for entry in entries), entries
 
 
+def test_folder_of_a_texture_is_not_stored(tmp_path):
+    folder = tmp_path / "private-folder"
+    folder.mkdir()
+    png_path = folder / "tex.png"
+    png_path.write_bytes((WRITER_FIXTURES / "tex.png").read_bytes())
+    builder = create_vff()
+    handle = builder.add_texture_material("Tex", str(png_path))
+    builder.add_texture_material("Chosen", str(png_path), filename="C:/Textures/tex.png")
+    builder.add_face(SQUARE, material=handle)
+    data = builder.to_bytes()
+
+    names = [m.texture.filename for m in parse_bytes(tmp_path, data).materials]
+    assert names == ["tex.png", "C:/Textures/tex.png"]
+    for entry in read_zip(data, data.find(b"PK\x03\x04")):
+        assert b"private-folder" not in entry.data, entry.name
+
+
 def test_texture_read_errors_pass_through_like_create_py(tmp_path):
     from openskp.create import create as create_classic
 

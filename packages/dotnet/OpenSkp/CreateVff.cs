@@ -38,7 +38,7 @@ namespace OpenSkp
         public double? AppliedHeight { get; set; }
         /// <summary>Material opacity in <c>[0.0, 1.0]</c>; <c>null</c> keeps fully opaque.</summary>
         public double? Opacity { get; set; }
-        /// <summary>Path string stored in <c>material.xml</c>'s <c>textureFilename</c> attribute.</summary>
+        /// <summary>Path string stored in <c>material.xml</c>'s <c>textureFilename</c> attribute; <c>null</c> stores the image's file name without its folder.</summary>
         public string? Filename { get; set; }
         /// <summary>Archive entry basename inside <c>materials/&lt;folder&gt;/</c> (overrides derived basename).</summary>
         public string? ImageName { get; set; }
@@ -1635,7 +1635,8 @@ namespace OpenSkp
             string sourceName = !string.IsNullOrEmpty(imageName)
                 ? imageName!
                 : (!string.IsNullOrEmpty(baseName) ? baseName : $"texture.{ext}");
-            string storedFilename = filename ?? imagePath;
+            // Never the folder: it would put the author's own folders into every shared file.
+            string storedFilename = filename ?? baseName;
             return RegisterTextureMaterial(
                 name, imageBytes, sourceName, storedFilename,
                 appliedWidth, appliedHeight, opacity, averageColor, resolved);

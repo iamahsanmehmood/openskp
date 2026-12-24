@@ -586,7 +586,7 @@ fn preserves_texture_filenames_including_empty_without_embedding_temp_path() {
     let def_model = parse(def_builder.to_bytes().unwrap());
     assert_eq!(
         def_model.materials[0].texture.as_ref().unwrap().filename,
-        png_path.to_string_lossy()
+        png_path.file_name().unwrap().to_string_lossy()
     );
 
     let src_path = temp_skp("tex_filenames_667");

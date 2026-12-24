@@ -976,6 +976,8 @@ class VffBuilder:
         """Register a PNG/JPEG-textured material and return a handle.
 
         ``image_path`` may be a path or, as a VFF-only extra, the image bytes.
+        ``filename`` overrides the stored texture path; ``None`` stores the file
+        name of ``image_path`` without its folder.
         ``image_name`` overrides the archive entry name for bytes/paths, and
         ``average_color`` overrides the average RGB SketchUp shows before the
         texture is drawn. Without ``average_color`` the average is computed
@@ -994,7 +996,7 @@ class VffBuilder:
             image_bytes = Path(image_path).read_bytes()
             extension = _image_extension(image_bytes)
             source_name = image_name or Path(image_path).name or f"texture.{extension}"
-            stored_filename = image_path if filename is None else filename
+            stored_filename = Path(image_path).name if filename is None else filename
         entry_name = _texture_entry_name(source_name)
         width = 1.0 if applied_width is None else float(applied_width)
         height = 1.0 if applied_height is None else float(applied_height)
