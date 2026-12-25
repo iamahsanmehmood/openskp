@@ -424,7 +424,7 @@ namespace OpenSkp.Tests
                 int defMat = defBuilder.AddTextureMaterial("DefaultMat", pngPath);
                 defBuilder.AddFace(square, material: defMat);
                 var defModel = SkpFile.Parse(defBuilder.ToBytes());
-                Assert.Equal(pngPath, defModel.Materials[0].Texture!.Filename);
+                Assert.Equal(Path.GetFileName(pngPath), defModel.Materials[0].Texture!.Filename);
 
                 var srcBuilder = SkpCreate.NewFile();
                 int m1 = srcBuilder.AddTextureMaterial("Concrete", pngPath, filename: "Polished Concrete Old.jpg");

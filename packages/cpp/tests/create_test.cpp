@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <map>
+#include <string>
 
 #include <openskp/openskp.hpp>
 
@@ -230,6 +232,41 @@ TEST(Create, TexturedMaterialRoundTrips) {
   ASSERT_TRUE(mat.texture.has_value());
   ASSERT_TRUE(mat.texture->data.has_value());
   EXPECT_EQ(*mat.texture->data, fake_png_bytes());
+}
+
+TEST(Create, FolderOfATextureOrImageIsNotStored) {
+  const auto folder = std::filesystem::temp_directory_path() / "openskp-private-folder";
+  std::filesystem::create_directories(folder);
+  const auto png_path = folder / "tex.png";
+  {
+    std::ofstream f(png_path, std::ios::binary);
+    ByteBuffer png = fake_png_bytes();
+    f.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+  }
+
+  auto builder = create();
+  int brick = builder->add_texture_material("Brick", png_path);
+  builder->add_texture_material("Options", png_path, TextureMaterialOptions{});
+  TextureMaterialOptions chosen;
+  chosen.filename = "C:/Textures/tex.png";
+  builder->add_texture_material("Chosen", png_path, chosen);
+  builder->add_image(png_path, 48, 36);
+  FaceOptions opts;
+  opts.material = brick;
+  builder->add_face({{0, 0, 0}, {100, 0, 0}, {100, 100, 0}, {0, 100, 0}}, opts);
+
+  SkpModel model = round_trip(*builder);
+  std::filesystem::remove_all(folder);
+
+  std::map<std::string, std::string> stored;
+  for (const Material& mat : model.materials) {
+    ASSERT_TRUE(mat.texture.has_value()) << mat.name;
+    EXPECT_EQ(mat.texture->filename.find("private-folder"), std::string::npos) << mat.name;
+    stored[mat.name] = mat.texture->filename;
+  }
+  EXPECT_EQ(stored["Brick"], "tex.png");
+  EXPECT_EQ(stored["Options"], "tex.png");
+  EXPECT_EQ(stored["Chosen"], "C:/Textures/tex.png");
 }
 
 TEST(Create, TexturedMaterialFromBytesRoundTrips) {

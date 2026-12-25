@@ -1558,7 +1558,8 @@ class VffBuilder {
   }
 
   /// Register a PNG/JPEG-textured material from a file on disk and return its
-  /// handle.
+  /// handle. When [filename] is omitted, the file name of [imagePath] is stored
+  /// without its folder.
   int addTextureMaterial(
     String name,
     String imagePath, {
@@ -1593,7 +1594,8 @@ class VffBuilder {
         (imageName != null && imageName.isNotEmpty)
             ? imageName
             : (baseName.isNotEmpty ? baseName : 'texture.$ext');
-    final storedFilename = filename ?? imagePath;
+    // Never the folder: it would put the author's own folders into every shared file.
+    final storedFilename = filename ?? baseName;
     return _addTextureMaterialCore(
       name,
       imageBytes,

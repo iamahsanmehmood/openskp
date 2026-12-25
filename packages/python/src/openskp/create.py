@@ -88,6 +88,7 @@ import contextlib
 import dataclasses
 import hashlib
 import math
+import os
 import struct
 import sys
 import time
@@ -2979,8 +2980,8 @@ class SkpBuilder:
         matrix in inches of texture space - see `_scale_pins`).
 
         ``filename``, if given, overrides the stored ``CTexture`` path
-        (including ``""`` for a texture with no file name); ``None`` keeps
-        ``image_path``.
+        (including ``""`` for a texture with no file name); ``None`` stores
+        the file name of ``image_path`` without its folder.
 
         The format is detected from the file's own magic bytes, not its
         extension - PNG, JPEG, and little-/big-endian TIFF carry on-disk
@@ -3002,7 +3003,8 @@ class SkpBuilder:
         with open(image_path, "rb") as f:
             image_bytes = f.read()
         subtype = _detect_image_subtype(image_bytes)
-        stored_path = image_path if filename is None else filename
+        # Never the folder: it would put the author's own folders into every shared file.
+        stored_path = os.path.basename(os.fsdecode(image_path)) if filename is None else filename
         slot = self._material_writer.write_textured_material(
             name, image_bytes, stored_path, subtype=subtype,
             applied_width=applied_width, applied_height=applied_height,
@@ -3446,7 +3448,8 @@ class SkpBuilder:
         (matching every other `add_face` example in this file); rotate it
         to stand upright (e.g. on a wall) the same way you would any other
         placement. ``layer``, if given, is a handle from `add_layer`.
-        ``filename``, if given, overrides the stored ``CTexture`` path.
+        ``filename``, if given, overrides the stored ``CTexture`` path;
+        ``None`` stores the file name of ``image_path`` without its folder.
 
         >>> painting = builder.add_material  # (not used directly here)
         >>> builder.add_image("photo.jpg", width=48, height=36,

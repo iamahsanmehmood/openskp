@@ -306,7 +306,8 @@ struct TextureMaterialOptions {
   double width = 1.0;
   /// Texture tile height in inches. Unset is 1 inch, like `width`.
   std::optional<double> height;
-  /// Stored `CTexture` path. Empty = the image file path passed to `add_texture_material`.
+  /// Stored `CTexture` path. Empty = the file name of the image passed to
+  /// `add_texture_material`, without its folder.
   std::string filename;
   /// Explicit stored `CTexture` path override (including `""`) for `add_texture_material_bytes`.
   std::optional<std::string> stored_filename;

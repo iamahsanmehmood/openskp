@@ -553,7 +553,7 @@ void main() {
         final defMat = defBuilder.addTextureMaterial('DefaultMat', pngPath);
         defBuilder.addFace(square, material: defMat);
         final defModel = SkpFile.fromBuffer(defBuilder.toBytes()).parse();
-        expect(defModel.materials.single.texture!.filename, pngPath);
+        expect(defModel.materials.single.texture!.filename, 'staged.png');
 
         final srcBuilder = create();
         final m1 = srcBuilder.addTextureMaterial(

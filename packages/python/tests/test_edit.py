@@ -978,7 +978,7 @@ class TestTextureFilenamePreservation:
         m_default = default_b.add_texture_material("DefaultName", str(png_path))
         default_b.add_face(SQUARE, material=m_default)
         default_model = self._parse_bytes(tmp_path, "default.skp", default_b.to_bytes())
-        assert default_model.materials[0].texture.filename == str(png_path)
+        assert default_model.materials[0].texture.filename == "staged.png"
 
         custom_b = create()
         m_named = custom_b.add_texture_material(

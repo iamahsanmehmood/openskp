@@ -141,6 +141,25 @@ void main() {
       expect(model.layers.first.name, equals('Layer0'));
     });
 
+    test('the folder of a texture is not stored', () {
+      final tmpDir = Directory.systemTemp.createTempSync('private-folder-');
+      try {
+        final pngPath = '${tmpDir.path}${Platform.pathSeparator}tex.png';
+        File('../python/tests/fixtures/vff_writer/tex.png').copySync(pngPath);
+        final b = createVff();
+        final tex = b.addTextureMaterial('Tex', pngPath);
+        b.addTextureMaterial('Chosen', pngPath, filename: 'C:/Textures/tex.png');
+        b.addFace(_unitSquare, material: tex);
+        final model = SkpFile.fromBuffer(b.toBytes()).parse();
+        expect(
+          [for (final m in model.materials) m.texture?.filename],
+          equals(['tex.png', 'C:/Textures/tex.png']),
+        );
+      } finally {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
     test('solid materials, RGBA opacity, tags, box faces, edge flags, and hidden faces', () {
       final b = createVff(
         guidSeed: 0x12345678,

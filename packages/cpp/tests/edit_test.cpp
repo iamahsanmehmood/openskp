@@ -423,7 +423,7 @@ TEST(EditTest, PreservesTextureFilenamesIncludingEmptyWithoutEmbeddingTempPath) 
   def_builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}}, def_fopts);
   SkpModel def_model = SkpFile::from_buffer(def_builder->to_bytes()).parse();
   ASSERT_TRUE(def_model.materials[0].texture.has_value());
-  EXPECT_EQ(def_model.materials[0].texture->filename, png_path.string());
+  EXPECT_EQ(def_model.materials[0].texture->filename, "openskp_cpp_667_tex.png");
 
   auto src_path = temp_skp("tex_filenames_667");
   {

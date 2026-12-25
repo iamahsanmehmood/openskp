@@ -266,6 +266,44 @@ fn omitted_opacity_stays_fully_opaque() {
 }
 
 #[test]
+fn folder_of_a_texture_or_image_is_not_stored() {
+    let mut b = create();
+    let brick = b
+        .add_texture_material("Brick", PNG, None, None, None)
+        .unwrap();
+    b.add_texture_material_with_options(
+        "Chosen",
+        PNG,
+        &TextureMaterialOptions {
+            filename: Some("C:/Textures/tex.png".to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    b.add_image(PNG, 48.0, 36.0, &ImageOptions::default())
+        .unwrap();
+    b.add_face(
+        &[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]],
+        &FaceOptions {
+            material: Some(brick),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let model = round_trip(&mut b);
+    let stored = |name: &str| {
+        let material = model.materials.iter().find(|m| m.name == name).unwrap();
+        material.texture.as_ref().unwrap().filename.clone()
+    };
+    assert_eq!(stored("Brick"), "fake.png");
+    assert_eq!(stored("Chosen"), "C:/Textures/tex.png");
+    for material in &model.materials {
+        let filename = &material.texture.as_ref().unwrap().filename;
+        assert!(!filename.contains("create_reference"), "{filename}");
+    }
+}
+
+#[test]
 fn add_image_places_a_real_image_entity_not_a_plain_textured_face() {
     let mut b = create();
     let options = ImageOptions {

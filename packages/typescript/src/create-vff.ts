@@ -98,7 +98,7 @@ export interface VffAddTextureMaterialOptions {
   width?: number;
   height?: number;
   opacity?: number;
-  /** Path string stored in `material.xml`'s `textureFilename` attribute. */
+  /** Path string stored in `material.xml`'s `textureFilename` attribute. Omitted: the image's file name without its folder. */
   filename?: string;
   /** Archive entry basename inside `materials/<folder>/` (overrides derived basename). */
   imageName?: string;
@@ -1650,7 +1650,8 @@ export class VffBuilder {
       const ext = imageExtension(imageBytes);
       const base = p ? p.basename(imageSource) : pathBasename(imageSource);
       sourceName = opts.imageName || base || `texture.${ext}`;
-      storedFilename = opts.filename !== undefined ? opts.filename : imageSource;
+      // Never the folder: it would put the author's own folders into every shared file.
+      storedFilename = opts.filename !== undefined ? opts.filename : base;
     } else {
       imageBytes = toUint8ArrayView(imageSource);
       const ext = imageExtension(imageBytes);

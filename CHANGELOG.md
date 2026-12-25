@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — All 6 languages: the folder of a texture is no longer stored in the file
+
+- **Changed results:** a texture or image added from a path stores only its file name (`brick.png`) in the `.skp` file. Until now the whole path was written, for example `C:\Users\<name>\project\brick.png`, so every shared file showed the author's folders. The picture itself was and is embedded, so nothing is lost.
+- `add_texture_material` in the classic writers (Python, .NET, Dart, C++, Rust) and in the 2021+ writers (Python, TypeScript, .NET, Dart, Rust), and `add_image`. A `filename` you pass yourself is stored unchanged, as is the `texturePath` you pass next to image bytes in TypeScript.
+- Files written earlier: `openskp scrub in.skp out.skp` removes the folders.
+
 ### Changed — Web viewer: the villa from the film is the sample model
 
 - `examples/web-viewer/viewer.js` opens `samples/villa.skp` (the two-storey villa of the README film, written by OpenSKP) instead of `modern_house.skp`, seen from its garden side. `modern_house.skp` stays in `samples/`.

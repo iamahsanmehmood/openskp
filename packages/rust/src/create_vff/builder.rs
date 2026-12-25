@@ -104,7 +104,7 @@ pub struct VffTextureOptions {
     pub applied_height: Option<f64>,
     /// Material opacity in `0.0..=1.0`; `None` = opaque.
     pub opacity: Option<f64>,
-    /// Path stored in the material XML; `None` = the source path.
+    /// Path stored in the material XML; `None` = the source file name without its folder.
     pub filename: Option<String>,
     /// Archive image name; `None` = the source file name.
     pub image_name: Option<String>,
@@ -839,20 +839,17 @@ impl VffBuilder {
             SkpWriteError::new(format!("cannot read texture {image_path:?}: {error}"))
         })?;
         let extension = image_extension(&image)?;
+        let base_name = Path::new(image_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("texture.{extension}"));
         let source_name = options
             .image_name
             .clone()
-            .or_else(|| {
-                Path::new(image_path)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| format!("texture.{extension}"));
-        let stored_filename = options
-            .filename
-            .clone()
-            .unwrap_or_else(|| image_path.to_owned());
+            .unwrap_or_else(|| base_name.clone());
+        // Never the folder: it would put the author's own folders into every shared file.
+        let stored_filename = options.filename.clone().unwrap_or(base_name);
         self.add_texture_material_impl(
             name,
             &image,

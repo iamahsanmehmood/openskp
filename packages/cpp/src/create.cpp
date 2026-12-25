@@ -3152,7 +3152,7 @@ int SkpBuilder::add_texture_material(const std::string& name,
   options.width = applied_width.value_or(1.0);
   options.height = applied_height.value_or(1.0);
   if (opacity) options.transparency = *opacity;
-  const std::string stored = filename.has_value() ? *filename : image_path.string();
+  const std::string stored = filename.has_value() ? *filename : image_path.filename().string();
   int slot =
       impl_->material_writer.write_textured_material(name, image_bytes, stored, subtype, options);
   materials_by_name[name] = slot;
@@ -3180,7 +3180,8 @@ int SkpBuilder::add_texture_material(const std::string& name,
   if (!f) throw SkpWriteError("cannot open texture image file: " + image_path.string());
   ByteBuffer image_bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
   int subtype = detail::detect_image_subtype(image_bytes);
-  const std::string stored = options.filename.empty() ? image_path.string() : options.filename;
+  const std::string stored =
+      options.filename.empty() ? image_path.filename().string() : options.filename;
   int slot =
       impl_->material_writer.write_textured_material(name, image_bytes, stored, subtype, options);
   materials_by_name[name] = slot;

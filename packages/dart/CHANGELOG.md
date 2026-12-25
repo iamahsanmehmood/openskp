@@ -5,6 +5,10 @@ The releases 1.3.0 to 1.6.0 and the details of every release are in the
 
 ## Unreleased
 
+- **Changed: the folder of a texture is no longer stored in the file.** `addTextureMaterial` and
+  `addImage` write only the image's file name, not its whole path. A `filename` you pass is stored
+  unchanged.
+
 ## 1.11.0
 
 - **SketchUp 2021+ files can be written:** `createVff()` and `buildBlankVff()` make them without any

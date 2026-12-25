@@ -876,6 +876,23 @@ describe('Core VFF (2021+) writer round-trip', () => {
     );
   });
 
+  it('does not store the folder of a texture', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'openskp-private-folder-'));
+    try {
+      const pngPath = path.join(tmp, 'tex.png');
+      fs.copyFileSync(path.join(WRITER_FIXTURES, 'tex.png'), pngPath);
+      const builder = createVff();
+      const tex = builder.addTextureMaterial('Tex', pngPath);
+      builder.addTextureMaterial('Chosen', pngPath, { filename: 'C:/Textures/tex.png' });
+      builder.addFace(SQUARE, { material: tex });
+      const bytes = builder.toBytes();
+      const names = parseSkp(bytes).materials.map((m) => m.texture?.filename);
+      expect(names).toEqual(['tex.png', 'C:/Textures/tex.png']);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('round-trips PNG/JPEG textures, 16-bit greyscale PNG average colour, and positioned UVs', () => {
     const pngPath = path.join(WRITER_FIXTURES, 'tex.png');
     const jpgPath = path.join(WRITER_FIXTURES, 'tex.jpg');
