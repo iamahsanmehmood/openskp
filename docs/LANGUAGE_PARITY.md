@@ -97,6 +97,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 | Writer: material/layer handle validation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: linear dimensions (`offset_vector`, `layer`, `hidden`, `text`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: section planes (root + component definitions, `layer`, `hidden`, `locked`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Writer (2021+ files): the section plane a scene cuts with (`add_scene(section_plane=...)`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Writer: construction lines/points (root + component definitions, `layer` + `hidden`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
 | Writer: scenes (`add_scene`: camera + hidden layers, classic + 2021+ where available, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -164,6 +165,7 @@ What remains open across languages after **1.11.0** is tracked in
 | Component scale-grip suppression mask (`Definition.no_scale_mask`, read + written + replayed + codegen) | C++ (`model.hpp`, `create.hpp`), Rust (`model.rs`, `create/mod.rs`) | Python, TypeScript, .NET, Dart |
 | Where a guide point was measured from (`ConstructionPoint::from_position`, `display_as_line`; 2021+ files) | C++ (`model.hpp`) | Python, TypeScript, .NET, Dart, Rust |
 | Which section plane cuts: `SectionPlane.id`, `Definition.active_section_plane_id`, `Page.active_section_plane_id` ([#920](https://github.com/iamahsanmehmood/openskp/issues/920)) | Python, Rust *(2021+ files; the active plane of classic files is open everywhere)* | TypeScript, .NET, Dart, C++ |
+| Writer (2021+ files): the section plane a scene cuts with (`add_scene(section_plane=...)`) | Python | TypeScript, .NET, Dart, Rust *(C++ has no writer for 2021+ files)* |
 | Public helpers of [#896](https://github.com/iamahsanmehmood/openskp/issues/896): `face_uv_basis` / `compute_face_uv`, `Face.uv_projection`, `layers_by_id`, `Dimension.axis`, `Instance.matrix4x4` | Python, Rust | TypeScript, .NET, Dart, C++ |
 | Single-surface GLB (`single_surface`, for path tracers) | Python (`export/glb.py`, `export/instanced_glb.py`), Rust (`ParseOptions::single_surface`) | TypeScript, .NET, Dart, C++ — not scheduled yet |
 | OpenUSD (`.usda`) export ([USD.md](USD.md)) | Python (`export/usd.py`), Rust (`usd_export.rs`) | TypeScript, .NET, Dart, C++ — not scheduled yet |

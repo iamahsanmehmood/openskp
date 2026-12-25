@@ -13,8 +13,11 @@ plane for each floor hides the others, so ``7151`` holds the one plane
 import struct
 from pathlib import Path
 
-from openskp import SkpFile
+import pytest
+
+from openskp import SkpFile, create_vff
 from openskp._core import _parse_pages
+from openskp.create import SkpWriteError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CPP_FIXTURES = Path(__file__).resolve().parents[2] / "cpp" / "tests" / "fixtures"
@@ -89,3 +92,45 @@ def test_a_classic_plane_has_its_id_too() -> None:
     assert all(sp.id is not None for sp in planes)
     # Classic files don't give the active plane yet.
     assert model.root.active_section_plane_id is None
+
+
+def _cut_model() -> tuple:
+    builder = create_vff()
+    builder.add_face([(0, 0, 0), (100, 0, 0), (100, 100, 0), (0, 100, 0)])
+    plan = builder.add_section_plane((0, 0, 48), (0, 0, -1), name="Plan", hidden=True)
+    side = builder.add_section_plane((50, 0, 0), (0, 1, 0), name="Side")
+    return builder, plan, side
+
+
+def test_a_written_scene_keeps_its_cut(tmp_path) -> None:
+    builder, plan, side = _cut_model()
+    builder.add_scene("Whole", (300, -300, 300), (50, 50, 0))
+    builder.add_scene("Ground", (50, 50, 400), (50, 50, 0), section_plane=plan)
+    builder.add_scene("Across", (50, -400, 50), (50, 0, 50), section_plane=side)
+    path = tmp_path / "cuts.skp"
+    builder.save(path)
+
+    model = SkpFile.open(path).parse()
+    names = {sp.id: sp.name for sp in model.root.section_planes}
+    cuts = {p.name: names.get(p.active_section_plane_id) for p in model.pages}
+    assert cuts == {"Whole": None, "Ground": "Plan", "Across": "Side"}
+    # "Whole" saves that nothing cuts; otherwise the last cut would stay on.
+    assert all(page.use_section_planes for page in model.pages)
+    assert model.root.active_section_plane_id is None
+
+
+def test_scenes_without_a_cut_are_written_as_before(tmp_path) -> None:
+    builder, _plan, _side = _cut_model()
+    builder.add_scene("Whole", (300, -300, 300), (50, 50, 0))
+    path = tmp_path / "none.skp"
+    builder.save(path)
+    (page,) = SkpFile.open(path).parse().pages
+    assert page.use_section_planes is False
+    assert page.active_section_plane_id is None
+
+
+def test_a_scene_takes_only_planes_of_its_own_model() -> None:
+    builder, plan, _side = _cut_model()
+    with pytest.raises(SkpWriteError, match="add_section_plane"):
+        builder.add_scene("Bad", (0, 0, 400), (0, 0, 0), section_plane=plan + 999)
+    builder.add_scene("Bad", (0, 0, 400), (0, 0, 0), section_plane=plan)  # name still free

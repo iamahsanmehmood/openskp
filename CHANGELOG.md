@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Python: scenes with a section cut in 2021+ files
+
+- `add_scene(..., section_plane=handle)` of `create_vff()`: the plane that cuts the model in this scene, so a file can hold one plan per floor. `add_section_plane` now returns that handle. As soon as one scene has a cut, the scenes without one save "no cut"; otherwise SketchUp would keep the last cut when you switch to them. Files whose scenes name no plane are written exactly as before.
+- Checked with SketchUp's own library: it names the same plane for every scene.
+
 ### Changed — All 6 languages: the folder of a texture is no longer stored in the file
 
 - **Changed results:** a texture or image added from a path stores only its file name (`brick.png`) in the `.skp` file. Until now the whole path was written, for example `C:\Users\<name>\project\brick.png`, so every shared file showed the author's folders. The picture itself was and is embedded, so nothing is lost.

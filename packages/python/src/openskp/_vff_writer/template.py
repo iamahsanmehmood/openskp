@@ -232,7 +232,7 @@ T_PAGE_THUMBNAIL_FLAG = 0x7157
 T_PAGE_FLAGS_EMPTY = 0x714B
 T_PAGE_STYLE_FLAGS = 0x715B
 T_PAGE_EMPTY_A = 0x7159
-T_PAGE_EMPTY_B = 0x7151
+T_PAGE_ACTIVE_SECTIONS = 0x7151
 T_PAGE_ENV_IBL = 0x7B0F
 T_PAGE_ENV_DRAW = 0x7B10
 T_PAGE_ENV_ROTATION = 0x7B11
@@ -1505,6 +1505,7 @@ class Template:
         fov: float,
         ortho_height: float,
         hidden_layers: Sequence[int],
+        section_plane: Optional[int] = None,
     ) -> None:
         if not name:
             raise SkpWriteError("a scene needs a name")
@@ -1535,6 +1536,7 @@ class Template:
             "fov": float(fov),
             "ortho_height": float(ortho_height),
             "hidden_layers": list(dict.fromkeys(hidden_layers)),
+            "section_plane": section_plane,
         })
 
     @staticmethod
@@ -1652,8 +1654,17 @@ class Template:
             if identifier is not None:
                 page_ids.append(identifier)
         style_payload = varint(self.style_id) if self.style_id is not None else b""
+        properties = 1 | 2 | 4 | 8 | 32
+        # As soon as one scene has a cut, every scene saves its own (or none).
+        # A scene that saves nothing would keep the cut of the scene before it.
+        if any(scene["section_plane"] is not None for scene in self.scenes):
+            properties |= 64
         for scene in self.scenes:
             page_id = self.alloc_id()
+            plane = scene["section_plane"]
+            section_payload = b""
+            if plane is not None:
+                section_payload = bytes([len(varint(plane))]) + varint(plane)
             hidden_payload = b"".join(
                 bytes([len(varint(layer))]) + varint(layer)
                 for layer in scene["hidden_layers"]
@@ -1668,7 +1679,7 @@ class Template:
                             record(T_PAGE_NAME, scene["name"].encode("utf-8")),
                         ],
                     ),
-                    record(T_PAGE_PROPERTIES, u32(1 | 2 | 4 | 8 | 32)),
+                    record(T_PAGE_PROPERTIES, u32(properties)),
                     Record(
                         T_PAGE_CAMERA,
                         children=[self._camera_record(scene)],
@@ -1693,7 +1704,7 @@ class Template:
                     record(T_PAGE_AXES, self.sections[T_AXES].payload),
                     record(T_PAGE_HIDDEN_LAYERS, hidden_payload),
                     record(T_PAGE_EMPTY_A, b""),
-                    record(T_PAGE_EMPTY_B, b""),
+                    record(T_PAGE_ACTIVE_SECTIONS, section_payload),
                     record(T_PAGE_ANIMATION, u8(1)),
                     record(T_PAGE_DISPLAY_NAME, scene["name"].encode("utf-8")),
                     record(T_PAGE_TRANSITION, f64s([-1.0])),

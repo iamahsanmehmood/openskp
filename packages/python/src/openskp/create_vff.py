@@ -900,6 +900,7 @@ class VffBuilder:
             raise SkpWriteError(f"cannot use VFF template: {exc}") from exc
         self.materials_by_name: Dict[str, int] = dict(self._template.materials)
         self.layers_by_name: Dict[str, int] = dict(self._template.layers)
+        self._section_planes: set[int] = set()
         self._open_definitions: set[ComponentDefinitionBuilder] = set()
         self._definition_names = {
             definition["name"].lower()
@@ -1753,18 +1754,25 @@ class VffBuilder:
         name: str = "",
         symbol: str = "",
         active: bool = False,
-    ) -> None:
-        """Add a section plane; VFF extras are keyword-only."""
+    ) -> int:
+        """Add a section plane; VFF extras are keyword-only.
+
+        The side ``normal`` points to stays visible: ``(0, 0, -1)`` cuts a
+        floor plan. Returns a handle for ``section_plane`` in
+        :meth:`add_scene`. ``active`` makes it the cut the model opens with.
+        """
         self._validate_layer(layer)
         p = _finite_point3(point, "add_section_plane")
         n = _finite_point3(normal, "add_section_plane")
         if n == (0.0, 0.0, 0.0):
             raise SkpWriteError("add_section_plane: normal must be nonzero")
         _validate_section_names(name, symbol)
-        self._root.add_section_plane(
+        handle = self._root.add_section_plane(
             p, n, name=name, symbol=symbol,
             layer=layer, hidden=hidden, locked=locked, active=active,
         )
+        self._section_planes.add(handle)
+        return handle
 
     def _validate_camera(
         self,
@@ -1818,8 +1826,15 @@ class VffBuilder:
         fov: float = 35.0,
         ortho_height: float = 200.0,
         hidden_layers: Sequence[int] = (),
+        section_plane: Optional[int] = None,
     ) -> None:
-        """Add a scene (camera plus hidden tags) without changing the model camera."""
+        """Add a scene (camera plus hidden tags) without changing the model camera.
+
+        ``section_plane`` (a handle from :meth:`add_section_plane`) is the
+        plane that cuts the model in this scene. As soon as one scene has
+        one, the scenes without one save "no cut", so that switching to them
+        shows the whole model again.
+        """
         if not name:
             raise SkpWriteError("a scene needs a name")
         try:
@@ -1837,12 +1852,18 @@ class VffBuilder:
             raise SkpWriteError(
                 f"hidden_layers has handles add_layer never returned: {unknown}"
             )
+        if section_plane is not None and section_plane not in self._section_planes:
+            raise SkpWriteError(
+                "section_plane is not a handle add_section_plane of this model "
+                f"returned: {section_plane!r}"
+            )
         e, t, u, perspective, fov, ortho_height = self._validate_camera(
             eye, target, up, perspective, fov, ortho_height
         )
         self._template.add_scene(
             name, e, t, u, perspective=perspective, fov=fov,
             ortho_height=ortho_height, hidden_layers=hidden,
+            section_plane=section_plane,
         )
 
     def set_camera(
