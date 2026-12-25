@@ -960,6 +960,10 @@ openskp purge my_model.skp my_model_purged.skp
 openskp purge my_model.skp my_model_purged.skp --json
 ```
 
+In Python, `openskp.purge_check("my_model.skp")` tells first whether that is
+worth it: it reports only the unused definitions and their share of the model
+data, which is quicker than a dry run.
+
 See **[docs/PURGE.md](docs/PURGE.md)** for what is removed and kept (including
 selected-material `30D6` handling, active-tag reset, scene tag/folder/style
 preservation, and shared asset protection), Python API fields, and current
