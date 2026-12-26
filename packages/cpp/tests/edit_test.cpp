@@ -340,6 +340,33 @@ TEST(Edit, ReplaysNestedDefinitionConstruction) {
   ASSERT_TRUE(group->construction_lines[0].start && group->construction_lines[0].end);
 }
 
+TEST(Edit, ReplaysGuideAttributeDictionaries) {
+  auto path = temp_skp("guide_attributes");
+  {
+    auto builder = create();
+    GuideOptions options;
+    options.ordered_attribute_dicts = {{"MyPlugin", {{"tag", std::string("point")}}}};
+    builder->add_construction_point({1.0, 2.0, 3.0}, options);
+    options.ordered_attribute_dicts = {{"MyPlugin", {{"tag", std::string("line")}}}};
+    builder->add_construction_line({0.0, 0.0, 0.0}, Point3{12.0, 0.0, 0.0}, std::nullopt, options);
+    builder->save(path);
+  }
+
+  OpenExistingResult result = open_existing(path);
+  ASSERT_NE(result.builder, nullptr);
+  SkpModel rebuilt = SkpFile::from_buffer(result.builder->to_bytes()).parse();
+  std::filesystem::remove(path);
+
+  ASSERT_EQ(rebuilt.root().construction_points.size(), 1u);
+  EXPECT_EQ(
+      rebuilt.root().construction_points[0].attribute_dictionaries.at("MyPlugin").at("tag").text,
+      "point");
+  ASSERT_EQ(rebuilt.root().construction_lines.size(), 1u);
+  EXPECT_EQ(
+      rebuilt.root().construction_lines[0].attribute_dictionaries.at("MyPlugin").at("tag").text,
+      "line");
+}
+
 TEST(Edit, ReplaysGuideHiddenFlagAndLayer) {
   auto path = temp_skp("guide_hidden_layer");
   {

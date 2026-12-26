@@ -36,6 +36,8 @@ static std::optional<EntityId> entity_id(const TlvNode& n) {
   return {};
 }
 
+static void extract_attribute_dictionaries(const ByteBuffer& p, ParsedAttrDictionaries& out);
+
 // Guides (6942 / 6C42) wrap the usual drawing-element base in 6842: its
 // D007 container holds D307 (display flags, base 0x06, +0x01 hidden) and
 // D207 (layer entity id), the same leaves edges/faces/instances carry.
@@ -45,6 +47,10 @@ static void read_guide_drawbase(const TlvNode& e, Guide& g) {
     g.hidden = (flags->payload[0] & 0x01) != 0;
   if (auto* layer = find_node(e.children, "D207"); layer && !layer->payload.empty())
     g.layer = std::to_string(parse_varint(layer->payload, 0, layer->payload.size()));
+  // D007 > DC05 lists the named dictionaries, as on edges, faces and instances.
+  if (auto* base = find_node(e.children, "D007"))
+    for (auto& x : base->children)
+      if (x.tag == "DC05") extract_attribute_dictionaries(x.payload, g.attribute_dictionaries);
 }
 
 static EntityId dc_id(const ByteBuffer& p) {
