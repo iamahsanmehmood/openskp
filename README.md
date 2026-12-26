@@ -42,6 +42,18 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 
 <sub>Music: "Cipher" by Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
+**From 25 scanned drawings to a whole house:**
+
+<div align="center">
+<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="An AI agent sorts 25 scanned drawings, reads them, builds the Robie House version by version, and lays the model over the plan"/></a>
+</div>
+
+An AI agent read the 1963 drawings of Frank Lloyd Wright's Robie House with [SAIE](https://github.com/iamahsanmehmood/saie), our tool for AI agents, and OpenSKP wrote the `.skp` file. 95 % of the edges on the main floor plan lie within 50 mm of a drawn line. **[Watch the film](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Turn the house around in 3D](https://openskp.com/viewer/?model=robie)** · **[How it was measured](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+
+<sub>Drawings: Historic American Buildings Survey, Library of Congress.</sub>
+
+**Start in one line:**
+
 ```bash
 pip install openskp
 ```
@@ -65,7 +77,7 @@ The same in [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 
 **Need it built for you?** The maintainer takes [paid custom work](#-custom-work-and-paid-support).
 
-[Quick Start](#-quick-start) · [Features](#-features) · [Add-ons](#-add-ons-for-blender-freecad-and-unreal) · [Custom work](#-custom-work-and-paid-support) · [Built by AI](#-built-by-ai-too) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
+[Quick Start](#-quick-start) · [Features](#-features) · [Add-ons](#-add-ons-for-blender-freecad-and-unreal) · [Custom work](#-custom-work-and-paid-support) · [Built by AI](#-built-by-ai-too) · [SAIE for AI agents](https://openskp.com/saie/) · [Featured](#-featured) · [Used in Production](#-used-in-production) · [Built with OpenSKP](#-built-with-openskp) · [Documentation](#-documentation) · [Contributing](#-contributing)
 
 </div>
 
@@ -615,17 +627,13 @@ Antigravity:
 </tr>
 </table>
 
-**A whole building, through an MCP server.** [SAIE](https://github.com/iamahsanmehmood/saie) gives AI agents 93 tools for SketchUp models and does its offline `.skp` reading and writing with OpenSKP. An agent used it to build this two-storey villa, 1,201 placed parts in one `.skp` file, without SketchUp. [Watch the two-minute film](https://github.com/iamahsanmehmood/saie#built-with-saie).
+**A whole building, through an MCP server.** [SAIE](https://github.com/iamahsanmehmood/saie) gives AI agents 97 tools for SketchUp models and does its offline `.skp` reading and writing with OpenSKP. An agent used it to build this two-storey villa, 1,201 placed parts in one `.skp` file, without SketchUp. [Watch the two-minute film](https://github.com/iamahsanmehmood/saie#built-with-saie).
 
 <div align="center">
 <img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="The villa lifted apart into roof, upper floor and ground floor, with its rooms, stairs and furniture"/>
 </div>
 
-**A whole house, from 25 scanned drawings.** Another agent read the 1963 survey drawings of Frank Lloyd Wright's Robie House with SAIE, wrote the house as a `.skp` file through OpenSKP, and measured it against the sheets: 95 % of the edges on the main floor plan lie within 50 mm of a drawn line. [Film, story, model and drawings](https://openskp.com/blog/robie-house-from-25-drawings.html).
-
-<div align="center">
-<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-house.jpg" width="720" alt="The Robie House, built by an AI agent from scanned drawings"/></a>
-</div>
+**A whole house, from 25 scanned drawings.** Another agent built the Robie House from its 1963 survey drawings and measured the result against the sheets. It is shown [at the top of this page](#openskp); the [film, story, model and drawings](https://openskp.com/blog/robie-house-from-25-drawings.html) are on openskp.com.
 
 See [AI-Generated Models](docs/AI_MODELING.md) for the full write-up —
 why this works, more examples (including real code excerpts and exact
