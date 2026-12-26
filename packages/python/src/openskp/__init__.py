@@ -84,7 +84,7 @@ from .provenance import (
     ProvenanceSource,
     provenance_report,
 )
-from .purge import PurgeResult, purge
+from .purge import PurgeCheck, PurgeResult, purge, purge_check
 from .quantities import (
     GROUP_BY_CHOICES,
     QuantitiesReport,
@@ -154,6 +154,8 @@ __all__: list[str] = [
     "DerivedPathSummary",
     "purge",
     "PurgeResult",
+    "purge_check",
+    "PurgeCheck",
     "quantities",
     "QuantitiesReport",
     "QuantityRow",

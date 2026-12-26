@@ -46,6 +46,17 @@ print(
 print(result.model_data_bytes_before, "->", result.model_data_bytes_after)
 ```
 
+To decide first whether purging a large file is worth it, `purge_check` finds the same unused definitions as `purge(src, dry_run=True)`, but skips materials, tags, styles and thumbnails, so it is quicker. It writes nothing:
+
+```python
+check = openskp.purge_check("model.skp")
+print(check.unused_definitions, "of", check.definitions, "definitions are unused")
+if check.worth_purging(0.3):  # unused definitions take more than 30% of model.dat
+    openskp.purge("model.skp", "model_purged.skp")
+```
+
+`PurgeCheck` has `input_path`, `model_data_bytes`, `definitions`, `unused_definitions`, `unused_definition_bytes` and `unused_share` (0.0 to 1.0), and `check.to_dict()` returns them as a JSON-serializable `dict`. A low share says only that few definitions are unused: the file can still hold unused materials, tags or styles.
+
 `PurgeResult` fields:
 
 | Field | Type | Meaning |
