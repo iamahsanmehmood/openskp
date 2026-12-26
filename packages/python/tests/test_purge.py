@@ -6,17 +6,20 @@ import io
 import json
 import pathlib
 import struct
+import sys
 import zipfile
 import zlib
 
 import pytest
 
 import openskp
-from openskp import PurgeResult, SkpFile, SkpParseError, health_report, purge
+from openskp import PurgeResult, SkpFile, SkpParseError, health_report, purge, purge_check
 from openskp._core import _zip_entry_utf8
 from openskp._vff_writer.archive import ZIP_LOCAL, _header_word_offset, build_zip, read_zip
 from openskp.health import _vff_integrity_word_from_crcs
 from openskp.purge import _Stream, _children, _filter_materials, _pack, _size_fields
+
+purge_module = sys.modules["openskp.purge"]
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 PRE_2021 = FIXTURES / "provenance_traces_2017.skp"
@@ -947,6 +950,90 @@ def test_dry_run_reports_and_writes_nothing(tmp_path):
     assert without_output.definitions_removed == 2
 
 
+def _assert_check_matches_dry_run(path: pathlib.Path) -> openskp.PurgeCheck:
+    check = purge_check(path)
+    dry = purge(path, dry_run=True)
+    assert check.definitions == dry.definitions_before
+    assert check.unused_definitions == dry.definitions_removed
+    assert check.unused_definition_bytes == dry.definition_bytes_removed
+    assert check.model_data_bytes == dry.model_data_bytes_before
+    return check
+
+
+def test_purge_check_finds_the_same_unused_definitions_as_a_dry_run(tmp_path):
+    src = _build(tmp_path / "bloated.skp")
+    before = src.read_bytes()
+
+    check = _assert_check_matches_dry_run(src)
+
+    assert (check.definitions, check.unused_definitions) == (5, 2)
+    assert check.unused_share == check.unused_definition_bytes / len(_model_data(src))
+    assert check.worth_purging(check.unused_share / 2) is True
+    assert check.worth_purging(check.unused_share) is False
+    assert json.loads(json.dumps(check.to_dict())) == {
+        "input_path": str(src),
+        "model_data_bytes": len(_model_data(src)),
+        "definitions": 5,
+        "unused_definitions": 2,
+        "unused_definition_bytes": check.unused_definition_bytes,
+        "unused_share": check.unused_share,
+    }
+    assert src.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bloated.skp"]
+
+
+def test_purge_check_of_a_model_with_nothing_unused(tmp_path):
+    check = _assert_check_matches_dry_run(_build(tmp_path / "clean.skp", bloated=False))
+    assert (check.definitions, check.unused_definitions) == (3, 0)
+    assert check.unused_share == 0.0
+    assert check.worth_purging(0.0) is False
+
+
+def test_purge_check_matches_a_dry_run_on_the_repo_fixtures():
+    checked = 0
+    for path in sorted(FIXTURES.glob("*.skp")):
+        try:
+            purge(path, dry_run=True)
+        except ValueError:
+            with pytest.raises(ValueError, match="does not support older files yet"):
+                purge_check(path)
+            continue
+        _assert_check_matches_dry_run(path)
+        checked += 1
+    assert checked > 0
+
+
+def test_purge_check_scans_only_for_definition_references(tmp_path, monkeypatch):
+    src = _build(tmp_path / "bloated.skp")
+    patterns = []
+    real_refs = purge_module._refs
+
+    def refs(pattern, buf):
+        patterns.append(pattern)
+        return real_refs(pattern, buf)
+
+    def not_needed(buf):
+        raise AssertionError("purge_check looked for more than definition references")
+
+    monkeypatch.setattr(purge_module, "_refs", refs)
+    monkeypatch.setattr(purge_module, "_thumbnail_refs", not_needed)
+    monkeypatch.setattr(purge_module, "_cc32_strings", not_needed)
+
+    assert purge_check(src).unused_definitions == 2
+    assert set(patterns) == {purge_module._DEF_REF}
+
+
+def test_purge_check_refuses_older_and_damaged_files(tmp_path):
+    with pytest.raises(ValueError, match="does not support older files yet"):
+        purge_check(PRE_2021)
+
+    data = _build(tmp_path / "bloated.skp").read_bytes()
+    cut = tmp_path / "cut.skp"
+    cut.write_bytes(data[: len(data) - 200])
+    with pytest.raises(SkpParseError, match="damaged"):
+        purge_check(cut)
+
+
 def test_the_input_is_never_changed(tmp_path):
     src = _build(tmp_path / "bloated.skp")
     before = src.read_bytes()
@@ -1023,6 +1110,8 @@ def test_a_wrong_checksum_on_the_model_data_is_refused(tmp_path):
         purge(broken, tmp_path / "out.skp")
     with pytest.raises(SkpParseError, match="damaged"):
         purge(broken, dry_run=True)
+    with pytest.raises(SkpParseError, match="damaged"):
+        purge_check(broken)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["bloated.skp", "broken.skp"]
 
 

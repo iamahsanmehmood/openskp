@@ -31,6 +31,9 @@ Every kept record and archive entry is copied byte for byte without rebuilding
 the model. ``model.dat`` is streamed sequentially one definition at a time, so
 files larger than 4 GiB (or larger than available RAM) can be purged in bounded
 memory. The input file is never modified.
+
+:func:`purge_check` is a quicker first look: it only finds the unused
+definitions, to decide whether purging a file is worth it.
 """
 
 from __future__ import annotations
@@ -70,7 +73,7 @@ from .health import (
     _vff_integrity_word_from_crcs,
 )
 
-__all__ = ["PurgeResult", "purge"]
+__all__ = ["PurgeCheck", "PurgeResult", "purge", "purge_check"]
 
 _F401 = 0x01F4          # model.dat's single top-level record
 _F701 = 0x01F7          # materials section
@@ -184,6 +187,29 @@ class PurgeResult:
             lines.append("Output:       not written (dry run)")
         lines.extend(f"Note:         {n}" for n in self.notes)
         return "\n".join(lines)
+
+
+@dataclass
+class PurgeCheck:
+    """What :func:`purge_check` found: how much of the model data is unused definitions."""
+
+    input_path: str
+    model_data_bytes: int
+    definitions: int
+    unused_definitions: int
+    unused_definition_bytes: int
+
+    @property
+    def unused_share(self) -> float:
+        """Share of ``model.dat`` taken by unused definitions, from 0.0 to 1.0."""
+        return self.unused_definition_bytes / self.model_data_bytes
+
+    def worth_purging(self, min_share: float) -> bool:
+        """Return ``True`` when :attr:`unused_share` is above *min_share* (0.3 means 30%)."""
+        return self.unused_share > min_share
+
+    def to_dict(self) -> Dict[str, object]:
+        return {**asdict(self), "unused_share": self.unused_share}
 
 
 def _bad(message: str) -> SkpParseError:
@@ -426,7 +452,13 @@ class _Survey:
     external_material_folders: Set[str]
 
 
-def _survey(zf: zipfile.ZipFile) -> _Survey:
+def _survey(zf: zipfile.ZipFile, *, definitions_only: bool = False) -> _Survey:
+    """Read ``model.dat`` once and collect its definitions and what refers to what.
+
+    With *definitions_only*, only the references between definitions are
+    collected: the material, tag and thumbnail fields and the ``before`` and
+    ``after`` records stay empty.
+    """
     info = zf.getinfo("model.dat")
     with zf.open("model.dat") as fp:
         stream = _Stream(fp, info.file_size)
@@ -461,9 +493,12 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
             tag, low = stream.header()
             if tag != _F901:
                 payload = stream.read(low)
-                target.append((tag, payload))
+                if not definitions_only:
+                    target.append((tag, payload))
                 if tag not in (_F701, _F801, _0602):
                     survey.root_definitions |= _refs(_DEF_REF, payload)
+                    if definitions_only:
+                        continue
                     survey.root_materials |= _refs(_MAT_REF, payload)
                     survey.root_thumbnails |= _thumbnail_refs(payload)
                     survey.external_material_folders |= _cc32_strings(payload)
@@ -494,22 +529,42 @@ def _survey(zf: zipfile.ZipFile) -> _Survey:
                     # Cannot be referenced, but is never removed either: its own
                     # references count as part of the root model.
                     survey.root_definitions |= _refs(_DEF_REF, record)
+                    if definitions_only:
+                        continue
                     survey.root_materials |= _refs(_MAT_REF, record)
                     survey.root_layers |= _refs(_LAYER_REF, record)
                     survey.root_thumbnails |= _thumbnail_refs(record)
                     survey.external_material_folders |= _cc32_strings(record)
                     continue
+                children = tuple(_refs(_DEF_REF, record) - {ident})
+                if definitions_only:
+                    survey.definitions[ident] = _Definition(
+                        size=len(record),
+                        children=children,
+                        materials=_EMPTY_FROZENSET,
+                        layers=_EMPTY_FROZENSET,
+                        thumbnails=(),
+                    )
+                    continue
                 d_mats = _refs(_MAT_REF, record)
                 d_layers = _refs(_LAYER_REF, record)
                 survey.definitions[ident] = _Definition(
                     size=len(record),
-                    children=tuple(_refs(_DEF_REF, record) - {ident}),
+                    children=children,
                     materials=frozenset(d_mats) if d_mats else _EMPTY_FROZENSET,
                     layers=frozenset(d_layers) if d_layers else _EMPTY_FROZENSET,
                     thumbnails=tuple(_thumbnail_refs(record)),
                 )
             target = survey.after
         return survey
+
+
+def _unused_definitions(survey: _Survey) -> Set[int]:
+    """Return the ids of the definitions not reachable from the root model."""
+    return set(survey.definitions) - _reachable_definition_ids(
+        survey.root_definitions,
+        {ident: defn.children for ident, defn in survey.definitions.items()},
+    )
 
 
 def _material_id(record: bytes) -> Optional[int]:
@@ -1359,6 +1414,50 @@ def _integrity_word(
     return _vff_integrity_word_from_crcs(new_crcs)
 
 
+def _read_header(src_path: pathlib.Path) -> bytearray:
+    """Return the bytes before the archive, or raise ``ValueError`` for a pre-2021 file."""
+    with open(src_path, "rb") as fp:
+        head = fp.read(4096)
+    zip_at = head.find(ZIP_LOCAL)
+    if zip_at < 0 or head.find(b"VFF\x08\x00\x01\x00") < 0:
+        raise ValueError(
+            f"{src_path} is not a SketchUp 2021+ file; purge does not support older files yet"
+        )
+    return bytearray(head[:zip_at])
+
+
+def purge_check(src: "str | os.PathLike[str]") -> PurgeCheck:
+    """Tell quickly how much of *src* is unused definitions, to decide whether to :func:`purge` it.
+
+    Finds the same unused definitions as ``purge(src, dry_run=True)``, but does
+    not look at materials, tags, styles, or thumbnails. Nothing is written.
+
+    Only SketchUp 2021+ (VFF) files are supported.
+
+    Raises:
+        ValueError: *src* is not a SketchUp 2021+ file.
+        SkpParseError: the file is damaged or has an unsupported layout.
+    """
+    src_path = pathlib.Path(src)
+    _read_header(src_path)
+    try:
+        with zipfile.ZipFile(src_path) as zf:
+            names = zf.namelist()
+            if "model.dat" not in names or "meta/meta.dat" not in names:
+                raise _bad("the file has no model.dat or no meta/meta.dat")
+            survey = _survey(zf, definitions_only=True)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise _bad(f"the archive inside the file is damaged ({exc})") from exc
+    unused = _unused_definitions(survey)
+    return PurgeCheck(
+        input_path=str(src_path),
+        model_data_bytes=survey.total,
+        definitions=len(survey.order),
+        unused_definitions=len(unused),
+        unused_definition_bytes=sum(survey.definitions[i].size for i in unused),
+    )
+
+
 def purge(
     src: "str | os.PathLike[str]",
     dst: "Optional[str | os.PathLike[str]]" = None,
@@ -1399,14 +1498,8 @@ def _purge(
     ):
         raise ValueError(f"Refusing to overwrite input file: {dst_path} is the input {src_path}")
 
-    with open(src_path, "rb") as fp:
-        head = fp.read(4096)
-    zip_at = head.find(ZIP_LOCAL)
-    if zip_at < 0 or head.find(b"VFF\x08\x00\x01\x00") < 0:
-        raise ValueError(
-            f"{src_path} is not a SketchUp 2021+ file; purge does not support older files yet"
-        )
-    header = bytearray(head[:zip_at])
+    header = _read_header(src_path)
+    zip_at = len(header)
     notes: List[str] = []
 
     try:
@@ -1421,11 +1514,8 @@ def _purge(
             raise _bad("the file has no model.dat or no meta/meta.dat")
 
         survey = _survey(zf)
-        used = _reachable_definition_ids(
-            survey.root_definitions,
-            {ident: defn.children for ident, defn in survey.definitions.items()},
-        )
-        unused = set(survey.definitions) - used
+        unused = _unused_definitions(survey)
+        used = set(survey.definitions) - unused
         removed_bytes = sum(survey.definitions[i].size for i in unused)
 
         used_materials = set(survey.root_materials)

@@ -43,6 +43,18 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 
 <sub>Música: "Cipher", de Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
+**De 25 desenhos digitalizados a uma casa inteira:**
+
+<div align="center">
+<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="Um agente de IA organiza 25 desenhos digitalizados, lê as folhas, constrói a Robie House versão por versão e sobrepõe o modelo à planta"/></a>
+</div>
+
+Um agente de IA leu os desenhos de 1963 da Robie House, de Frank Lloyd Wright, com o [SAIE](https://github.com/iamahsanmehmood/saie), nossa ferramenta para agentes de IA, e o OpenSKP gravou o arquivo `.skp`. O SketchUp ficou fechado o tempo todo: o agente também gerou as próprias imagens do modelo e o verificou. 95 % das arestas da planta do pavimento principal ficam a até 50 mm de uma linha desenhada. **[Assista ao filme (em inglês)](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Gire a casa em 3D](https://openskp.com/viewer/?model=robie)** · **[Como foi medido (em inglês)](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+
+<sub>Desenhos: Historic American Buildings Survey, Library of Congress.</sub>
+
+**Comece com uma linha:**
+
 ```bash
 pip install openskp
 ```
@@ -64,7 +76,7 @@ O mesmo em [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-da
 
 **Quer ajudar?** Comece por uma [good first issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) ou pergunte nas [Discussões](https://github.com/iamahsanmehmood/openskp/discussions).
 
-[Início rápido](#-início-rápido) · [Recursos](#-recursos) · [Feito por IA também](#-feito-por-ia-também) · [Em destaque](#-em-destaque) · [Usado em produção](#-usado-em-produção) · [Feito com OpenSKP](#-feito-com-openskp) · [Documentação](#-documentação) · [Como contribuir](#-como-contribuir)
+[Início rápido](#-início-rápido) · [Recursos](#-recursos) · [Feito por IA também](#-feito-por-ia-também) · [SAIE para agentes de IA](https://openskp.com/saie/) · [Em destaque](#-em-destaque) · [Usado em produção](#-usado-em-produção) · [Feito com OpenSKP](#-feito-com-openskp) · [Documentação](#-documentação) · [Como contribuir](#-como-contribuir)
 
 </div>
 
@@ -559,17 +571,13 @@ O escritor acima é, de propósito, uma API genérica e bem documentada: sem `ad
 </tr>
 </table>
 
-**Um edifício inteiro, por meio de um servidor MCP.** O [SAIE](https://github.com/iamahsanmehmood/saie) dá a agentes de IA 93 ferramentas para modelos do SketchUp e usa o OpenSKP para ler e escrever arquivos `.skp` offline. Um agente o usou para construir esta casa de dois andares, com 1.201 peças posicionadas em um único arquivo `.skp`, sem o SketchUp. [Assista ao filme de dois minutos (em inglês)](https://github.com/iamahsanmehmood/saie#built-with-saie).
+**Um edifício inteiro, por meio de um servidor MCP.** O [SAIE](https://github.com/iamahsanmehmood/saie) dá a agentes de IA 97 ferramentas para modelos do SketchUp e usa o OpenSKP para ler e escrever arquivos `.skp` offline. Um agente o usou para construir esta casa de dois andares, com 1.201 peças posicionadas em um único arquivo `.skp`, sem o SketchUp. [Assista ao filme de dois minutos (em inglês)](https://github.com/iamahsanmehmood/saie#built-with-saie).
 
 <div align="center">
 <img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="A casa separada em telhado, andar superior e térreo, com cômodos, escada e móveis"/>
 </div>
 
-**Uma casa inteira, a partir de 25 desenhos digitalizados.** Outro agente leu com o SAIE os desenhos do levantamento de 1963 da Robie House, de Frank Lloyd Wright, gravou a casa em um arquivo `.skp` com o OpenSKP e a mediu contra as pranchas: 95 % das arestas da planta do pavimento principal ficam a até 50 mm de uma linha desenhada. [Filme, história, modelo e desenhos (em inglês)](https://openskp.com/blog/robie-house-from-25-drawings.html).
-
-<div align="center">
-<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-house.jpg" width="720" alt="A Robie House, construída por um agente de IA a partir de desenhos digitalizados"/></a>
-</div>
+**Uma casa inteira, a partir de 25 desenhos digitalizados.** Outro agente construiu a Robie House a partir dos desenhos do levantamento de 1963 e mediu o resultado contra as pranchas. Ela aparece [no início desta página](#openskp); o [filme, a história, o modelo e os desenhos (em inglês)](https://openskp.com/blog/robie-house-from-25-drawings.html) estão em openskp.com.
 
 Veja [Modelos gerados por IA](docs/AI_MODELING.md) para o texto completo: por que isso funciona, mais exemplos (incluindo trechos de código reais e as contagens exatas de componentes/materiais), como apontar hoje o seu próprio agente de programação com IA para o OpenSKP e direções em aberto para contribuidores (um ciclo de renderização/validação, mais modelos de demonstração).
 
