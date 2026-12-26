@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 <a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="Un agente de IA ordena 25 planos escaneados, los lee, construye la Robie House versión a versión y superpone el modelo a la planta"/></a>
 </div>
 
-Un agente de IA leyó los planos de 1963 de la Robie House, de Frank Lloyd Wright, con [SAIE](https://github.com/iamahsanmehmood/saie), nuestra herramienta para agentes de IA, y OpenSKP escribió el archivo `.skp`. El 95 % de las aristas de la planta principal queda a 50 mm o menos de una línea dibujada. **[Mira la película (en inglés)](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Gira la casa en 3D](https://openskp.com/viewer/?model=robie)** · **[Cómo se midió (en inglés)](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+Un agente de IA leyó los planos de 1963 de la Robie House, de Frank Lloyd Wright, con [SAIE](https://github.com/iamahsanmehmood/saie), nuestra herramienta para agentes de IA, y OpenSKP escribió el archivo `.skp`. SketchUp estuvo cerrado todo el tiempo: el agente también generó sus propias imágenes del modelo y lo comprobó. El 95 % de las aristas de la planta principal queda a 50 mm o menos de una línea dibujada. **[Mira la película (en inglés)](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Gira la casa en 3D](https://openskp.com/viewer/?model=robie)** · **[Cómo se midió (en inglés)](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
 
 <sub>Planos: Historic American Buildings Survey, Library of Congress.</sub>
 

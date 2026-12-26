@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 <a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="Um agente de IA organiza 25 desenhos digitalizados, lê as folhas, constrói a Robie House versão por versão e sobrepõe o modelo à planta"/></a>
 </div>
 
-Um agente de IA leu os desenhos de 1963 da Robie House, de Frank Lloyd Wright, com o [SAIE](https://github.com/iamahsanmehmood/saie), nossa ferramenta para agentes de IA, e o OpenSKP gravou o arquivo `.skp`. 95 % das arestas da planta do pavimento principal ficam a até 50 mm de uma linha desenhada. **[Assista ao filme (em inglês)](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Gire a casa em 3D](https://openskp.com/viewer/?model=robie)** · **[Como foi medido (em inglês)](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+Um agente de IA leu os desenhos de 1963 da Robie House, de Frank Lloyd Wright, com o [SAIE](https://github.com/iamahsanmehmood/saie), nossa ferramenta para agentes de IA, e o OpenSKP gravou o arquivo `.skp`. O SketchUp ficou fechado o tempo todo: o agente também gerou as próprias imagens do modelo e o verificou. 95 % das arestas da planta do pavimento principal ficam a até 50 mm de uma linha desenhada. **[Assista ao filme (em inglês)](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Gire a casa em 3D](https://openskp.com/viewer/?model=robie)** · **[Como foi medido (em inglês)](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
 
 <sub>Desenhos: Historic American Buildings Survey, Library of Congress.</sub>
 
