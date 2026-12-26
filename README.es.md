@@ -43,6 +43,18 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 
 <sub>Música: "Cipher", de Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
+**De 25 planos escaneados a una casa completa:**
+
+<div align="center">
+<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="Un agente de IA ordena 25 planos escaneados, los lee, construye la Robie House versión a versión y superpone el modelo a la planta"/></a>
+</div>
+
+Un agente de IA leyó los planos de 1963 de la Robie House, de Frank Lloyd Wright, con [SAIE](https://github.com/iamahsanmehmood/saie), nuestra herramienta para agentes de IA, y OpenSKP escribió el archivo `.skp`. El 95 % de las aristas de la planta principal queda a 50 mm o menos de una línea dibujada. **[Mira la película (en inglés)](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Gira la casa en 3D](https://openskp.com/viewer/?model=robie)** · **[Cómo se midió (en inglés)](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+
+<sub>Planos: Historic American Buildings Survey, Library of Congress.</sub>
+
+**Empieza con una línea:**
+
 ```bash
 pip install openskp
 ```
@@ -64,7 +76,7 @@ Lo mismo en [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-d
 
 **¿Quieres ayudar?** Empieza por un [buen primer issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) o pregunta en [Discusiones](https://github.com/iamahsanmehmood/openskp/discussions).
 
-[Inicio rápido](#-inicio-rápido) · [Funciones](#-funciones) · [Complementos](#-complementos-para-blender-freecad-y-unreal) · [Hecho con IA](#-hecho-con-ia-también) · [Destacado](#-destacado) · [En producción](#-en-producción) · [Hecho con OpenSKP](#-hecho-con-openskp) · [Documentación](#-documentación) · [Cómo contribuir](#-cómo-contribuir)
+[Inicio rápido](#-inicio-rápido) · [Funciones](#-funciones) · [Complementos](#-complementos-para-blender-freecad-y-unreal) · [Hecho con IA](#-hecho-con-ia-también) · [SAIE para agentes de IA](https://openskp.com/saie/) · [Destacado](#-destacado) · [En producción](#-en-producción) · [Hecho con OpenSKP](#-hecho-con-openskp) · [Documentación](#-documentación) · [Cómo contribuir](#-cómo-contribuir)
 
 </div>
 
@@ -569,11 +581,13 @@ El escritor de arriba es, a propósito, una API genérica y bien documentada: si
 </tr>
 </table>
 
-**Un edificio completo, a través de un servidor MCP.** [SAIE](https://github.com/iamahsanmehmood/saie) da a los agentes de IA 93 herramientas para modelos de SketchUp y usa OpenSKP para leer y escribir archivos `.skp` sin conexión. Un agente lo usó para construir esta casa de dos plantas, con 1201 piezas colocadas en un solo archivo `.skp`, sin SketchUp. [Mira la película de dos minutos (en inglés)](https://github.com/iamahsanmehmood/saie#built-with-saie).
+**Un edificio completo, a través de un servidor MCP.** [SAIE](https://github.com/iamahsanmehmood/saie) da a los agentes de IA 97 herramientas para modelos de SketchUp y usa OpenSKP para leer y escribir archivos `.skp` sin conexión. Un agente lo usó para construir esta casa de dos plantas, con 1201 piezas colocadas en un solo archivo `.skp`, sin SketchUp. [Mira la película de dos minutos (en inglés)](https://github.com/iamahsanmehmood/saie#built-with-saie).
 
 <div align="center">
 <img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="La casa separada en techo, planta alta y planta baja, con sus habitaciones, escalera y muebles"/>
 </div>
+
+**Una casa completa, a partir de 25 planos escaneados.** Otro agente construyó la Robie House a partir de los planos del levantamiento de 1963 y midió el resultado contra las láminas. Aparece [al principio de esta página](#openskp); la [película, la historia, el modelo y los planos (en inglés)](https://openskp.com/blog/robie-house-from-25-drawings.html) están en openskp.com.
 
 Consulta [Modelos generados por IA](docs/AI_MODELING.md) para el texto completo: por qué funciona, más ejemplos (con fragmentos de código reales y los conteos exactos de componentes y materiales), cómo apuntar hoy tu propio agente de programación con IA a OpenSKP, y líneas abiertas para quien quiera contribuir (un ciclo de render y validación, más modelos de muestra).
 

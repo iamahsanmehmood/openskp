@@ -43,6 +43,18 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 
 <sub>音楽: "Cipher"、Kevin MacLeod (incompetech.com)、[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。</sub>
 
+**スキャンした 25 枚の図面から、住宅をまるごと:**
+
+<div align="center">
+<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="AI エージェントがスキャンした 25 枚の図面を整理して読み取り、ロビー邸を版を重ねながら組み立て、モデルを平面図に重ねる"/></a>
+</div>
+
+AI エージェントが、AI エージェント向けツール [SAIE](https://github.com/iamahsanmehmood/saie) を使ってフランク・ロイド・ライトのロビー邸の 1963 年の図面を読み取り、OpenSKP が `.skp` ファイルを書き出しました。主階平面図では、エッジの 95 % が図面の線から 50 mm 以内に収まっています。**[動画を見る（英語）](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[住宅を 3D で回してみる](https://openskp.com/viewer/?model=robie)** · **[測定方法（英語）](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+
+<sub>図面: Historic American Buildings Survey, Library of Congress.</sub>
+
+**1 行で始める:**
+
 ```bash
 pip install openskp
 ```
@@ -64,7 +76,7 @@ glb.export(skp, "house.glb")         # ... or OBJ, STL, PLY, DXF, IFC4 and JSON
 
 **手伝いたい？** まずは [good first issue](https://github.com/iamahsanmehmood/openskp/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) から始めるか、[Discussions](https://github.com/iamahsanmehmood/openskp/discussions) で質問してください。
 
-[クイックスタート](#-クイックスタート) · [機能](#-機能) · [アドオン](#-blenderfreecadunreal-のアドオン) · [AI による生成](#-ai-でも作られている) · [紹介された記事](#-紹介) · [実運用での利用](#-実運用での利用) · [OpenSKP で作られたもの](#-openskp-で作られたもの) · [ドキュメント](#-ドキュメント) · [コントリビュート](#-コントリビュート)
+[クイックスタート](#-クイックスタート) · [機能](#-機能) · [アドオン](#-blenderfreecadunreal-のアドオン) · [AI による生成](#-ai-でも作られている) · [AI エージェント向けの SAIE](https://openskp.com/saie/) · [紹介された記事](#-紹介) · [実運用での利用](#-実運用での利用) · [OpenSKP で作られたもの](#-openskp-で作られたもの) · [ドキュメント](#-ドキュメント) · [コントリビュート](#-コントリビュート)
 
 </div>
 
@@ -569,11 +581,13 @@ SketchUp 2021 以降のファイルを書く `create_vff()` やブラウザ内�
 </tr>
 </table>
 
-**MCP サーバーを通じて、建物をまるごと。** [SAIE](https://github.com/iamahsanmehmood/saie) は、SketchUp モデル用の 93 個のツールを AI エージェントに提供し、オフラインでの `.skp` の読み書きに OpenSKP を使っています。エージェントはこれを使い、SketchUp なしで、この 2 階建ての住宅（配置された部品 1,201 個）を 1 つの `.skp` ファイルとして作りました。[2 分の動画を見る（英語）](https://github.com/iamahsanmehmood/saie#built-with-saie)。
+**MCP サーバーを通じて、建物をまるごと。** [SAIE](https://github.com/iamahsanmehmood/saie) は、SketchUp モデル用の 97 個のツールを AI エージェントに提供し、オフラインでの `.skp` の読み書きに OpenSKP を使っています。エージェントはこれを使い、SketchUp なしで、この 2 階建ての住宅（配置された部品 1,201 個）を 1 つの `.skp` ファイルとして作りました。[2 分の動画を見る（英語）](https://github.com/iamahsanmehmood/saie#built-with-saie)。
 
 <div align="center">
 <img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="屋根、2 階、1 階に分けて持ち上げた住宅。部屋、階段、家具が見える"/>
 </div>
+
+**スキャンした 25 枚の図面から、住宅をまるごと。** 別のエージェントが 1963 年の実測図面からロビー邸を組み立て、結果を図面と照らし合わせて測定しました。[このページの冒頭](#openskp)で紹介しています。[動画、経緯、モデル、図面（英語）](https://openskp.com/blog/robie-house-from-25-drawings.html)は openskp.com にあります。
 
 詳しい解説は [AI 生成モデル](docs/AI_MODELING.md) を参照してください。なぜうまくいくのか、さらに多くの例（実際のコードの抜粋やコンポーネント/マテリアルの正確な数を含む）、今日から自分の AI コーディングエージェントを OpenSKP に向ける方法、コントリビューター向けの未着手の方向性（レンダリング/検証のフィードバックループ、ショーケースモデルの追加）をまとめています。
 
