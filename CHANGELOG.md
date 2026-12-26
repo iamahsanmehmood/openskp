@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — C++: attribute dictionaries on guide points and guide lines
+
+- `ConstructionPoint` and `ConstructionLine` now have `attribute_dictionaries` (classic and 2021+ files) and `typed_attribute_dictionaries` (classic files). `GuideOptions` takes the same attribute inputs as `PolylineOptions`, and `open_existing` keeps the dictionaries it finds. Guides without attributes are written byte for byte as before. Not yet ported to the other languages.
+
 ### Added — Python: `purge_check` tells quickly whether purging a file is worth it (#972)
 
 - `openskp.purge_check(src)` returns a `PurgeCheck` with `definitions`, `unused_definitions`, `unused_definition_bytes`, `unused_share` and `worth_purging(min_share)`. It finds the same unused definitions as `purge(src, dry_run=True)`, but reads only the references between definitions, not materials, tags, styles or thumbnails. Nothing is written.

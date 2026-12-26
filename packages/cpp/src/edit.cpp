@@ -531,18 +531,21 @@ void replay_body(Target& target, const Definition& defn, const SkpModel& model,
     replay_instance(target, inst, model, def_builders, by_id, material_slots, layer_slots, warnings,
                     context);
   }
-  auto guide_options = [&](const std::string& layer, bool hidden) {
+  auto guide_options = [&](const auto& guide) {
     GuideOptions options;
+    const std::string& layer = guide.layer;
     if (!layer.empty()) {
       auto it = layer_slots.find(layer);
       if (it != layer_slots.end()) options.layer = it->second;
     }
-    options.hidden = hidden;
+    options.hidden = guide.hidden;
+    options.ordered_attribute_dicts =
+        resolve_entity_dicts(guide.typed_attribute_dictionaries, guide.attribute_dictionaries);
     return options;
   };
   for (const auto& cp : defn.construction_points) {
     try {
-      target.add_construction_point(cp.position, guide_options(cp.layer, cp.hidden));
+      target.add_construction_point(cp.position, guide_options(cp));
     } catch (const SkpWriteError& exc) {
       warnings.push_back(context + ": construction point skipped (" + std::string(exc.what()) +
                          ")");
@@ -551,11 +554,9 @@ void replay_body(Target& target, const Definition& defn, const SkpModel& model,
   for (const auto& cl : defn.construction_lines) {
     try {
       if (cl.start && cl.end) {
-        target.add_construction_line(*cl.start, *cl.end, std::nullopt,
-                                     guide_options(cl.layer, cl.hidden));
+        target.add_construction_line(*cl.start, *cl.end, std::nullopt, guide_options(cl));
       } else if (!cl.start && !cl.end) {
-        target.add_construction_line(cl.point, std::nullopt, cl.direction,
-                                     guide_options(cl.layer, cl.hidden));
+        target.add_construction_line(cl.point, std::nullopt, cl.direction, guide_options(cl));
       } else {
         warnings.push_back(context + ": half-bounded construction line skipped");
       }
