@@ -44,6 +44,18 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 
 <sub>Müzik: "Cipher", Kevin MacLeod (incompetech.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
 
+**Taranmış 25 çizimden koca bir eve:**
+
+<div align="center">
+<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="Bir yapay zekâ aracı taranmış 25 çizimi sıralıyor, okuyor, Robie Evi'ni sürüm sürüm oluşturuyor ve modeli planın üzerine yerleştiriyor"/></a>
+</div>
+
+Bir yapay zekâ aracı, Frank Lloyd Wright'ın Robie Evi'nin 1963 tarihli çizimlerini, yapay zekâ araçları için geliştirdiğimiz [SAIE](https://github.com/iamahsanmehmood/saie) ile okudu; `.skp` dosyasını OpenSKP yazdı. SketchUp bu süre boyunca kapalıydı: yapay zekâ aracı modelin görsellerini de kendisi çizdi ve modeli denetledi. Ana kat planındaki kenarların %95'i, çizilmiş bir çizgiye en fazla 50 mm uzaklıkta. **[Filmi izleyin](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Evi 3B olarak döndürün](https://openskp.com/viewer/?model=robie)** · **[Nasıl ölçüldü?](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+
+<sub>Çizimler: Historic American Buildings Survey, Library of Congress.</sub>
+
+**Tek satırla başlayın:**
+
 ```bash
 pip install openskp
 ```
@@ -67,7 +79,7 @@ Aynısı [TypeScript](#-typescript--javascript), [.NET](#-net--c), [Dart](#-dart
 
 **Sizin için geliştirilmesini mi istiyorsunuz?** Projenin sorumlusu [ücretli özel iş](#-özel-iş-ve-ücretli-destek) kabul ediyor.
 
-[Hızlı başlangıç](#-hızlı-başlangıç) · [Özellikler](#-özellikler) · [Eklentiler](#-blender-freecad-ve-unreal-eklentileri) · [Özel iş](#-özel-iş-ve-ücretli-destek) · [Yapay zekâyla yapılanlar](#-yapay-zekâyla-da-yapılıyor) · [Basında](#-basında) · [Üretimde kullananlar](#-üretimde-kullananlar) · [OpenSKP ile yapılanlar](#-openskp-ile-yapılanlar) · [Belgeler](#-belgeler) · [Katkıda bulunma](#-katkıda-bulunma)
+[Hızlı başlangıç](#-hızlı-başlangıç) · [Özellikler](#-özellikler) · [Eklentiler](#-blender-freecad-ve-unreal-eklentileri) · [Özel iş](#-özel-iş-ve-ücretli-destek) · [Yapay zekâyla yapılanlar](#-yapay-zekâyla-da-yapılıyor) · [Yapay zekâ araçları için SAIE](https://openskp.com/saie/) · [Basında](#-basında) · [Üretimde kullananlar](#-üretimde-kullananlar) · [OpenSKP ile yapılanlar](#-openskp-ile-yapılanlar) · [Belgeler](#-belgeler) · [Katkıda bulunma](#-katkıda-bulunma)
 
 </div>
 
@@ -591,17 +603,13 @@ Yukarıdaki yazıcı bilerek genel amaçlı ve iyi belgelenmiş bir API'dir: `ad
 </tr>
 </table>
 
-**Bir MCP sunucusuyla koca bir bina.** [SAIE](https://github.com/iamahsanmehmood/saie), yapay zekâ araçlarına SketchUp modelleri için 93 araç sunar ve çevrimdışı `.skp` okuma ve yazma işlerini OpenSKP ile yapar. Bir yapay zekâ aracı, SAIE ile bu iki katlı villayı SketchUp olmadan, tek bir `.skp` dosyasında 1.201 yerleştirilmiş parçayla oluşturdu. [İki dakikalık filmi izleyin](https://github.com/iamahsanmehmood/saie#built-with-saie).
+**Bir MCP sunucusuyla koca bir bina.** [SAIE](https://github.com/iamahsanmehmood/saie), yapay zekâ araçlarına SketchUp modelleri için 97 araç sunar ve çevrimdışı `.skp` okuma ve yazma işlerini OpenSKP ile yapar. Bir yapay zekâ aracı, SAIE ile bu iki katlı villayı SketchUp olmadan, tek bir `.skp` dosyasında 1.201 yerleştirilmiş parçayla oluşturdu. [İki dakikalık filmi izleyin](https://github.com/iamahsanmehmood/saie#built-with-saie).
 
 <div align="center">
 <img src="docs/assets/ai-modeling/saie-villa-parts.gif" width="720" alt="Çatı, üst kat ve zemin kat olarak ayrılmış villa; odaları, merdivenleri ve mobilyalarıyla"/>
 </div>
 
-**Taranmış 25 çizimden koca bir ev.** Başka bir yapay zekâ aracı, Frank Lloyd Wright'ın Robie Evi'nin 1963 tarihli rölöve çizimlerini SAIE ile okudu, evi OpenSKP ile bir `.skp` dosyası olarak yazdı ve paftalarla karşılaştırarak ölçtü: ana kat planındaki kenarların %95'i, çizilmiş bir çizgiye en fazla 50 mm uzaklıkta. [Film, hikâye, model ve çizimler](https://openskp.com/blog/robie-house-from-25-drawings.html).
-
-<div align="center">
-<a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-house.jpg" width="720" alt="Bir yapay zekâ aracının taranmış çizimlerden oluşturduğu Robie Evi"/></a>
-</div>
+**Taranmış 25 çizimden koca bir ev.** Başka bir yapay zekâ aracı, Robie Evi'ni 1963 tarihli rölöve çizimlerinden oluşturdu ve sonucu paftalarla karşılaştırarak ölçtü. Ev, [bu sayfanın başında](#openskp) gösteriliyor; [film, hikâye, model ve çizimler](https://openskp.com/blog/robie-house-from-25-drawings.html) openskp.com adresinde.
 
 Yazının tamamı için [Yapay zekâyla üretilen modeller](docs/AI_MODELING.md) belgesine bakın: bunun neden işe yaradığı, başka örnekler (gerçek kod parçaları ve kesin bileşen/malzeme sayılarıyla), kendi yapay zekâ aracınızı bugün OpenSKP ile nasıl çalıştıracağınız ve katkıda bulunmak isteyenler için açık konular (görselleştirme/doğrulama geri bildirim döngüsü, daha fazla örnek model).
 
@@ -823,6 +831,8 @@ openskp purge my_model.skp --dry-run
 openskp purge my_model.skp my_model_purged.skp
 openskp purge my_model.skp my_model_purged.skp --json
 ```
+
+Python'da `openskp.purge_check("my_model.skp")`, bunun değip değmeyeceğini önceden söyler: yalnızca kullanılmayan tanımları ve bunların model verisindeki payını bildirir. Bu, deneme çalıştırmasından (`--dry-run`) daha hızlıdır.
 
 Nelerin kaldırılıp nelerin korunduğu (seçili malzemenin `30D6` kaydı, etkin etiketin sıfırlanması, sahnelerin etiket/klasör/stil bilgilerinin ve paylaşılan varlıkların korunması dahil), Python API alanları ve güncel sınırlamalar için **[docs/PURGE.md](docs/PURGE.md)** belgesine bakın.
 
