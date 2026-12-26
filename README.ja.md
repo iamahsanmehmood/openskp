@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 <a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="AI エージェントがスキャンした 25 枚の図面を整理して読み取り、ロビー邸を版を重ねながら組み立て、モデルを平面図に重ねる"/></a>
 </div>
 
-AI エージェントが、AI エージェント向けツール [SAIE](https://github.com/iamahsanmehmood/saie) を使ってフランク・ロイド・ライトのロビー邸の 1963 年の図面を読み取り、OpenSKP が `.skp` ファイルを書き出しました。主階平面図では、エッジの 95 % が図面の線から 50 mm 以内に収まっています。**[動画を見る（英語）](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[住宅を 3D で回してみる](https://openskp.com/viewer/?model=robie)** · **[測定方法（英語）](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+AI エージェントが、AI エージェント向けツール [SAIE](https://github.com/iamahsanmehmood/saie) を使ってフランク・ロイド・ライトのロビー邸の 1963 年の図面を読み取り、OpenSKP が `.skp` ファイルを書き出しました。その間、SketchUp は一度も開いていません。モデルの画像の作成も確認も、エージェントが自分で行いました。主階平面図では、エッジの 95 % が図面の線から 50 mm 以内に収まっています。**[動画を見る（英語）](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[住宅を 3D で回してみる](https://openskp.com/viewer/?model=robie)** · **[測定方法（英語）](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
 
 <sub>図面: Historic American Buildings Survey, Library of Congress.</sub>
 

@@ -48,7 +48,7 @@ https://github.com/user-attachments/assets/0f240ab2-31e0-4981-aa88-7525aa6175a6
 <a href="https://openskp.com/blog/robie-house-from-25-drawings.html"><img src="docs/assets/ai-modeling/robie-drawings-to-model.gif" width="760" alt="An AI agent sorts 25 scanned drawings, reads them, builds the Robie House version by version, and lays the model over the plan"/></a>
 </div>
 
-An AI agent read the 1963 drawings of Frank Lloyd Wright's Robie House with [SAIE](https://github.com/iamahsanmehmood/saie), our tool for AI agents, and OpenSKP wrote the `.skp` file. 95 % of the edges on the main floor plan lie within 50 mm of a drawn line. **[Watch the film](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Turn the house around in 3D](https://openskp.com/viewer/?model=robie)** · **[How it was measured](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
+An AI agent read the 1963 drawings of Frank Lloyd Wright's Robie House with [SAIE](https://github.com/iamahsanmehmood/saie), our tool for AI agents, and OpenSKP wrote the `.skp` file. SketchUp was closed the whole time: the agent also drew its own pictures of the model and checked it. 95 % of the edges on the main floor plan lie within 50 mm of a drawn line. **[Watch the film](https://openskp.com/blog/robie-house-from-25-drawings.html)** · **[Turn the house around in 3D](https://openskp.com/viewer/?model=robie)** · **[How it was measured](https://github.com/iamahsanmehmood/saie/blob/main/examples/robie-house/README.md)**
 
 <sub>Drawings: Historic American Buildings Survey, Library of Congress.</sub>
 
