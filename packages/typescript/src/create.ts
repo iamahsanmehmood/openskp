@@ -1189,7 +1189,11 @@ class ArchiveWriter {
     const slot = this.newOfKnownClass('CArcCurve', ARCCURVE_SCHEMA);
     this.preamble();
     this.pushBytes([0, p.numSegments, 0, 0, 0]);
-    const values = [...p.center, ...p.normal, ...p.xaxis, p.startAngle, p.endAngle, 0.0, p.radius, 0.0];
+    // The trailing three doubles are the arc's y axis, normal x xaxis.
+    const [nx, ny, nz] = p.normal;
+    const [xx, xy, xz] = p.xaxis;
+    const yaxis = [ny * xz - nz * xy, nz * xx - nx * xz, nx * xy - ny * xx];
+    const values = [...p.center, ...p.normal, ...p.xaxis, p.startAngle, p.endAngle, ...yaxis];
     for (const v of values) this.pushF64(v);
     return slot;
   }
