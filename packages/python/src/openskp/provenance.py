@@ -2764,13 +2764,10 @@ def _parse_classic_shadow_at(data: bytes, pos: int) -> Optional[Dict[str, Any]]:
             and -25.0 <= tz <= 25.0
         ):
             return None
-        north_angle, dx, dy = r.f64s(3)
-        if not (
-            math.isfinite(north_angle)
-            and math.isfinite(dx)
-            and math.isfinite(dy)
-            and abs((dx * dx + dy * dy) - 1.0) < 1e-3
-        ):
+        # North is one unit vector, (sin a, cos a, 0). Any direction is accepted: files
+        # scrubbed with openskp 1.11.0 or older hold (0, 0, 1).
+        nx, ny, nz = r.f64s(3)
+        if not abs(math.hypot(nx, ny, nz) - 1.0) < 1e-3:
             return None
         return {
             "offset": pos,
@@ -2806,7 +2803,7 @@ def _read_classic_shadow_info(data: bytes, ar: _Archive) -> Optional[Dict[str, A
 
     # Fallback scan in the document tail when root_stopped_early is True:
     # locate two consecutive UTF-16 strings (city, country) preceded by u32+u8
-    # and followed by valid (lon, lat, tz, north_angle, unit north vector).
+    # and followed by valid (lon, lat, tz, unit north vector).
     pos = ar.r.pos
     end = len(data) - 64
     while True:

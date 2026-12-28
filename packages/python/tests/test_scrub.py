@@ -9,6 +9,7 @@ import re
 import struct
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
@@ -23,6 +24,7 @@ from openskp import (
     provenance_report,
     scrub,
 )
+from openskp._blank_document import extract_classic_defaults
 from openskp._vff_writer.archive import _header_word_offset
 from openskp.scrub import (
     _compress_like_member,
@@ -36,6 +38,7 @@ from openskp.scrub import (
 )
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+CPP_FIXTURES = pathlib.Path(__file__).resolve().parents[2] / "cpp" / "tests" / "fixtures"
 PROV_2021 = FIXTURES / "provenance_traces_2021.skp"
 PROV_2017 = FIXTURES / "provenance_traces_2017.skp"
 PROV_CLS_STYLE_2021 = FIXTURES / "provenance_classifications_style_2021.skp"
@@ -307,6 +310,22 @@ def test_optional_categories_and_remove_all(
         "https://example.com/model-spec",
     }
     assert _scene_signature(out_all) == _scene_signature(fixture_path)
+
+
+@pytest.mark.parametrize("version", ["v6", "2017", "2020", "2021"])
+def test_location_scrub_resets_a_turned_north(version: str, tmp_path: pathlib.Path) -> None:
+    out = tmp_path / "scrubbed.skp"
+    res = scrub(CPP_FIXTURES / f"sdk_shadow_info_{version}.skp", out, remove=["location"])
+    assert "\u5317\u4eac" in [it.value.get("city") for it in res.removed if it.kind == "geolocation"]
+    assert provenance_report(out).geolocation == ()
+
+    if version == "2021":
+        model_dat = zipfile.ZipFile(out).read("model.dat")
+        at = model_dat.index(b"\x98\x65" + struct.pack("<I", 24))  # tag 9865, 24 bytes
+        north = struct.unpack_from("<3d", model_dat, at + 6)
+    else:
+        north = extract_classic_defaults(out.read_bytes()).north
+    assert north == (0.0, 1.0, 0.0)
 
 
 def test_vff_untouched_zip_entries_and_header_word_exact(tmp_path: pathlib.Path) -> None:
