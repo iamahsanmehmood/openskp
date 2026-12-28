@@ -850,6 +850,11 @@ OrderedAttributeDictList named_dicts(const std::map<std::string, AttributeDict>&
   return dicts;
 }
 
+OrderedAttributeDictList guide_dicts(const GuideOptions& options) {
+  return named_dicts(options.dictionaries, options.attributes, options.attribute_dict_name,
+                     options.attribute_dicts, options.ordered_attribute_dicts);
+}
+
 }  // namespace
 
 struct EdgeChainResult {
@@ -1014,6 +1019,15 @@ class ArchiveWriter {
     std::uint64_t p = entity_pid(entity_class, pid);
     auto enc = encode_pid(p);
     buf.insert(buf.end(), enc.begin(), enc.end());
+  }
+
+  // Guides follow the edge/face pattern: a real attribute container only when there is something
+  // to put in it.
+  void guide_preamble(const OrderedAttributeDictList& dicts) {
+    if (dicts.empty())
+      preamble();
+    else
+      preamble_with_real_attrs(std::nullopt, std::nullopt, dicts);
   }
 
   void drawbase(int mat = 0, int layer = 0, bool hidden = false, bool soft = false,
@@ -1315,8 +1329,9 @@ class ArchiveWriter {
                                const GuideOptions& options = {}) {
     auto [dx, dy, dz, start_param, end_param] =
         resolve_construction_line_params(point, point2, direction);
+    const OrderedAttributeDictList dicts = guide_dicts(options);
     new_of_known_class("CConstructionLine", kConstructionLineSchema);
-    preamble();
+    guide_preamble(dicts);
     drawbase(0, options.layer.value_or(0), options.hidden);
     for (double v : {point[0], point[1], point[2], dx, dy, dz, start_param, end_param})
       append_f64(buf, v);
@@ -1336,8 +1351,9 @@ class ArchiveWriter {
 
   void write_construction_point(Point3 position, const GuideOptions& options = {}) {
     validate_construction_point(position);
+    const OrderedAttributeDictList dicts = guide_dicts(options);
     new_of_known_class("CConstructionPoint", kConstructionPointSchema);
-    preamble();
+    guide_preamble(dicts);
     drawbase(0, options.layer.value_or(0), options.hidden);
     for (double v : {position[0], position[1], position[2], 0.0, 0.0, 0.0}) append_f64(buf, v);
     append_zeros(buf, 1);
@@ -1870,8 +1886,9 @@ class ArchiveWriter {
     if (!std::isfinite(dlen) || dlen == 0.0)
       throw SkpWriteError("add_construction_line: direction must be finite and nonzero");
     const Point3 dirv{direction[0] / dlen, direction[1] / dlen, direction[2] / dlen};
+    const OrderedAttributeDictList dicts = guide_dicts(options);
     new_of_known_class("CConstructionLine", kConstructionLineSchema);
-    preamble();
+    guide_preamble(dicts);
     drawbase(0, options.layer.value_or(0), options.hidden);
     for (double v :
          {point[0], point[1], point[2], dirv[0], dirv[1], dirv[2], start_param, end_param})
@@ -3521,6 +3538,7 @@ void SkpBuilder::add_construction_line(Point3 point, std::optional<Point3> point
                                        const GuideOptions& options) {
   detail::check_layer_handle(*this, options.layer);
   detail::ArchiveWriter::resolve_construction_line_params(point, point2, direction);
+  detail::guide_dicts(options);
   impl_->ensure_geometry_writer();
   impl_->geometry_writer->write_construction_line(point, point2, direction, options);
   impl_->new_entity_count += 1;
@@ -3530,6 +3548,7 @@ void SkpBuilder::add_construction_line(Point3 point, std::optional<Point3> point
 void SkpBuilder::add_construction_point(Point3 position, const GuideOptions& options) {
   detail::check_layer_handle(*this, options.layer);
   detail::ArchiveWriter::validate_construction_point(position);
+  detail::guide_dicts(options);
   impl_->ensure_geometry_writer();
   impl_->geometry_writer->write_construction_point(position, options);
   impl_->new_entity_count += 1;
@@ -3655,6 +3674,7 @@ void SkpBuilder::add_construction_line(Point3 point, Point3 direction, double st
     if (!std::isfinite(v)) throw SkpWriteError("construction line must be finite");
   if (!std::isfinite(dlen) || dlen == 0.0)
     throw SkpWriteError("add_construction_line: direction must be finite and nonzero");
+  detail::guide_dicts(options);
   impl_->ensure_geometry_writer();
   impl_->new_entity_count += impl_->geometry_writer->write_construction_line(
       point, direction, start_param, end_param, options);

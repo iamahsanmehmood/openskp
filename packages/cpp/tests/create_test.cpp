@@ -1561,6 +1561,126 @@ TEST(Create, GuideOptionsRoundTripHiddenFlagAndLayer) {
   EXPECT_TRUE(model.root().construction_lines[1].layer.empty());
 }
 
+namespace {
+
+OrderedAttributeDictList guide_test_dicts(const std::string& tag) {
+  return {{"MyPlugin",
+           {{"tag", tag},
+            {"count", std::int32_t{7}},
+            {"ratio", 1.25},
+            {"on", AttributeBool{true}},
+            {"list", AttributeArray{{std::int32_t{1}, std::string("two")}}}}},
+          {"Other", {{"name", std::string("\xE5\x8F\x82\xE8\x80\x83")}}}};
+}
+
+void expect_guide_test_dicts(const ParsedAttrDictionaries& dicts,
+                             const OrderedAttributeDictList& typed, const std::string& tag) {
+  ASSERT_EQ(dicts.size(), 2u);
+  const auto& own = dicts.at("MyPlugin");
+  ASSERT_EQ(own.size(), 5u);
+  EXPECT_EQ(own.at("tag").text, tag);
+  EXPECT_EQ(own.at("count").integer, 7);
+  EXPECT_DOUBLE_EQ(own.at("ratio").number, 1.25);
+  EXPECT_EQ(own.at("on").kind, ParsedAttribute::Kind::Boolean);
+  EXPECT_EQ(own.at("on").integer, 1);
+  ASSERT_EQ(own.at("list").array.size(), 2u);
+  EXPECT_EQ(own.at("list").array[1].text, "two");
+  EXPECT_EQ(dicts.at("Other").at("name").text, "\xE5\x8F\x82\xE8\x80\x83");
+  ASSERT_EQ(typed.size(), 2u);
+  EXPECT_EQ(typed[0].name, "MyPlugin");
+}
+
+template <typename Target>
+void add_attributed_guides(Target& target, int layer) {
+  GuideOptions options;
+  options.layer = layer;
+  options.hidden = true;
+  options.ordered_attribute_dicts = guide_test_dicts("point");
+  target.add_construction_point({1, 2, 3}, options);
+  options.ordered_attribute_dicts = guide_test_dicts("finite");
+  target.add_construction_line({0, 0, 0}, Point3{10, 0, 0}, std::nullopt, options);
+  options.ordered_attribute_dicts = guide_test_dicts("infinite");
+  target.add_construction_line({0, 0, 4}, std::nullopt, Point3{0, 0, 1}, options);
+  options.ordered_attribute_dicts = guide_test_dicts("ray");
+  target.add_construction_line({0, 5, 0}, Point3{0, 1, 0}, 0.0, 1e30, options);
+  target.add_construction_point({7, 8, 9});  // none, right after guides that carry some
+}
+
+void expect_attributed_guides(const Definition& defn) {
+  ASSERT_EQ(defn.construction_points.size(), 2u);
+  ASSERT_EQ(defn.construction_lines.size(), 3u);
+  const auto& point = defn.construction_points[0];
+  expect_guide_test_dicts(point.attribute_dictionaries, point.typed_attribute_dictionaries,
+                          "point");
+  EXPECT_TRUE(point.hidden);
+  EXPECT_EQ(point.layer, "Guides");
+  EXPECT_TRUE(defn.construction_points[1].attribute_dictionaries.empty());
+  EXPECT_TRUE(defn.construction_points[1].typed_attribute_dictionaries.empty());
+  EXPECT_NEAR(defn.construction_points[1].position[2], 9.0, 1e-9);
+  const char* tags[] = {"finite", "infinite", "ray"};
+  for (std::size_t i = 0; i < 3; ++i) {
+    const auto& line = defn.construction_lines[i];
+    expect_guide_test_dicts(line.attribute_dictionaries, line.typed_attribute_dictionaries,
+                            tags[i]);
+    EXPECT_TRUE(line.hidden);
+    EXPECT_EQ(line.layer, "Guides");
+  }
+  EXPECT_TRUE(defn.construction_lines[0].start && defn.construction_lines[0].end);
+  EXPECT_FALSE(defn.construction_lines[1].start || defn.construction_lines[1].end);
+  EXPECT_TRUE(defn.construction_lines[2].start && !defn.construction_lines[2].end);
+}
+
+}  // namespace
+
+TEST(Create, GuideAttributeDictionariesRoundTripAtRootAndInDefinitions) {
+  auto builder = create();
+  const int guides = builder->add_layer("Guides");
+  auto& def = builder->add_component_definition("Marker");
+  add_attributed_guides(def, guides);
+  def.close();
+  builder->add_instance(def);
+  add_attributed_guides(*builder, guides);
+  builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});
+
+  const SkpModel model = round_trip(*builder);
+  expect_attributed_guides(model.root());
+  EXPECT_EQ(model.root().faces.size(), 1u);
+  std::size_t markers = 0;
+  for (const auto& [id, d] : model.definitions) {
+    if (d.name != "Marker") continue;
+    ++markers;
+    expect_attributed_guides(d);
+  }
+  EXPECT_EQ(markers, 1u);
+}
+
+TEST(Create, GuideAttributesRejectConflictingInputsBeforeWriting) {
+  auto builder = create();
+  GuideOptions options;
+  options.attributes = {{"a", std::int32_t{1}}};
+  options.ordered_attribute_dicts = {{"Other", {{"b", std::int32_t{2}}}}};
+  EXPECT_THROW(builder->add_construction_point({1, 2, 3}, options), SkpWriteError);
+  EXPECT_THROW(builder->add_construction_line({0, 0, 0}, Point3{1, 0, 0}, std::nullopt, options),
+               SkpWriteError);
+  EXPECT_THROW(builder->add_construction_line({0, 0, 0}, Point3{1, 0, 0}, 0.0, 1e30, options),
+               SkpWriteError);
+  options.ordered_attribute_dicts.clear();
+  builder->add_construction_point({4, 5, 6}, options);
+  GuideOptions named;
+  named.dictionaries = {{"A", {{"k", std::int32_t{3}}}}, {"B", {{"k", std::int32_t{4}}}}};
+  builder->add_construction_point({7, 8, 9}, named);
+
+  const SkpModel model = round_trip(*builder);
+  ASSERT_EQ(model.root().construction_points.size(), 2u);
+  EXPECT_TRUE(model.root().construction_lines.empty());
+  const auto& both = model.root().construction_points[1].attribute_dictionaries;
+  EXPECT_EQ(both.at("A").at("k").integer, 3);
+  EXPECT_EQ(both.at("B").at("k").integer, 4);
+  EXPECT_EQ(
+      model.root().construction_points[0].attribute_dictionaries.at("attributes").at("a").integer,
+      1);
+}
+
 TEST(Create, GuideOptionsRejectAForeignLayerHandle) {
   auto builder = create();
   builder->add_face({{0, 0, 0}, {10, 0, 0}, {10, 10, 0}, {0, 10, 0}});

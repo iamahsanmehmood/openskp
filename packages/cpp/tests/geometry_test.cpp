@@ -405,6 +405,29 @@ TEST(Geometry, ReadsVffGuideHiddenFlagAndLayer) {
   EXPECT_EQ(builder.construction_lines[0].layer, "3");
 }
 
+TEST(Geometry, ReadsVffGuideAttributeDictionaries) {
+  using test::f64s;
+  // Same place as on edges and faces: 6842 > D007 > DC05, beside the display flags and layer.
+  const auto drawbase = [](const std::string& tag) {
+    const auto dicts = named_dict("MyPlugin", entry("tag", tlv("AD38", test::bytes(tag))));
+    return tlv("6842", tlv("D007", concat({tlv("DC05", dicts), tlv("D307", {0x07})})));
+  };
+  auto builder = geometry(concat({
+      tlv("9213", concat({tlv("6C42", concat({drawbase("point"), tlv("6D42", f64s({1, 2, 3}))})),
+                          tlv("6C42", tlv("6D42", f64s({4, 5, 6})))})),
+      tlv("9113",
+          tlv("6942", concat({drawbase("line"), tlv("6A42", f64s({0, 0, 0, 1, 0, 0, 0, 12}))}))),
+  }));
+  ASSERT_EQ(builder.construction_points.size(), 2u);
+  EXPECT_EQ(builder.construction_points[0].attribute_dictionaries.at("MyPlugin").at("tag").text,
+            "point");
+  EXPECT_TRUE(builder.construction_points[0].hidden);
+  EXPECT_TRUE(builder.construction_points[1].attribute_dictionaries.empty());
+  ASSERT_EQ(builder.construction_lines.size(), 1u);
+  EXPECT_EQ(builder.construction_lines[0].attribute_dictionaries.at("MyPlugin").at("tag").text,
+            "line");
+}
+
 TEST(Geometry, VffDefinitionAndInstanceGuidsUseCanonicalUuidOrder) {
   // SDK's decoded Shelf UUID vs the same 16 bytes stored by classic and VFF SKP.
   const ByteBuffer native{0xc5, 0xe9, 0x14, 0x16, 0x0b, 0x8c, 0x33, 0x40,
