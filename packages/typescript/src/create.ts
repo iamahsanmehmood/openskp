@@ -238,15 +238,32 @@ export interface AddSceneOptions extends SetCameraOptions {
   hiddenLayers?: Iterable<number>;
 }
 
-interface StoredScene {
-  name: string;
+interface StoredCamera {
   eye: Point3;
   target: Point3;
   up: Point3;
   perspective: boolean;
   fov: number;
   orthoHeight: number;
+}
+
+interface StoredScene extends StoredCamera {
+  name: string;
   hiddenLayers: number[];
+}
+
+/** Body of the `CCamera` record of a scene or of the model's start view. */
+function storedCameraBody(camera: StoredCamera): Uint8Array {
+  return packCameraBody({
+    eye: camera.eye,
+    target: camera.target,
+    up: camera.up,
+    clipNear: 1.0,
+    clipFar: 1000.0,
+    perspective: camera.perspective,
+    fov: camera.fov,
+    orthoHeight: camera.orthoHeight,
+  });
 }
 
 interface SceneBlock {
@@ -1463,18 +1480,7 @@ class ArchiveWriter {
       this.pushU32(PAGE_CAPTURE_ALL);
       this.pushU16(0x8000 | ccameraSlot);
       this.alloc();
-      this.pushBytes(
-        packCameraBody({
-          eye: scene.eye,
-          target: scene.target,
-          up: scene.up,
-          clipNear: 1.0,
-          clipFar: 1000.0,
-          perspective: scene.perspective,
-          fov: scene.fov,
-          orthoHeight: scene.orthoHeight,
-        })
-      );
+      this.pushBytes(storedCameraBody(scene));
       this.writeNull(); // no thumbnail CDib
       this.pushU8(0);
       this.pushBytes(rendering);
@@ -3008,6 +3014,7 @@ export class SkpBuilder {
   readonly layersByName = new Map<string, number>();
   private layerCount = 0;
   private scenes: StoredScene[] = [];
+  private modelCamera: StoredCamera | null = null;
 
   private definitionWriterInstance: ArchiveWriter | null = null;
   private definitionWriterStart: number | null = null;
@@ -3894,6 +3901,41 @@ export class SkpBuilder {
     if (unknown.length > 0) {
       throw new SkpWriteError(`hidden_layers has handles addLayer never returned: ${JSON.stringify(unknown)}`);
     }
+    this.scenes.push({ name, ...this.resolveCamera(eye, target, upArg, opts), hiddenLayers: hidden });
+  }
+
+  /**
+   * Set the model's start camera: the view the file opens with. Without this
+   * call the file keeps the blank document's view, which can leave a large
+   * model, or one far from the origin, out of sight. Same arguments and
+   * defaults as `setCamera` of `createVff()`; the last call wins. Scenes keep
+   * their own cameras.
+   */
+  setCamera(
+    eye: Point3,
+    target: Point3,
+    upOrOptions?: Point3 | SetCameraOptions,
+    maybeOptions?: SetCameraOptions
+  ): void {
+    let up: Point3 | undefined;
+    let opts: SetCameraOptions = {};
+    if (Array.isArray(upOrOptions)) {
+      up = upOrOptions as Point3;
+      opts = maybeOptions ?? {};
+    } else if (upOrOptions !== undefined) {
+      opts = upOrOptions as SetCameraOptions;
+      up = opts.up;
+    }
+    this.modelCamera = this.resolveCamera(eye, target, up, opts);
+  }
+
+  /** Check a camera and fill in its defaults, for `addScene` and `setCamera`. */
+  private resolveCamera(
+    eye: Point3,
+    target: Point3,
+    upArg: Point3 | undefined,
+    opts: SetCameraOptions
+  ): StoredCamera {
     const eyePt = toPoint3(eye);
     const targetPt = toPoint3(target);
     const fov = opts.fov !== undefined ? Number(opts.fov) : 35.0;
@@ -3924,16 +3966,7 @@ export class SkpBuilder {
     if (!(orthoHeight > 0)) {
       throw new SkpWriteError('scene ortho_height must be positive');
     }
-    this.scenes.push({
-      name,
-      eye: eyePt,
-      target: targetPt,
-      up: upPt,
-      perspective,
-      fov,
-      orthoHeight,
-      hiddenLayers: hidden,
-    });
+    return { eye: eyePt, target: targetPt, up: upPt, perspective, fov, orthoHeight };
   }
 
   private serializeScenes(
@@ -4012,6 +4045,15 @@ export class SkpBuilder {
     }
     if (this.documentOptions !== null) {
       patchDocumentPrefix(prefix, this.documentOptions, doc);
+    }
+    if (this.modelCamera !== null) {
+      const body = storedCameraBody(this.modelCamera);
+      if (body.length !== doc.cameraBodyLen) {
+        throw new SkpWriteError(
+          `packed camera body size (${body.length}) does not match the document (${doc.cameraBodyLen})`
+        );
+      }
+      for (let i = 0; i < body.length; i++) prefix[doc.cameraBodyOffset + i] = body[i];
     }
 
     const tail = Array.from(this.data.subarray(this.tailPos));

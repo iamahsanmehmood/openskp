@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { create, parseSkp, SkpWriteError, type Point3 } from '../src/index';
+import { create, createVff, parseSkp, SkpWriteError, type Point3 } from '../src/index';
+import { buildBlankV17 } from '../src/blank-document';
 
 const SQUARE: Point3[] = [
   [0, 0, 0],
@@ -116,5 +117,90 @@ describe('classic writer addScene', () => {
 
     b.addScene('Dup', [0, -100, 50], [0, 0, 0]);
     expect(() => b.addScene('Dup', [0, -200, 50], [0, 0, 0])).toThrow(SkpWriteError);
+  });
+});
+
+describe('classic writer setCamera', () => {
+  it('round-trips a perspective and a parallel start view', () => {
+    const b = create();
+    b.addFace(SQUARE);
+    b.setCamera([120, -80, 60], [10, 20, 5], { fov: 45 });
+    const perspective = parseSkp(b.toBytes()).camera!;
+    expect(perspective.eye).toEqual([120, -80, 60]);
+    expect(perspective.target).toEqual([10, 20, 5]);
+    expect(perspective.parallel).toBe(false);
+    expect(perspective.fov).toBeCloseTo(45, 9);
+
+    b.setCamera([50, 50, 500], [50, 50, 0], [0, 1, 0], { perspective: false, orthoHeight: 240 });
+    const parallel = parseSkp(b.toBytes()).camera!;
+    expect(parallel.eye).toEqual([50, 50, 500]);
+    expect(parallel.target).toEqual([50, 50, 0]);
+    expect(parallel.up).toEqual([0, 1, 0]);
+    expect(parallel.parallel).toBe(true);
+    expect(parallel.orthoHeight).toBeCloseTo(240, 9);
+  });
+
+  it('has the same defaults as setCamera of createVff()', () => {
+    const cameras = [create(), createVff()].map((b) => {
+      b.addFace(SQUARE);
+      b.setCamera([90, -120, 80], [10, 10, 0]);
+      return parseSkp(b.toBytes()).camera!;
+    });
+    const [classic, vff] = cameras;
+    expect(classic.eye).toEqual(vff.eye);
+    expect(classic.target).toEqual(vff.target);
+    for (let i = 0; i < 3; i++) expect(classic.up![i]).toBeCloseTo(vff.up![i], 9);
+    expect(classic.parallel).toBe(vff.parallel);
+    expect(classic.fov).toBeCloseTo(vff.fov!, 9);
+  });
+
+  it('leaves the scenes of the model as they are', () => {
+    const build = (withCamera: boolean) => {
+      const { b, roof, plan } = twoLayerModel();
+      b.addScene('Roof', [-200, -400, 150], [50, 50, 0], { hiddenLayers: [plan] });
+      b.addScene('Plan', [350, 50, 1000], [350, 50, 0], {
+        perspective: false,
+        orthoHeight: 150,
+        hiddenLayers: [roof],
+      });
+      if (withCamera) b.setCamera([900, -900, 700], [150, 50, 0], { fov: 20 });
+      return parseSkp(b.toBytes());
+    };
+    const model = build(true);
+    expect(model.pages).toEqual(build(false).pages);
+    expect(model.camera!.eye).toEqual([900, -900, 700]);
+    expect(model.camera!.fov).toBeCloseTo(20, 9);
+  });
+
+  it('changes only the bytes of the camera record, and none without the call', () => {
+    const doc = buildBlankV17();
+    const build = (withCamera: boolean) => {
+      const b = create();
+      b.setGuid('00112233445566778899aabbccddeeff');
+      b.addFace(SQUARE);
+      if (withCamera) b.setCamera([120, -80, 60], [10, 20, 5]);
+      return Buffer.from(b.toBytes());
+    };
+    const start = doc.cameraBodyOffset;
+    const end = start + doc.cameraBodyLen;
+    const plain = build(false);
+    const changed = build(true);
+    expect(plain.subarray(start, end).equals(Buffer.from(doc.data.subarray(start, end)))).toBe(true);
+    expect(changed.length).toBe(plain.length);
+    expect(changed.subarray(start, end).equals(plain.subarray(start, end))).toBe(false);
+    expect(changed.subarray(0, start).equals(plain.subarray(0, start))).toBe(true);
+    expect(changed.subarray(end).equals(plain.subarray(end))).toBe(true);
+  });
+
+  it('rejects invalid cameras and keeps the last valid one', () => {
+    const b = create();
+    b.addFace(SQUARE);
+    b.setCamera([0, -100, 50], [0, 0, 0]);
+    expect(() => b.setCamera([1, 2, 3], [1, 2, 3])).toThrow(SkpWriteError);
+    expect(() => b.setCamera([Number.NaN, 0, 0], [0, 0, 0])).toThrow(SkpWriteError);
+    expect(() => b.setCamera([0, 0, 100], [0, 0, 0], [0, 0, 1])).toThrow(SkpWriteError);
+    expect(() => b.setCamera([0, -100, 50], [0, 0, 0], { fov: 180 })).toThrow(SkpWriteError);
+    expect(() => b.setCamera([0, -100, 50], [0, 0, 0], { orthoHeight: 0 })).toThrow(SkpWriteError);
+    expect(parseSkp(b.toBytes()).camera!.eye).toEqual([0, -100, 50]);
   });
 });
