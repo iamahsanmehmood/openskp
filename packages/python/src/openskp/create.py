@@ -1156,17 +1156,16 @@ class _ArchiveWriter:
         truth: found by creating full circles and partial arcs via the
         SDK's own ``SUGeometryInputAddArcCurve`` and reading back the
         resulting bytes - a full circle has ``start_angle=0``,
-        ``end_angle=2*pi``. Two of the 14 stored values (ground truth
-        offsets 11 and 13, interleaved with the fields above) were 0 in
-        every sample tested and are written as 0 here too; their meaning
-        hasn't been reverse-engineered.
+        ``end_angle=2*pi``. The last three of the 14 stored values are the
+        arc's y axis, ``normal x xaxis``: ``(0, radius, 0)`` only for an
+        arc in the XY plane whose x axis is +X.
         """
         if not (0 <= num_segments <= 0xFF):
             raise SkpWriteError(f"num_segments must be between 0 and 255, got {num_segments}")
         slot = self._new_of_known_class("CArcCurve", schema=_ARCCURVE_SCHEMA)
         self._preamble()
         self.buf += bytes([0, num_segments]) + bytes(3)
-        for v in (*center, *normal, *xaxis, start_angle, end_angle, 0.0, radius, 0.0):
+        for v in (*center, *normal, *xaxis, start_angle, end_angle, *_cross(normal, xaxis)):
             self.buf += _f64(v)
         return slot
 

@@ -2566,6 +2566,26 @@ class TestCurvedEdges:
         assert (90.0, 50.0, 0.0) in coords
         assert (50.0, 90.0, 0.0) in coords
 
+    @pytest.mark.parametrize("normal", [(0.0, 0.0, 1.0), (0.0, 0.0, -1.0), (0.0, -1.0, 0.0), (1.0, 2.0, 3.0)])
+    @pytest.mark.parametrize("shape", ["arc", "circle"])
+    def test_arc_y_axis_is_normal_cross_x_axis(self, tmp_path, shape, normal):
+        # (0, radius, 0) was stored whatever the direction (#1008).
+        builder = create()
+        if shape == "arc":
+            builder.add_arc((0.0, 0.0, 0.0), normal, radius=10.0, start_angle=0.0, end_angle=1.0)
+        else:
+            builder.add_circle((0.0, 0.0, 0.0), normal, radius=10.0)
+        out = tmp_path / "arc_y_axis.skp"
+        builder.save(str(out))
+        (arc,) = SkpFile.open(str(out)).parse().root.arcs.values()
+        n, x = arc.normal, arc.x_axis
+        assert arc.y_axis == pytest.approx((
+            n[1] * x[2] - n[2] * x[1],
+            n[2] * x[0] - n[0] * x[2],
+            n[0] * x[1] - n[1] * x[0],
+        ))
+        assert math.hypot(*arc.y_axis) == pytest.approx(10.0)
+
     def test_add_arc_rejects_equal_angles(self):
         builder = create()
         with pytest.raises(SkpWriteError, match="must differ"):
