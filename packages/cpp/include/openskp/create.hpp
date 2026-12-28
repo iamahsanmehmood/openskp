@@ -107,6 +107,14 @@ struct GuideOptions {
   std::optional<int> layer;
   /// Hides the guide itself (SketchUp's "Hide" on this specific guide).
   bool hidden = false;
+  /// Custom key/value metadata attached to this guide, under a dictionary named
+  /// `attribute_dict_name`.
+  AttributeDict attributes;
+  std::string attribute_dict_name = "attributes";
+  /// Named dictionaries; when nonempty, take precedence over attributes.
+  std::map<std::string, AttributeDict> dictionaries;
+  AttributeDictList attribute_dicts;
+  OrderedAttributeDictList ordered_attribute_dicts;
 };
 
 /// Drawing properties for linear dimensions.

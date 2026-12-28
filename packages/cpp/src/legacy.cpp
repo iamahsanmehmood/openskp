@@ -1179,7 +1179,7 @@ struct Archive {
       entity_ref();
       entity_ref();
     } else if (n == "CConstructionLine") {
-      preamble(v.get());
+      v->attrs = preamble(v.get());
       v->k = "constructionline";
       draw(*v);
       if (ver < kFirstV4) {
@@ -1247,7 +1247,7 @@ struct Archive {
         r.raw(*cline_tail);
       }
     } else if (n == "CConstructionPoint") {
-      preamble(v.get());
+      v->attrs = preamble(v.get());
       v->k = "constructionpoint";
       draw(*v);
       auto pos = r.f64s(3);
@@ -2551,6 +2551,9 @@ void fill(GeometryBuilder& b,
       if (v->layer) cl.layer = std::to_string(v->layer);
       cl.persistent_id = v->native_pid;
       cl.hidden = v->hidden != 0;
+      cl.attribute_dictionaries = extract_legacy_attribute_dictionaries(v->attrs, slots);
+      cl.typed_attribute_dictionaries =
+          extract_legacy_typed_attribute_dictionaries(v->attrs, slots);
       b.construction_lines.push_back(std::move(cl));
     } else if (v->k == "constructionpoint") {
       ConstructionPoint cp;
@@ -2558,6 +2561,9 @@ void fill(GeometryBuilder& b,
       if (v->layer) cp.layer = std::to_string(v->layer);
       cp.persistent_id = v->native_pid;
       cp.hidden = v->hidden != 0;
+      cp.attribute_dictionaries = extract_legacy_attribute_dictionaries(v->attrs, slots);
+      cp.typed_attribute_dictionaries =
+          extract_legacy_typed_attribute_dictionaries(v->attrs, slots);
       b.construction_points.push_back(std::move(cp));
     }
   }

@@ -710,6 +710,12 @@ struct ConstructionLine {
   bool hidden{};
   /// Native persistent ID; zero when absent. Legacy archive slots are not persistent IDs.
   std::uint64_t persistent_id{};
+  /// Every custom attribute dictionary attached to the guide, keyed by name, with values keeping
+  /// their real type.
+  ParsedAttrDictionaries attribute_dictionaries;
+  /// The same dictionaries in file order with writer-ready values. Classic files only, like the
+  /// other entities' typed dictionaries.
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 /// A construction/guide point (SketchUp's Construction Point tool).
@@ -733,6 +739,12 @@ struct ConstructionPoint {
   bool hidden{};
   /// Native persistent ID; zero when absent. Legacy archive slots are not persistent IDs.
   std::uint64_t persistent_id{};
+  /// Every custom attribute dictionary attached to the guide, keyed by name, with values keeping
+  /// their real type.
+  ParsedAttrDictionaries attribute_dictionaries;
+  /// The same dictionaries in file order with writer-ready values. Classic files only, like the
+  /// other entities' typed dictionaries.
+  OrderedAttributeDictList typed_attribute_dictionaries;
 };
 
 /// Bits of `Page::capture_flags`, named after SketchUp's public Ruby API
