@@ -449,6 +449,7 @@ fn replays_guide_hidden_flag_and_layer() {
                 &GuideOptions {
                     layer: None,
                     hidden: true,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -460,6 +461,7 @@ fn replays_guide_hidden_flag_and_layer() {
                 &GuideOptions {
                     layer: Some(guides),
                     hidden: true,
+                    ..Default::default()
                 },
             )
             .unwrap();

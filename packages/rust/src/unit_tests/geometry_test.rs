@@ -533,6 +533,53 @@ fn reads_vff_guide_hidden_flag_and_layer() {
     assert_eq!(lines[0].layer, "3");
 }
 
+// Ported from the C++ geometry_test.cpp (openskp#1009).
+#[test]
+fn reads_vff_guide_attribute_dictionaries() {
+    // Same place as on edges and faces: 6842 > D007 > DC05, beside the display
+    // flags and layer.
+    let drawbase = |tag: &str| {
+        let dicts = named_dict("MyPlugin", &entry("tag", &tlv("AD38", &bytes(tag))));
+        tlv(
+            "6842",
+            &tlv(
+                "D007",
+                &concat(&[&tlv("DC05", &dicts), &tlv("D307", &[0x07])]),
+            ),
+        )
+    };
+    let builder = geometry(&concat(&[
+        &tlv(
+            "9213",
+            &concat(&[
+                &tlv(
+                    "6C42",
+                    &concat(&[&drawbase("point"), &tlv("6D42", &f64s(&[1.0, 2.0, 3.0]))]),
+                ),
+                &tlv("6C42", &tlv("6D42", &f64s(&[4.0, 5.0, 6.0]))),
+            ]),
+        ),
+        &tlv(
+            "9113",
+            &tlv(
+                "6942",
+                &concat(&[
+                    &drawbase("line"),
+                    &tlv("6A42", &f64s(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 12.0])),
+                ]),
+            ),
+        ),
+    ]));
+    let points = &builder.construction_points;
+    assert_eq!(points.len(), 2);
+    assert_eq!(points[0].attribute_dictionaries["MyPlugin"]["tag"], "point");
+    assert!(points[0].hidden);
+    assert!(points[1].attribute_dictionaries.is_empty());
+    let lines = &builder.construction_lines;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].attribute_dictionaries["MyPlugin"]["tag"], "line");
+}
+
 // A varint wider than 64 bits is an error, not a silent truncation.
 #[test]
 fn oversized_entity_id_is_an_error() {

@@ -242,12 +242,32 @@ fn patch_document_prefix(prefix: &mut [u8], doc: &BlankDocument, options: &Docum
 
 /// Options for `add_construction_line` / `add_construction_point` on [`SkpBuilder`] and
 /// [`ComponentDefinitionBuilder`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GuideOptions {
     /// Layer handle (from `add_layer`); `None` = default (Layer0).
     pub layer: Option<i32>,
     /// Hides the guide itself (SketchUp's "Hide" on this specific guide).
     pub hidden: bool,
+    /// Custom metadata, written under a dictionary named `attribute_dict_name`.
+    pub attributes: AttributeDict,
+    pub attribute_dict_name: String,
+    /// Several named dictionaries, in this order (instead of `attributes`).
+    pub attribute_dicts: Vec<(String, AttributeDict)>,
+    /// Like `attribute_dicts`, but the entries of each dictionary keep their order too.
+    pub ordered_attribute_dicts: OrderedAttributeDictList,
+}
+
+impl Default for GuideOptions {
+    fn default() -> Self {
+        GuideOptions {
+            layer: None,
+            hidden: false,
+            attributes: AttributeDict::new(),
+            attribute_dict_name: DEFAULT_ATTRIBUTE_DICT_NAME.to_owned(),
+            attribute_dicts: Vec::new(),
+            ordered_attribute_dicts: Vec::new(),
+        }
+    }
 }
 
 /// Drawing properties for linear dimensions.
@@ -2270,8 +2290,8 @@ impl SkpBuilder {
 
     /// Add a construction (guide) line through `point`: pass exactly one of `point2` (a bounded
     /// segment, like `Entities#add_cline(p1, p2)`) or `direction` (unbounded, like
-    /// `Entities#add_cline(point, vector)`). `options` places the guide on a layer and/or hides
-    /// it.
+    /// `Entities#add_cline(point, vector)`). `options` places the guide on a layer, hides
+    /// it and attaches attribute dictionaries.
     pub fn add_construction_line(
         &mut self,
         point: Point3,
@@ -2288,15 +2308,22 @@ impl SkpBuilder {
         }
         self.check_layer_handle(options.layer)?;
         ArchiveWriter::resolve_construction_line(point, point2, direction)?;
+        let dicts = resolve_attribute_dicts(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
-        writer.write_construction_line(point, point2, direction, options)?;
+        writer.write_construction_line(point, point2, direction, options, &dicts)?;
         self.new_entity_count += 1;
         self.face_count += 1;
         Ok(())
     }
 
-    /// Add a construction (guide) point. `options` places the guide on a layer and/or hides it.
+    /// Add a construction (guide) point. `options` places the guide on a layer, hides it
+    /// and attaches attribute dictionaries.
     pub fn add_construction_point(
         &mut self,
         position: Point3,
@@ -2304,9 +2331,15 @@ impl SkpBuilder {
     ) -> Result<(), SkpWriteError> {
         check_finite_point(position, "construction point")?;
         self.check_layer_handle(options.layer)?;
+        let dicts = resolve_attribute_dicts(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
-        writer.write_construction_point(position, options);
+        writer.write_construction_point(position, options, &dicts)?;
         self.new_entity_count += 1;
         self.face_count += 1;
         Ok(())
@@ -2908,8 +2941,14 @@ impl ComponentDefinitionBuilder<'_> {
         }
         self.check_writable("construction lines")?;
         self.skp.check_layer_handle(options.layer)?;
+        let dicts = resolve_attribute_dicts(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         let (writer, def) = self.parts();
-        writer.write_construction_line(point, point2, direction, options)?;
+        writer.write_construction_line(point, point2, direction, options, &dicts)?;
         def.new_entity_count += 1;
         Ok(())
     }
@@ -2924,8 +2963,14 @@ impl ComponentDefinitionBuilder<'_> {
         check_finite_point(position, "construction point")?;
         self.check_writable("construction points")?;
         self.skp.check_layer_handle(options.layer)?;
+        let dicts = resolve_attribute_dicts(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         let (writer, def) = self.parts();
-        writer.write_construction_point(position, options);
+        writer.write_construction_point(position, options, &dicts)?;
         def.new_entity_count += 1;
         Ok(())
     }

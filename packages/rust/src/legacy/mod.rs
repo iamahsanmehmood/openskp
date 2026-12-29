@@ -939,6 +939,11 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                     end: v.spatial().end,
                     layer: guide_layer(v.layer()),
                     hidden: v.hidden() != 0,
+                    attribute_dictionaries: extract_legacy_attribute_dictionaries(v.attrs(), slots),
+                    typed_attribute_dictionaries: extract_legacy_typed_attribute_dictionaries(
+                        v.attrs(),
+                        slots,
+                    ),
                 });
             }
             LegacyKind::ConstructionPoint => {
@@ -946,6 +951,11 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                     position: v.xyz(),
                     layer: guide_layer(v.layer()),
                     hidden: v.hidden() != 0,
+                    attribute_dictionaries: extract_legacy_attribute_dictionaries(v.attrs(), slots),
+                    typed_attribute_dictionaries: extract_legacy_typed_attribute_dictionaries(
+                        v.attrs(),
+                        slots,
+                    ),
                 });
             }
             _ => {}

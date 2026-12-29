@@ -14,8 +14,8 @@ use std::f64::consts::PI;
 use openskp::create::{
     create, ArcOptions, AttributeDict, AttributeValue, CircleOptions, DefinitionOptions,
     DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
-    InstanceOptions, LayerOptions, Point3, PolylineOptions, SkpBuilder, SkpWriteError,
-    UvCorrespondence, DEFAULT_DIMENSION_OFFSET, DEFAULT_TEXT_LEADER,
+    InstanceOptions, LayerOptions, OrderedAttributeDict, Point3, PolylineOptions, SkpBuilder,
+    SkpWriteError, UvCorrespondence, DEFAULT_DIMENSION_OFFSET, DEFAULT_TEXT_LEADER,
 };
 
 const PNG: &str = "tests/fixtures/create_reference/fake.png";
@@ -964,6 +964,7 @@ fn guide_options() {
             let hidden = GuideOptions {
                 layer: None,
                 hidden: true,
+                ..Default::default()
             };
             let mut d = b.add_component_definition("GuideDef", &DefinitionOptions::default())?;
             d.add_face(&sq(5.0, 0.0), &FaceOptions::default())?;
@@ -972,6 +973,7 @@ fn guide_options() {
                 &GuideOptions {
                     layer: Some(guides),
                     hidden: true,
+                    ..Default::default()
                 },
             )?;
             d.add_construction_line([0.0; 3], Some([5.0, 0.0, 0.0]), None, &hidden)?;
@@ -984,6 +986,7 @@ fn guide_options() {
                 &GuideOptions {
                     layer: Some(guides),
                     hidden: false,
+                    ..Default::default()
                 },
             )?;
             b.add_construction_line(
@@ -993,6 +996,7 @@ fn guide_options() {
                 &GuideOptions {
                     layer: Some(guides),
                     hidden: true,
+                    ..Default::default()
                 },
             )?;
             b.add_construction_line(
@@ -1001,6 +1005,58 @@ fn guide_options() {
                 Some([0.0, 0.0, 1.0]),
                 &GuideOptions::default(),
             )
+        },
+        false,
+    );
+}
+
+#[test]
+fn guide_attributes() {
+    check(
+        "guide_attributes",
+        |b| {
+            let guides = b.add_layer("Guides", &LayerOptions::default())?;
+            let tagged = |tag: &str| GuideOptions {
+                layer: Some(guides),
+                hidden: true,
+                ordered_attribute_dicts: vec![
+                    OrderedAttributeDict {
+                        name: "MyPlugin".to_owned(),
+                        entries: vec![
+                            ("tag".to_owned(), tag.into()),
+                            ("count".to_owned(), 7.into()),
+                            ("ratio".to_owned(), 1.25.into()),
+                            ("on".to_owned(), true.into()),
+                        ],
+                    },
+                    OrderedAttributeDict {
+                        name: "Other".to_owned(),
+                        entries: vec![("name".to_owned(), "\u{53c2}\u{8003}".into())],
+                    },
+                ],
+                ..Default::default()
+            };
+            let plain = GuideOptions {
+                attributes: attrs(&[("a", 1.into())]),
+                ..Default::default()
+            };
+            let mut d = b.add_component_definition("GuideDef", &DefinitionOptions::default())?;
+            d.add_face(&sq(5.0, 0.0), &FaceOptions::default())?;
+            d.add_construction_point([1.0, 1.0, 1.0], &tagged("def point"))?;
+            d.add_construction_line([0.0; 3], Some([5.0, 0.0, 0.0]), None, &tagged("def line"))?;
+            let d = d.close()?;
+            b.add_instance(d, &InstanceOptions::default())?;
+            b.add_construction_point([1.0, 2.0, 3.0], &tagged("point"))?;
+            b.add_construction_line([0.0; 3], Some([10.0, 0.0, 0.0]), None, &tagged("finite"))?;
+            b.add_construction_line(
+                [0.0, 0.0, 4.0],
+                None,
+                Some([0.0, 0.0, 1.0]),
+                &tagged("infinite"),
+            )?;
+            b.add_construction_point([4.0, 5.0, 6.0], &plain)?;
+            b.add_construction_point([7.0, 8.0, 9.0], &GuideOptions::default())?;
+            b.add_face(&sq(10.0, 0.0), &FaceOptions::default())
         },
         false,
     );

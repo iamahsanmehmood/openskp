@@ -881,6 +881,7 @@ fn build4(seed: Option<u32>) -> Vec<u8> {
         &GuideOptions {
             layer: Some(dim_tag),
             hidden: true,
+            ..Default::default()
         },
     )
     .unwrap();

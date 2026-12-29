@@ -983,7 +983,7 @@ impl<'a> Archive<'a> {
             }
             "CConstructionLine" => self.read_construction_line(v)?,
             "CConstructionPoint" => {
-                self.preamble()?;
+                v.attrs = self.preamble()?;
                 v.k = LegacyKind::ConstructionPoint;
                 self.draw(v)?;
                 v.xyz = self.r.vec3()?;
@@ -1240,7 +1240,7 @@ impl<'a> Archive<'a> {
 
     #[inline(never)]
     fn read_construction_line(&mut self, v: &mut LegacyRich) -> Result<()> {
-        self.preamble()?;
+        v.attrs = self.preamble()?;
         v.k = LegacyKind::ConstructionLine;
         self.draw(v)?;
         if self.ver < FIRST_V4 {

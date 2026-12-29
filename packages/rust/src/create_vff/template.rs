@@ -2589,7 +2589,9 @@ impl EntityEditor {
         end_param: f64,
         layer: Option<i32>,
         hidden: bool,
+        attributes: &[OrderedAttributeDict],
     ) -> Result<u32, SkpWriteError> {
+        let attributes = attribute_container(attributes, None)?;
         let id = template.alloc_id();
         let item = Record::container(
             T_GUIDE_LINE,
@@ -2601,7 +2603,7 @@ impl EntityEditor {
                         None,
                         layer,
                         0x06 | u8::from(hidden),
-                        None,
+                        attributes,
                     )],
                 ),
                 Record::leaf(
@@ -2631,7 +2633,9 @@ impl EntityEditor {
         position: Point3,
         layer: Option<i32>,
         hidden: bool,
+        attributes: &[OrderedAttributeDict],
     ) -> Result<u32, SkpWriteError> {
+        let attributes = attribute_container(attributes, None)?;
         let id = template.alloc_id();
         let item = Record::container(
             T_GUIDE_POINT,
@@ -2643,7 +2647,7 @@ impl EntityEditor {
                         None,
                         layer,
                         0x06 | u8::from(hidden),
-                        None,
+                        attributes,
                     )],
                 ),
                 Record::leaf(T_GUIDE_POSITION, f64s(&position)),

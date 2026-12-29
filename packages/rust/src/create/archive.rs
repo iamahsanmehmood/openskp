@@ -697,6 +697,16 @@ impl ArchiveWriter {
         self.buf.extend_from_slice(&b);
     }
 
+    /// A guide's preamble: a real attribute container only when there is something to put in it.
+    fn guide_preamble(&mut self, dicts: &[OrderedAttributeDict]) -> Result<(), SkpWriteError> {
+        if dicts.is_empty() {
+            self.preamble(None, false);
+            Ok(())
+        } else {
+            self.preamble_with_real_attrs(None, None, dicts, None)
+        }
+    }
+
     /// A guide's drawbase: default material, the guide's layer and hidden flag.
     fn guide_drawbase(&mut self, options: &GuideOptions) {
         self.drawbase(
@@ -1033,11 +1043,12 @@ impl ArchiveWriter {
         point2: Option<Point3>,
         direction: Option<Point3>,
         options: &GuideOptions,
+        dicts: &[OrderedAttributeDict],
     ) -> Result<(), SkpWriteError> {
         let (dir, start_param, end_param) =
             Self::resolve_construction_line(point, point2, direction)?;
         self.new_of_known_class("CConstructionLine", CONSTRUCTION_LINE_SCHEMA);
-        self.preamble(None, false);
+        self.guide_preamble(dicts)?;
         self.guide_drawbase(options);
         for v in [
             point[0],
@@ -1057,14 +1068,20 @@ impl ArchiveWriter {
 
     /// A construction point. A second, always-zero 3-double block and a trailing zero byte follow
     /// the position - reserved, written as zero to match every real sample.
-    pub fn write_construction_point(&mut self, position: Point3, options: &GuideOptions) {
+    pub fn write_construction_point(
+        &mut self,
+        position: Point3,
+        options: &GuideOptions,
+        dicts: &[OrderedAttributeDict],
+    ) -> Result<(), SkpWriteError> {
         self.new_of_known_class("CConstructionPoint", CONSTRUCTION_POINT_SCHEMA);
-        self.preamble(None, false);
+        self.guide_preamble(dicts)?;
         self.guide_drawbase(options);
         for v in [position[0], position[1], position[2], 0.0, 0.0, 0.0] {
             self.buf.put_f64(v);
         }
         self.buf.put_zeros(1);
+        Ok(())
     }
 
     pub(super) fn prepare_section_plane(
