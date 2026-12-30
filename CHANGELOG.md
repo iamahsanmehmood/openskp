@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — .NET and Dart: the classic writer stores the right y axis for arcs (#1008)
+
+- `AddArc`/`AddCircle` (.NET) and `addArc`/`addCircle` (Dart) wrote `(0, radius, 0)` as the arc's y axis whatever its direction; it is now `normal x xAxis`, as in TypeScript.
+
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
-- `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Not yet ported to Python, .NET and Dart; C++ and Rust were already right.
+- `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Not yet ported to Python; C++ and Rust were already right.
 
 ### Added — C++: attribute dictionaries on guide points and guide lines
 

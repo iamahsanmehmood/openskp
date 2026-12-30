@@ -1754,9 +1754,9 @@ namespace OpenSkp
         /// 0-angle reference direction (a unit vector times radius, in the
         /// plane perpendicular to normal) - startAngle/endAngle (radians)
         /// are offsets from it, not the direction to the start point
-        /// itself. Two of the 14 stored values (ground truth offsets 11
-        /// and 13) were 0 in every sample tested and are written as 0
-        /// here too; their meaning hasn't been reverse-engineered.</summary>
+        /// itself. The last three of the 14 stored values are the arc's y
+        /// axis, normal x xAxis (the 90-degree direction, also of length
+        /// radius).</summary>
         internal int WriteArcCurve(
             (double X, double Y, double Z) center, (double X, double Y, double Z) normal, (double X, double Y, double Z) xAxis,
             double startAngle, double endAngle, double radius, int numSegments)
@@ -1773,7 +1773,10 @@ namespace OpenSkp
             foreach (var v in new[]
             {
                 center.X, center.Y, center.Z, normal.X, normal.Y, normal.Z, xAxis.X, xAxis.Y, xAxis.Z,
-                startAngle, endAngle, 0.0, radius, 0.0,
+                startAngle, endAngle,
+                normal.Y * xAxis.Z - normal.Z * xAxis.Y,
+                normal.Z * xAxis.X - normal.X * xAxis.Z,
+                normal.X * xAxis.Y - normal.Y * xAxis.X,
             })
             {
                 AddF64(v);

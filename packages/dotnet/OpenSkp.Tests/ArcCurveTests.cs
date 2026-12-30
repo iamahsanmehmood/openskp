@@ -99,5 +99,29 @@ namespace OpenSkp.Tests
             }
             Assert.Equal(368, total);
         }
+
+        /// <summary>The classic writer stored (0, radius, 0) as the y axis of every arc, which is
+        /// only right for an arc in the XY plane whose x axis is +X (openskp#1008).</summary>
+        [Theory]
+        [InlineData(0, 0, 1)]
+        [InlineData(0, 0, -1)]
+        [InlineData(0, -1, 0)]
+        [InlineData(1, 2, 3)]
+        public void ClassicWriterStoresNormalCrossXAxisAsTheYAxis(double nx, double ny, double nz)
+        {
+            var builder = SkpCreate.NewFile();
+            builder.AddArc((0, 0, 0), (nx, ny, nz), 10, 0, 1);
+            builder.AddCircle((50, 0, 0), (nx, ny, nz), 10);
+            var arcs = SkpFile.Parse(builder.ToBytes()).Root.Arcs.Values.ToArray();
+            Assert.Equal(2, arcs.Length);
+            foreach (var a in arcs)
+            {
+                var (n, x, y) = (a.Normal, a.XAxis, a.YAxis);
+                Assert.Equal(n.Y * x.Z - n.Z * x.Y, y.X, 9);
+                Assert.Equal(n.Z * x.X - n.X * x.Z, y.Y, 9);
+                Assert.Equal(n.X * x.Y - n.Y * x.X, y.Z, 9);
+                Assert.Equal(10.0, Math.Sqrt(y.X * y.X + y.Y * y.Y + y.Z * y.Z), 9);
+            }
+        }
     }
 }

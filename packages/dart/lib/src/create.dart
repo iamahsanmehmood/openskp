@@ -1337,10 +1337,9 @@ class _ArchiveWriter {
   ///
   /// [xaxis] is the arc's own fixed 0-angle reference direction (a unit
   /// vector times radius, in the plane perpendicular to [normal]) -
-  /// [startAngle]/[endAngle] (radians) are offsets from it. Two of the 14
-  /// stored values (ground truth offsets 11 and 13) were 0 in every sample
-  /// tested and are written as 0 here too; their meaning hasn't been
-  /// reverse-engineered.
+  /// [startAngle]/[endAngle] (radians) are offsets from it. The last three of
+  /// the 14 stored values are the arc's y axis, `normal x xaxis` (the
+  /// 90-degree direction, also of length radius).
   int writeArcCurve(
     Point3 center,
     Point3 normal,
@@ -1360,7 +1359,10 @@ class _ArchiveWriter {
       center.$1, center.$2, center.$3,
       normal.$1, normal.$2, normal.$3,
       xaxis.$1, xaxis.$2, xaxis.$3,
-      startAngle, endAngle, 0.0, radius, 0.0,
+      startAngle, endAngle,
+      normal.$2 * xaxis.$3 - normal.$3 * xaxis.$2,
+      normal.$3 * xaxis.$1 - normal.$1 * xaxis.$3,
+      normal.$1 * xaxis.$2 - normal.$2 * xaxis.$1,
     ]) {
       buf.addAll(_f64(v));
     }
