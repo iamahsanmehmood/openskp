@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — TypeScript: `purgeCheck` / `purgeCheckFile` tells quickly whether purging a file is worth it (#999)
+
+- `purgeCheck(input)` (browser and Node.js) and `purgeCheckFile(srcPath)` (Node.js) return a `PurgeCheck` with `inputPath`, `modelDataBytes`, `definitions`, `unusedDefinitions`, `unusedDefinitionBytes`, `unusedShare`, `worthPurging(minShare)`, and `toJSON()`. They find the same unused definitions as `purge(input, { dryRun: true })`, scanning only definition references and skipping materials, tags, styles, and thumbnails.
+- 2021+ VFF files only, matching Python's `purge_check` (#994).
+
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
 - `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Not yet ported to Python, .NET and Dart; C++ and Rust were already right.

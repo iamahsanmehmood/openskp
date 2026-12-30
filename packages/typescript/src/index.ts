@@ -167,8 +167,14 @@ export type {
   AddSceneOptions,
 } from './create-vff';
 export { openExisting } from './edit';
-export { purge, purgeFile, formatPurgeResult } from './purge';
-export type { PurgeOptions, PurgeResult, PurgeFileResult } from './purge';
+export { purge, purgeFile, purgeCheck, purgeCheckFile, PurgeCheck, formatPurgeResult } from './purge';
+export type {
+  PurgeOptions,
+  PurgeResult,
+  PurgeFileResult,
+  PurgeCheckDict,
+  PurgeCheckFileResult,
+} from './purge';
 export { repair, repairFile, formatRepairResult } from './repair';
 export type { RepairOptions, RepairResult, RepairFileResult } from './repair';
 
