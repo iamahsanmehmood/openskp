@@ -226,6 +226,7 @@ Beyond the production apps above, other developers have built OpenSKP into their
 | [ModelCraft](https://getcadcraft.com/apps/modelcraft) | Push/pull 3D modelling (CadCraft suite) | Its own reader, checked against OpenSKP's npm package |
 | [CivilKit CAD](https://civilkit.io/cad/) | B-rep CAD kernel in Rust and WebAssembly | Its `.skp` reader is checked against OpenSKP's output |
 | [skp2ifc](https://github.com/MTPython406/skp2ifc) | SketchUp to IFC4 converter in Python | Its reader is derived from OpenSKP |
+| [Struda](https://struda.app) | Free browser viewer and converter for SketchUp and other 3D files | Its `.skp` reader and writer started as a Rust port of OpenSKP 1.8.0 and have been extended since |
 
 ### Add-ons by other developers
 
