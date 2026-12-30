@@ -18,6 +18,8 @@ from openskp import SkpFile
 from openskp.create import SkpWriteError, create
 from openskp.create_vff import create as create_vff
 
+FIXTURES = Path(__file__).parent / "fixtures"
+
 BOX_POINTS = [
     (0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0),
     (0.0, 0.0, 10.0), (10.0, 0.0, 10.0), (10.0, 10.0, 10.0), (0.0, 10.0, 10.0),
@@ -389,3 +391,32 @@ def test_huge_coordinates_and_overflows_raise_skp_write_error(tmp_path, factory)
     builder.add_face([(0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 10.0, 0.0), (0.0, 10.0, 0.0)])
     model = parse_bytes(tmp_path, builder.to_bytes())
     assert len(model.root.faces) == 1
+
+
+def test_dimension_with_a_scalar_offset_is_not_constrained_to_an_axis(tmp_path):
+    # Constrained to its frame's X axis (axis 1), the second one would measure 0.
+    spans = [((0, 0, 0), (10, 0, 0)), ((0, 0, 0), (0, 10, 0)), ((0, 0, 0), (3, 4, 0))]
+
+    def build(builder):
+        with builder.add_component_definition("Unit") as unit:
+            for a, b in spans:
+                unit.add_dimension(a, b, 5.0)
+        builder.add_instance(unit)
+        for a, b in spans:
+            builder.add_dimension(a, b, -2.0)
+        builder.add_dimension((0, 0, 0), (10, 0, 0), offset_vector=(0, 5, 0))
+        return parse_bytes(tmp_path, builder.to_bytes())
+
+    classic, vff = build(create()), build(create_vff())
+    for model in (classic, vff):
+        (unit,) = model.definitions.values()
+        assert [d.axis for d in unit.dimensions] == [0, 0, 0]
+        assert [d.axis for d in model.root.dimensions] == [0, 0, 0, 1]
+        assert [d.offset for d in model.root.dimensions] == [-2.0, -2.0, -2.0, 5.0]
+        assert [d.offset_vector for d in model.root.dimensions[:3]] == [None] * 3
+
+    # The same frame as SketchUp's library saves for an unconstrained dimension.
+    saved = SkpFile.open(str(FIXTURES / "annotation_layers_vff.skp")).parse().root.dimensions[0]
+    ours = vff.root.dimensions[0]
+    assert saved.axis == 0
+    assert (ours.plane_x, ours.normal) == (saved.plane_x, saved.normal)

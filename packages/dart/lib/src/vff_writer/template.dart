@@ -190,7 +190,7 @@ const int tDimStart = 0x5BCD;
 const int tDimEnd = 0x5BCE;
 const int tDimNormal = 0x5BCF;
 const int tDimXaxis = 0x5BD0;
-const int tDimOne = 0x5BD1;
+const int tDimAxis = 0x5BD1;
 const int tDimOffset = 0x5BD2;
 const int tDimZero = 0x5BD3;
 const int tDimArrow = 0x5BD4;
@@ -2571,6 +2571,7 @@ class VffEntityEditor {
     Point3 normal,
     Point3 xaxis,
     double offset, {
+    required int axis,
     int? layer,
     bool hidden = false,
     String text = '',
@@ -2594,7 +2595,7 @@ class VffEntityEditor {
         VffRecord(tDimEnd, children: [_freeConnection(p2)]),
         vffRecord(tDimNormal, vffF64s([normal.$1, normal.$2, normal.$3])),
         vffRecord(tDimXaxis, vffF64s([xaxis.$1, xaxis.$2, xaxis.$3])),
-        vffRecord(tDimOne, vffU32(1)),
+        vffRecord(tDimAxis, vffU32(axis)),
         vffRecord(tDimZero, vffF64s([0.0])),
         vffRecord(tDimOffset, vffF64s([offset])),
         vffRecord(tDimArrow, vffU32(3)),

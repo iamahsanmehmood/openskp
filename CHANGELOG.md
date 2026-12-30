@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python, TypeScript, .NET, Dart and Rust: dimensions with a scalar offset in 2021+ files are no longer constrained to the X axis (#988)
+
+- `add_dimension(p1, p2, offset)` of the 2021+ writers saved axis `1`, which measures along the frame's X axis, with a fixed frame X axis of `(1, 0, 0)`. A dimension along Y was therefore saved as one that measures its extent along X, which is 0. They now save axis `0`, as the classic writers do. Dimensions with an offset vector are written as before.
+
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
 - `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Not yet ported to Python, .NET and Dart; C++ and Rust were already right.

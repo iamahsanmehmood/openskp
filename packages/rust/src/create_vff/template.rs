@@ -129,7 +129,7 @@ pub const T_DIM_START: u16 = 0x5BCD;
 pub const T_DIM_END: u16 = 0x5BCE;
 pub const T_DIM_NORMAL: u16 = 0x5BCF;
 pub const T_DIM_XAXIS: u16 = 0x5BD0;
-pub const T_DIM_ONE: u16 = 0x5BD1;
+pub const T_DIM_AXIS: u16 = 0x5BD1;
 pub const T_DIM_OFFSET: u16 = 0x5BD2;
 pub const T_DIM_ZERO: u16 = 0x5BD3;
 pub const T_DIM_ARROW: u16 = 0x5BD4;
@@ -2543,6 +2543,7 @@ impl EntityEditor {
         normal: Point3,
         xaxis: Point3,
         offset: f64,
+        axis: u32,
         layer: Option<i32>,
         hidden: bool,
         text: &str,
@@ -2568,7 +2569,7 @@ impl EntityEditor {
                 Record::container(T_DIM_END, vec![connection(Some(p2), None)?]),
                 Record::leaf(T_DIM_NORMAL, f64s(&normal)),
                 Record::leaf(T_DIM_XAXIS, f64s(&xaxis)),
-                Record::leaf(T_DIM_ONE, u32_bytes(1)),
+                Record::leaf(T_DIM_AXIS, u32_bytes(axis)),
                 Record::leaf(T_DIM_ZERO, f64s(&[0.0])),
                 Record::leaf(T_DIM_OFFSET, f64s(&[offset])),
                 Record::leaf(T_DIM_ARROW, u32_bytes(3)),

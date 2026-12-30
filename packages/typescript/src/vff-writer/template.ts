@@ -156,7 +156,7 @@ export const T_DIM_START = 0x5bcd;
 export const T_DIM_END = 0x5bce;
 export const T_DIM_NORMAL = 0x5bcf;
 export const T_DIM_XAXIS = 0x5bd0;
-export const T_DIM_ONE = 0x5bd1;
+export const T_DIM_AXIS = 0x5bd1;
 export const T_DIM_OFFSET = 0x5bd2;
 export const T_DIM_ZERO = 0x5bd3;
 export const T_DIM_ARROW = 0x5bd4;
@@ -2409,6 +2409,7 @@ export class EntityEditor {
     normal: readonly number[],
     xaxis: readonly number[],
     offset: number,
+    axis: number,
     options: {
       layer?: number | null;
       hidden?: boolean;
@@ -2430,7 +2431,7 @@ export class EntityEditor {
       new VffRecord(T_DIM_END, new Uint8Array(0), [EntityEditor.connectionRecord(p2)]),
       record(T_DIM_NORMAL, f64s([Number(normal[0]), Number(normal[1]), Number(normal[2])])),
       record(T_DIM_XAXIS, f64s([Number(xaxis[0]), Number(xaxis[1]), Number(xaxis[2])])),
-      record(T_DIM_ONE, u32(1)),
+      record(T_DIM_AXIS, u32(axis)),
       record(T_DIM_ZERO, f64s([0.0])),
       record(T_DIM_OFFSET, f64s([Number(offset)])),
       record(T_DIM_ARROW, u32(3)),

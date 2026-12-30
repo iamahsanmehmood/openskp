@@ -589,9 +589,10 @@ class ComponentDefinitionBuilder:
         prepared = SkpBuilder._prepare_dimension(
             None, p1, p2, offset=offset, offset_vector=offset_vector
         )
-        a, b, normal, xaxis, scalar, _has_vector = prepared
+        a, b, normal, xaxis, scalar, has_vector = prepared
         self._editor.add_dimension(
-            a, b, normal, xaxis, scalar, layer=layer, hidden=hidden, text=text
+            a, b, normal, xaxis, scalar, axis=1 if has_vector else 0,
+            layer=layer, hidden=hidden, text=text,
         )
 
     def add_construction_line(
@@ -1707,9 +1708,10 @@ class VffBuilder:
         prepared = SkpBuilder._prepare_dimension(
             None, p1, p2, offset=offset, offset_vector=offset_vector
         )
-        a, b, normal, xaxis, scalar, _has_vector = prepared
+        a, b, normal, xaxis, scalar, has_vector = prepared
         self._root.add_dimension(
-            a, b, normal, xaxis, scalar, layer=layer, hidden=hidden, text=text
+            a, b, normal, xaxis, scalar, axis=1 if has_vector else 0,
+            layer=layer, hidden=hidden, text=text,
         )
 
     def add_construction_line(

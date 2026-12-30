@@ -342,7 +342,7 @@ fn validate_rgba(rgba: &[u8]) -> Result<Rgba, SkpWriteError> {
 
 type Rgba = (u8, u8, u8, u8);
 type PreparedText = ([f64; 3], [f64; 3], Option<[f64; 2]>, i32, i32, bool);
-type PreparedDimension = ([f64; 3], [f64; 3], [f64; 3], [f64; 3], f64);
+type PreparedDimension = ([f64; 3], [f64; 3], [f64; 3], [f64; 3], f64, u32);
 type ValidatedCamera = ([f64; 3], [f64; 3], [f64; 3], bool, f64, f64);
 
 fn resolve_attributes(
@@ -721,14 +721,14 @@ fn prepare_dimension(
             [cross[0] / length, cross[1] / length, cross[2] / length]
         };
         scalar = scalar.abs();
-        Ok((k1, k2, normal, xaxis, scalar))
+        Ok((k1, k2, normal, xaxis, scalar, 1))
     } else {
         if !offset.is_finite() {
             return Err(SkpWriteError::new(
                 "add_dimension coordinates must be finite",
             ));
         }
-        Ok((k1, k2, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], offset))
+        Ok((k1, k2, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], offset, 0))
     }
 }
 
@@ -1541,7 +1541,7 @@ impl VffBuilder {
     ) -> Result<(), SkpWriteError> {
         self.validate_layer(options.dimension.layer)?;
         let text = validate_dimension_text(&options.dimension.text)?;
-        let (p1, p2, normal, xaxis, scalar) =
+        let (p1, p2, normal, xaxis, scalar, axis) =
             prepare_dimension(p1, p2, options.offset, options.offset_vector)?;
         self.root.add_dimension(
             &mut self.template,
@@ -1550,6 +1550,7 @@ impl VffBuilder {
             normal,
             xaxis,
             scalar,
+            axis,
             options.dimension.layer,
             options.dimension.hidden,
             &text,
@@ -2076,7 +2077,7 @@ impl<'a> ComponentDefinitionBuilder<'a> {
         self.ensure_open()?;
         self.builder.validate_layer(options.dimension.layer)?;
         let text = validate_dimension_text(&options.dimension.text)?;
-        let (p1, p2, normal, xaxis, scalar) =
+        let (p1, p2, normal, xaxis, scalar, axis) =
             prepare_dimension(p1, p2, options.offset, options.offset_vector)?;
         self.editor.add_dimension(
             &mut self.builder.template,
@@ -2085,6 +2086,7 @@ impl<'a> ComponentDefinitionBuilder<'a> {
             normal,
             xaxis,
             scalar,
+            axis,
             options.dimension.layer,
             options.dimension.hidden,
             &text,
@@ -2462,7 +2464,7 @@ impl<'p, 'a> NestedGroupBuilder<'p, 'a> {
             .builder
             .validate_layer(options.dimension.layer)?;
         let text = validate_dimension_text(&options.dimension.text)?;
-        let (p1, p2, normal, xaxis, scalar) =
+        let (p1, p2, normal, xaxis, scalar, axis) =
             prepare_dimension(p1, p2, options.offset, options.offset_vector)?;
         self.editor.add_dimension(
             &mut self.parent.builder.template,
@@ -2471,6 +2473,7 @@ impl<'p, 'a> NestedGroupBuilder<'p, 'a> {
             normal,
             xaxis,
             scalar,
+            axis,
             options.dimension.layer,
             options.dimension.hidden,
             &text,

@@ -173,7 +173,7 @@ namespace OpenSkp.VffWriter
         public const int T_DIM_END = 0x5BCE;
         public const int T_DIM_NORMAL = 0x5BCF;
         public const int T_DIM_XAXIS = 0x5BD0;
-        public const int T_DIM_ONE = 0x5BD1;
+        public const int T_DIM_AXIS = 0x5BD1;
         public const int T_DIM_OFFSET = 0x5BD2;
         public const int T_DIM_ZERO = 0x5BD3;
         public const int T_DIM_ARROW = 0x5BD4;
@@ -2721,6 +2721,7 @@ namespace OpenSkp.VffWriter
             (double X, double Y, double Z) normal,
             (double X, double Y, double Z) xaxis,
             double offset,
+            uint axis,
             int? layer = null,
             bool hidden = false,
             string text = "")
@@ -2742,7 +2743,7 @@ namespace OpenSkp.VffWriter
                 new VffRecord(VffTemplate.T_DIM_END, null, new List<VffRecord> { ConnectionRecord(p2) }),
                 VffTlv.Record(VffTemplate.T_DIM_NORMAL, VffTlv.F64s(normal.X, normal.Y, normal.Z)),
                 VffTlv.Record(VffTemplate.T_DIM_XAXIS, VffTlv.F64s(xaxis.X, xaxis.Y, xaxis.Z)),
-                VffTlv.Record(VffTemplate.T_DIM_ONE, VffTlv.U32(1u)),
+                VffTlv.Record(VffTemplate.T_DIM_AXIS, VffTlv.U32(axis)),
                 VffTlv.Record(VffTemplate.T_DIM_ZERO, VffTlv.F64s(0.0)),
                 VffTlv.Record(VffTemplate.T_DIM_OFFSET, VffTlv.F64s(offset)),
                 VffTlv.Record(VffTemplate.T_DIM_ARROW, VffTlv.U32(3u)),

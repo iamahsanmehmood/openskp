@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use openskp::create::{DefinitionOptions, FaceOptions, GroupInstanceOptions, InstanceOptions};
 use openskp::create_vff::{
     build_blank_vff, check_integrity, compute_integrity_word, create_vff, create_vff_with_template,
-    read_stored_integrity_word, VffCameraOptions, VffCreateOptions, VffSceneOptions, VffTemplate,
-    VffTextureOptions,
+    read_stored_integrity_word, VffCameraOptions, VffCreateOptions, VffDimensionOptions,
+    VffSceneOptions, VffTemplate, VffTextureOptions,
 };
 use openskp::{parse_skp, ParseOptions, SkpFile};
 
@@ -370,4 +370,43 @@ fn folder_of_a_texture_is_not_stored() {
         .map(|m| m.texture.as_ref().expect("texture").filename.as_str())
         .collect();
     assert_eq!(stored, ["tex.png", "C:/Textures/tex.png"]);
+}
+
+#[test]
+fn a_dimension_with_a_scalar_offset_is_not_constrained_to_an_axis() {
+    let options = |offset: f64, offset_vector: Option<[f64; 3]>| VffDimensionOptions {
+        offset,
+        offset_vector,
+        ..Default::default()
+    };
+    // Constrained to its frame's X axis (axis 1), the second one would measure 0.
+    let ends = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [3.0, 4.0, 0.0]];
+    let mut builder = create_vff(seeded()).expect("blank builder");
+    let mut unit = builder
+        .add_component_definition("Unit", &DefinitionOptions::default())
+        .expect("definition");
+    for end in ends {
+        unit.add_dimension([0.0; 3], end, &options(5.0, None))
+            .expect("definition dimension");
+    }
+    unit.close().expect("finish definition");
+    for end in ends {
+        builder
+            .add_dimension([0.0; 3], end, &options(-2.0, None))
+            .expect("root dimension");
+    }
+    builder
+        .add_dimension([0.0; 3], ends[0], &options(0.0, Some([0.0, 5.0, 0.0])))
+        .expect("dimension with an offset vector");
+
+    let model = parse_skp(
+        &builder.to_bytes().expect("serialize"),
+        &ParseOptions::default(),
+    )
+    .expect("parse");
+    let axes = |d: &openskp::Definition| d.dimensions.iter().map(|d| d.axis).collect::<Vec<_>>();
+    assert_eq!(axes(model.root()), [0, 0, 0, 1]);
+    assert_eq!(axes(model.definitions.values().next().unwrap()), [0, 0, 0]);
+    let offsets: Vec<_> = model.root().dimensions.iter().map(|d| d.offset).collect();
+    assert_eq!(offsets, [-2.0, -2.0, -2.0, 5.0]);
 }
