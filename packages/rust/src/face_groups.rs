@@ -500,6 +500,17 @@ pub fn face_uv_basis(n: &Vec3) -> (Vec3, Vec3) {
     (xr, yr)
 }
 
+/// UV basis of one side of a face with unit `normal`. The UVs of a projected
+/// texture run in the plane it is projected from (`projection`, any length
+/// but zero), not in the face's own plane (#954).
+fn side_uv_basis(normal: &Vec3, projection: Option<&Vec3>) -> (Vec3, Vec3) {
+    let Some(p) = projection else {
+        return face_uv_basis(normal);
+    };
+    let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    face_uv_basis(&p.map(|v| v / length))
+}
+
 /// UV of local-space point `p` (inches) on a face with plane basis
 /// (`xr`, `yr`), the inverted per-face uv_transform (or `None` for the
 /// default projection) and the material's tile size.
@@ -617,10 +628,10 @@ pub fn build_local_face_groups(
 
         let triangles = triangulate_with(|id| b.vertices.get(&id).copied(), &loops, f.normal);
 
-        let (xr, yr) = face_uv_basis(&f.normal);
         let mut add_side = |key: GroupKey,
                             reverse: bool,
                             uv_transform: Option<&[f64; 9]>,
+                            (xr, yr): (Vec3, Vec3),
                             tile_w: f64,
                             tile_h: f64|
          -> Result<(), Error> {
@@ -701,6 +712,8 @@ pub fn build_local_face_groups(
         let face_uv = f.uv.as_deref();
         let front_uv = face_uv.and_then(|u| u.transform.as_ref());
         let back_uv = face_uv.and_then(|u| u.transform_back.as_ref());
+        let front_basis = side_uv_basis(&f.normal, face_uv.and_then(|u| u.projection.as_ref()));
+        let back_basis = side_uv_basis(&f.normal, face_uv.and_then(|u| u.projection_back.as_ref()));
         let mut same_side = match (front_mat, back_mat) {
             (None, None) => front == back,
             (Some(fm), Some(bm)) => std::ptr::eq(fm, bm),
@@ -708,7 +721,7 @@ pub fn build_local_face_groups(
         };
         if same_side
             && front_mat.is_some_and(|m| m.texture.is_some())
-            && !uv_transforms_equal(front_uv, back_uv)
+            && !(uv_transforms_equal(front_uv, back_uv) && front_basis == back_basis)
         {
             same_side = false;
         }
@@ -735,7 +748,7 @@ pub fn build_local_face_groups(
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
                 avg_rgb: avg_rgb_for(front_mat, col),
             };
-            add_side(key, false, front_uv, tw, th)?;
+            add_side(key, false, front_uv, front_basis, tw, th)?;
         } else {
             let (ftw, fth) = tile_size(front_mat);
             let ftex = (ctx.texture_index_for)(front_mat);
@@ -751,7 +764,7 @@ pub fn build_local_face_groups(
                 material_name: front_mat.map(|m| m.name.clone()).unwrap_or_default(),
                 avg_rgb: avg_rgb_for(front_mat, fcol),
             };
-            add_side(key, false, front_uv, ftw, fth)?;
+            add_side(key, false, front_uv, front_basis, ftw, fth)?;
             let back_raw_col = back_mat.is_some_and(|m| m.colorized);
             let back_raw_ctype = if back_raw_col {
                 back_mat.map_or(0, |m| m.colorize_type)
@@ -772,7 +785,7 @@ pub fn build_local_face_groups(
                 material_name: back_mat.map(|m| m.name.clone()).unwrap_or_default(),
                 avg_rgb: avg_rgb_for(back_mat, bcol),
             };
-            add_side(key, true, back_uv, btw, bth)?;
+            add_side(key, true, back_uv, back_basis, btw, bth)?;
         }
     }
 

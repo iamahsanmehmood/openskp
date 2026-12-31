@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Rust: projected textures in the scene (#954)
+
+- `build_scene` and `build_instanced_scene`, and the exports made from them, laid a projected texture out on each face's own plane, so on a sloped or curved surface it came out stretched and did not meet at the edges. Its UVs now run in the plane it is projected from.
+
 ### Added — TypeScript: `setCamera` in the classic writer (#1005)
 
 - `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.
