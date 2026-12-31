@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[English](README.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · **Español**
+[English](README.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · **Español** · [Türkçe](README.tr.md)
 
 <img src="assets/logo.png" width="150" alt="Logotipo de OpenSKP"/>
 
