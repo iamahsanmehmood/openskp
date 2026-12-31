@@ -714,14 +714,24 @@ pub fn collect_geometry<'a, N: TlvView<'a>>(
                 }
             }
         } else if tag == "6C42" {
-            // VFF CConstructionPoint (list 9213): 6D42 position, 6E42 a second
-            // 3xf64 block (often zeros, not decoded), 6F42 u8.
+            // VFF CConstructionPoint (list 9213): 6D42 position, 6E42 the from
+            // position, 6F42 u8 set when SketchUp draws the point as a line
+            // back to it.
             if let Some(p) = find_node(e.children()?, "6D42")? {
                 let pp = p.payload();
                 if pp.len() >= 24 {
                     let (layer, hidden) = guide_drawbase(e)?;
+                    let from_position = find_node(e.children()?, "6E42")?
+                        .map(|f| f.payload())
+                        .filter(|f| f.len() >= 24)
+                        .map_or(Ok([0.0; 3]), |f| vec3_at(f, 0))?;
+                    let display_as_line = find_node(e.children()?, "6F42")?
+                        .and_then(|f| f.payload().first().copied())
+                        .is_some_and(|flag| flag != 0);
                     b.construction_points.push(ConstructionPoint {
                         position: vec3_at(pp, 0)?,
+                        from_position,
+                        display_as_line,
                         layer,
                         hidden,
                         attribute_dictionaries: guide_attribute_dictionaries(e)?,
