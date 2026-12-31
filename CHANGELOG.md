@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
-- `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Not yet ported to Python, .NET and Dart; C++ and Rust were already right.
+- `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Python, .NET and Dart had the same fault (#1008); C++ and Rust were already right.
 
 ### Fixed — Python: the classic writer stores the right y axis for arcs (#1008)
 
@@ -59,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Light and shadows follow the size of the loaded model: a warmer, stronger sun whose shadow area is fitted to the model, and the ground grid sits below models that reach under the ground instead of cutting through them.
 - Untextured glass and water materials (by name, or with an opacity already below 1) are drawn see-through.
 - Embedded mode (`?embed=1`): meshes are merged by material, clicking does not select, drawing stops while the viewer is off screen or the tab is hidden, the model does not turn for visitors who ask for reduced motion, and the page that embeds it is told with a `postMessage` (`openskp-viewer-ready`) when the model is on screen.
+
+### Fixed — .NET and Dart: the classic writer stores the right y axis for arcs (#1008)
+
+- `AddArc`/`AddCircle` (.NET) and `addArc`/`addCircle` (Dart) wrote `(0, radius, 0)` as the arc's y axis whatever its direction; it is now `normal x xAxis`, as in TypeScript.
 
 ### Fixed — Python: binary PLY faces of models with several primitives (#981)
 

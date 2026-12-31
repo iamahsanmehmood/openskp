@@ -92,4 +92,28 @@ void main() {
     }
     expect(total, 368);
   });
+
+  // The classic writer stored (0, radius, 0) as the y axis of every arc, which
+  // is only right for an arc in the XY plane whose x axis is +X (openskp#1008).
+  for (final normal in [
+    (0.0, 0.0, 1.0),
+    (0.0, 0.0, -1.0),
+    (0.0, -1.0, 0.0),
+    (1.0, 2.0, 3.0),
+  ]) {
+    test('the classic writer stores normal x xAxis as the y axis, normal $normal', () {
+      final builder = create();
+      builder.addArc((0.0, 0.0, 0.0), normal, 10.0, 0.0, 1.0);
+      builder.addCircle((50.0, 0.0, 0.0), normal, 10.0);
+      final arcs = SkpFile.fromBuffer(builder.toBytes()).parse().root.arcs.values.toList();
+      expect(arcs.length, 2);
+      for (final a in arcs) {
+        final (n, x, y) = (a.normal, a.xAxis, a.yAxis);
+        expect(y.$1, closeTo(n.$2 * x.$3 - n.$3 * x.$2, 1e-9));
+        expect(y.$2, closeTo(n.$3 * x.$1 - n.$1 * x.$3, 1e-9));
+        expect(y.$3, closeTo(n.$1 * x.$2 - n.$2 * x.$1, 1e-9));
+        expect(math.sqrt(y.$1 * y.$1 + y.$2 * y.$2 + y.$3 * y.$3), closeTo(10, 1e-9));
+      }
+    });
+  }
 }
