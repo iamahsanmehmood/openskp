@@ -197,7 +197,7 @@ pub const T_PAGE_THUMBNAIL_FLAG: u16 = 0x7157;
 pub const T_PAGE_FLAGS_EMPTY: u16 = 0x714B;
 pub const T_PAGE_STYLE_FLAGS: u16 = 0x715B;
 pub const T_PAGE_EMPTY_A: u16 = 0x7159;
-pub const T_PAGE_EMPTY_B: u16 = 0x7151;
+pub const T_PAGE_ACTIVE_SECTIONS: u16 = 0x7151;
 pub const T_PAGE_ENV_IBL: u16 = 0x7B0F;
 pub const T_PAGE_ENV_DRAW: u16 = 0x7B10;
 pub const T_PAGE_ENV_ROTATION: u16 = 0x7B11;
@@ -921,6 +921,8 @@ pub struct Scene {
     pub fov: f64,
     pub ortho_height: f64,
     pub hidden_layers: Vec<u32>,
+    /// The section plane that cuts in this scene.
+    pub section_plane: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -1927,6 +1929,12 @@ impl Template {
             .map(Record::value)
             .unwrap_or_default();
         let scenes = self.scenes.clone();
+        let mut properties = 1 | 2 | 4 | 8 | 32;
+        // As soon as one scene has a cut, every scene saves its own (or none).
+        // A scene that saves nothing would keep the cut of the scene before it.
+        if scenes.iter().any(|scene| scene.section_plane.is_some()) {
+            properties |= 64;
+        }
         let mut new_pages = Vec::with_capacity(scenes.len());
         let mut page_ids = Vec::with_capacity(scenes.len());
         for scene in scenes {
@@ -1936,6 +1944,12 @@ impl Template {
                 let encoded = varint(u64::from(*layer));
                 hidden_payload.push(encoded.len() as u8);
                 hidden_payload.extend_from_slice(&encoded);
+            }
+            let mut section_payload = Vec::new();
+            if let Some(plane) = scene.section_plane {
+                let encoded = varint(u64::from(plane));
+                section_payload.push(encoded.len() as u8);
+                section_payload.extend_from_slice(&encoded);
             }
             let camera = self.camera_record(&Camera {
                 eye: scene.eye,
@@ -1955,7 +1969,7 @@ impl Template {
                             Record::leaf(T_PAGE_NAME, scene.name.as_bytes().to_vec()),
                         ],
                     ),
-                    Record::leaf(T_PAGE_PROPERTIES, u32_bytes(1 | 2 | 4 | 8 | 32)),
+                    Record::leaf(T_PAGE_PROPERTIES, u32_bytes(properties)),
                     Record::container(T_PAGE_CAMERA, vec![camera]),
                     Record::leaf(T_PAGE_FLAGS_EMPTY, Vec::new()),
                     Record::leaf(T_PAGE_STYLE, style_payload.clone()),
@@ -1977,7 +1991,7 @@ impl Template {
                     Record::leaf(T_PAGE_AXES, axes.clone()),
                     Record::leaf(T_PAGE_HIDDEN_LAYERS, hidden_payload),
                     Record::leaf(T_PAGE_EMPTY_A, Vec::new()),
-                    Record::leaf(T_PAGE_EMPTY_B, Vec::new()),
+                    Record::leaf(T_PAGE_ACTIVE_SECTIONS, section_payload),
                     Record::leaf(T_PAGE_ANIMATION, vec![1]),
                     Record::leaf(T_PAGE_DISPLAY_NAME, scene.name.as_bytes().to_vec()),
                     Record::leaf(T_PAGE_TRANSITION, f64s(&[-1.0])),

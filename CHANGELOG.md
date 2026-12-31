@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Rust: the section plane a scene cuts with, in 2021+ files
+
+- `VffSceneOptions::section_plane` of `create_vff()` takes the handle `VffBuilder::add_section_plane` now returns, as in Python. As soon as one scene has a cut, the scenes without one save "no cut". Without it, files are written byte for byte as before.
+
 ### Added — TypeScript: `setCamera` in the classic writer (#1005)
 
 - `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.
