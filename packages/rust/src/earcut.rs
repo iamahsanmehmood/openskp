@@ -7,7 +7,8 @@
 //! bridging (sorted left-to-right with ray-cast visibility checks). When two
 //! or more hole loops genuinely overlap, falls back to triangulating the outer
 //! boundary alone and discarding triangles whose centroid lies inside any
-//! hole (openskp#285).
+//! hole (openskp#285); the scene builders merge such holes first
+//! (`hole_union.rs`).
 //!
 //! ISC License
 //!
@@ -975,7 +976,11 @@ pub fn earcut_2d(loops: Vec<Vec<EarPoint>>) -> Vec<[EntityId; 3]> {
     if loops.len() > 2 && holes_overlap(&loops) {
         return triangulate_by_filtering_holes(&loops);
     }
+    earcut_disjoint(&loops)
+}
 
+/// [`earcut_2d`] for holes known not to overlap.
+pub fn earcut_disjoint(loops: &[Vec<EarPoint>]) -> Vec<[EntityId; 3]> {
     let total_verts: usize = loops.iter().map(Vec::len).sum();
     let mut all_ids = Vec::with_capacity(total_verts);
     let mut flat_coords = Vec::with_capacity(total_verts * 2);

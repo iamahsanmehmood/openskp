@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Rust: overlapping holes of a face are cut exactly (#285)
+
+- When two holes of one face overlapped, the scene builders kept or dropped whole triangles by their centroid, so the cut was ragged. The holes are now replaced by the outline of their union, as in Python: `Untitled.skp` has four such faces and now gives the same 18,756 triangles in both.
+
 ### Added — TypeScript: `setCamera` in the classic writer (#1005)
 
 - `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.

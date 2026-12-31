@@ -23,7 +23,7 @@ use crate::internal::{Error, GeometryBuilder, RawMaterial, RawParsed};
 use crate::model::{ByteBuffer, CoEdge, EntityId, Vec3};
 use crate::observability::ParseStage;
 use crate::scene::SceneTexture;
-use crate::triangulator::triangulate_with;
+use crate::triangulator::{triangulate_with, AddedVertices};
 
 /// Color key: (r, g, b).
 pub type FaceColorKey = [i32; 3];
@@ -574,6 +574,8 @@ pub fn build_local_face_groups(
         &fallback_ids
     };
 
+    // Shared by all faces: a group may hold several faces with merged holes.
+    let mut added = AddedVertices::default();
     for fid in face_ids {
         let Some(f) = b.faces.get(fid) else {
             continue;
@@ -615,7 +617,12 @@ pub fn build_local_face_groups(
             continue;
         }
 
-        let triangles = triangulate_with(|id| b.vertices.get(&id).copied(), &loops, f.normal);
+        let triangles = triangulate_with(
+            |id| b.vertices.get(&id).copied(),
+            &loops,
+            f.normal,
+            Some(&mut added),
+        );
 
         let (xr, yr) = face_uv_basis(&f.normal);
         let mut add_side = |key: GroupKey,
@@ -664,9 +671,14 @@ pub fn build_local_face_groups(
                 }
                 let mut indices = [0usize; 3];
                 for (slot, &id) in indices.iter_mut().zip(&triangle) {
-                    let pos = *b.vertices.get(&id).ok_or_else(|| {
-                        Error::out_of_range(format!("map::at: vertex {id} not found"))
-                    })?;
+                    let pos = b
+                        .vertices
+                        .get(&id)
+                        .copied()
+                        .or_else(|| added.get(id))
+                        .ok_or_else(|| {
+                            Error::out_of_range(format!("map::at: vertex {id} not found"))
+                        })?;
                     let (u, v) = compute_face_uv(&pos, &xr, &yr, inv.as_ref(), tile_w, tile_h);
                     let index = *group
                         .dedupe

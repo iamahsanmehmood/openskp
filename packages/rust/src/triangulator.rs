@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::earcut::{earcut_2d, EarPoint};
+use crate::earcut::{earcut_2d, earcut_disjoint, EarPoint};
+use crate::hole_union::{merge_overlapping_holes, signed_area, MergedHoles};
 use crate::model::{EntityId, Vec3, Vertex};
 
 /// Newell's-method unit normal of a polygon, or `None` for fewer than three
@@ -34,6 +35,10 @@ pub fn compute_face_normal(points: &[Vec3]) -> Option<Vec3> {
 /// boundary, the rest holes) in the plane of `normal`. Returns vertex-id
 /// triples; empty when a general-path loop references a vertex missing from
 /// `vertices`.
+///
+/// Holes that overlap each other are cut only roughly: their exact outline
+/// needs vertices the face does not have, which this result cannot name. The
+/// scene builders add them.
 pub fn triangulate_face_3d(
     vertices: &BTreeMap<EntityId, Vertex>,
     loops: &[Vec<EntityId>],
@@ -43,7 +48,45 @@ pub fn triangulate_face_3d(
         |id| vertices.get(&id).map(|q| [q.x, q.y, q.z]),
         loops,
         normal,
+        None,
     )
+}
+
+/// Vertices the triangulation of faces with overlapping holes added where the
+/// holes cross. Their ids count down from the largest one, far from any a file
+/// uses.
+#[derive(Default)]
+pub(crate) struct AddedVertices(Vec<Vec3>);
+
+impl AddedVertices {
+    pub(crate) fn get(&self, id: EntityId) -> Option<Vec3> {
+        let index = usize::try_from(EntityId::MAX.checked_sub(id)?).ok()?;
+        self.0.get(index).copied()
+    }
+
+    fn id_after(&self, count: usize) -> EntityId {
+        EntityId::MAX - (self.0.len() + count) as EntityId
+    }
+}
+
+/// Triangulates a face whose holes were merged. `None` when the triangles do
+/// not cover its area, as for a hole that crosses itself or the outer
+/// boundary.
+fn triangulate_merged(merged: &MergedHoles) -> Option<Vec<[EntityId; 3]>> {
+    let mut triangles = Vec::new();
+    let mut covered = 0.0;
+    for polygon in &merged.polygons {
+        let at: BTreeMap<EntityId, [f64; 2]> = polygon
+            .iter()
+            .flatten()
+            .map(|p| (p.id, [p.x, p.y]))
+            .collect();
+        for triangle in earcut_disjoint(polygon) {
+            covered += signed_area(&triangle.map(|id| at[&id])).abs();
+            triangles.push(triangle);
+        }
+    }
+    ((covered - merged.area).abs() <= 1e-6 * merged.area).then_some(triangles)
 }
 
 /// Whether to split the quad along its 0-2 diagonal. A concave quad whose
@@ -82,10 +125,13 @@ fn split_quad_along_02(lookup: &impl Fn(EntityId) -> Option<Vec3>, quad: &[Entit
 
 /// [`triangulate_face_3d`] over any vertex lookup (the scene builders read the
 /// builder's own `id -> position` map instead of copying it into `Vertex`es).
+/// With `added`, overlapping holes are cut as their union, and the vertices
+/// that takes go there.
 pub(crate) fn triangulate_with(
     lookup: impl Fn(EntityId) -> Option<Vec3>,
     loops: &[Vec<EntityId>],
     mut n: Vec3,
+    added: Option<&mut AddedVertices>,
 ) -> Vec<[EntityId; 3]> {
     if loops.is_empty() {
         return Vec::new();
@@ -145,6 +191,27 @@ pub(crate) fn triangulate_with(
             });
         }
         projected.push(p);
+    }
+    if let Some(added) = added {
+        let mut count = 0;
+        let merged = merge_overlapping_holes(&projected, || {
+            count += 1;
+            added.id_after(count - 1)
+        });
+        if let Some(merged) = merged {
+            if let Some(triangles) = triangulate_merged(&merged) {
+                // Back to 3D on the plane of the outer boundary.
+                let origin = lookup(loops[0][0]).unwrap_or_default();
+                let d = origin[0] * n[0] + origin[1] * n[1] + origin[2] * n[2];
+                added.0.extend(
+                    merged
+                        .new_points
+                        .iter()
+                        .map(|(_, [x, y])| [0, 1, 2].map(|k| x * u[k] + y * v[k] + d * n[k])),
+                );
+                return triangles;
+            }
+        }
     }
     let triangles = earcut_2d(projected);
     if !triangles.is_empty() {
