@@ -883,6 +883,13 @@ impl Default for ConstructionLine {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ConstructionPoint {
     pub position: Vec3,
+    /// The point the guide was measured from, in inches: where the Tape
+    /// Measure started, such as the origin or an edge's endpoint. Zeros for a
+    /// point made without one, as by Ruby's `add_cpoint`. 2021+ files only.
+    pub from_position: Vec3,
+    /// True when SketchUp draws the point with a dashed leader back to
+    /// `from_position`, as for a Tape Measure point. 2021+ files only.
+    pub display_as_line: bool,
     /// Name of the layer (tag) the guide is assigned to, or `""` for the
     /// default layer (Layer0).
     pub layer: String,

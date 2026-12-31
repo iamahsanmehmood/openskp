@@ -439,6 +439,42 @@ fn attribute_dictionaries_leave_unrecognized_value_tag_as_null() {
 }
 
 #[test]
+fn reads_the_from_position_of_a_construction_point() {
+    let point = |rest: &[&[u8]]| {
+        tlv(
+            "6C42",
+            &concat(&[&tlv("6D42", &f64s(&[1.0, 2.0, 3.0])), &concat(rest)]),
+        )
+    };
+    let from = tlv("6E42", &f64s(&[4.0, 5.0, 6.0]));
+    let builder = geometry(&tlv(
+        "9213",
+        &concat(&[
+            &point(&[&from, &tlv("6F42", &[1])]),
+            &point(&[&from, &tlv("6F42", &[0])]),
+            // Neither block, and both cut short: a plain point.
+            &point(&[]),
+            &point(&[&tlv("6E42", &f64s(&[4.0, 5.0])), &tlv("6F42", &[])]),
+        ]),
+    ));
+    let read: Vec<_> = builder
+        .construction_points
+        .iter()
+        .map(|p| (p.position, p.from_position, p.display_as_line))
+        .collect();
+    let position = [1.0, 2.0, 3.0];
+    assert_eq!(
+        read,
+        [
+            (position, [4.0, 5.0, 6.0], true),
+            (position, [4.0, 5.0, 6.0], false),
+            (position, [0.0; 3], false),
+            (position, [0.0; 3], false),
+        ]
+    );
+}
+
+#[test]
 fn extracts_vff_construction_point_and_line() {
     let builder = geometry(&concat(&[
         &tlv(

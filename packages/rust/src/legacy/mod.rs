@@ -956,6 +956,7 @@ fn fill(b: &mut GeometryBuilder, ents: &[LegacyObject], ar: &Archive) -> Result<
                         v.attrs(),
                         slots,
                     ),
+                    ..Default::default()
                 });
             }
             _ => {}
