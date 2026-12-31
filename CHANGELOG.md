@@ -49,6 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `add_texture_material` in the classic writers (Python, .NET, Dart, C++, Rust) and in the 2021+ writers (Python, TypeScript, .NET, Dart, Rust), and `add_image`. A `filename` you pass yourself is stored unchanged, as is the `texturePath` you pass next to image bytes in TypeScript.
 - Files written earlier: `openskp scrub in.skp out.skp` removes the folders.
 
+### Fixed — Python, TypeScript, .NET, Dart and Rust: dimensions with a scalar offset in 2021+ files are no longer constrained to the X axis (#988)
+
+- `add_dimension(p1, p2, offset)` of the 2021+ writers saved axis `1`, which measures along the frame's X axis, with a fixed frame X axis of `(1, 0, 0)`. A dimension along Y was therefore saved as one that measures its extent along X, which is 0. They now save axis `0`, as the classic writers do. Dimensions with an offset vector are written as before.
+
 ### Changed — Web viewer: the villa from the film is the sample model
 
 - `examples/web-viewer/viewer.js` opens `samples/villa.skp` (the two-storey villa of the README film, written by OpenSKP) instead of `modern_house.skp`, seen from its garden side. `modern_house.skp` stays in `samples/`.

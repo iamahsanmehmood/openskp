@@ -708,7 +708,7 @@ bool _isCoplanar(List<Point3> points) {
   return (leader, screenPosition, effLeaderType, effDisplayLeader);
 }
 
-(Point3, Point3, Point3, Point3, double) _prepareDimension(
+(Point3, Point3, Point3, Point3, double, int) _prepareDimension(
   Point3 p1,
   Point3 p2, {
   double? offset,
@@ -752,13 +752,13 @@ bool _isCoplanar(List<Point3> points) {
       final clen = sqrt(cx * cx + cy * cy + cz * cz);
       normal = (cx / clen, cy / clen, cz / clen);
     }
-    return (p1, p2, normal, xaxis, scalar);
+    return (p1, p2, normal, xaxis, scalar, 1);
   }
   final scalar = offset ?? 10.0;
   if (!scalar.isFinite) {
     throw SkpWriteError('addDimension coordinates must be finite');
   }
-  return (p1, p2, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), scalar);
+  return (p1, p2, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), scalar, 0);
 }
 
 (Point3, Point3, double, double) _resolveConstructionLineParams(
@@ -1103,7 +1103,7 @@ class VffComponentDefinitionBuilder {
       text,
       'addDimension: text contains an unpaired UTF-16 surrogate',
     );
-    final (a, b, normal, xaxis, scalar) = _prepareDimension(
+    final (a, b, normal, xaxis, scalar, axis) = _prepareDimension(
       p1,
       p2,
       offset: offset,
@@ -1115,6 +1115,7 @@ class VffComponentDefinitionBuilder {
       normal,
       xaxis,
       scalar,
+      axis: axis,
       layer: layer,
       hidden: hidden,
       text: text,
@@ -2461,7 +2462,7 @@ class VffBuilder {
       text,
       'addDimension: text contains an unpaired UTF-16 surrogate',
     );
-    final (a, b, normal, xaxis, scalar) = _prepareDimension(
+    final (a, b, normal, xaxis, scalar, axis) = _prepareDimension(
       p1,
       p2,
       offset: offset,
@@ -2473,6 +2474,7 @@ class VffBuilder {
       normal,
       xaxis,
       scalar,
+      axis: axis,
       layer: layer,
       hidden: hidden,
       text: text,

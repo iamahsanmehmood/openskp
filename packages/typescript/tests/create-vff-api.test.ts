@@ -270,6 +270,30 @@ describe('VFF and classic writer API parity', () => {
     expect(extractAnnotations(vff)).toEqual(extractAnnotations(classic));
   });
 
+  it('does not constrain a dimension with a scalar offset to an axis', () => {
+    // Constrained to its frame's X axis, the second one would measure 0.
+    const spans: [Point3, Point3][] = [
+      [[0, 0, 0], [10, 0, 0]],
+      [[0, 0, 0], [0, 10, 0]],
+      [[0, 0, 0], [3, 4, 0]],
+    ];
+    for (const builder of [create(), createVff()]) {
+      const unit = builder.addComponentDefinition('Unit', (def) => {
+        for (const [a, b] of spans) def.addDimension(a, b, 5);
+      });
+      builder.addInstance(unit);
+      for (const [a, b] of spans) builder.addDimension(a, b, -2);
+      builder.addDimension([0, 0, 0], [10, 0, 0], [0, 5, 0]);
+
+      // The reader gives an offset vector only for a dimension constrained to an axis.
+      const model = parseSkp(builder.toBytes());
+      const [def] = [...model.definitions.values()];
+      expect(def.dimensions.map((d) => d.offsetVector)).toEqual([null, null, null]);
+      expect(model.root.dimensions.map((d) => d.offsetVector)).toEqual([null, null, null, [0, 5, 0]]);
+      expect(model.root.dimensions.map((d) => d.offset)).toEqual([-2, -2, -2, 5]);
+    }
+  });
+
   it('validates setGuid, setDocumentOptions, annotations, and scenes with SkpWriteError', () => {
     const builder = createVff();
     builder.setGuid('0123456789ABCDEF0123456789ABCDEF');

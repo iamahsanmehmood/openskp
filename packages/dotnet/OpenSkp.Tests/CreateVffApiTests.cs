@@ -269,5 +269,40 @@ namespace OpenSkp.Tests
             var vffModel = SkpFile.Parse(vff.ToBytes());
             Assert.Single(vffModel.Root.Faces);
         }
+
+        [Fact]
+        public void DimensionWithAScalarOffsetIsNotConstrainedToAnAxis()
+        {
+            // Constrained to its frame's X axis, the second one would measure 0.
+            var spans = new (double, double, double)[] { (10, 0, 0), (0, 10, 0), (3, 4, 0) };
+
+            var classic = SkpCreate.NewFile();
+            using (var unit = classic.AddComponentDefinition("Unit"))
+            {
+                foreach (var end in spans) unit.AddDimension((0, 0, 0), end, 5.0);
+            }
+            foreach (var end in spans) classic.AddDimension((0, 0, 0), end, -2.0);
+            classic.AddDimension((0, 0, 0), (10, 0, 0), (0, 5, 0));
+
+            var vff = SkpCreate.NewVffFile();
+            using (var unit = vff.AddComponentDefinition("Unit"))
+            {
+                foreach (var end in spans) unit.AddDimension((0, 0, 0), end, 5.0);
+            }
+            foreach (var end in spans) vff.AddDimension((0, 0, 0), end, -2.0);
+            vff.AddDimension((0, 0, 0), (10, 0, 0), (0, 5, 0));
+
+            foreach (byte[] data in new[] { classic.ToBytes(), vff.ToBytes() })
+            {
+                // The reader gives an offset vector only for a dimension constrained to an axis.
+                var model = SkpFile.Parse(data);
+                var unit = Assert.Single(model.Definitions.Values);
+                Assert.Equal(3, unit.Dimensions.Count);
+                Assert.All(unit.Dimensions, d => Assert.Null(d.OffsetVector));
+                Assert.Equal(new[] { -2.0, -2.0, -2.0, 5.0 }, model.Root.Dimensions.Select(d => d.Offset));
+                Assert.All(model.Root.Dimensions.Take(3), d => Assert.Null(d.OffsetVector));
+                Assert.NotNull(model.Root.Dimensions[3].OffsetVector);
+            }
+        }
     }
 }

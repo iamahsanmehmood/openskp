@@ -740,7 +740,8 @@ namespace OpenSkp
             (double X, double Y, double Z) B,
             (double X, double Y, double Z) Normal,
             (double X, double Y, double Z) XAxis,
-            double Scalar)
+            double Scalar,
+            uint Axis)
             PrepareDimensionParams(
                 (double X, double Y, double Z) p1,
                 (double X, double Y, double Z) p2,
@@ -787,7 +788,7 @@ namespace OpenSkp
                     double clen = VffTlv.Hypot3(cx, cy, cz);
                     normal = (cx / clen, cy / clen, cz / clen);
                 }
-                return (k1, k2, normal, xaxis, scalar);
+                return (k1, k2, normal, xaxis, scalar, 1u);
             }
             double s = offsetScalar ?? DefaultDimensionOffset;
             if (!VffTlv.IsFinite(s))
@@ -798,7 +799,7 @@ namespace OpenSkp
             {
                 throw new SkpWriteException("addDimension endpoints coincide");
             }
-            return (k1, k2, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), s);
+            return (k1, k2, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), s, 0u);
         }
 
         internal static ((double X, double Y, double Z) Point,
@@ -2400,7 +2401,7 @@ namespace OpenSkp
             string validatedText = VffCreateMath.ValidateDimensionText(text);
             var prepared = VffCreateMath.PrepareDimensionParams(p1, p2, offsetScalar, offsetVector);
             editor.AddDimension(
-                prepared.A, prepared.B, prepared.Normal, prepared.XAxis, prepared.Scalar,
+                prepared.A, prepared.B, prepared.Normal, prepared.XAxis, prepared.Scalar, prepared.Axis,
                 layer, hidden, validatedText);
         }
 

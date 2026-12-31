@@ -887,6 +887,7 @@ function prepareDimensionParams(
   normal: Point3;
   xaxis: Point3;
   scalar: number;
+  axis: number;
 } {
   if (offsetVectorOption !== undefined && offsetOrVector !== undefined) {
     throw new SkpWriteError('pass either offset or offsetVector, not both');
@@ -936,7 +937,7 @@ function prepareDimensionParams(
       const clen = hypot3(cx, cy, cz);
       normal = [cx / clen, cy / clen, cz / clen];
     }
-    return { a: k1, b: k2, normal, xaxis, scalar };
+    return { a: k1, b: k2, normal, xaxis, scalar, axis: 1 };
   }
   if (!Number.isFinite(scalar)) {
     throw new SkpWriteError('addDimension coordinates must be finite');
@@ -950,6 +951,7 @@ function prepareDimensionParams(
     normal: [0.0, 0.0, 1.0],
     xaxis: [1.0, 0.0, 0.0],
     scalar,
+    axis: 0,
   };
 }
 
@@ -2447,6 +2449,7 @@ export class VffBuilder {
       prepared.normal,
       prepared.xaxis,
       prepared.scalar,
+      prepared.axis,
       {
         layer: options.layer ?? null,
         hidden: options.hidden ?? false,

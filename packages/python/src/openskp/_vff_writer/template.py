@@ -166,7 +166,7 @@ T_DIM_START = 0x5BCD
 T_DIM_END = 0x5BCE
 T_DIM_NORMAL = 0x5BCF
 T_DIM_XAXIS = 0x5BD0
-T_DIM_ONE = 0x5BD1
+T_DIM_AXIS = 0x5BD1
 T_DIM_OFFSET = 0x5BD2
 T_DIM_ZERO = 0x5BD3
 T_DIM_ARROW = 0x5BD4
@@ -2252,6 +2252,7 @@ class EntityEditor:
         xaxis: Sequence[float],
         offset: float,
         *,
+        axis: int,
         layer: Optional[int] = None,
         hidden: bool = False,
         text: str = "",
@@ -2278,7 +2279,7 @@ class EntityEditor:
                 Record(T_DIM_END, children=[self._connection(point=p2)]),
                 record(T_DIM_NORMAL, f64s([float(c) for c in normal])),
                 record(T_DIM_XAXIS, f64s([float(c) for c in xaxis])),
-                record(T_DIM_ONE, u32(1)),
+                record(T_DIM_AXIS, u32(axis)),
                 record(T_DIM_ZERO, f64s([0.0])),
                 record(T_DIM_OFFSET, f64s([float(offset)])),
                 record(T_DIM_ARROW, u32(3)),

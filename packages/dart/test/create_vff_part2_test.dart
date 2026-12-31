@@ -591,6 +591,43 @@ void main() {
       expect(model.pages[1].hiddenLayers, equals(['Furniture']));
     });
 
+    test('a dimension with a scalar offset is not constrained to an axis', () {
+      // Constrained to its frame's X axis, the second one would measure 0.
+      const ends = <Point3>[(10, 0, 0), (0, 10, 0), (3, 4, 0)];
+      final classic = create();
+      classic.addComponentDefinition('Unit', (def) {
+        for (final end in ends) {
+          def.addDimension((0, 0, 0), end, offset: 5);
+        }
+      });
+      final vff = createVff();
+      vff.addComponentDefinition('Unit', (def) {
+        for (final end in ends) {
+          def.addDimension((0, 0, 0), end, offset: 5);
+        }
+      });
+      for (final end in ends) {
+        classic.addDimension((0, 0, 0), end, offset: -2);
+        vff.addDimension((0, 0, 0), end, offset: -2);
+      }
+      classic.addDimension((0, 0, 0), (10, 0, 0), offsetVector: (0, 5, 0));
+      vff.addDimension((0, 0, 0), (10, 0, 0), offsetVector: (0, 5, 0));
+
+      for (final data in [classic.toBytes(), vff.toBytes()]) {
+        // The reader gives an offset vector only for a dimension constrained to an axis.
+        final model = SkpFile.fromBuffer(data).parse();
+        expect(
+          model.definitions.values.single.dimensions.map((d) => d.offsetVector),
+          equals([null, null, null]),
+        );
+        expect(
+          model.root.dimensions.map((d) => d.offsetVector),
+          equals([null, null, null, (0.0, 5.0, 0.0)]),
+        );
+        expect(model.root.dimensions.map((d) => d.offset), equals([-2.0, -2.0, -2.0, 5.0]));
+      }
+    });
+
     test('annotation, guide, section plane, scene, and camera validation rejects bad inputs', () {
       final b = createVff(guidSeed: 402);
       // Dimension validation
