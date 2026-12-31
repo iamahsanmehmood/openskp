@@ -7,10 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added — TypeScript: `purgeCheck` / `purgeCheckFile` tells quickly whether purging a file is worth it (#999)
+### Fixed — Python: a classic file with a turned north keeps its location and shadow settings (#983)
 
-- `purgeCheck(input)` (browser and Node.js) and `purgeCheckFile(srcPath)` (Node.js) return a `PurgeCheck` with `inputPath`, `modelDataBytes`, `definitions`, `unusedDefinitions`, `unusedDefinitionBytes`, `unusedShare`, `worthPurging(minShare)`, and `toJSON()`. They find the same unused definitions as `purge(input, { dryRun: true })`, scanning only definition references and skipping materials, tags, styles, and thumbnails.
-- 2021+ VFF files only, matching Python's `purge_check` (#994).
+- The shadow record stores north as one unit vector, `(sin a, cos a, 0)`. Python read it as an angle followed by a 2D vector, so in files from SketchUp 2020 and earlier whose north is turned, `openskp.open_existing` replaced all of the file's shadow settings with the defaults, and `provenance_report` and `openskp info --provenance` did not list the stored location.
+- `openskp.scrub` with `location` wrote the north `(0, 0, 1)`, a vector pointing straight up, into classic and 2021+ files. It now writes `(0, 1, 0)`, north angle 0.
 
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `openskp.purge_check(src)` returns a `PurgeCheck` with `definitions`, `unused_definitions`, `unused_definition_bytes`, `unused_share` and `worth_purging(min_share)`. It finds the same unused definitions as `purge(src, dry_run=True)`, but reads only the references between definitions, not materials, tags, styles or thumbnails. Nothing is written.
 - 2021+ files only, as `purge`. Not yet ported to the other languages.
+
+### Added — TypeScript: `purgeCheck` / `purgeCheckFile` tells quickly whether purging a file is worth it (#999)
+
+- `purgeCheck(input)` (browser and Node.js) and `purgeCheckFile(srcPath)` (Node.js) return a `PurgeCheck` with `inputPath`, `modelDataBytes`, `definitions`, `unusedDefinitions`, `unusedDefinitionBytes`, `unusedShare`, `worthPurging(minShare)`, and `toJSON()`. They find the same unused definitions as `purge(input, { dryRun: true })`, scanning only definition references and skipping materials, tags, styles, and thumbnails.
+- 2021+ VFF files only, matching Python's `purge_check` (#994).
 
 ### Added — Python: scenes with a section cut in 2021+ files
 
