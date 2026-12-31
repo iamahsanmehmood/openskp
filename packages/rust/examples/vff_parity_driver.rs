@@ -1108,6 +1108,7 @@ fn build4(seed: Option<u32>) -> Vec<u8> {
                 ..Default::default()
             },
             hidden_layers: vec![hide_in_plan],
+            ..Default::default()
         },
     )
     .unwrap();

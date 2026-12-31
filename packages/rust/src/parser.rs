@@ -15,7 +15,7 @@ use crate::instanced_scene_build::build_instanced_scene_raw;
 use crate::internal::{build_model, full_parse};
 use crate::model::{
     ByteBuffer, Color3, Definition, Dimension, EntityId, Layer, Material, OrderedAttributeDictList,
-    Page, ParsedAttrDictionaries, SkpModel, Style, ViewCamera,
+    Page, ParsedAttrDictionaries, ShadowInfo, SkpModel, Style, ViewCamera,
 };
 use crate::observability::ParseOptions;
 use crate::scene::Scene;
@@ -52,6 +52,8 @@ pub struct ModelHeader {
     /// The view the model was saved with (VFF `FA01` > `34BC`; in a classic
     /// pre-2021 file, the document prefix's `CCamera`).
     pub camera: Option<ViewCamera>,
+    /// The model's shadow and sun settings ([`SkpModel::shadow_info`]).
+    pub shadow_info: Option<ShadowInfo>,
     /// How many top-level entities of a classic (pre-2021) file the reader
     /// couldn't read; always 0 for VFF files.
     pub unread_root_entities: usize,
@@ -85,6 +87,7 @@ impl ModelHeader {
             layers: model.layers.clone(),
             pages: model.pages.clone(),
             camera: model.camera,
+            shadow_info: model.shadow_info.clone(),
             unread_root_entities: model.unread_root_entities,
             dimensions: model.dimensions.clone(),
             materials: model.materials.clone(),

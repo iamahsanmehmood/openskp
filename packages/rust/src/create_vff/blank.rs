@@ -13,6 +13,7 @@ use super::archive::{build_skp, ZipEntry};
 use super::tlv::{encode_records, f64s, u32_bytes, varint, Record};
 use crate::create::SkpWriteError;
 use crate::deflate::zlib_compress;
+use crate::model::ShadowInfo;
 use crate::zip::crc32;
 
 pub type Point3 = [f64; 3];
@@ -82,12 +83,6 @@ const DEFAULT_CAMERA_SCALE_2D: f64 = 1.0;
 const DEFAULT_CAMERA_CENTER_2D: [f64; 2] = [0.0, 0.0];
 
 const DEFAULT_SHADOW_TIME_UNIX: u32 = 1_742_479_200;
-const DEFAULT_CITY: &str = "";
-const DEFAULT_COUNTRY: &str = "";
-const DEFAULT_LONGITUDE: f64 = 0.0;
-const DEFAULT_LATITUDE: f64 = 0.0;
-const DEFAULT_TZ_OFFSET: f64 = 0.0;
-const DEFAULT_NORTH_VECTOR: Point3 = [0.0, 1.0, 0.0];
 const DEFAULT_SHADOW_LIGHT: u32 = 75;
 const DEFAULT_SHADOW_DARK: u32 = 35;
 
@@ -1681,6 +1676,32 @@ pub struct BlankDocumentVff {
 
 struct BlankWriter;
 
+/// The `9065` record of shadow settings, as the model (in [`T_SHADOWS`]) and scenes store it.
+pub(super) fn shadow_record(shadow: &ShadowInfo) -> Record {
+    let flag = |tag, value| Record::leaf(tag, vec![u8::from(value)]);
+    Record::container(
+        T_SHADOW_CONTAINER,
+        vec![
+            Record::leaf(T_SHADOW_TIME, u32_bytes(shadow.shadow_time)),
+            flag(T_SHADOW_DAYLIGHT_SAVINGS, shadow.daylight_savings),
+            Record::leaf(T_SHADOW_CITY, shadow.city.as_bytes().to_vec()),
+            Record::leaf(T_SHADOW_COUNTRY, shadow.country.as_bytes().to_vec()),
+            Record::leaf(T_SHADOW_LONGITUDE, f64s(&[shadow.longitude])),
+            Record::leaf(T_SHADOW_LATITUDE, f64s(&[shadow.latitude])),
+            Record::leaf(T_SHADOW_TZ_OFFSET, f64s(&[shadow.tz_offset])),
+            Record::leaf(T_SHADOW_NORTH_VEC, f64s(&shadow.north_vector())),
+            flag(T_SHADOW_DISPLAY_SHADOWS, shadow.display_shadows),
+            flag(T_SHADOW_DISPLAY_NORTH, shadow.display_north),
+            flag(T_SHADOW_ON_ALL_FACES, shadow.display_on_all_faces),
+            flag(T_SHADOW_ON_GROUND, shadow.display_on_ground_plane),
+            flag(T_SHADOW_EDGES_CAST, shadow.edges_cast_shadows),
+            Record::leaf(T_SHADOW_LIGHT, u32_bytes(shadow.light)),
+            Record::leaf(T_SHADOW_DARK, u32_bytes(shadow.dark)),
+            flag(T_SHADOW_SUN_SHADING, shadow.use_sun_for_all_shading),
+        ],
+    )
+}
+
 impl BlankWriter {
     fn encode_typed_value(&self, value: &Val) -> Record {
         let child = match value {
@@ -1902,27 +1923,12 @@ impl BlankWriter {
     }
 
     fn record_shadow_info(&self) -> Record {
-        let shadow = Record::container(
-            T_SHADOW_CONTAINER,
-            vec![
-                Record::leaf(T_SHADOW_TIME, u32_bytes(DEFAULT_SHADOW_TIME_UNIX)),
-                Record::leaf(T_SHADOW_DAYLIGHT_SAVINGS, vec![0]),
-                Record::leaf(T_SHADOW_CITY, DEFAULT_CITY.as_bytes().to_vec()),
-                Record::leaf(T_SHADOW_COUNTRY, DEFAULT_COUNTRY.as_bytes().to_vec()),
-                Record::leaf(T_SHADOW_LONGITUDE, f64s(&[DEFAULT_LONGITUDE])),
-                Record::leaf(T_SHADOW_LATITUDE, f64s(&[DEFAULT_LATITUDE])),
-                Record::leaf(T_SHADOW_TZ_OFFSET, f64s(&[DEFAULT_TZ_OFFSET])),
-                Record::leaf(T_SHADOW_NORTH_VEC, f64s(&DEFAULT_NORTH_VECTOR)),
-                Record::leaf(T_SHADOW_DISPLAY_SHADOWS, vec![0]),
-                Record::leaf(T_SHADOW_DISPLAY_NORTH, vec![0]),
-                Record::leaf(T_SHADOW_ON_ALL_FACES, vec![1]),
-                Record::leaf(T_SHADOW_ON_GROUND, vec![1]),
-                Record::leaf(T_SHADOW_EDGES_CAST, vec![0]),
-                Record::leaf(T_SHADOW_LIGHT, u32_bytes(DEFAULT_SHADOW_LIGHT)),
-                Record::leaf(T_SHADOW_DARK, u32_bytes(DEFAULT_SHADOW_DARK)),
-                Record::leaf(T_SHADOW_SUN_SHADING, vec![0]),
-            ],
-        );
+        let shadow = shadow_record(&ShadowInfo {
+            shadow_time: DEFAULT_SHADOW_TIME_UNIX,
+            light: DEFAULT_SHADOW_LIGHT,
+            dark: DEFAULT_SHADOW_DARK,
+            ..Default::default()
+        });
         Record::container(T_SHADOWS, vec![shadow])
     }
 

@@ -39,7 +39,7 @@ use crate::internal::{
 use crate::model::{
     stringify_attr_dict, stringify_attr_dictionaries, CoEdge, Color3, ConstructionLine,
     ConstructionPoint, EntityId, OrderedAttributeDict, OrderedAttributeDictList,
-    ParsedAttrDictionaries, SectionPlane, Vec3, ViewCamera,
+    ParsedAttrDictionaries, SectionPlane, ShadowInfo, Vec3, ViewCamera,
 };
 use crate::observability::{emit_log, emit_progress, LogLevel, ParseOptions, ParseStage};
 
@@ -1199,6 +1199,7 @@ pub fn parse_legacy(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParse
     out.camera = read_model_camera(data, walked.ar.walk_start);
     out.face_colors = model_face_colors(data, walked.ar.ver);
     out.color_by_tag = model_color_by_tag(data, walked.ar.ver);
+    out.shadow_info = read_model_shadow_info(data, walked.ar.r.p, walked.ar.ver);
     // The model's own dictionaries, which the root definition shares.
     let (mut model_dicts, model_typed_dicts) = premodel_dictionaries(data, walked.ar.ver);
     if let Some(properties) = model_dicts.remove(MODEL_PROPERTIES) {
@@ -1670,6 +1671,28 @@ fn model_face_colors(data: &[u8], ver: i32) -> Option<(Color3, Color3)> {
         [data[at], data[at + 1], data[at + 2]],
         [data[at + 4], data[at + 5], data[at + 6]],
     ))
+}
+
+/// The model's shadow settings: the first `CShadowInfo` after the root entities.
+/// "Display shadows" is not in it but in the rendering options, two bytes ahead
+/// of "Color by Tag" (SketchUp 4 and later).
+fn read_model_shadow_info(data: &[u8], start: usize, ver: i32) -> Option<ShadowInfo> {
+    // the city, after the time and a flag
+    let mut info = (start + 5..data.len().saturating_sub(2)).find_map(|i| {
+        if data[i..i + 3] != [0xFF, 0xFE, 0xFF] || data[i - 1] > 1 {
+            return None;
+        }
+        pages::read_shadow_fields(&mut R::new(data, i - 5))
+            .ok()
+            .flatten()
+    })?;
+    if let (Some(distance), Some(cam_end)) = (
+        color_by_tag_distance_after_camera(ver),
+        camera_end_offset(data, ver),
+    ) {
+        info.display_shadows = data.get(cam_end + distance - 2) == Some(&1);
+    }
+    Some(info)
 }
 
 fn model_color_by_tag(data: &[u8], ver: i32) -> bool {

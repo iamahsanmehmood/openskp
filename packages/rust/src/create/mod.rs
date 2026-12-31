@@ -50,18 +50,19 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
+use crate::model::ShadowInfo;
 use archive::{
     archive_uuid, backref_bytes, detect_image_subtype, read_u16_at, shift_ref, write_u32_at,
     ArcCurveParams, ArchiveWriter, AttributeDictList, EdgeFlags, FaceSpec, IdSource, Placement,
     PutLe, StoredScene, TextureSource, Topology,
 };
-use blank_document::pack_skfont_body;
 #[doc(hidden)]
 pub use blank_document::{
     build_blank_v17, build_blank_v17_with_defaults, extract_classic_defaults, pack_camera_body,
     BlankDocument, CameraBodyParams, ClassicAttrVal, ClassicDefaults, SCAFFOLD_SHA256,
     VERSION_MAP_V17,
 };
+use blank_document::{encode_utf16_str, pack_skfont_body};
 use geometry::{
     arc_points, circle_basis, circle_points, is_coplanar, newell_plane, normalize3,
     plane_from_polygon, resolve_matrix3x3,
@@ -156,6 +157,9 @@ pub struct DocumentOptions {
     /// The model's own scale-grip suppression mask (see
     /// [`DefinitionOptions::no_scale_mask`]), used when the file is placed as a component.
     pub no_scale_mask: u32,
+    /// Shadow and sun settings; `None` keeps the document's own (in a new file: shadows off, no
+    /// location).
+    pub shadow_info: Option<ShadowInfo>,
 }
 
 impl Default for DocumentOptions {
@@ -165,6 +169,7 @@ impl Default for DocumentOptions {
             length_precision: 3,
             style_items: BTreeMap::new(),
             no_scale_mask: 0,
+            shadow_info: None,
         }
     }
 }
@@ -238,6 +243,58 @@ fn patch_document_prefix(prefix: &mut [u8], doc: &BlankDocument, options: &Docum
             write_u32_at(prefix, offset, style_u32(v));
         }
     }
+    if let Some(shadow) = &options.shadow_info {
+        const DISPLAY_COLOR_BY_LAYER: i32 = 7011;
+        let color_by_layer = doc
+            .rendering_option_fields
+            .iter()
+            .find(|&&(id, ..)| id == DISPLAY_COLOR_BY_LAYER);
+        if let Some(&(_, offset, _)) = color_by_layer {
+            prefix[offset - 2] = u8::from(shadow.display_shadows); // DisplayShadows
+        }
+    }
+}
+
+/// Refuse shadow settings SketchUp could not have saved.
+pub(crate) fn check_shadow_info(shadow: &ShadowInfo) -> Result<(), SkpWriteError> {
+    if (-90.0..=90.0).contains(&shadow.latitude)
+        && (-180.0..=180.0).contains(&shadow.longitude)
+        && (-24.0..=24.0).contains(&shadow.tz_offset)
+        && shadow.north_angle.is_finite()
+        && shadow.light <= 100
+        && shadow.dark <= 100
+    {
+        Ok(())
+    } else {
+        Err(SkpWriteError::new("shadow settings are out of range"))
+    }
+}
+
+/// The `CShadowInfo` fields scenes and the model share, ending with "Use sun for shading".
+fn pack_shadow_fields(shadow: &ShadowInfo) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.put_u32(shadow.shadow_time);
+    out.push(u8::from(shadow.daylight_savings));
+    out.extend_from_slice(&encode_utf16_str(&shadow.city));
+    out.extend_from_slice(&encode_utf16_str(&shadow.country));
+    for v in [shadow.longitude, shadow.latitude, shadow.tz_offset] {
+        out.put_f64(v);
+    }
+    for v in shadow.north_vector() {
+        out.put_f64(v);
+    }
+    for v in [
+        shadow.display_north,
+        shadow.display_on_all_faces,
+        shadow.display_on_ground_plane,
+        shadow.edges_cast_shadows,
+    ] {
+        out.push(u8::from(v));
+    }
+    out.put_u32(shadow.light);
+    out.put_u32(shadow.dark);
+    out.push(u8::from(shadow.use_sun_for_all_shading));
+    out
 }
 
 /// Options for `add_construction_line` / `add_construction_point` on [`SkpBuilder`] and
@@ -304,6 +361,8 @@ pub struct SceneOptions {
     pub ortho_height: f64,
     /// Layer handles (from `add_layer`) hidden when this scene is active.
     pub hidden_layers: Vec<i32>,
+    /// The scene's shadow and sun settings; `None` = those of the document.
+    pub shadow_info: Option<ShadowInfo>,
 }
 
 impl Default for SceneOptions {
@@ -314,6 +373,7 @@ impl Default for SceneOptions {
             fov: 35.0,
             ortho_height: 200.0,
             hidden_layers: Vec::new(),
+            shadow_info: None,
         }
     }
 }
@@ -1298,6 +1358,9 @@ impl SkpBuilder {
             .any(|&v| !v.is_finite() || !(-2_147_483_648.0..=4_294_967_295.0).contains(&v))
         {
             return Err(SkpWriteError::new("style scalar is out of range"));
+        }
+        if let Some(shadow) = &options.shadow_info {
+            check_shadow_info(shadow)?;
         }
         self.document_options = Some(options.clone());
         Ok(())
@@ -2459,6 +2522,9 @@ impl SkpBuilder {
         if options.ortho_height <= 0.0 {
             return Err(SkpWriteError::new("scene ortho_height must be positive"));
         }
+        if let Some(shadow) = &options.shadow_info {
+            check_shadow_info(shadow)?;
+        }
         self.scenes.push(StoredScene {
             name: name.to_owned(),
             eye,
@@ -2468,6 +2534,7 @@ impl SkpBuilder {
             fov: options.fov,
             ortho_height: options.ortho_height,
             hidden_layers: hidden,
+            shadow_info: options.shadow_info.clone(),
         });
         Ok(())
     }
@@ -2545,6 +2612,27 @@ impl SkpBuilder {
                     "scaffold layout not as expected for scenes",
                 ));
             }
+            // A scene's own shadows, the document options' or the document's: the shared fields,
+            // then "Display shadows".
+            let document_shadow = self
+                .document_options
+                .as_ref()
+                .and_then(|options| options.shadow_info.as_ref());
+            let shadows: Vec<Vec<u8>> = self
+                .scenes
+                .iter()
+                .map(
+                    |scene| match scene.shadow_info.as_ref().or(document_shadow) {
+                        Some(shadow) => {
+                            let mut fields = pack_shadow_fields(shadow);
+                            fields.push(u8::from(shadow.display_shadows));
+                            fields
+                        }
+                        // use sun for shading, no shadows
+                        None => [&tail[sh_off..sh_off + sh_len], &[1, 0]].concat(),
+                    },
+                )
+                .collect();
             let first_slot = doc.scaffold_next_slot + total_tail_shift;
             let mut sw = ArchiveWriter::with_doc(
                 first_slot,
@@ -2556,7 +2644,7 @@ impl SkpBuilder {
             let (first_scene_slot, style_slot, style_class_slot) = sw.write_scenes(
                 &self.scenes,
                 &prefix[ro_off..ro_off + ro_len],
-                &tail[sh_off..sh_off + sh_len],
+                &shadows,
                 &tail[st_start..st_end],
             )?;
             Some(SceneBlock {
@@ -2632,6 +2720,7 @@ impl SkpBuilder {
             shifts.insert(s0, sb.style_slot - scaffold_style);
             shifts.insert(s1, sb.style_class_slot - scaffold_class);
         }
+        let tail_start = out.len();
         let mut growth = 0;
         let mut style_start = doc.style_object_tail_rel;
         let mut style_end = 0;
@@ -2670,6 +2759,16 @@ impl SkpBuilder {
             out.extend_from_slice(&tail[style_end..]);
         } else {
             out.extend_from_slice(&tail);
+        }
+        // Last, as the strings change its length; nothing patched above comes before it.
+        if let Some(shadow) = self
+            .document_options
+            .as_ref()
+            .and_then(|options| options.shadow_info.as_ref())
+        {
+            let at = tail_start + doc.shadow_info_tail_rel;
+            let end = at + doc.shadow_info_len + 1; // + "Use sun for shading"
+            out.splice(at..end, pack_shadow_fields(shadow));
         }
         Ok(out)
     }

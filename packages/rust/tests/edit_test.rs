@@ -1420,3 +1420,31 @@ fn preserves_all_model_and_entity_attribute_dictionaries_and_all_13_typed_values
         root_face_opts.ordered_attribute_dicts
     );
 }
+
+/// Values as in `packages/cpp/tests/shadow_info_test.cpp`: north is turned by 30 degrees.
+#[test]
+fn open_existing_keeps_the_shadow_settings_when_north_is_turned() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cpp/tests/fixtures");
+    for version in ["v6", "2017", "2020"] {
+        let path = dir.join(format!("sdk_shadow_info_{version}.skp"));
+        let mut opened = open_existing(&path).expect("open_existing");
+        opened
+            .builder
+            .add_face(&square(100.0), &FaceOptions::default())
+            .unwrap();
+        let got = openskp::create::extract_classic_defaults(&opened.builder.to_bytes().unwrap());
+        assert_eq!(got.city, "\u{5317}\u{4eac}", "{version}");
+        assert_eq!(got.country, "\u{4e2d}\u{56fd}");
+        assert_eq!(
+            (got.latitude, got.longitude, got.tz_offset),
+            (39.9289, 116.3883, 8.0)
+        );
+        assert_eq!(got.shadow_time, 1_794_134_999);
+        assert_eq!((got.shadow_light, got.shadow_dark), (61, 23));
+        assert!(got.daylight_savings && got.display_north && got.edges_cast_shadows);
+        let (sin, cos) = 30f64.to_radians().sin_cos();
+        for (value, want) in got.north.iter().zip([sin, cos, 0.0]) {
+            assert!((value - want).abs() < 1e-12, "{version}: {:?}", got.north);
+        }
+    }
+}

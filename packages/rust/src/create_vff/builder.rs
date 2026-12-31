@@ -15,11 +15,11 @@ use crate::create::geometry::{
     resolve_matrix3x3,
 };
 use crate::create::{
-    ArcOptions, AttributeDict, CircleOptions, DefinitionOptions, DimensionOptions, FaceOptions,
-    GroupInstanceOptions, GroupOptions, InstanceOptions, PolylineOptions, SectionPlaneOptions,
-    SkpWriteError, TextOptions,
+    check_shadow_info, ArcOptions, AttributeDict, CircleOptions, DefinitionOptions,
+    DimensionOptions, FaceOptions, GroupInstanceOptions, GroupOptions, InstanceOptions,
+    PolylineOptions, SectionPlaneOptions, SkpWriteError, TextOptions,
 };
-use crate::model::OrderedAttributeDict;
+use crate::model::{OrderedAttributeDict, ShadowInfo};
 
 /// Options for a new VFF document. The three seed fields exist so the writer
 /// output is reproducible for byte-parity tests; unseeded output uses fresh
@@ -218,6 +218,8 @@ pub struct VffSceneOptions {
     pub camera: VffCameraOptions,
     /// Layer handles hidden in the scene.
     pub hidden_layers: Vec<i32>,
+    /// The scene's shadow and sun settings; `None` = those of the model.
+    pub shadow_info: Option<ShadowInfo>,
 }
 
 /// A closed component definition, ready to be placed.
@@ -1752,6 +1754,9 @@ impl VffBuilder {
                 hidden.push(*layer as u32);
             }
         }
+        if let Some(shadow) = &options.shadow_info {
+            check_shadow_info(shadow)?;
+        }
         let camera = &options.camera;
         let (eye, target, up, perspective, fov, ortho_height) = self.validate_camera(
             eye,
@@ -1770,6 +1775,7 @@ impl VffBuilder {
             fov,
             ortho_height,
             hidden_layers: hidden,
+            shadow_info: options.shadow_info.clone(),
         })
     }
 
@@ -1806,7 +1812,10 @@ impl VffBuilder {
         Ok(())
     }
 
-    /// Accept the default document settings; other values are not encoded yet.
+    /// Set the model's shadow settings ([`DocumentOptions::shadow_info`]). Units, precision and
+    /// style items are accepted at their defaults only; other values are not encoded yet.
+    ///
+    /// [`DocumentOptions::shadow_info`]: crate::create::DocumentOptions::shadow_info
     pub fn set_document_options(
         &mut self,
         options: Option<&crate::create::DocumentOptions>,
@@ -1826,6 +1835,10 @@ impl VffBuilder {
             return Err(SkpWriteError::new(
                 "VFF document options are not supported by the VFF writer yet",
             ));
+        }
+        if let Some(shadow) = options.and_then(|options| options.shadow_info.as_ref()) {
+            check_shadow_info(shadow)?;
+            self.template.set_shadow_info(shadow)?;
         }
         Ok(())
     }

@@ -388,6 +388,7 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
         m.face_back_color = Some(back);
     }
     m.color_by_tag = p.color_by_tag;
+    m.shadow_info = p.shadow_info;
     m
 }
 
@@ -413,6 +414,7 @@ pub fn build_pages(pages: &[RawPage], layer_names: &BTreeMap<EntityId, String>) 
             selected: pg.selected,
             capture_flags: pg.capture_flags,
             active_section_plane_id: pg.active_section_plane_id,
+            shadow_info: pg.shadow_info.clone(),
         })
         .collect()
 }
