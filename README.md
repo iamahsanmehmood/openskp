@@ -90,7 +90,7 @@ OpenSKP is an open-source toolkit for SketchUp (`.skp`) files, built entirely th
 - **Read** SketchUp 2021+ files and the classic ones from SketchUp 3 to 2020 ([known exceptions](docs/LANGUAGE_PARITY.md#4-real-sketchup-file-version-support)): geometry, materials and textures, components, tags, scenes, dimensions and attributes.
 - **Write** real, editable models from scratch, or extend an existing file with `open_existing()`: `create()` and `open_existing()` save files in the SketchUp 2017 classic format in every language, and Python, TypeScript, .NET and Rust also write SketchUp 2021+ files (`create_vff()`, `createVff()`, `SkpCreate.NewVffFile()`); Dart's `createVff()` has the core of it. No writer needs a file made by SketchUp: the empty document is built in code. See [Write capabilities](docs/DEVELOPER_GUIDE.md#write-capabilities) and [how each writer is checked](docs/LANGUAGE_PARITY.md#writer-validation).
 - **Convert** to GLB, OBJ, STL, PLY, DXF, IFC4, COLLADA (`.dae`), Google Earth KMZ and JSON without a CAD or BIM SDK, and to OpenUSD (`.usda`) in Python; also to and from Fragments (`.frag`). See [Export capabilities](docs/DEVELOPER_GUIDE.md#export-capabilities).
-- **Clean up and check** files: remove unused components, materials and tags with `purge`, fix damaged 2021+ files with `repair` (Python and TypeScript); report a model's health, compare two files, and take off quantities (Python). See [Purge](docs/PURGE.md), [Repair](docs/REPAIR.md), [Health](docs/HEALTH.md), [Diff](docs/DIFF.md) and [Quantities](docs/QUANTITIES.md).
+- **Clean up and check** files: remove unused components, materials and tags with `purge` (Python, TypeScript and Rust), fix damaged 2021+ files with `repair` (Python and TypeScript); report a model's health, compare two files, and take off quantities (Python). See [Purge](docs/PURGE.md), [Repair](docs/REPAIR.md), [Health](docs/HEALTH.md), [Diff](docs/DIFF.md) and [Quantities](docs/QUANTITIES.md).
 - **Generate code** that rebuilds a model, for example as a start for an AI coding agent or to compare two models as text. See [Generating code from a file](docs/DEVELOPER_GUIDE.md#generating-code-from-a-file).
 
 All six are published packages. Not every feature is in every language: see the [feature table](#-feature-support-by-language).
@@ -333,7 +333,7 @@ version.
 | Health report (`openskp info --health`), `openskp diff`, and `openskp quantities` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Dataset builder, provenance report, and `openskp scrub` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Face graphs, labelled point clouds, and `openskp evaluate` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge` / `openskp purge`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Purge unused definitions, materials, tags, tag folders, styles, and thumbnails (`purge` / `openskp purge`) | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ *(after 1.11.0)* |
 | Repair damaged 2021+ `.skp` files (`repair` / `openskp repair`) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Component scale-grip mask (`Definition.no_scale_mask`) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
@@ -950,7 +950,7 @@ openskp info --health --json my_model.skp
 See **[docs/HEALTH.md](docs/HEALTH.md)** for every reported field, source, and
 SketchUp C SDK counterpart.
 
-### Purge Unused Data (Python & TypeScript)
+### Purge Unused Data (Python, TypeScript and Rust)
 
 Python (`openskp.purge`, `openskp purge`) and TypeScript (`purge`, `purgeFile`,
 `npx openskp purge` — browser and Node.js) write a smaller copy of a SketchUp
@@ -972,6 +972,9 @@ openskp purge my_model.skp my_model_purged.skp --json
 In Python, `openskp.purge_check("my_model.skp")` tells first whether that is
 worth it: it reports only the unused definitions and their share of the model
 data, which is quicker than a dry run.
+
+Rust has the same tools as `purge`, `purge_file`, `purge_check` and
+`openskp purge` (after 1.11.0), for files whose `model.dat` is below 4 GiB.
 
 See **[docs/PURGE.md](docs/PURGE.md)** for what is removed and kept (including
 selected-material `30D6` handling, active-tag reset, scene tag/folder/style

@@ -91,6 +91,26 @@ if (check.worthPurging(0.3)) {
 
 Because JavaScript operates on an in-memory buffer, `model.dat` sizes of 4 GiB or larger are rejected cleanly and directed to the streaming Python CLI (`openskp purge`).
 
+## Rust API
+
+Rust has `purge(data, &options)` on bytes and `purge_file(src, dst, &options)` on files, `purge_check` / `purge_check_file`, and `openskp purge` on the command line, with the same results, report and JSON as Python:
+
+```rust
+use openskp::{purge_check_file, purge_file, PurgeOptions};
+use std::path::Path;
+
+if purge_check_file("model.skp")?.worth_purging(0.3) {
+    let result = purge_file(
+        "model.skp",
+        Some(Path::new("model_purged.skp")),
+        &PurgeOptions::default(), // dry_run: true only reports
+    )?;
+    println!("{}", result.format_text());
+}
+```
+
+The whole file is held in memory, so `model.dat` must be smaller than 4 GiB.
+
 ## What Is Removed — and What Is Kept
 
 Every rule follows **"when unsure, keep"**:
@@ -130,4 +150,4 @@ Every rule follows **"when unsure, keep"**:
 
 ## Current Scope & Limitations
 
-- **2021+ VFF files only**: pre-2021 classic MFC `.skp` files raise `ValueError` (`not a SketchUp 2021+ file`); pre-2021 reporting/purging and ports to .NET, Dart, C++ and Rust are tracked separately under `#825`.
+- **2021+ VFF files only**: pre-2021 classic MFC `.skp` files raise `ValueError` (`not a SketchUp 2021+ file`); pre-2021 reporting/purging and ports to .NET, Dart and C++ are tracked separately under `#825`.

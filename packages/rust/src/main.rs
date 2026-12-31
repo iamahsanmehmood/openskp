@@ -1,5 +1,6 @@
-//! The `openskp` command: `openskp info` and `openskp convert`, with the
-//! options and the output of the Python package's command of the same name.
+//! The `openskp` command: `openskp info`, `openskp convert` and
+//! `openskp purge`, with the options and the output of the Python package's
+//! command of the same name.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -9,9 +10,9 @@ use std::process::ExitCode;
 
 use openskp::{
     export_dae, export_dxf, export_glb, export_ifc, export_instanced_glb, export_json, export_kmz,
-    export_obj, export_ply, export_stl, export_usd_instanced, to_json_string, DaeOptions,
-    GeoLocation, GlbOptions, InstancedGlbOptions, JsonValue, KmzOptions, ParseOptions, SkpFile,
-    UsdOptions, METRES_TO_INCHES, METRES_TO_MM,
+    export_obj, export_ply, export_stl, export_usd_instanced, purge_file, to_json_string,
+    DaeOptions, GeoLocation, GlbOptions, InstancedGlbOptions, JsonValue, KmzOptions, ParseOptions,
+    PurgeOptions, SkpFile, UsdOptions, METRES_TO_INCHES, METRES_TO_MM,
 };
 
 const FORMATS: &str = ".glb, .obj, .stl, .ply, .dxf, .ifc, .json, .dae, .kmz, .usda";
@@ -23,6 +24,7 @@ Inspect and convert SketchUp (.skp) files.
 commands:
   info FILE [--json]        Show metadata and entity counts for a .skp file
   convert FILE OUTPUT       Convert a .skp file to the format of OUTPUT's extension
+  purge FILE [OUTPUT]       Write a copy of a 2021+ .skp file without unused data
 
 options:
   -h, --help                Show this help message and exit
@@ -61,6 +63,17 @@ options:
                          transforms, instead of a copy for every placement
   --single-surface       Write each face once with the front's paint,
                          double-sided (front wins where front and back differ)
+";
+
+const PURGE_USAGE: &str = "usage: openskp purge [-h] [--dry-run] [--json] FILE [OUTPUT]
+
+Write a copy of a SketchUp 2021 or later .skp file without unused definitions,
+materials, tags, empty tag folders, styles and thumbnails. FILE is not changed.
+
+options:
+  -h, --help   Show this help message and exit
+  --dry-run    Only report what would be removed
+  --json       Format output as JSON
 ";
 
 /// Why a command did not finish.
@@ -120,6 +133,12 @@ fn run(args: Vec<OsString>) -> Result<(), Failure> {
             &["--textures", "--instanced", "--single-surface"],
             &["--latitude", "--longitude", "--heading"],
         )?),
+        Some("purge") => purge(Arguments::parse(
+            PURGE_USAGE,
+            &args[1..],
+            &["--dry-run", "--json"],
+            &[],
+        )?),
         // `openskp model.skp` is `openskp info model.skp`.
         name if args.len() == 1 && !name.is_some_and(|n| n.starts_with('-')) => {
             info(Arguments::parse(INFO_USAGE, &args, &[], &[])?)
@@ -127,7 +146,7 @@ fn run(args: Vec<OsString>) -> Result<(), Failure> {
         _ => Err(Failure::Usage(
             USAGE,
             format!(
-                "unknown command '{}' (choose from info, convert)",
+                "unknown command '{}' (choose from info, convert, purge)",
                 first.to_string_lossy()
             ),
         )),
@@ -263,6 +282,31 @@ fn display_name(name: &str) -> String {
         }
     };
     name.chars().map(escaped).collect()
+}
+
+fn purge(args: Arguments) -> Result<(), Failure> {
+    if args.help {
+        return print(PURGE_USAGE);
+    }
+    let (src, dst) = match args.paths.len() {
+        2 => {
+            let [src, dst] = args.paths(["FILE", "OUTPUT"])?;
+            (src, Some(dst))
+        }
+        _ => {
+            let [src] = args.paths(["FILE"])?;
+            (src, None)
+        }
+    };
+    let dry_run = args.flag("--dry-run");
+    if dst.is_none() && !dry_run {
+        return Err(failed("give an output path, or --dry-run to only report"));
+    }
+    let result = purge_file(src, dst, &PurgeOptions { dry_run })?;
+    if args.flag("--json") {
+        return print(&format!("{}\n", to_json_string(&result.to_json(), 2)));
+    }
+    print(&format!("{}\n", result.format_text()))
 }
 
 fn info(args: Arguments) -> Result<(), Failure> {

@@ -48,6 +48,8 @@ Section planes are in `Definition::section_planes`; `Definition::active_section_
   section planes and scenes. Its empty document is built in code, and CI checks its output byte for
   byte against Python's `create_vff()`.
 - `openskp::open_existing()` loads a classic-format file to extend it.
+- `openskp::purge()` / `purge_file()` write a copy of a SketchUp 2021+ file without unused
+  definitions, materials, tags and styles; `purge_check()` tells first whether that is worth it.
 - `openskp::to_rust_code()` turns a parsed model into Rust source that rebuilds it.
 
 ## Command line
@@ -56,6 +58,7 @@ Section planes are in `Definition::section_planes`; `Definition::active_section_
 cargo install openskp
 openskp info model.skp                  # add --json for JSON
 openskp convert model.skp model.glb     # or .obj .stl .ply .dxf .ifc .json .dae .kmz .usda
+openskp purge model.skp smaller.skp     # 2021+ files; --dry-run only reports
 ```
 
 `.glb` takes `--textures`, `--instanced` and `--single-surface`. `openskp convert --help` lists every option.

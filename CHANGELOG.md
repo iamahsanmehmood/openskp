@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Rust: `purge` and `purge_check` (#825, #999)
+
+- `purge(data, &options)` and `purge_file(src, dst, &options)` write a copy of a SketchUp 2021+ file without unused definitions, paint materials, tags, empty tag folders, styles and thumbnails, as in Python and TypeScript. Every kept record and archive entry is copied byte for byte. The file is held in memory, so `model.dat` must be smaller than 4 GiB.
+- `purge_check(data)` and `purge_check_file(path)` tell quickly how much of a file is unused definitions.
+- `openskp purge FILE [OUTPUT] [--dry-run] [--json]` on the command line.
+
 ### Added — TypeScript: `setCamera` in the classic writer (#1005)
 
 - `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.

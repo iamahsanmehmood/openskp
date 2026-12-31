@@ -55,7 +55,7 @@ fn help_and_version() {
         assert!(out.starts_with("usage: openskp"));
         assert!(out.contains("info") && out.contains("convert"));
     }
-    for command in ["info", "convert"] {
+    for command in ["info", "convert", "purge"] {
         let (code, out, _) = openskp(&[command, "--help"]);
         assert_eq!(code, 0);
         assert!(out.starts_with(&format!("usage: openskp {command}")));
@@ -220,4 +220,40 @@ fn errors_go_to_stderr_with_a_failing_exit_code() {
         assert!(err.starts_with("usage: openskp"), "{args:?}: {err}");
     }
     assert!(!Path::new(&glb).exists());
+}
+
+#[test]
+fn purge_writes_a_copy_or_only_reports() {
+    let dir = TempDir::new("purge");
+    let mut b = openskp::create_vff::create_vff(Default::default()).unwrap();
+    let options = openskp::DefinitionOptions::default();
+    let mut unused = b.add_component_definition("Unused", &options).unwrap();
+    let square = [[0.0; 3], [9.0, 0.0, 0.0], [9.0, 9.0, 0.0]];
+    unused
+        .add_face(&square, &openskp::FaceOptions::default())
+        .unwrap();
+    unused.close().unwrap();
+    let (src, dst) = (dir.path("in.skp"), dir.path("out.skp"));
+    std::fs::write(&src, b.to_bytes().unwrap()).unwrap();
+
+    let (code, _, err) = openskp(&["purge", &src]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        err.trim_end(),
+        "Error: give an output path, or --dry-run to only report"
+    );
+    let (code, out, _) = openskp(&["purge", "--dry-run", "--json", &src]);
+    assert_eq!(code, 0);
+    assert!(out.contains("\"definitions_removed\": 1"), "{out}");
+    assert!(out.contains("\"output_path\": null"), "{out}");
+    assert!(!Path::new(&dst).exists());
+
+    let (code, out, _) = openskp(&["purge", &src, &dst]);
+    assert_eq!(code, 0);
+    assert!(out.contains("Definitions:  1 -> 0 (1 unused, "), "{out}");
+    assert!(Path::new(&dst).exists());
+
+    let (code, _, err) = openskp(&["purge", &src, &src]);
+    assert_eq!(code, 1);
+    assert!(err.contains("Refusing to overwrite input file"), "{err}");
 }

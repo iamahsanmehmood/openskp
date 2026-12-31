@@ -18,7 +18,7 @@
 
 use crate::deflate::deflate_raw;
 use crate::inflate::inflate_raw;
-use crate::zip::crc32;
+use crate::zip::{crc32, crc32_update};
 
 pub const ZIP_LOCAL: &[u8; 4] = b"PK\x03\x04";
 const ZIP_CENTRAL: &[u8; 4] = b"PK\x01\x02";
@@ -343,6 +343,20 @@ pub fn integrity_word(entries: &[ZipEntry]) -> Result<u32, String> {
     let mut hashed = meta[..meta.len() - 4].to_vec();
     hashed.extend_from_slice(&table);
     Ok(crc32(&hashed))
+}
+
+/// The integrity word from the entries' CRC-32s alone, in archive order: the
+/// same as [`integrity_word`] when `meta/meta.dat` is the first entry, and
+/// right wherever it is.
+pub fn integrity_word_from_crcs(crcs: &[u32]) -> u32 {
+    let mut word = 0;
+    for crc in crcs.iter().step_by(2) {
+        word = !crc_register(&crc.to_le_bytes(), word);
+    }
+    for crc in crcs.iter().skip(1).step_by(2) {
+        word = crc32_update(word, &crc.wrapping_sub(42).to_le_bytes());
+    }
+    word
 }
 
 fn header_word_offset(data: &[u8]) -> Option<usize> {
