@@ -449,10 +449,11 @@ generations — with zero bundled `.skp` templates or native SDK dependencies:
 
 - **`create()`** builds a **SketchUp 2017 (`{17.0.1}`)** classic MFC `CArchive`
   file in code (`buildBlankV17()`), readable in SketchUp 2017 and every newer
-  release, verified byte-identical to C++ and Python in CI.
+  release, verified byte-identical to C++ and Python in CI. `setCamera()` sets the
+  view the file opens with.
 - **`createVff()`** builds a **SketchUp 2021+ (`{25.0.571}`)** modern VFF
   (ZIP + TLV) file in code (`buildBlankVff()`), supporting a similar model-building
-  API (`addScene()` with `hiddenLayers` included) plus `setCamera()`, built-in PNG and
+  API (`addScene()` with `hiddenLayers` and `setCamera()` included) plus built-in PNG and
   JPEG textured-material average colour decoding, section-plane `name`/`symbol`/`active`,
   extending an existing VFF `.skp` template (`createVff(template)`), and VFF
   header integrity verification (`checkIntegrity()`), verified entry-by-entry
@@ -493,6 +494,8 @@ builder.addFace(
   [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]],
   { material: red, layer: roofLayer }
 );
+
+builder.setCamera([160, -140, 110], [50, 50, 0], { fov: 35 }); // the view the file opens with
 
 builder.save('output_classic.skp'); // Node.js only; use builder.toBytes() in the browser
 
