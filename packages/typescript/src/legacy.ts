@@ -41,6 +41,7 @@ import {
   ParsedDefinition,
   VffAttrValue,
   guidFromWindowsBytes,
+  uvProjectionVector,
 } from './geometry';
 import { EdgeFlagStore } from './edge-flags';
 import { DefaultVertexStore, type VertexStore } from './vertex-store';
@@ -1391,6 +1392,8 @@ function readFtc(ar: Archive, r: R): any {
     back_pins: backPins,
     front_projected: Boolean(fflags & 2),
     back_projected: Boolean(bflags & 2),
+    front_projection: fflags & 2 ? uvProjectionVector(ks.slice(9, 12)) : null,
+    back_projection: bflags & 2 ? uvProjectionVector(ks.slice(21, 24)) : null,
   };
 }
 
@@ -3797,6 +3800,8 @@ function fillBuilder(
             face.uvTransformBack = [...cv.back];
             face.uvProjected = cv.front_projected;
             face.uvProjectedBack = cv.back_projected;
+            face.uvProjection = cv.front_projection;
+            face.uvProjectionBack = cv.back_projection;
             // SketchUp (and our 2021+ reader) uses the first
             // CFaceTextureCoords record when a face carries more than one.
             break;

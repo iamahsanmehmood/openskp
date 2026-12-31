@@ -40,6 +40,10 @@ export interface GeometryBuilderFace {
   uvTransformBack?: number[] | null;
   uvProjected?: boolean;
   uvProjectedBack?: boolean;
+  /** Direction a projected texture is projected along, or null when the side
+   * is not projected or the stored vector has no length. */
+  uvProjection?: [number, number, number] | null;
+  uvProjectionBack?: [number, number, number] | null;
   hidden?: boolean;
   persistentId?: number;
   /** Layer ID this face belongs to (VFF D007 -> D207, or classic drawbase), or null. */
@@ -279,34 +283,61 @@ function findFlat(seq: [string, Uint8Array][], tag: string): Uint8Array | null {
 export function extractUvTransforms(
   dc05Payload: Uint8Array
 ): [number[] | null, number[] | null] {
+  const { front, back } = extractUvMapping(dc05Payload);
+  return [front.transform, back.transform];
+}
+
+export interface FaceSideUvMapping {
+  transform: number[] | null;
+  projection: [number, number, number] | null;
+}
+
+/** A projection direction read from a file, or null when it has no length. */
+export function uvProjectionVector(v: number[]): [number, number, number] | null {
+  return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1e-18 ? [v[0], v[1], v[2]] : null;
+}
+
+/**
+ * Both sides' texture mapping: the matrix of {@link extractUvTransforms}, and
+ * from the same 1327 record the direction (1627, three f64) a projected texture
+ * (1427, bit 1) is projected along.
+ */
+export function extractUvMapping(
+  dc05Payload: Uint8Array
+): { front: FaceSideUvMapping; back: FaceSideUvMapping } {
+  const none = (): FaceSideUvMapping => ({ transform: null, projection: null });
+  const mapping = { front: none(), back: none() };
   const dd05 = findFlat(tlvFlat(dc05Payload), 'DD05');
-  if (dd05 === null) return [null, null];
+  if (dd05 === null) return mapping;
   const b136 = findFlat(tlvFlat(dd05), 'B136');
-  if (b136 === null) return [null, null];
+  if (b136 === null) return mapping;
   const b236 = findFlat(tlvFlat(b136), 'B236');
-  if (b236 === null) return [null, null];
+  if (b236 === null) return mapping;
   const t1027 = findFlat(tlvFlat(b236), '1027');
-  if (t1027 === null) return [null, null];
+  if (t1027 === null) return mapping;
   const sides = tlvFlat(t1027);
-  const result: (number[] | null)[] = [];
-  for (const sideTag of ['1127', '1227']) {
+  for (const [key, sideTag] of [['front', '1127'], ['back', '1227']] as const) {
     const side = findFlat(sides, sideTag);
-    let mat: number[] | null = null;
-    if (side !== null) {
-      const t1327 = findFlat(tlvFlat(side), '1327');
-      if (t1327 !== null) {
-        const t1527 = findFlat(tlvFlat(t1327), '1527');
-        if (t1527 !== null && t1527.length === 72) {
-          mat = [];
-          for (let i = 0; i < 9; i++) {
-            mat.push(readF64(t1527, i * 8));
-          }
-        }
+    if (side === null) continue;
+    const t1327 = findFlat(tlvFlat(side), '1327');
+    if (t1327 === null) continue;
+    const fields = tlvFlat(t1327);
+    const t1527 = findFlat(fields, '1527');
+    if (t1527 !== null && t1527.length === 72) {
+      const mat: number[] = [];
+      for (let i = 0; i < 9; i++) {
+        mat.push(readF64(t1527, i * 8));
       }
+      mapping[key].transform = mat;
     }
-    result.push(mat);
+    const t1427 = findFlat(fields, '1427');
+    if (t1427 === null || t1427.length < 4 || (t1427[0] & 2) === 0) continue;
+    const t1627 = findFlat(fields, '1627');
+    if (t1627 !== null && t1627.length === 24) {
+      mapping[key].projection = uvProjectionVector([readF64(t1627, 0), readF64(t1627, 8), readF64(t1627, 16)]);
+    }
   }
-  return [result[0], result[1]];
+  return mapping;
 }
 
 export function extractGeometryFromNodes(
@@ -429,8 +460,7 @@ export function extractGeometryFromNodes(
         }
         let faceMatId: number | null = null;
         let faceLayerId: number | null = null;
-        let uvFront: number[] | null = null;
-        let uvBack: number[] | null = null;
+        let uv: ReturnType<typeof extractUvMapping> | null = null;
         let faceHidden = false;
         let faceAttrDicts: Record<string, Record<string, VffAttrValue>> | undefined;
         const d007 = el.children.find((c) => c.tag === 'D007');
@@ -445,7 +475,7 @@ export function extractGeometryFromNodes(
           }
           const dc05 = d007.children.find((c) => c.tag === 'DC05');
           if (dc05) {
-            [uvFront, uvBack] = extractUvTransforms(dc05.payload);
+            uv = extractUvMapping(dc05.payload);
             if (findFlat(tlvFlat(dc05.payload), 'DD05') !== null) {
               const dicts = extractAttributeDictionaries(d007, options);
               if (Object.keys(dicts).length > 0) {
@@ -475,8 +505,10 @@ export function extractGeometryFromNodes(
           normal,
           materialId: faceMatId,
           backMaterialId: backMatId,
-          uvTransform: uvFront,
-          uvTransformBack: uvBack,
+          uvTransform: uv?.front.transform ?? null,
+          uvTransformBack: uv?.back.transform ?? null,
+          uvProjection: uv?.front.projection ?? null,
+          uvProjectionBack: uv?.back.projection ?? null,
           hidden: faceHidden,
           layerId: faceLayerId,
           attributeDicts: faceAttrDicts,

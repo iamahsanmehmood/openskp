@@ -85,6 +85,18 @@ function quantizeNormal(c: number): number {
 
 const IDENTITY_UV_TRANSFORM: readonly number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
+/** UV basis of one side of a face. The UVs of a projected texture run in the
+ * plane it is projected from, not in the face's own plane (#954). */
+function sideUvBasis(normal: [number, number, number], projection: [number, number, number] | null | undefined): ReturnType<typeof faceUvBasis> {
+  if (!projection) return faceUvBasis(normal);
+  const [x, y, z] = projection;
+  const length = Math.sqrt(x * x + y * y + z * z);
+  return faceUvBasis([x / length, y / length, z / length]);
+}
+
+const sameBasis = (a: ReturnType<typeof faceUvBasis>, b: ReturnType<typeof faceUvBasis>): boolean =>
+  a.xr.every((v, i) => v === b.xr[i]) && a.yr.every((v, i) => v === b.yr[i]);
+
 function uvTransformsEqual(
   a: number[] | null | undefined,
   b: number[] | null | undefined
@@ -398,7 +410,8 @@ export function buildLocalFaceGroups(
     }
 
     const fn = fData.normal as [number, number, number];
-    const { xr, yr } = faceUvBasis(fn);
+    const front = sideUvBasis(fn, fData.uvProjection);
+    const back = sideUvBasis(fn, fData.uvProjectionBack);
     const uvTransform = (fData as any).uvTransform as number[] | null | undefined;
     const uvTransformBack = (fData as any).uvTransformBack as number[] | null | undefined;
 
@@ -408,13 +421,17 @@ export function buildLocalFaceGroups(
           frontColor.g === backColor.g &&
           frontColor.b === backColor.b
         : frontMat === backMat;
-    if (sameSide && frontMat?.texture && !uvTransformsEqual(uvTransform, uvTransformBack)) {
+    if (
+      sameSide &&
+      frontMat?.texture &&
+      !(uvTransformsEqual(uvTransform, uvTransformBack) && sameBasis(front, back))
+    ) {
       sameSide = false;
     }
     if (sameSide || ctx.frontSideOnly) {
-      addSide(triangles, fn, frontColor, true, false, frontMat, uvTransform, xr, yr, fId);
+      addSide(triangles, fn, frontColor, true, false, frontMat, uvTransform, front.xr, front.yr, fId);
     } else {
-      addSide(triangles, fn, frontColor, false, false, frontMat, uvTransform, xr, yr, fId);
+      addSide(triangles, fn, frontColor, false, false, frontMat, uvTransform, front.xr, front.yr, fId);
       addSide(
         triangles,
         fn,
@@ -423,8 +440,8 @@ export function buildLocalFaceGroups(
         true,
         backMat,
         uvTransformBack,
-        xr,
-        yr,
+        back.xr,
+        back.yr,
         fId,
         !frontMat && !backMat
       );
