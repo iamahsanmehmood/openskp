@@ -53,6 +53,7 @@ pub(crate) mod curves;
 pub(crate) mod earcut;
 pub(crate) mod face_groups;
 pub(crate) mod glb_textures;
+pub(crate) mod hole_union;
 pub(crate) mod instanced_scene_build;
 pub(crate) mod internal;
 pub(crate) mod legacy;
