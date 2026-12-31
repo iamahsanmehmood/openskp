@@ -19,6 +19,7 @@ mod loose_edge_curve_sets_test;
 mod lowlevel_test;
 mod meta_units_test;
 mod pages_dimensions_test;
+mod purge_test;
 mod scene_test;
 mod vff_layer_hidden_test;
 mod wrapped_tlv_test;

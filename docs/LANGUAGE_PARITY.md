@@ -116,8 +116,8 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 | IFC export: loose-edge curve sets + analytic arcs as `IfcAnnotation` / `IfcIndexedPolyCurve`, IFC4 STEP conformance | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Direct SketchUp → Fragments (`.frag`) export ([details](#fragments-frag-support)) | ✅ | ✅ | ✅ | 🔶 on `main`, not on pub.dev | ✅ | ✅ |
 | **File tools** | | | | | | |
-| Purge unused definitions, materials, tags, tag folders, styles and thumbnails from 2021+ files (`purge` / `openskp purge`, [PURGE.md](PURGE.md)) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Quick check whether purging a 2021+ file is worth it (`purge_check` / `purgeCheck`, [#972](https://github.com/iamahsanmehmood/openskp/issues/972), [PURGE.md](PURGE.md)) | ✅ *(after 1.11.0)* | ✅ *(after 1.11.0)* | ❌ | ❌ | ❌ | ❌ |
+| Purge unused definitions, materials, tags, tag folders, styles and thumbnails from 2021+ files (`purge` / `openskp purge`, [PURGE.md](PURGE.md)) | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ *(after 1.11.0)* |
+| Quick check whether purging a 2021+ file is worth it (`purge_check` / `purgeCheck`, [#972](https://github.com/iamahsanmehmood/openskp/issues/972), [PURGE.md](PURGE.md)) | ✅ *(after 1.11.0)* | ✅ *(after 1.11.0)* | ❌ | ❌ | ❌ | ✅ *(after 1.11.0)* |
 | Repair damaged 2021+ files (`repair` / `openskp repair`, [REPAIR.md](REPAIR.md)) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Model health report (`health_report` / `openskp info --health`, [HEALTH.md](HEALTH.md)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Semantic diff (`diff` / `openskp diff`, [DIFF.md](DIFF.md)) and quantity takeoff (`quantities` / `openskp quantities`, [QUANTITIES.md](QUANTITIES.md)) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -174,8 +174,8 @@ What remains open across languages after **1.11.0** is tracked in
 | Single-surface GLB (`single_surface`, for path tracers) | Python (`export/glb.py`, `export/instanced_glb.py`), Rust (`ParseOptions::single_surface`) | TypeScript, .NET, Dart, C++ — not scheduled yet |
 | OpenUSD (`.usda`) export ([USD.md](USD.md)) | Python (`export/usd.py`), Rust (`usd_export.rs`) | TypeScript, .NET, Dart, C++ — not scheduled yet |
 | Overlapping holes of one face cut as their union (TypeScript, .NET, Dart, C++ and Rust drop whole triangles by their centroid instead; `Untitled.skp` has four such faces) | Python (`_merge_overlapping_hole_loops`) | TypeScript, .NET, Dart, C++, Rust |
-| Purge and repair of 2021+ files (`purge`, `repair`, [#825](https://github.com/iamahsanmehmood/openskp/issues/825), [#827](https://github.com/iamahsanmehmood/openskp/issues/827)) | Python (`purge.py`, `repair.py`), TypeScript (`purge.ts`, `repair.ts`) | .NET, Dart, C++, Rust |
-| Quick check before purging (`purge_check` / `purgeCheck`, [#972](https://github.com/iamahsanmehmood/openskp/issues/972)) | Python (`purge.py`), TypeScript (`purge.ts`) | .NET, Dart, C++, Rust *(all four need `purge` first)* |
+| Purge and repair of 2021+ files (`purge`, `repair`, [#825](https://github.com/iamahsanmehmood/openskp/issues/825), [#827](https://github.com/iamahsanmehmood/openskp/issues/827)) | Python (`purge.py`, `repair.py`), TypeScript (`purge.ts`, `repair.ts`), Rust (`purge.rs`, `purge` only) | .NET, Dart, C++; Rust: `repair` |
+| Quick check before purging (`purge_check` / `purgeCheck`, [#972](https://github.com/iamahsanmehmood/openskp/issues/972)) | Python (`purge.py`), TypeScript (`purge.ts`), Rust (`purge.rs`) | .NET, Dart, C++ *(all three need `purge` first)* |
 | Health report, semantic diff, quantity takeoff, `evaluate`, face graphs and point clouds, dataset builder, provenance report and `scrub` ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) | Python | TypeScript, .NET, Dart, C++, Rust — not scheduled yet ([#731](https://github.com/iamahsanmehmood/openskp/issues/731)) |
 
 ## 4. Real SketchUp file version support

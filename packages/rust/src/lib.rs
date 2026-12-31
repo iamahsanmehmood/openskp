@@ -56,6 +56,7 @@ pub(crate) mod glb_textures;
 pub(crate) mod instanced_scene_build;
 pub(crate) mod internal;
 pub(crate) mod legacy;
+pub(crate) mod purge;
 pub(crate) mod scene_build;
 
 #[cfg(test)]
@@ -111,6 +112,10 @@ pub use parser::{
     SkpVisitor,
 };
 pub use ply_export::{export_ply, to_ply_ascii, to_ply_binary};
+pub use purge::{
+    purge, purge_check, purge_check_file, purge_file, PurgeCheck, PurgeError, PurgeOptions,
+    PurgeResult,
+};
 pub use scene::{
     world_positions, CurveArc, CurveSetMetadata, GlbPrimitive, GltfMaterial, InstanceNode,
     MeshMetadata, PbrMetallicRoughness, Scene, SceneTexture, MESH_ORIGIN_THRESHOLD_M,
