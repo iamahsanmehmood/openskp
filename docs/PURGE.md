@@ -78,13 +78,15 @@ if check.worth_purging(0.3):  # unused definitions take more than 30% of model.d
 
 ## TypeScript / Browser API
 
-TypeScript exports `purge(input, { dryRun })` (browser and Node.js, operating on `Uint8Array` / `ArrayBuffer` without mutating the input), `purgeFile(srcPath, dstPath, { dryRun })` (Node.js, atomic write, refuses same-file overwrite), `formatPurgeResult(result)`, and `npx openskp purge INPUT [OUTPUT] [--dry-run] [--json]`:
+TypeScript exports `purge(input, { dryRun })` (browser and Node.js, operating on `Uint8Array` / `ArrayBuffer` without mutating the input), `purgeFile(srcPath, dstPath, { dryRun })` (Node.js, atomic write, refuses same-file overwrite), `purgeCheck(input)` and `purgeCheckFile(srcPath)` (quick definition-only check returning a `PurgeCheck` with `unusedShare` and `worthPurging(minShare)`), `formatPurgeResult(result)`, and `npx openskp purge INPUT [OUTPUT] [--dry-run] [--json]`:
 
 ```typescript
-import { purge } from 'openskp';
+import { purge, purgeCheck } from 'openskp';
 
-const preview = purge(skpBytes, { dryRun: true });
-const { data } = purge(skpBytes);
+const check = purgeCheck(skpBytes);
+if (check.worthPurging(0.3)) {
+  const { data } = purge(skpBytes);
+}
 ```
 
 Because JavaScript operates on an in-memory buffer, `model.dat` sizes of 4 GiB or larger are rejected cleanly and directed to the streaming Python CLI (`openskp purge`).

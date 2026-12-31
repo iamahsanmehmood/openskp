@@ -1,17 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  PurgeCheck,
   SkpFile,
+  SkpParseError,
   buildPlainPng,
   checkIntegrity,
   create,
   createVff,
   formatPurgeResult,
   purge,
+  purgeCheck,
+  purgeCheckFile,
   purgeFile,
 } from '../src/index';
+import { _purgeScanners } from '../src/purge';
 import { main as cliMain } from '../src/cli';
 import { ZIP_LOCAL, ZipEntry, buildSkp, entriesOf, findSubarray } from '../src/vff-writer/archive';
 
@@ -464,5 +469,220 @@ describe('purge (TypeScript)', () => {
 
     const after = SkpFile.fromBuffer(res.data!).parse();
     expect(after.pages[0].hiddenEntityIds).toEqual([keptEntId]);
+  });
+});
+
+function buildCleanModel(): Uint8Array {
+  const b = createVff();
+  const inner = b.addComponentDefinition('InnerUsed');
+  inner.addFace([
+    [0, 0, 0],
+    [2, 0, 0],
+    [2, 2, 0],
+    [0, 2, 0],
+  ]);
+  inner.close();
+  const outer = b.addComponentDefinition('OuterUsed');
+  outer.addInstance(inner, { translation: [1, 1, 0] });
+  outer.close();
+  b.addInstance(outer, { translation: [20, 0, 0] });
+  return b.toBytes();
+}
+
+describe('purgeCheck (TypeScript)', () => {
+  it('finds the same unused definitions as a dry run without mutating input', () => {
+    const raw = buildModelWithUnused();
+    const copyBefore = raw.slice();
+
+    const check = purgeCheck(raw);
+    const dry = purge(raw, { dryRun: true });
+    const mdLen = entriesOf(raw).find((e) => e.name === 'model.dat')!.data.length;
+
+    expect(check).toBeInstanceOf(PurgeCheck);
+    expect(check.inputPath).toBeNull();
+    expect(check.definitions).toBe(dry.definitionsBefore);
+    expect(check.unusedDefinitions).toBe(dry.definitionsRemoved);
+    expect(check.unusedDefinitionBytes).toBe(dry.definitionBytesRemoved);
+    expect(check.modelDataBytes).toBe(dry.modelDataBytesBefore);
+    expect(check.modelDataBytes).toBe(mdLen);
+    expect([check.definitions, check.unusedDefinitions]).toEqual([4, 2]);
+    expect(check.unusedShare).toBe(check.unusedDefinitionBytes / mdLen);
+    expect(check.worthPurging(check.unusedShare / 2)).toBe(true);
+    expect(check.worthPurging(check.unusedShare)).toBe(false);
+    expect(JSON.parse(JSON.stringify(check))).toEqual({
+      inputPath: null,
+      modelDataBytes: mdLen,
+      definitions: 4,
+      unusedDefinitions: 2,
+      unusedDefinitionBytes: check.unusedDefinitionBytes,
+      unusedShare: check.unusedShare,
+    });
+    expect(raw).toEqual(copyBefore);
+  });
+
+  it('reports zero unused share on a model with nothing unused', () => {
+    const raw = buildCleanModel();
+    const check = purgeCheck(raw);
+    const dry = purge(raw, { dryRun: true });
+
+    expect(check.definitions).toBe(dry.definitionsBefore);
+    expect(check.unusedDefinitions).toBe(0);
+    expect(check.unusedDefinitionBytes).toBe(0);
+    expect(check.modelDataBytes).toBe(dry.modelDataBytesBefore);
+    expect(check.unusedShare).toBe(0);
+    expect(check.worthPurging(0)).toBe(false);
+  });
+
+  it('matches purge dry-run across all repository fixtures and rejects pre-2021 files', () => {
+    const fixturesDir = path.resolve(__dirname, 'fixtures');
+    const files = fs
+      .readdirSync(fixturesDir)
+      .filter((name) => name.endsWith('.skp'))
+      .sort();
+
+    let checkedVff = 0;
+    let rejectedClassic = 0;
+    for (const name of files) {
+      const fullPath = path.join(fixturesDir, name);
+      const raw = new Uint8Array(fs.readFileSync(fullPath));
+      let dry;
+      try {
+        dry = purge(raw, { dryRun: true });
+      } catch (err) {
+        if (err instanceof SkpParseError) {
+          expect(() => purgeCheck(raw)).toThrow(SkpParseError);
+          continue;
+        }
+        expect((err as Error).message).toMatch(/does not support older files yet/i);
+        expect(() => purgeCheck(raw)).toThrow(/does not support older files yet/i);
+        expect(() => purgeCheckFile(fullPath)).toThrow(/does not support older files yet/i);
+        rejectedClassic++;
+        continue;
+      }
+
+      const check = purgeCheck(raw);
+      expect(check.definitions).toBe(dry.definitionsBefore);
+      expect(check.unusedDefinitions).toBe(dry.definitionsRemoved);
+      expect(check.unusedDefinitionBytes).toBe(dry.definitionBytesRemoved);
+      expect(check.modelDataBytes).toBe(dry.modelDataBytesBefore);
+
+      const fileCheck = purgeCheckFile(fullPath);
+      expect(fileCheck.inputPath).toBe(fullPath);
+      expect(fileCheck.definitions).toBe(check.definitions);
+      expect(fileCheck.unusedDefinitions).toBe(check.unusedDefinitions);
+      expect(fileCheck.unusedDefinitionBytes).toBe(check.unusedDefinitionBytes);
+      expect(fileCheck.modelDataBytes).toBe(check.modelDataBytes);
+      checkedVff++;
+    }
+
+    expect(checkedVff).toBeGreaterThan(0);
+    expect(rejectedClassic).toBeGreaterThan(0);
+  });
+
+  it('scans only for definition references and skips materials, layers, and thumbnails', () => {
+    const raw = buildModelWithUnused();
+    const kinds: string[] = [];
+    const origScanRefs = _purgeScanners.scanRefs;
+    const scanRefsSpy = vi.spyOn(_purgeScanners, 'scanRefs').mockImplementation((buf, kind) => {
+      kinds.push(kind);
+      return origScanRefs(buf, kind);
+    });
+    const thumbSpy = vi.spyOn(_purgeScanners, 'scanThumbnailRefs').mockImplementation(() => {
+      throw new Error('purgeCheck should not scan thumbnail refs');
+    });
+    const cc32Spy = vi.spyOn(_purgeScanners, 'scanCc32Strings').mockImplementation(() => {
+      throw new Error('purgeCheck should not scan material folder strings');
+    });
+
+    try {
+      const check = purgeCheck(raw);
+      expect(check.unusedDefinitions).toBe(2);
+      expect(new Set(kinds)).toEqual(new Set(['def']));
+      expect(thumbSpy).not.toHaveBeenCalled();
+      expect(cc32Spy).not.toHaveBeenCalled();
+    } finally {
+      scanRefsSpy.mockRestore();
+      thumbSpy.mockRestore();
+      cc32Spy.mockRestore();
+    }
+  });
+
+  it('supports purgeCheckFile without modifying the input or writing extra files', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openskp-ts-purge-check-'));
+    try {
+      const src = path.join(tmpDir, 'bloated.skp');
+      const raw = buildModelWithUnused();
+      fs.writeFileSync(src, raw);
+
+      const check = purgeCheckFile(src);
+      expect(check).toBeInstanceOf(PurgeCheck);
+      expect(check.inputPath).toBe(src);
+      expect(check.definitions).toBe(4);
+      expect(check.unusedDefinitions).toBe(2);
+      expect(JSON.parse(JSON.stringify(check)).inputPath).toBe(src);
+      expect(new Uint8Array(fs.readFileSync(src))).toEqual(raw);
+      expect(fs.readdirSync(tmpDir)).toEqual(['bloated.skp']);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports SketchUp 2021.0/2021.1 VFF files without 0063 container size words', () => {
+    const no63 = stripContainerSizeWords(buildModelWithUnused());
+    const check = purgeCheck(no63);
+    const dry = purge(no63, { dryRun: true });
+    expect(check.definitions).toBe(dry.definitionsBefore);
+    expect(check.unusedDefinitions).toBe(dry.definitionsRemoved);
+    expect(check.unusedDefinitionBytes).toBe(dry.definitionBytesRemoved);
+    expect(check.modelDataBytes).toBe(dry.modelDataBytesBefore);
+  });
+
+  it('refuses older classic files, truncated archives, and bad model.dat checksums', () => {
+    const classic = create();
+    classic.addFace([
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 1, 0],
+      [0, 1, 0],
+    ]);
+    expect(() => purgeCheck(classic.toBytes())).toThrow(/does not support older files yet/i);
+
+    const vff = buildModelWithUnused();
+    const truncated = vff.subarray(0, vff.length - 200);
+    expect(() => purgeCheck(truncated)).toThrow(SkpParseError);
+
+    // Corrupt model.dat's CRC-32 in the ZIP central directory.
+    const badCrc = vff.slice();
+    const view = new DataView(badCrc.buffer);
+    let eocdPos = -1;
+    for (let p = badCrc.length - 22; p >= 0; p--) {
+      if (view.getUint32(p, true) === 0x06054b50) {
+        eocdPos = p;
+        break;
+      }
+    }
+    expect(eocdPos).toBeGreaterThan(0);
+    const zipAt = findSubarray(badCrc, ZIP_LOCAL);
+    const cdOffset = view.getUint32(eocdPos + 16, true);
+    let cdPos = zipAt + cdOffset;
+    if (cdPos + 4 > badCrc.length || view.getUint32(cdPos, true) !== 0x02014b50) {
+      cdPos = cdOffset;
+    }
+    let flipped = false;
+    const count = view.getUint16(eocdPos + 10, true);
+    for (let i = 0; i < count; i++) {
+      const nlen = view.getUint16(cdPos + 28, true);
+      const xlen = view.getUint16(cdPos + 30, true);
+      const clen = view.getUint16(cdPos + 32, true);
+      const name = new TextDecoder().decode(badCrc.subarray(cdPos + 46, cdPos + 46 + nlen));
+      if (name === 'model.dat') {
+        view.setUint32(cdPos + 16, (view.getUint32(cdPos + 16, true) ^ 0x01) >>> 0, true);
+        flipped = true;
+        break;
+      }
+      cdPos += 46 + nlen + xlen + clen;
+    }
+    expect(flipped).toBe(true);
+    expect(() => purgeCheck(badCrc)).toThrow(/CRC mismatch/i);
   });
 });

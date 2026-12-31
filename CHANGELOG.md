@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `openskp.purge_check(src)` returns a `PurgeCheck` with `definitions`, `unused_definitions`, `unused_definition_bytes`, `unused_share` and `worth_purging(min_share)`. It finds the same unused definitions as `purge(src, dry_run=True)`, but reads only the references between definitions, not materials, tags, styles or thumbnails. Nothing is written.
 - 2021+ files only, as `purge`. Not yet ported to the other languages.
 
+### Added — TypeScript: `purgeCheck` / `purgeCheckFile` tells quickly whether purging a file is worth it (#999)
+
+- `purgeCheck(input)` (browser and Node.js) and `purgeCheckFile(srcPath)` (Node.js) return a `PurgeCheck` with `inputPath`, `modelDataBytes`, `definitions`, `unusedDefinitions`, `unusedDefinitionBytes`, `unusedShare`, `worthPurging(minShare)`, and `toJSON()`. They find the same unused definitions as `purge(input, { dryRun: true })`, scanning only definition references and skipping materials, tags, styles, and thumbnails.
+- 2021+ VFF files only, matching Python's `purge_check` (#994).
+
 ### Added — Python: scenes with a section cut in 2021+ files
 
 - `add_scene(..., section_plane=handle)` of `create_vff()`: the plane that cuts the model in this scene, so a file can hold one plan per floor. `add_section_plane` now returns that handle. As soon as one scene has a cut, the scenes without one save "no cut"; otherwise SketchUp would keep the last cut when you switch to them. Files whose scenes name no plane are written exactly as before.

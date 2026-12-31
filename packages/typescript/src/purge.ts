@@ -117,6 +117,68 @@ export interface PurgeFileResult extends Omit<PurgeResult, 'data'> {
   outputPath: string | null;
 }
 
+export interface PurgeCheckDict {
+  inputPath: string | null;
+  modelDataBytes: number;
+  definitions: number;
+  unusedDefinitions: number;
+  unusedDefinitionBytes: number;
+  unusedShare: number;
+}
+
+/**
+ * Summary returned by `purgeCheck` / `purgeCheckFile`: how much of `model.dat`
+ * is taken by unused component/group definitions.
+ */
+export class PurgeCheck {
+  readonly inputPath: string | null;
+  readonly modelDataBytes: number;
+  readonly definitions: number;
+  readonly unusedDefinitions: number;
+  readonly unusedDefinitionBytes: number;
+
+  constructor(fields: {
+    inputPath?: string | null;
+    modelDataBytes: number;
+    definitions: number;
+    unusedDefinitions: number;
+    unusedDefinitionBytes: number;
+  }) {
+    this.inputPath = fields.inputPath ?? null;
+    this.modelDataBytes = fields.modelDataBytes;
+    this.definitions = fields.definitions;
+    this.unusedDefinitions = fields.unusedDefinitions;
+    this.unusedDefinitionBytes = fields.unusedDefinitionBytes;
+  }
+
+  /** Share of `model.dat` taken by unused definitions, from 0.0 to 1.0. */
+  get unusedShare(): number {
+    return this.modelDataBytes > 0 ? this.unusedDefinitionBytes / this.modelDataBytes : 0;
+  }
+
+  /** Return `true` when `unusedShare` is above `minShare` (0.3 means 30%). */
+  worthPurging(minShare: number): boolean {
+    return this.unusedShare > minShare;
+  }
+
+  /** Return a plain JSON-serializable object containing all summary fields. */
+  toJSON(): PurgeCheckDict {
+    return {
+      inputPath: this.inputPath,
+      modelDataBytes: this.modelDataBytes,
+      definitions: this.definitions,
+      unusedDefinitions: this.unusedDefinitions,
+      unusedDefinitionBytes: this.unusedDefinitionBytes,
+      unusedShare: this.unusedShare,
+    };
+  }
+}
+
+export type PurgeCheckFileResult = PurgeCheck & { readonly inputPath: string };
+
+const EMPTY_BIGINT_SET: Set<bigint> = new Set();
+const EMPTY_STRING_ARRAY: string[] = [];
+
 interface RawZipEntry {
   nameBytes: Uint8Array;
   u8Name: string;
@@ -524,6 +586,13 @@ function scanCc32Strings(buf: Uint8Array): Set<string> {
   return out;
 }
 
+/** @internal Exposed for unit tests that assert `purgeCheck` only scans definition refs. */
+export const _purgeScanners = {
+  scanRefs,
+  scanThumbnailRefs,
+  scanCc32Strings,
+};
+
 function filterIdRuns(
   raw: Uint8Array,
   opts: { keepIds?: Set<bigint>; dropIds?: Set<bigint> }
@@ -575,7 +644,7 @@ function readContainerEnd(
   return { end: pos + 6 + low, nextPos: pos + 6, hasSizeWord: false };
 }
 
-function surveyModelDat(md: Uint8Array): ModelSurvey {
+function surveyModelDat(md: Uint8Array, definitionsOnly = false): ModelSurvey {
   const total = md.length;
   const view = new DataView(md.buffer, md.byteOffset, md.byteLength);
   const rootC = readContainerEnd(md, view, 0, T_F401);
@@ -616,14 +685,18 @@ function surveyModelDat(md: Uint8Array): ModelSurvey {
         throw bad(`a record at offset ${pos} declares more bytes than the file holds`);
       }
       const payload = md.subarray(pos + 6, pos + 6 + low);
-      target.push({ tag, body: payload });
+      if (!definitionsOnly) {
+        target.push({ tag, body: payload });
+      }
       if (tag !== T_F701 && tag !== T_F801 && tag !== T_0602) {
-        for (const id of scanRefs(payload, 'def')) survey.rootDefinitions.add(id);
-        for (const id of scanRefs(payload, 'mat')) survey.rootMaterials.add(id);
-        for (const t of scanThumbnailRefs(payload)) survey.rootThumbnails.add(t);
-        for (const f of scanCc32Strings(payload)) survey.externalMaterialFolders.add(f);
-        if (tag !== T_0702) {
-          for (const id of scanRefs(payload, 'layer')) survey.rootLayers.add(id);
+        for (const id of _purgeScanners.scanRefs(payload, 'def')) survey.rootDefinitions.add(id);
+        if (!definitionsOnly) {
+          for (const id of _purgeScanners.scanRefs(payload, 'mat')) survey.rootMaterials.add(id);
+          for (const t of _purgeScanners.scanThumbnailRefs(payload)) survey.rootThumbnails.add(t);
+          for (const f of _purgeScanners.scanCc32Strings(payload)) survey.externalMaterialFolders.add(f);
+          if (tag !== T_0702) {
+            for (const id of _purgeScanners.scanRefs(payload, 'layer')) survey.rootLayers.add(id);
+          }
         }
       }
       pos += 6 + low;
@@ -665,22 +738,35 @@ function surveyModelDat(md: Uint8Array): ModelSurvey {
       }
       survey.order.push({ ident, record });
       if (ident === null) {
-        for (const id of scanRefs(record, 'def')) survey.rootDefinitions.add(id);
-        for (const id of scanRefs(record, 'mat')) survey.rootMaterials.add(id);
-        for (const id of scanRefs(record, 'layer')) survey.rootLayers.add(id);
-        for (const t of scanThumbnailRefs(record)) survey.rootThumbnails.add(t);
-        for (const f of scanCc32Strings(record)) survey.externalMaterialFolders.add(f);
+        for (const id of _purgeScanners.scanRefs(record, 'def')) survey.rootDefinitions.add(id);
+        if (!definitionsOnly) {
+          for (const id of _purgeScanners.scanRefs(record, 'mat')) survey.rootMaterials.add(id);
+          for (const id of _purgeScanners.scanRefs(record, 'layer')) survey.rootLayers.add(id);
+          for (const t of _purgeScanners.scanThumbnailRefs(record)) survey.rootThumbnails.add(t);
+          for (const f of _purgeScanners.scanCc32Strings(record)) survey.externalMaterialFolders.add(f);
+        }
       } else {
-        const childDefs = scanRefs(record, 'def');
+        const childDefs = _purgeScanners.scanRefs(record, 'def');
         childDefs.delete(ident);
-        survey.definitions.set(ident, {
-          size: record.length,
-          record,
-          children: Array.from(childDefs),
-          materials: scanRefs(record, 'mat'),
-          layers: scanRefs(record, 'layer'),
-          thumbnails: Array.from(scanThumbnailRefs(record)),
-        });
+        if (definitionsOnly) {
+          survey.definitions.set(ident, {
+            size: record.length,
+            record,
+            children: Array.from(childDefs),
+            materials: EMPTY_BIGINT_SET,
+            layers: EMPTY_BIGINT_SET,
+            thumbnails: EMPTY_STRING_ARRAY,
+          });
+        } else {
+          survey.definitions.set(ident, {
+            size: record.length,
+            record,
+            children: Array.from(childDefs),
+            materials: _purgeScanners.scanRefs(record, 'mat'),
+            layers: _purgeScanners.scanRefs(record, 'layer'),
+            thumbnails: Array.from(_purgeScanners.scanThumbnailRefs(record)),
+          });
+        }
       }
       dpos += 6 + dsize;
     }
@@ -1358,24 +1444,17 @@ function buildPurgedArchive(
   return concatBytes([patchedHeader, ...localParts, centralBytes, endHeader]);
 }
 
-/**
- * Purge unused definitions, paint materials, tags, empty tag folders, styles,
- * and thumbnails from a SketchUp 2021+ (VFF) `.skp` buffer.
- *
- * Works in both browsers and Node.js without modifying the input buffer.
- */
-export function purge(input: BinaryInput, options: PurgeOptions = {}): PurgeResult {
-  const raw = toUint8ArrayView(input);
-  const dryRun = Boolean(options.dryRun);
+function readVffModelDat(
+  raw: Uint8Array,
+  label = 'input'
+): { header: Uint8Array; entries: RawZipEntry[]; md: Uint8Array } {
   const scanLimit = Math.min(raw.length, 4096);
   const head = raw.subarray(0, scanLimit);
   const zipAt = findSubarray(head, ZIP_LOCAL);
   if (zipAt < 0 || findSubarray(head, VFF_TRAILER_PREFIX) < 0) {
-    throw new Error('input is not a SketchUp 2021+ file; purge does not support older files yet');
+    throw new Error(`${label} is not a SketchUp 2021+ file; purge does not support older files yet`);
   }
   const header = raw.subarray(0, zipAt);
-  const notes: string[] = [];
-
   const entries = readZipEntries(raw, zipAt);
   const modelEntry = entries.find((e) => e.u8Name === 'model.dat');
   const metaEntry = entries.find((e) => e.u8Name === 'meta/meta.dat');
@@ -1385,19 +1464,82 @@ export function purge(input: BinaryInput, options: PurgeOptions = {}): PurgeResu
   if (modelEntry.usize >= WRAP_4GIB) {
     throw bad('model.dat is 4 GiB or larger; use the Python CLI (openskp purge) for >4 GiB files');
   }
-
   const md = inflateEntry(modelEntry, true);
-  const survey = surveyModelDat(md);
+  return { header, entries, md };
+}
 
+function summarizeUnusedDefinitions(survey: ModelSurvey): {
+  used: Set<bigint>;
+  unusedDefinitions: number;
+  unusedDefinitionBytes: number;
+} {
   const used = reachableDefinitionIds(survey.rootDefinitions, survey.definitions);
-  let definitionsRemoved = 0;
-  let removedBytes = 0;
+  let unusedDefinitions = 0;
+  let unusedDefinitionBytes = 0;
   for (const [ident, def] of survey.definitions.entries()) {
     if (!used.has(ident)) {
-      definitionsRemoved++;
-      removedBytes += def.size;
+      unusedDefinitions++;
+      unusedDefinitionBytes += def.size;
     }
   }
+  return { used, unusedDefinitions, unusedDefinitionBytes };
+}
+
+function runPurgeCheck(input: BinaryInput, inputPath: string | null): PurgeCheck {
+  const raw = toUint8ArrayView(input);
+  const { md } = readVffModelDat(raw, inputPath ?? 'input');
+  const survey = surveyModelDat(md, true);
+  const { unusedDefinitions, unusedDefinitionBytes } = summarizeUnusedDefinitions(survey);
+  return new PurgeCheck({
+    inputPath,
+    modelDataBytes: survey.total,
+    definitions: survey.order.length,
+    unusedDefinitions,
+    unusedDefinitionBytes,
+  });
+}
+
+/**
+ * Tell quickly how much of a SketchUp 2021+ (VFF) `.skp` buffer is unused
+ * definitions, to decide whether to `purge` it.
+ *
+ * Finds the same unused definitions as `purge(input, { dryRun: true })`, but
+ * does not inspect materials, tags, styles, or thumbnails. Works in both
+ * browsers and Node.js without mutating the input buffer.
+ */
+export function purgeCheck(input: BinaryInput): PurgeCheck {
+  return runPurgeCheck(input, null);
+}
+
+/**
+ * Node.js file helper matching Python's `openskp.purge_check(src)`.
+ * Reads `srcPath` without modifying it or writing any files.
+ */
+export function purgeCheckFile(srcPath: string): PurgeCheckFileResult {
+  const fs = nodeFs();
+  const raw = new Uint8Array(fs.readFileSync(srcPath));
+  return runPurgeCheck(raw, srcPath) as PurgeCheckFileResult;
+}
+
+/**
+ * Purge unused definitions, paint materials, tags, empty tag folders, styles,
+ * and thumbnails from a SketchUp 2021+ (VFF) `.skp` buffer.
+ *
+ * Works in both browsers and Node.js without modifying the input buffer.
+ */
+export function purge(input: BinaryInput, options: PurgeOptions = {}): PurgeResult {
+  const raw = toUint8ArrayView(input);
+  const dryRun = Boolean(options.dryRun);
+  const { header, entries, md } = readVffModelDat(raw);
+  const notes: string[] = [];
+
+  const survey = surveyModelDat(md);
+
+  const {
+    used,
+    unusedDefinitions: definitionsRemoved,
+    unusedDefinitionBytes: removedBytes,
+  } = summarizeUnusedDefinitions(survey);
 
   const usedMaterials = new Set<bigint>(survey.rootMaterials);
   const usedLayers = new Set<bigint>(survey.rootLayers);
