@@ -7,10 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added — Rust: attribute dictionaries on guide points and guide lines (#1009)
+### Fixed — Python: a classic file with a turned north keeps its location and shadow settings (#983)
 
-- `ConstructionPoint` and `ConstructionLine` now have `attribute_dictionaries` (classic and 2021+ files) and `typed_attribute_dictionaries` (classic files), as in C++. `GuideOptions` takes the same attribute inputs as `PolylineOptions` in both writers (`create()` and `create_vff()`), and `open_existing` keeps the dictionaries it finds. Guides without attributes are written byte for byte as before.
-- `GuideOptions` is no longer `Eq` (attribute values can be floating point); it is still `PartialEq`.
+- The shadow record stores north as one unit vector, `(sin a, cos a, 0)`. Python read it as an angle followed by a 2D vector, so in files from SketchUp 2020 and earlier whose north is turned, `openskp.open_existing` replaced all of the file's shadow settings with the defaults, and `provenance_report` and `openskp info --provenance` did not list the stored location.
+- `openskp.scrub` with `location` wrote the north `(0, 0, 1)`, a vector pointing straight up, into classic and 2021+ files. It now writes `(0, 1, 0)`, north angle 0.
 
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added — C++: attribute dictionaries on guide points and guide lines
 
 - `ConstructionPoint` and `ConstructionLine` now have `attribute_dictionaries` (classic and 2021+ files) and `typed_attribute_dictionaries` (classic files). `GuideOptions` takes the same attribute inputs as `PolylineOptions`, and `open_existing` keeps the dictionaries it finds. Guides without attributes are written byte for byte as before. Not yet ported to the other languages.
+
+### Added — Rust: attribute dictionaries on guide points and guide lines (#1009)
+
+- `ConstructionPoint` and `ConstructionLine` now have `attribute_dictionaries` (classic and 2021+ files) and `typed_attribute_dictionaries` (classic files), as in C++. `GuideOptions` takes the same attribute inputs as `PolylineOptions` in both writers (`create()` and `create_vff()`), and `open_existing` keeps the dictionaries it finds. Guides without attributes are written byte for byte as before.
+- `GuideOptions` is no longer `Eq` (attribute values can be floating point); it is still `PartialEq`.
 
 ### Added — Python: `purge_check` tells quickly whether purging a file is worth it (#972)
 
