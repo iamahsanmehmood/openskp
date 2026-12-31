@@ -218,6 +218,10 @@ pub struct VffSceneOptions {
     pub camera: VffCameraOptions,
     /// Layer handles hidden in the scene.
     pub hidden_layers: Vec<i32>,
+    /// The plane that cuts the model in this scene, a handle from
+    /// [`VffBuilder::add_section_plane`]. As soon as one scene has one, the scenes without one
+    /// save "no cut", so that switching to them shows the whole model again.
+    pub section_plane: Option<u32>,
 }
 
 /// A closed component definition, ready to be placed.
@@ -271,6 +275,7 @@ pub struct VffBuilder {
     root: EntityEditor,
     materials_by_name: BTreeMap<String, i32>,
     layers_by_name: BTreeMap<String, i32>,
+    section_planes: BTreeSet<u32>,
     open_definitions: BTreeSet<String>,
     definition_names: BTreeSet<String>,
 }
@@ -321,6 +326,7 @@ fn into_builder(source: Template) -> Result<VffBuilder, SkpWriteError> {
         root,
         materials_by_name,
         layers_by_name,
+        section_planes: BTreeSet::new(),
         open_definitions: BTreeSet::new(),
         definition_names,
     })
@@ -1611,14 +1617,16 @@ impl VffBuilder {
         Ok(())
     }
 
-    /// Add a section plane to the model root.
+    /// Add a section plane to the model root. The side `normal` points to stays visible:
+    /// `[0.0, 0.0, -1.0]` cuts a floor plan. `active` makes it the cut the model opens with.
+    /// Returns a handle for [`VffSceneOptions::section_plane`].
     pub fn add_section_plane(
         &mut self,
         point: [f64; 3],
         normal: [f64; 3],
         active: bool,
         options: &VffSectionPlaneOptions,
-    ) -> Result<(), SkpWriteError> {
+    ) -> Result<u32, SkpWriteError> {
         self.validate_layer(options.section.layer)?;
         let point = finite_point3(point, "add_section_plane")?;
         let normal = finite_point3(normal, "add_section_plane")?;
@@ -1628,7 +1636,7 @@ impl VffBuilder {
             ));
         }
         validate_section_names(&options.name, &options.symbol)?;
-        self.root.add_section_plane(
+        let handle = self.root.add_section_plane(
             &mut self.template,
             point,
             normal,
@@ -1639,7 +1647,8 @@ impl VffBuilder {
             options.section.hidden,
             options.section.locked,
         )?;
-        Ok(())
+        self.section_planes.insert(handle);
+        Ok(handle)
     }
 }
 
@@ -1752,6 +1761,13 @@ impl VffBuilder {
                 hidden.push(*layer as u32);
             }
         }
+        if let Some(plane) = options.section_plane {
+            if !self.section_planes.contains(&plane) {
+                return Err(SkpWriteError::new(format!(
+                    "section_plane is not a handle add_section_plane of this model returned: {plane}"
+                )));
+            }
+        }
         let camera = &options.camera;
         let (eye, target, up, perspective, fov, ortho_height) = self.validate_camera(
             eye,
@@ -1770,6 +1786,7 @@ impl VffBuilder {
             fov,
             ortho_height,
             hidden_layers: hidden,
+            section_plane: options.section_plane,
         })
     }
 
