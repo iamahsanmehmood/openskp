@@ -19,7 +19,8 @@ pub const IDENTITY_MATRIX: [f64; 16] = [
 ];
 
 /// The plane basis `(xr, yr)` SketchUp projects a face's texture with, from
-/// the face's unit normal.
+/// the face's unit normal. For a projected texture, pass
+/// [`Face::uv_projection`](crate::Face::uv_projection), normalized, instead.
 ///
 /// `xr` is `normalize(Z x n)` and `yr` is `n x xr`. A face whose tilt sine is
 /// below [`UV_VERTICAL_TOLERANCE`] counts as horizontal: it uses the world
