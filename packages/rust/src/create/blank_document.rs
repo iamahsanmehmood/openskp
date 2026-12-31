@@ -547,9 +547,8 @@ pub struct ClassicDefaults {
     pub longitude: f64,
     pub latitude: f64,
     pub tz_offset: f64,
-    pub north_angle: f64,
-    pub north_dir_x: f64,
-    pub north_dir_y: f64,
+    /// Unit vector `(sin a, cos a, 0)`.
+    pub north: BlankPoint3,
     pub display_north: bool,
     pub display_on_all_faces: bool,
     pub display_on_ground_plane: bool,
@@ -659,9 +658,7 @@ impl Default for ClassicDefaults {
             longitude: DEFAULT_LONGITUDE,
             latitude: DEFAULT_LATITUDE,
             tz_offset: DEFAULT_TZ_OFFSET,
-            north_angle: 0.0,
-            north_dir_x: 1.0,
-            north_dir_y: 0.0,
+            north: [0.0, 1.0, 0.0],
             display_north: false,
             display_on_all_faces: true,
             display_on_ground_plane: true,
@@ -1422,9 +1419,9 @@ impl<'a> BlankArchiveBuilder<'a> {
         self.f64(self.d.longitude);
         self.f64(self.d.latitude);
         self.f64(self.d.tz_offset);
-        self.f64(self.d.north_angle);
-        self.f64(self.d.north_dir_x);
-        self.f64(self.d.north_dir_y);
+        for v in self.d.north {
+            self.f64(v);
+        }
         self.u8(u8::from(self.d.display_north));
         self.u8(u8::from(self.d.display_on_all_faces));
         self.u8(u8::from(self.d.display_on_ground_plane));
@@ -2812,9 +2809,11 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
                             let lon = read_f64_le(raw, ep);
                             let lat = read_f64_le(raw, ep + 8);
                             let tz = read_f64_le(raw, ep + 16);
-                            let na = read_f64_le(raw, ep + 24);
-                            let nx = read_f64_le(raw, ep + 32);
-                            let ny = read_f64_le(raw, ep + 40);
+                            let north = [
+                                read_f64_le(raw, ep + 24),
+                                read_f64_le(raw, ep + 32),
+                                read_f64_le(raw, ep + 40),
+                            ];
                             let f0 = raw[ep + 48];
                             let f1 = raw[ep + 49];
                             let f2 = raw[ep + 50];
@@ -2823,8 +2822,8 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
                             let dark = read_u32_le(raw, ep + 56);
                             let use_sun = raw[ep + 60];
                             let next_u16 = read_u16_le(raw, ep + 61);
-                            let nlen = nx.hypot(ny);
-                            if [lon, lat, tz, na, nx, ny].iter().all(|v| v.is_finite())
+                            let nlen = north[0].hypot(north[1]).hypot(north[2]);
+                            if [lon, lat, tz, nlen].iter().all(|v| v.is_finite())
                                 && (-180.5..=180.5).contains(&lon)
                                 && (-90.5..=90.5).contains(&lat)
                                 && (-24.5..=24.5).contains(&tz)
@@ -2841,9 +2840,7 @@ pub fn extract_classic_defaults(raw: &[u8]) -> ClassicDefaults {
                                 defaults.longitude = lon;
                                 defaults.latitude = lat;
                                 defaults.tz_offset = tz;
-                                defaults.north_angle = na;
-                                defaults.north_dir_x = nx;
-                                defaults.north_dir_y = ny;
+                                defaults.north = north;
                                 defaults.display_north = f0 != 0;
                                 defaults.display_on_all_faces = f1 != 0;
                                 defaults.display_on_ground_plane = f2 != 0;
