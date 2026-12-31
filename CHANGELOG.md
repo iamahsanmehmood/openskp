@@ -7,14 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed — Python: a classic file with a turned north keeps its location and shadow settings (#983)
-
-- The shadow record stores north as one unit vector, `(sin a, cos a, 0)`. Python read it as an angle followed by a 2D vector, so in files from SketchUp 2020 and earlier whose north is turned, `openskp.open_existing` replaced all of the file's shadow settings with the defaults, and `provenance_report` and `openskp info --provenance` did not list the stored location.
-- `openskp.scrub` with `location` wrote the north `(0, 0, 1)`, a vector pointing straight up, into classic and 2021+ files. It now writes `(0, 1, 0)`, north angle 0.
-
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
 - `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Not yet ported to Python, .NET and Dart; C++ and Rust were already right.
+
+### Fixed — Python: the classic writer stores the right y axis for arcs (#1008)
+
+- `add_arc` and `add_circle` of `create()` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. It is now `normal x xaxis`, as in TypeScript (#1006), C++ and Rust.
 
 ### Added — C++: attribute dictionaries on guide points and guide lines
 
@@ -59,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SkpModel::shadow_info` and `Page::shadow_info` read SketchUp's `ShadowInfo` (time, location, north angle, switches, light and dark) from classic and 2021+ files; `DocumentOptions::shadow_info` and `SceneOptions::shadow_info` write it. Checked against SketchUp 2026's own library in both directions.
 - Fixed: `open_existing` dropped all of a classic file's shadow settings when its north was turned. The record stores north as one unit vector, not as an angle and a vector.
+
+### Fixed — Python: a classic file with a turned north keeps its location and shadow settings (#983)
+
+- The shadow record stores north as one unit vector, `(sin a, cos a, 0)`. Python read it as an angle followed by a 2D vector, so in files from SketchUp 2020 and earlier whose north is turned, `openskp.open_existing` replaced all of the file's shadow settings with the defaults, and `provenance_report` and `openskp info --provenance` did not list the stored location.
+- `openskp.scrub` with `location` wrote the north `(0, 0, 1)`, a vector pointing straight up, into classic and 2021+ files. It now writes `(0, 1, 0)`, north angle 0.
 
 ### Fixed — Python and Rust: scenes of files saved by SketchUp 2017
 
