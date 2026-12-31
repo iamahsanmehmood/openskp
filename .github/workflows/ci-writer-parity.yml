@@ -1519,6 +1519,7 @@ jobs:
                           layer: Some(walls),
                           hidden: false,
                           text: "Stud A".to_owned(),
+                          ..Default::default()
                       },
                   )?;
                   room.add_section_plane_with_options([30.0, 20.0, 0.0], [1.0, 0.0, 0.0], &cut_sp)?;
@@ -1554,6 +1555,7 @@ jobs:
                           layer: Some(walls),
                           hidden: true,
                           text: "Wall A".to_owned(),
+                          ..Default::default()
                       },
                   )?;
                   b.add_dimension([0.0, 80.0, 0.0], [120.0, 80.0, 0.0], 10.0)?;

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Rust: the measure axis of linear dimensions (#989)
+
+- `Dimension::axis_direction` is the unit direction an X/Y/Z dimension measures along, for classic and 2021+ files, as in C++ (#973).
+- `DimensionOptions::measure_axis` writes such a dimension, with `create()` and `create_vff()`. It needs an offset vector; a zero or non-finite axis, or one the span has no length along, is refused. Without it, files are written byte for byte as before.
+- `DimensionOptions` is no longer `Eq` (the axis is floating point); it is still `PartialEq`.
+
 ### Added — TypeScript: `setCamera` in the classic writer (#1005)
 
 - `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.

@@ -2749,6 +2749,7 @@ fn component_and_root_annotations_share_single_sk_font() {
                 layer: None,
                 hidden: false,
                 text: "Stud A".to_owned(),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -2771,6 +2772,7 @@ fn component_and_root_annotations_share_single_sk_font() {
             layer: None,
             hidden: false,
             text: "Wall A".to_owned(),
+            ..Default::default()
         },
     )
     .unwrap();

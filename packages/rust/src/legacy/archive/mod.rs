@@ -22,7 +22,7 @@ use super::{
 use crate::internal::{
     guid_from_windows_bytes, projection_direction, read_f64, read_u16, read_u32, Error, Result,
 };
-use crate::model::{constrained_offset_vector, TextEntity};
+use crate::model::{constrained_offset_vector, dimension_axis_direction, TextEntity};
 
 /// A decoded value (always present for an object read in full).
 pub(crate) type Value = Rc<LegacyValue>;
@@ -1390,6 +1390,7 @@ impl<'a> Archive<'a> {
         g.plane_x = Some(x);
         g.offset = f(52)?;
         g.axis = axis;
+        g.axis_direction = dimension_axis_direction(axis, normal, x);
         // X/Y-constrained dimensions use their plane frame,
         // independent of the order of the measured endpoints.
         // Preserve other modes without guessing.

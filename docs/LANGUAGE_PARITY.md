@@ -96,6 +96,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 | Writer: textured-material average colour (`CMaterial` image average + paint colour, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ *(PNG, JPEG, TIFF via Pillow)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* | ✅ *(PNG & JPEG built-in; TIFF white)* | ✅ *(PNG built-in; JPEG/TIFF white)* |
 | Writer: material/layer handle validation | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer: linear dimensions (`offset_vector`, `layer`, `hidden`, `text`) + leader/screen text | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Measure axis of linear dimensions, read (`Dimension.axis_direction`) and written (`measure_axis`, [#989](https://github.com/iamahsanmehmood/openskp/issues/989)) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Writer: section planes (root + component definitions, `layer`, `hidden`, `locked`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer (2021+ files): the section plane a scene cuts with (`add_scene(section_plane=...)`) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Writer: construction lines/points (root + component definitions, `layer` + `hidden`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |

@@ -16,8 +16,9 @@ use super::geometry::{
     cross3, normalize3, plane_from_polygon, plane_tolerance, uv_matrix_for_face, wound_opposite,
 };
 use super::{
-    AttributeValue, Color4, DimensionOptions, GuideOptions, Matrix3x3, OrderedAttributeDict,
-    OrderedAttributeDictList, Point3, SectionPlaneOptions, SkpWriteError, TextOptions, UvPoint,
+    dimension_xaxis, AttributeValue, Color4, DimensionOptions, GuideOptions, Matrix3x3,
+    OrderedAttributeDict, OrderedAttributeDictList, Point3, SectionPlaneOptions, SkpWriteError,
+    TextOptions, UvPoint,
 };
 use crate::glb_textures::decode_png_rgba;
 
@@ -809,7 +810,7 @@ impl ArchiveWriter {
         p2: Point3,
         offset: f64,
         offset_vector: Option<Point3>,
-        text: &str,
+        options: &DimensionOptions,
     ) -> Result<(Point3, Point3, f64), SkpWriteError> {
         if p1.iter().chain(&p2).any(|c| !c.is_finite()) {
             return Err(SkpWriteError::new(
@@ -819,7 +820,12 @@ impl ArchiveWriter {
         if p1 == p2 {
             return Err(SkpWriteError::new("add_dimension endpoints coincide"));
         }
-        if text.encode_utf16().count() >= 0xFFFF_FFFF {
+        if options.measure_axis.is_some() && offset_vector.is_none() {
+            return Err(SkpWriteError::new(
+                "add_dimension measure axis needs an offset vector",
+            ));
+        }
+        if options.text.encode_utf16().count() >= 0xFFFF_FFFF {
             return Err(SkpWriteError::new("string too long to encode"));
         }
         let mut offset = offset;
@@ -831,14 +837,8 @@ impl ArchiveWriter {
                     "add_dimension coordinates must be finite",
                 ));
             }
-            xaxis = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-            let length = xaxis[0].hypot(xaxis[1]).hypot(xaxis[2]);
-            if !length.is_finite() || length == 0.0 {
-                return Err(SkpWriteError::new(
-                    "add_dimension segment length must be finite and nonzero",
-                ));
-            }
-            xaxis = [xaxis[0] / length, xaxis[1] / length, xaxis[2] / length];
+            let span = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+            xaxis = dimension_xaxis(span, options.measure_axis)?;
             // Only the component perpendicular to the measured segment places the line.
             normal = cross3(xaxis, v);
             offset = normal[0].hypot(normal[1]).hypot(normal[2]);
@@ -874,7 +874,7 @@ impl ArchiveWriter {
         options: &DimensionOptions,
     ) -> Result<(), SkpWriteError> {
         let (normal, xaxis, offset) =
-            Self::prepare_dimension(p1, p2, offset, offset_vector, &options.text)?;
+            Self::prepare_dimension(p1, p2, offset, offset_vector, options)?;
         self.new_of_known_class("CDimensionLinear", DIMENSION_LINEAR_SCHEMA);
         self.preamble(None, false);
         self.drawbase(
