@@ -432,6 +432,34 @@ int main(int argc, char** argv) {
     b.add_construction_line({0, 0, 4}, std::nullopt, Point3{0, 0, 1});
   });
 
+  run("guide_attributes", [](SkpBuilder& b) {
+    const int guides = b.add_layer("Guides");
+    const auto tagged = [&](const std::string& tag) {
+      GuideOptions o;
+      o.layer = guides;
+      o.hidden = true;
+      o.ordered_attribute_dicts = {
+          {"MyPlugin",
+           {{"tag", tag}, {"count", std::int32_t{7}}, {"ratio", 1.25}, {"on", AttributeBool{true}}}},
+          {"Other", {{"name", std::string("\xE5\x8F\x82\xE8\x80\x83")}}}};
+      return o;
+    };
+    GuideOptions plain;
+    plain.attributes = {{"a", std::int32_t{1}}};
+    auto& d = b.add_component_definition("GuideDef");
+    d.add_face(sq(5));
+    d.add_construction_point({1, 1, 1}, tagged("def point"));
+    d.add_construction_line({0, 0, 0}, Point3{5, 0, 0}, std::nullopt, tagged("def line"));
+    d.close();
+    b.add_instance(d);
+    b.add_construction_point({1, 2, 3}, tagged("point"));
+    b.add_construction_line({0, 0, 0}, Point3{10, 0, 0}, std::nullopt, tagged("finite"));
+    b.add_construction_line({0, 0, 4}, std::nullopt, Point3{0, 0, 1}, tagged("infinite"));
+    b.add_construction_point({4, 5, 6}, plain);
+    b.add_construction_point({7, 8, 9});
+    b.add_face(sq(10));
+  });
+
   run("document_options", [](SkpBuilder& b) {
     DocumentOptions o;
     o.length_unit = 2;

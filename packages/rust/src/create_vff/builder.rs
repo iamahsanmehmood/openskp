@@ -1567,6 +1567,12 @@ impl VffBuilder {
     ) -> Result<(), SkpWriteError> {
         self.validate_layer(options.layer)?;
         let (p, dir, start, end) = resolve_construction_line_params(point, point2, direction)?;
+        let attributes = resolve_attributes(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         self.root.add_guide_line(
             &mut self.template,
             p,
@@ -1575,6 +1581,7 @@ impl VffBuilder {
             end,
             options.layer,
             options.hidden,
+            &attributes,
         )?;
         Ok(())
     }
@@ -1587,8 +1594,19 @@ impl VffBuilder {
     ) -> Result<(), SkpWriteError> {
         self.validate_layer(options.layer)?;
         let point = finite_point3(position, "add_construction_point")?;
-        self.root
-            .add_guide_point(&mut self.template, point, options.layer, options.hidden)?;
+        let attributes = resolve_attributes(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
+        self.root.add_guide_point(
+            &mut self.template,
+            point,
+            options.layer,
+            options.hidden,
+            &attributes,
+        )?;
         Ok(())
     }
 
@@ -2103,6 +2121,12 @@ impl<'a> ComponentDefinitionBuilder<'a> {
         self.ensure_open()?;
         self.builder.validate_layer(options.layer)?;
         let (p, dir, start, end) = resolve_construction_line_params(point, point2, direction)?;
+        let attributes = resolve_attributes(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         self.editor.add_guide_line(
             &mut self.builder.template,
             p,
@@ -2111,6 +2135,7 @@ impl<'a> ComponentDefinitionBuilder<'a> {
             end,
             options.layer,
             options.hidden,
+            &attributes,
         )?;
         Ok(())
     }
@@ -2124,11 +2149,18 @@ impl<'a> ComponentDefinitionBuilder<'a> {
         self.ensure_open()?;
         self.builder.validate_layer(options.layer)?;
         let point = finite_point3(position, "add_construction_point")?;
+        let attributes = resolve_attributes(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         self.editor.add_guide_point(
             &mut self.builder.template,
             point,
             options.layer,
             options.hidden,
+            &attributes,
         )?;
         Ok(())
     }
@@ -2491,6 +2523,12 @@ impl<'p, 'a> NestedGroupBuilder<'p, 'a> {
         }
         self.parent.builder.validate_layer(options.layer)?;
         let (p, dir, start, end) = resolve_construction_line_params(point, point2, direction)?;
+        let attributes = resolve_attributes(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         self.editor.add_guide_line(
             &mut self.parent.builder.template,
             p,
@@ -2499,6 +2537,7 @@ impl<'p, 'a> NestedGroupBuilder<'p, 'a> {
             end,
             options.layer,
             options.hidden,
+            &attributes,
         )?;
         Ok(())
     }
@@ -2514,11 +2553,18 @@ impl<'p, 'a> NestedGroupBuilder<'p, 'a> {
         }
         self.parent.builder.validate_layer(options.layer)?;
         let point = finite_point3(position, "add_construction_point")?;
+        let attributes = resolve_attributes(
+            &options.attributes,
+            &options.attribute_dict_name,
+            &options.attribute_dicts,
+            &options.ordered_attribute_dicts,
+        )?;
         self.editor.add_guide_point(
             &mut self.parent.builder.template,
             point,
             options.layer,
             options.hidden,
+            &attributes,
         )?;
         Ok(())
     }

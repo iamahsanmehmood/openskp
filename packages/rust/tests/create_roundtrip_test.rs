@@ -1586,14 +1586,17 @@ fn guide_options_round_trip_hidden_flag_and_layer() {
     let hidden = GuideOptions {
         layer: None,
         hidden: true,
+        ..Default::default()
     };
     let on_guides = GuideOptions {
         layer: Some(guides),
         hidden: false,
+        ..Default::default()
     };
     let hidden_on_guides = GuideOptions {
         layer: Some(guides),
         hidden: true,
+        ..Default::default()
     };
     b.add_construction_point([1.0, 2.0, 3.0], &hidden).unwrap();
     b.add_construction_point([4.0, 5.0, 6.0], &on_guides)
@@ -1630,6 +1633,7 @@ fn guide_options_reject_a_foreign_layer_handle() {
     let foreign = GuideOptions {
         layer: Some(42),
         hidden: false,
+        ..Default::default()
     };
     assert!(b.add_construction_point([1.0, 2.0, 3.0], &foreign).is_err());
     assert!(b

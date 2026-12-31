@@ -925,20 +925,36 @@ impl ReplayContext<'_> {
         for inst in &defn.instances {
             self.replay_instance(target, inst, warnings, context);
         }
-        let guide_options = |layer: &str, hidden: bool| GuideOptions {
-            layer: (!layer.is_empty())
-                .then(|| self.layer_slots.get(layer).copied())
-                .flatten(),
-            hidden,
-        };
+        let guide_options =
+            |layer: &str,
+             hidden: bool,
+             typed: &[OrderedAttributeDict],
+             parsed: &ParsedAttrDictionaries| GuideOptions {
+                layer: (!layer.is_empty())
+                    .then(|| self.layer_slots.get(layer).copied())
+                    .flatten(),
+                hidden,
+                ordered_attribute_dicts: resolve_entity_dicts(typed, parsed),
+                ..GuideOptions::default()
+            };
         for cp in &defn.construction_points {
-            let options = guide_options(&cp.layer, cp.hidden);
+            let options = guide_options(
+                &cp.layer,
+                cp.hidden,
+                &cp.typed_attribute_dictionaries,
+                &cp.attribute_dictionaries,
+            );
             if let Err(exc) = target.add_construction_point(cp.position, &options) {
                 warnings.push(format!("{context}: construction point skipped ({exc})"));
             }
         }
         for cl in &defn.construction_lines {
-            let options = guide_options(&cl.layer, cl.hidden);
+            let options = guide_options(
+                &cl.layer,
+                cl.hidden,
+                &cl.typed_attribute_dictionaries,
+                &cl.attribute_dictionaries,
+            );
             let result = match (cl.start, cl.end) {
                 (Some(start), Some(end)) => {
                     target.add_construction_line(start, Some(end), None, &options)

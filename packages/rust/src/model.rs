@@ -856,6 +856,12 @@ pub struct ConstructionLine {
     /// Whether the guide is hidden (SketchUp's "Hide" on this specific guide,
     /// not a layer/tag visibility toggle).
     pub hidden: bool,
+    /// Every custom attribute dictionary attached to the guide, keyed by name,
+    /// with values keeping their real type.
+    pub attribute_dictionaries: ParsedAttrDictionaries,
+    /// The same dictionaries in file order with writer-ready values. Classic
+    /// files only, like the other entities' typed dictionaries.
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
 impl Default for ConstructionLine {
@@ -867,6 +873,8 @@ impl Default for ConstructionLine {
             end: None,
             layer: String::new(),
             hidden: false,
+            attribute_dictionaries: ParsedAttrDictionaries::new(),
+            typed_attribute_dictionaries: Vec::new(),
         }
     }
 }
@@ -881,6 +889,12 @@ pub struct ConstructionPoint {
     /// Whether the guide is hidden (SketchUp's "Hide" on this specific guide,
     /// not a layer/tag visibility toggle).
     pub hidden: bool,
+    /// Every custom attribute dictionary attached to the guide, keyed by name,
+    /// with values keeping their real type.
+    pub attribute_dictionaries: ParsedAttrDictionaries,
+    /// The same dictionaries in file order with writer-ready values. Classic
+    /// files only, like the other entities' typed dictionaries.
+    pub typed_attribute_dictionaries: OrderedAttributeDictList,
 }
 
 /// Bits of [`Page::capture_flags`], named after SketchUp's public Ruby API

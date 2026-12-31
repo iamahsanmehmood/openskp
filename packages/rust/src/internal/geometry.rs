@@ -220,6 +220,18 @@ fn guide_drawbase<'a, N: TlvView<'a>>(e: N) -> Result<(String, bool)> {
     Ok((layer, hidden))
 }
 
+/// A guide's named dictionaries: 6842 > D007 > DC05, as on edges, faces and
+/// instances.
+fn guide_attribute_dictionaries<'a, N: TlvView<'a>>(e: N) -> Result<ParsedAttrDictionaries> {
+    let mut out = ParsedAttrDictionaries::new();
+    if let Some(base) = find_node(e.children()?, "D007")? {
+        for x in base.children()?.filter(|x| x.tag() == "DC05") {
+            extract_attribute_dictionaries(x.payload(), &mut out);
+        }
+    }
+    Ok(out)
+}
+
 /// The record's entity id: a direct DE05 child, a DC05 child wrapping a DE05,
 /// or (failing both) the first one found deeper down.
 pub(crate) fn entity_id<'a, N: TlvView<'a>>(n: N) -> Result<Option<EntityId>> {
@@ -696,6 +708,8 @@ pub fn collect_geometry<'a, N: TlvView<'a>>(
                         end: (end_param.abs() < HUGE_PARAM).then(|| at(end_param)),
                         layer,
                         hidden,
+                        attribute_dictionaries: guide_attribute_dictionaries(e)?,
+                        ..Default::default()
                     });
                 }
             }
@@ -710,6 +724,8 @@ pub fn collect_geometry<'a, N: TlvView<'a>>(
                         position: vec3_at(pp, 0)?,
                         layer,
                         hidden,
+                        attribute_dictionaries: guide_attribute_dictionaries(e)?,
+                        ..Default::default()
                     });
                 }
             }
