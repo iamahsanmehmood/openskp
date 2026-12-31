@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.
 
+### Fixed — Python and TypeScript: projected textures in the scene (#954)
+
+- `build_scene` / `buildScene` and the instanced scene laid a projected texture out on each face's own plane, so on a sloped or curved surface it came out stretched and did not meet at the edges. Its UVs now run in the plane it is projected from. Not yet ported to .NET, Dart, C++ and Rust.
+
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
 - `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Python, .NET and Dart had the same fault (#1008); C++ and Rust were already right.

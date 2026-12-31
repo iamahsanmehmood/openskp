@@ -436,6 +436,9 @@ inverse of the pin map: it maps texture-tile coordinates (multiplied by the
 applied size) to face-plane coordinates, which is what `Face.uv_transform`
 and the writer's `uv.py` expose. Its inverse maps face-plane coordinates to
 texture coordinates; an unpositioned side stores the identity with flags 0.
+A projected texture has flag 2 set, and `1627` then holds the direction it is
+projected along: its face-plane coordinates use the axes of that direction
+instead of the face normal's.
 
 ### 7.6 Curves and arcs
 

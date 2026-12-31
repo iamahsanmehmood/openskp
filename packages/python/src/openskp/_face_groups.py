@@ -111,6 +111,19 @@ def face_uv_basis(n: Tuple[float, float, float]) -> Tuple[Tuple[float, float, fl
     return xr, yr
 
 
+def _side_uv_basis(
+    normal: Tuple[float, float, float],
+    projection: Optional[Tuple[float, float, float]],
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    """UV basis of one side of a face. The UVs of a projected texture run in
+    the plane it is projected from, not in the face's own plane (#954)."""
+    if projection is None:
+        return face_uv_basis(normal)
+    x, y, z = projection
+    length = (x * x + y * y + z * z) ** 0.5
+    return face_uv_basis((x / length, y / length, z / length))
+
+
 def compute_face_uv(
     p: Tuple[float, float, float],
     xr: Tuple[float, float, float],
@@ -401,14 +414,15 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
             ) from e
 
         fn = f_data["normal"]
-        xr, yr = face_uv_basis(fn)
+        front_basis = _side_uv_basis(fn, f_data.get("uv_projection"))
         front_uv = f_data.get("uv_transform")
 
         if ctx.single_surface:
             _add_face_side(face_groups, builder, triangles, fn, front_color, True, False, front_mat,
-                           front_uv, xr, yr, ctx.texture_index_for)
+                           front_uv, *front_basis, ctx.texture_index_for)
             continue
 
+        back_basis = _side_uv_basis(fn, f_data.get("uv_projection_back"))
         back_uv = f_data.get("uv_transform_back")
 
         same_side = (
@@ -425,17 +439,17 @@ def build_local_face_groups(builder: Any, ctx: FaceGroupContext) -> Dict[FaceGro
             same_side
             and front_mat is not None
             and front_mat.get("texture")
-            and not _uv_transforms_equal(front_uv, back_uv)
+            and not (_uv_transforms_equal(front_uv, back_uv) and front_basis == back_basis)
         ):
             same_side = False
         if same_side:
             _add_face_side(face_groups, builder, triangles, fn, front_color, True, False, front_mat,
-                           front_uv, xr, yr, ctx.texture_index_for)
+                           front_uv, *front_basis, ctx.texture_index_for)
         else:
             _add_face_side(face_groups, builder, triangles, fn, front_color, False, False, front_mat,
-                           front_uv, xr, yr, ctx.texture_index_for)
+                           front_uv, *front_basis, ctx.texture_index_for)
             _add_face_side(face_groups, builder, triangles, fn, back_color, False, True, back_mat,
-                           back_uv, xr, yr, ctx.texture_index_for,
+                           back_uv, *back_basis, ctx.texture_index_for,
                            unpainted_back=front_mat is None and back_mat is None)
 
     return face_groups
