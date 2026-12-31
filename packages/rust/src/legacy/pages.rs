@@ -7,7 +7,7 @@ use super::archive::Archive;
 use super::reader::{decode_utf16le, header_major, R};
 use super::{LegacySlotEntry, LegacySlotTable, FIRST_DIB_OBJECT};
 use crate::internal::{read_u32, Error, RawPage, Result};
-use crate::model::EntityId;
+use crate::model::{EntityId, ShadowInfo};
 
 // ── narrow scan ──────────────────────────────────────────────────────────
 //
@@ -272,7 +272,6 @@ const PAGE_KNOWN_FLAGS: u32 = 0x3FF; // what scan_pages_for_layers passes on as 
 const PAGE_RECORD_FLAGS: u32 = 0xFFF; // what a whole record may carry
 const PAGE_AXES_LEN: usize = 108;
 const PAGE_TRAILER_LEN: usize = 22;
-const SHADOW_INFO_FIXED_LEN: usize = 62; // after the city and country strings
 
 // The rendering options' length by SketchUp major version, measured on the
 // model-level copy of the same block in every fixture from 2014 to 2020;
@@ -415,6 +414,47 @@ fn read_page_camera(r: &mut R, page: &mut RawPage) -> Result<()> {
     Ok(())
 }
 
+/// The `CShadowInfo` fields scenes and the model share: the time to "Use sun
+/// for shading". A scene has its "Display shadows" byte after them; the model's
+/// is in its rendering options (see [`super::read_model_shadow_info`]). The
+/// inner `None` is for values that make no sense: the record is read to its end
+/// all the same, so a scene keeps the rest of its data.
+pub(super) fn read_shadow_fields(r: &mut R) -> Result<Option<ShadowInfo>> {
+    let mut valid = true;
+    let mut flag = |r: &mut R| -> Result<bool> {
+        let v = r.u8()?;
+        valid &= v <= 1;
+        Ok(v != 0)
+    };
+    let mut info = ShadowInfo {
+        shadow_time: r.u32()?,
+        daylight_savings: flag(r)?,
+        city: r.utf16()?,
+        country: r.utf16()?,
+        longitude: r.f64()?,
+        latitude: r.f64()?,
+        tz_offset: r.f64()?,
+        ..Default::default()
+    };
+    let north = ShadowInfo::north_angle_from_vector([r.f64()?, r.f64()?, r.f64()?]);
+    info.display_north = flag(r)?;
+    info.display_on_all_faces = flag(r)?;
+    info.display_on_ground_plane = flag(r)?;
+    info.edges_cast_shadows = flag(r)?;
+    info.light = r.u32()?;
+    info.dark = r.u32()?;
+    info.use_sun_for_all_shading = flag(r)?;
+    valid &= (-180.5..=180.5).contains(&info.longitude)
+        && (-90.5..=90.5).contains(&info.latitude)
+        && (-25.0..=25.0).contains(&info.tz_offset)
+        && info.light <= 100
+        && info.dark <= 100;
+    Ok(north.filter(|_| valid).map(|north_angle| ShadowInfo {
+        north_angle,
+        ..info
+    }))
+}
+
 // A CSkpStyle object's body: no attributes, a pid (2017+), GUID, a string,
 // u32, name, description, then its options - each a u32 key and a
 // u32 count of (u32 type, value) pairs.
@@ -546,11 +586,11 @@ fn read_page_record(
     }
     if flags & 0x04 != 0 {
         r.skip(if has_pid { 3 } else { 2 })?;
-        r.u32()?; // time
-        r.u8()?;
-        r.utf16()?; // city
-        r.utf16()?; // country
-        r.skip(SHADOW_INFO_FIXED_LEN)?;
+        page.shadow_info = read_shadow_fields(r)?;
+        let display_shadows = r.u8()? != 0;
+        if let Some(info) = &mut page.shadow_info {
+            info.display_shadows = display_shadows;
+        }
     }
     if flags & 0x08 != 0 {
         r.skip(PAGE_AXES_LEN + 1 + usize::from(has_pid))?;

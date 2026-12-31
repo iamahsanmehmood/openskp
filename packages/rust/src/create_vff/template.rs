@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::archive::{build_skp, header_offset, read_zip, ZipEntry};
 use super::blank::{
-    build_plain_png, BlankDocumentVff, Point3, DEFAULT_CAMERA_EYE, DEFAULT_CAMERA_FOV,
-    DEFAULT_CAMERA_ORTHO_HEIGHT, DEFAULT_CAMERA_PERSPECTIVE, DEFAULT_CAMERA_TARGET,
-    DEFAULT_CAMERA_UP, DEFAULT_NEW_LAYER_COLOR_RGB,
+    build_plain_png, shadow_record, BlankDocumentVff, Point3, DEFAULT_CAMERA_EYE,
+    DEFAULT_CAMERA_FOV, DEFAULT_CAMERA_ORTHO_HEIGHT, DEFAULT_CAMERA_PERSPECTIVE,
+    DEFAULT_CAMERA_TARGET, DEFAULT_CAMERA_UP, DEFAULT_NEW_LAYER_COLOR_RGB,
 };
 use super::blank::{
     T_ATTR_DICT, T_ATTR_EMPTY, T_ATTR_ENTRIES, T_ATTR_KEY, T_ATTR_LIST, T_ATTR_NAME, T_ATTR_SET,
@@ -24,7 +24,7 @@ use super::tlv::{
 };
 use super::uv::{uv_attribute, uv_matrix_from_pins};
 use crate::create::{AttributeValue, SkpWriteError};
-use crate::model::OrderedAttributeDict;
+use crate::model::{OrderedAttributeDict, ShadowInfo};
 
 // ── Tags ─────────────────────────────────────────────────────────────────
 
@@ -921,6 +921,8 @@ pub struct Scene {
     pub fov: f64,
     pub ortho_height: f64,
     pub hidden_layers: Vec<u32>,
+    /// `None` = the model's.
+    pub shadow_info: Option<ShadowInfo>,
 }
 
 #[derive(Clone, Debug)]
@@ -1771,6 +1773,16 @@ impl Template {
         Ok(())
     }
 
+    /// Replace the model's shadow settings.
+    pub fn set_shadow_info(&mut self, shadow: &ShadowInfo) -> Result<(), SkpWriteError> {
+        let record = self
+            .document
+            .child_mut(T_SHADOWS)
+            .ok_or_else(|| SkpWriteError::new("template model has no shadow settings"))?;
+        *record = Record::container(T_SHADOWS, vec![shadow_record(shadow)]);
+        Ok(())
+    }
+
     pub fn set_camera(&mut self, mut camera: Camera) -> Result<(), SkpWriteError> {
         let direction = [
             camera.target[0] - camera.eye[0],
@@ -1960,7 +1972,12 @@ impl Template {
                     Record::leaf(T_PAGE_FLAGS_EMPTY, Vec::new()),
                     Record::leaf(T_PAGE_STYLE, style_payload.clone()),
                     Record::leaf(T_PAGE_RENDERING, rendering.clone()),
-                    Record::leaf(T_PAGE_SHADOWS, shadows.clone()),
+                    match &scene.shadow_info {
+                        Some(shadow) => {
+                            Record::container(T_PAGE_SHADOWS, vec![shadow_record(shadow)])
+                        }
+                        None => Record::leaf(T_PAGE_SHADOWS, shadows.clone()),
+                    },
                     Record::container(
                         T_PAGE_STYLE_FLAGS,
                         vec![

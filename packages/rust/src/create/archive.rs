@@ -20,6 +20,7 @@ use super::{
     OrderedAttributeDictList, Point3, SectionPlaneOptions, SkpWriteError, TextOptions, UvPoint,
 };
 use crate::glb_textures::decode_png_rgba;
+use crate::model::ShadowInfo;
 
 // ---------------------------------------------------------------------------------------------
 // Class schema versions (ground truth from real SketchUp files unless noted).
@@ -62,7 +63,7 @@ const SCENE_THUMBNAIL_PNG: [u8; 120] = [
     0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
-const SCENE_AXES_HEADER: [u8; 15] = [0x01, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x01, 0, 0, 0, 0, 0];
+const SCENE_AXES_HEADER: [u8; 13] = [0, 0, 0, 0, 0, 0, 0x01, 0x01, 0, 0, 0, 0, 0];
 const SCENE_AXES_DOUBLES: [f64; 12] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 const SCENE_TAIL_FLAGS: [u8; 5] = [0x00, 0x00, 0x01, 0x01, 0x01];
 
@@ -186,6 +187,7 @@ pub(super) struct StoredScene {
     pub fov: f64,
     pub ortho_height: f64,
     pub hidden_layers: Vec<i32>,
+    pub shadow_info: Option<ShadowInfo>,
 }
 
 /// CDib's image format tag from the file's own magic bytes: 4 for PNG, 1 for JPEG, 3 for TIFF.
@@ -1296,7 +1298,7 @@ impl ArchiveWriter {
         &mut self,
         scenes: &[StoredScene],
         rendering: &[u8],
-        shadow: &[u8],
+        shadows: &[Vec<u8>],
         style_object: &[u8],
     ) -> Result<(i32, i32, i32), SkpWriteError> {
         let mut first_scene_slot = 0;
@@ -1335,7 +1337,7 @@ impl ArchiveWriter {
                 self.backref(style_slot);
             }
             self.buf.put_zeros(3);
-            self.buf.extend_from_slice(shadow);
+            self.buf.extend_from_slice(&shadows[i]);
             self.buf.extend_from_slice(&SCENE_AXES_HEADER);
             for v in SCENE_AXES_DOUBLES {
                 self.buf.put_f64(v);

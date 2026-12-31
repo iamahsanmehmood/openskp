@@ -22,7 +22,7 @@ use super::geometry::{
 };
 use super::pages_dimensions::{
     assign_vff_annotations, find_page_node, has_vff_annotations, parse_camera, parse_pages,
-    scan_vertex_positions,
+    parse_shadow_info, scan_vertex_positions,
 };
 use super::strconv::{c_stod, c_stoi, c_stoll, c_stoul_digits};
 use super::vff::{extract_version, is_legacy, read_meta_info, valid_header, MetaInfo};
@@ -862,6 +862,14 @@ pub fn full_parse(data: &[u8], o: &ParseOptions) -> Result<RawParsed, SkpParseEr
                     }
                 }
             }
+            // The model's shadow settings: 0402 > 9065.
+            if first.tag == "0402" {
+                for (t, record) in parse_flat(&first.payload) {
+                    if t == "9065" {
+                        p.shadow_info = parse_shadow_info(record);
+                    }
+                }
+            }
             // The model's own behavior (the root's scale-grip mask):
             // 0E02 > 581B > 5A1B, as on a definition.
             if first.tag == "0E02" {
@@ -1208,6 +1216,14 @@ pub(crate) fn stream_parse<V: SkpVisitor + ?Sized>(
                 for (t, record) in parse_flat(&first.payload) {
                     if t == "BC34" {
                         p.camera = view_camera(record);
+                    }
+                }
+            }
+            // The model's shadow settings: 0402 > 9065.
+            if first.tag == "0402" {
+                for (t, record) in parse_flat(&first.payload) {
+                    if t == "9065" {
+                        p.shadow_info = parse_shadow_info(record);
                     }
                 }
             }

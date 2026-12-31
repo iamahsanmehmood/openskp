@@ -12,7 +12,8 @@ use std::sync::Arc;
 use crate::model::{
     CoEdge, Color3, ConstructionLine, ConstructionPoint, Dimension, EntityId,
     OrderedAttributeDictList, ParsedAttrDict, ParsedAttrDictionaries, ParsedAttribute,
-    SectionPlane, StringDictionaries, StyleItem, StyleWatermark, TextEntity, Vec3, ViewCamera,
+    SectionPlane, ShadowInfo, StringDictionaries, StyleItem, StyleWatermark, TextEntity, Vec3,
+    ViewCamera,
 };
 
 pub mod build_model;
@@ -573,6 +574,7 @@ pub struct RawPage {
     pub selected: bool,
     pub capture_flags: Option<u32>,
     pub active_section_plane_id: Option<EntityId>,
+    pub shadow_info: Option<ShadowInfo>,
 }
 
 impl Default for RawPage {
@@ -590,6 +592,7 @@ impl Default for RawPage {
             selected: false,
             capture_flags: None,
             active_section_plane_id: None,
+            shadow_info: None,
         }
     }
 }
@@ -662,6 +665,7 @@ pub struct RawParsed {
     pub layer_default_id: Option<EntityId>,
     pub pages: Vec<RawPage>,
     pub camera: Option<ViewCamera>,
+    pub shadow_info: Option<ShadowInfo>,
     pub unread_root_entities: usize,
     pub dimensions: Vec<RawDimension>,
     pub material_id_to_name: BTreeMap<EntityId, String>,
@@ -711,6 +715,7 @@ impl Default for RawParsed {
             layer_default_id: None,
             pages: Vec::new(),
             camera: None,
+            shadow_info: None,
             unread_root_entities: 0,
             dimensions: Vec::new(),
             material_id_to_name: BTreeMap::new(),

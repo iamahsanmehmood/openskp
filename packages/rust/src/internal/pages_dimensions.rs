@@ -10,7 +10,7 @@ use super::{
     hex_upper, text, GeometryBuilder, RawCamera, RawDefinition, RawDimension, RawPage, RawParsed,
     Result, Tag, TlvNode,
 };
-use crate::model::{constrained_offset_vector, Dimension, EntityId, TextEntity, Vec3};
+use crate::model::{constrained_offset_vector, Dimension, EntityId, ShadowInfo, TextEntity, Vec3};
 use crate::scene_build::MAX_EXPANDED_INSTANCES;
 
 // A second, deliberately separate flat-TLV reader from parse_flat: the
@@ -1323,12 +1323,51 @@ fn parse_id_runs(runs: Option<&[u8]>) -> Result<Vec<EntityId>> {
     Ok(out)
 }
 
+/// A `9065` record: the shadow settings of the model or of a scene. `None` when
+/// a value is missing or makes no sense.
+pub fn parse_shadow_info(payload: &[u8]) -> Option<ShadowInfo> {
+    let items = tlv_items_int(payload);
+    let field = |tag, size| tlv_find_int(&items, tag).filter(|v| v.len() == size);
+    let flag = |tag| field(tag, 1).map(|v| v[0] != 0);
+    let number = |tag| field(tag, 4).map(|v| u32_at(v, 0));
+    let real = |tag| {
+        field(tag, 8)
+            .and_then(|v| read_f64(v, 0).ok())
+            .filter(|v| v.is_finite())
+    };
+    let string = |tag| tlv_find_int(&items, tag).map(text).unwrap_or_default();
+    let north = field(0x6598, 24)?;
+    Some(ShadowInfo {
+        shadow_time: number(0x6591)?,
+        daylight_savings: flag(0x6592)?,
+        city: string(0x6593),
+        country: string(0x6594),
+        longitude: real(0x6595)?,
+        latitude: real(0x6596)?,
+        tz_offset: real(0x6597)?,
+        north_angle: ShadowInfo::north_angle_from_vector([
+            read_f64(north, 0).ok()?,
+            read_f64(north, 8).ok()?,
+            read_f64(north, 16).ok()?,
+        ])?,
+        display_shadows: flag(0x6599)?,
+        display_north: flag(0x659a)?,
+        display_on_all_faces: flag(0x659b)?,
+        display_on_ground_plane: flag(0x659c)?,
+        edges_cast_shadows: flag(0x659d)?,
+        light: number(0x659e)?,
+        dark: number(0x659f)?,
+        use_sun_for_all_shading: flag(0x65a0)?,
+    })
+}
+
 /// Scenes ("pages"). The 0702 node's payload nests 6D60 > 6D61 > one 7148
 /// record per page:
 ///
 /// * 6F54 > 6F55 - page name (UTF-8)
 /// * 714A > 34BC - camera (see [`parse_camera`])
 /// * 714B - entities hidden in this page: (u8 length, var-int entity id) runs
+/// * 714E > 6590 - shadow settings (see [`parse_shadow_info`])
 /// * 7150 - layers hidden in this page: (u8 length, var-int layer id) runs
 /// * 7151 - the section plane this page makes the active cut, one run in the
 ///   same form (empty when it makes none)
@@ -1386,6 +1425,10 @@ pub fn parse_pages(node: Option<&TlvNode>) -> Result<Vec<RawPage>> {
                     page.parallel = cam.parallel;
                     page.ortho_height = cam.ortho_height;
                 }
+                page.shadow_info = tlv_find_int(&items, 0x714e)
+                    .map(tlv_items_int)
+                    .and_then(|wrap| tlv_find_int(&wrap, 0x6590))
+                    .and_then(parse_shadow_info);
                 page.hidden_layer_ids = parse_id_runs(tlv_find_int(&items, 0x7150))?;
                 page.hidden_entity_ids = parse_id_runs(tlv_find_int(&items, 0x714b))?;
                 page.active_section_plane_id = parse_id_runs(tlv_find_int(&items, 0x7151))?

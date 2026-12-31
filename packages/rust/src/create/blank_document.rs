@@ -240,7 +240,7 @@ pub(crate) fn bytes_le_to_uuid(data: &[u8], pos: usize) -> String {
     )
 }
 
-fn encode_utf16_str(text: &str) -> Vec<u8> {
+pub(super) fn encode_utf16_str(text: &str) -> Vec<u8> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let n = units.len();
     let mut out = Vec::with_capacity(10 + n * 2);

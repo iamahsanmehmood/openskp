@@ -102,6 +102,7 @@ yet in that language; see [§3](#3-whats-still-outstanding-after-1110).
 | Writer for 2021+ files (`create_vff()` / `createVff()` / `NewVffFile()`: faces, materials, UVs, tags, components, groups, curves, attributes, texts/dimensions, guides, section planes, scenes/camera) | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
 | Writer: scenes (`add_scene`: camera + hidden layers, classic + 2021+ where available, [#285](https://github.com/iamahsanmehmood/openskp/issues/285)) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Writer (classic files): start camera of the model (`set_camera()` / `setCamera()`, [#1005](https://github.com/iamahsanmehmood/openskp/issues/1005)) | ❌ | ✅ | ❌ | ❌ | ✅ | ❌ |
+| Shadow and sun settings of the model and its scenes, read and written (`shadow_info`, [#983](https://github.com/iamahsanmehmood/openskp/issues/983)) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Editor (`open_existing()`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SKP-to-code generator (`to_*_code()`), round-tripping `applied_width`/opacity/`filename` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Export** | | | | | | |

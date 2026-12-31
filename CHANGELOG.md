@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — Rust: shadow and sun settings of the model and its scenes (#983)
+
+- `SkpModel::shadow_info`, `ModelHeader::shadow_info` and `Page::shadow_info` read SketchUp's `ShadowInfo` (time, location, north angle, switches, light and dark) from classic and 2021+ files, as in C++ (#977).
+- `DocumentOptions::shadow_info` and the `shadow_info` of `SceneOptions` and `VffSceneOptions` write it, with `create()` and `create_vff()`. A scene without its own settings gets the document's. Without the option, files are written byte for byte as before.
+
 ### Fixed — Rust: a classic file with a turned north keeps its location and shadow settings (#983)
 
 - The shadow record stores north as one unit vector, `(sin a, cos a, 0)`. Rust read it as an angle followed by a 2D vector, so in files from SketchUp 2020 and earlier whose north is turned, `open_existing` replaced all of the file's shadow settings with the defaults.

@@ -909,6 +909,84 @@ pub const PAGE_USE_SECTION_PLANES: u32 = 0x040;
 pub const PAGE_USE_HIDDEN_GEOMETRY: u32 = 0x080;
 pub const PAGE_USE_HIDDEN_OBJECTS: u32 = 0x100;
 
+/// Shadow and sun settings (SketchUp's `ShadowInfo`), of the model or of a scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShadowInfo {
+    pub display_shadows: bool,
+    pub display_north: bool,
+    pub display_on_all_faces: bool,
+    pub display_on_ground_plane: bool,
+    pub edges_cast_shadows: bool,
+    /// "Use sun for shading" while shadows are off.
+    pub use_sun_for_all_shading: bool,
+    pub daylight_savings: bool,
+    /// Brightness of lit surfaces, 0-100.
+    pub light: u32,
+    /// Brightness of shaded surfaces, 0-100.
+    pub dark: u32,
+    /// Location of the model, in degrees; north is positive.
+    pub latitude: f64,
+    /// Location of the model, in degrees; east is positive.
+    pub longitude: f64,
+    /// Hours from UTC, without daylight saving.
+    pub tz_offset: f64,
+    /// Degrees from the green axis (+Y) to north, clockwise seen from above, in `[0, 360)`.
+    pub north_angle: f64,
+    /// Local date and time as a Unix time: the clock reading taken as if it were UTC.
+    pub shadow_time: u32,
+    pub city: String,
+    pub country: String,
+}
+
+impl Default for ShadowInfo {
+    fn default() -> Self {
+        Self {
+            display_shadows: false,
+            display_north: false,
+            display_on_all_faces: true,
+            display_on_ground_plane: true,
+            edges_cast_shadows: false,
+            use_sun_for_all_shading: false,
+            daylight_savings: false,
+            light: 80,
+            dark: 45,
+            latitude: 0.0,
+            longitude: 0.0,
+            tz_offset: 0.0,
+            north_angle: 0.0,
+            shadow_time: 0,
+            city: String::new(),
+            country: String::new(),
+        }
+    }
+}
+
+impl ShadowInfo {
+    /// The unit vector `(sin a, cos a, 0)` files store for [`ShadowInfo::north_angle`].
+    pub(crate) fn north_vector(&self) -> Vec3 {
+        let (sin, cos) = self.north_angle.to_radians().sin_cos();
+        [sin, cos, 0.0]
+    }
+
+    /// The angle a stored north vector stands for, or `None` when it is no
+    /// horizontal unit vector.
+    pub(crate) fn north_angle_from_vector([x, y, z]: Vec3) -> Option<f64> {
+        let horizontal_unit = (x.hypot(y) - 1.0).abs() <= 1e-3 && z.abs() <= 1e-3;
+        if !horizontal_unit {
+            return None; // NaN ends up here too
+        }
+        let mut angle = x.atan2(y).to_degrees();
+        // the sine and cosine of whole degrees don't come back exact
+        if (angle - angle.round()).abs() < 1e-9 {
+            angle = angle.round();
+        }
+        if angle < 0.0 {
+            angle += 360.0;
+        }
+        Some(angle)
+    }
+}
+
 /// A saved scene ("page").
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
@@ -938,6 +1016,9 @@ pub struct Page {
     /// read yet). It only applies when the scene saves its section planes
     /// ([`Page::use_section_planes`]).
     pub active_section_plane_id: Option<EntityId>,
+    /// The scene's shadow settings, or `None` when it doesn't save them
+    /// ([`Page::use_shadow_info`]).
+    pub shadow_info: Option<ShadowInfo>,
 }
 
 impl Default for Page {
@@ -955,6 +1036,7 @@ impl Default for Page {
             selected: false,
             capture_flags: None,
             active_section_plane_id: None,
+            shadow_info: None,
         }
     }
 }
@@ -1235,6 +1317,10 @@ pub struct SkpModel {
     /// file at this view whichever scene is selected, even when the scene was
     /// not updated.
     pub camera: Option<ViewCamera>,
+    /// The model's shadow and sun settings (VFF `0402` > `9065`; in a classic
+    /// file, the `CShadowInfo` after the root entities), or `None` when the
+    /// file gives none that make sense.
+    pub shadow_info: Option<ShadowInfo>,
     /// How many top-level entities of a classic (pre-2021) file the reader
     /// couldn't read. It keeps what it read before the first root record it
     /// can't parse and drops that record and everything after it, so a nonzero
@@ -1283,6 +1369,7 @@ impl Default for SkpModel {
             layers: Vec::new(),
             pages: Vec::new(),
             camera: None,
+            shadow_info: None,
             unread_root_entities: 0,
             dimensions: Vec::new(),
             materials: Vec::new(),
