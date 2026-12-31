@@ -15,9 +15,9 @@ use crate::create::geometry::{
     resolve_matrix3x3,
 };
 use crate::create::{
-    ArcOptions, AttributeDict, CircleOptions, DefinitionOptions, DimensionOptions, FaceOptions,
-    GroupInstanceOptions, GroupOptions, InstanceOptions, PolylineOptions, SectionPlaneOptions,
-    SkpWriteError, TextOptions,
+    dimension_xaxis, ArcOptions, AttributeDict, CircleOptions, DefinitionOptions, DimensionOptions,
+    FaceOptions, GroupInstanceOptions, GroupOptions, InstanceOptions, PolylineOptions,
+    SectionPlaneOptions, SkpWriteError, TextOptions,
 };
 use crate::model::OrderedAttributeDict;
 
@@ -677,15 +677,20 @@ fn prepare_text(
 fn prepare_dimension(
     p1: [f64; 3],
     p2: [f64; 3],
-    offset: f64,
-    offset_vector: Option<[f64; 3]>,
+    options: &VffDimensionOptions,
 ) -> Result<PreparedDimension, SkpWriteError> {
     let k1 = finite_point3(p1, "add_dimension")?;
     let k2 = finite_point3(p2, "add_dimension")?;
     if k1 == k2 {
         return Err(SkpWriteError::new("add_dimension endpoints coincide"));
     }
-    if let Some(offset_vector) = offset_vector {
+    let measure_axis = options.dimension.measure_axis;
+    if measure_axis.is_some() && options.offset_vector.is_none() {
+        return Err(SkpWriteError::new(
+            "add_dimension measure axis needs an offset vector",
+        ));
+    }
+    if let Some(offset_vector) = options.offset_vector {
         let ov = finite_point3(offset_vector, "add_dimension")?;
         let delta = [k2[0] - k1[0], k2[1] - k1[1], k2[2] - k1[2]];
         let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
@@ -694,7 +699,11 @@ fn prepare_dimension(
                 "add_dimension segment length must be finite and nonzero",
             ));
         }
-        let xaxis = [delta[0] / length, delta[1] / length, delta[2] / length];
+        // the span is divided by its own length here, which the byte parity with Python needs
+        let xaxis = match measure_axis {
+            Some(_) => dimension_xaxis(delta, measure_axis)?,
+            None => delta.map(|v| v / length),
+        };
         let n = [
             xaxis[1] * ov[2] - xaxis[2] * ov[1],
             xaxis[2] * ov[0] - xaxis[0] * ov[2],
@@ -723,6 +732,7 @@ fn prepare_dimension(
         scalar = scalar.abs();
         Ok((k1, k2, normal, xaxis, scalar, 1))
     } else {
+        let offset = options.offset;
         if !offset.is_finite() {
             return Err(SkpWriteError::new(
                 "add_dimension coordinates must be finite",
@@ -1541,8 +1551,7 @@ impl VffBuilder {
     ) -> Result<(), SkpWriteError> {
         self.validate_layer(options.dimension.layer)?;
         let text = validate_dimension_text(&options.dimension.text)?;
-        let (p1, p2, normal, xaxis, scalar, axis) =
-            prepare_dimension(p1, p2, options.offset, options.offset_vector)?;
+        let (p1, p2, normal, xaxis, scalar, axis) = prepare_dimension(p1, p2, options)?;
         self.root.add_dimension(
             &mut self.template,
             p1,
@@ -2095,8 +2104,7 @@ impl<'a> ComponentDefinitionBuilder<'a> {
         self.ensure_open()?;
         self.builder.validate_layer(options.dimension.layer)?;
         let text = validate_dimension_text(&options.dimension.text)?;
-        let (p1, p2, normal, xaxis, scalar, axis) =
-            prepare_dimension(p1, p2, options.offset, options.offset_vector)?;
+        let (p1, p2, normal, xaxis, scalar, axis) = prepare_dimension(p1, p2, options)?;
         self.editor.add_dimension(
             &mut self.builder.template,
             p1,
@@ -2496,8 +2504,7 @@ impl<'p, 'a> NestedGroupBuilder<'p, 'a> {
             .builder
             .validate_layer(options.dimension.layer)?;
         let text = validate_dimension_text(&options.dimension.text)?;
-        let (p1, p2, normal, xaxis, scalar, axis) =
-            prepare_dimension(p1, p2, options.offset, options.offset_vector)?;
+        let (p1, p2, normal, xaxis, scalar, axis) = prepare_dimension(p1, p2, options)?;
         self.editor.add_dimension(
             &mut self.parent.builder.template,
             p1,

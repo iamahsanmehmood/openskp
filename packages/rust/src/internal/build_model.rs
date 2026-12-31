@@ -316,6 +316,7 @@ pub fn build_model(p: RawParsed, o: &ParseOptions) -> SkpModel {
             normal: dm.normal,
             offset_vector: dm.offset_vector,
             axis: dm.axis,
+            axis_direction: dm.axis_direction,
             layer,
             material_id: dm.material_id,
         });

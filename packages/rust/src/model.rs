@@ -815,6 +815,11 @@ pub struct Dimension {
     /// What the dimension line is constrained to: `0` nothing (it runs along
     /// `b - a`), `1` the plane's X axis, `2` the plane's Y axis.
     pub axis: u32,
+    /// Unit direction a constrained dimension (`axis` 1 or 2) measures along,
+    /// in the space of `offset_vector`: it shows `|(b - a) . axis_direction|`,
+    /// and it need not be parallel to `b - a`. `None` for aligned dimensions
+    /// or an incomplete frame.
+    pub axis_direction: Option<Vec3>,
     /// Explicit tag name, or empty for the default tag.
     pub layer: String,
     /// ID of the material painted on the dimension ([`Material::id`]), which
@@ -840,6 +845,23 @@ pub(crate) fn constrained_offset_vector(
         2 => Some([-x[0] * offset, -x[1] * offset, -x[2] * offset]),
         _ => None,
     }
+}
+
+/// The unit direction a dimension constrained to a plane axis measures along:
+/// X (`axis` 1) or Y, `normal` x `x` (`axis` 2). `None` for any other mode or a
+/// degenerate frame.
+pub(crate) fn dimension_axis_direction(axis: u32, normal: Vec3, x: Vec3) -> Option<Vec3> {
+    let d = match axis {
+        1 => x,
+        2 => [
+            normal[1] * x[2] - normal[2] * x[1],
+            normal[2] * x[0] - normal[0] * x[2],
+            normal[0] * x[1] - normal[1] * x[0],
+        ],
+        _ => return None,
+    };
+    let length = d[0].hypot(d[1]).hypot(d[2]);
+    (length.is_finite() && length != 0.0).then(|| d.map(|v| v / length))
 }
 
 /// A construction/guide line: point + normalized direction; `start`/`end` are

@@ -603,6 +603,7 @@ pub struct RawDimension {
     pub normal: Option<Vec3>,
     pub offset_vector: Option<Vec3>,
     pub axis: u32,
+    pub axis_direction: Option<Vec3>,
     pub layer: String,
     pub material_id: Option<EntityId>,
     pub hidden: bool,

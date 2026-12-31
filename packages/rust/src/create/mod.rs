@@ -271,7 +271,7 @@ impl Default for GuideOptions {
 }
 
 /// Drawing properties for linear dimensions.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DimensionOptions {
     /// Layer handle (from `add_layer`); `None` = Layer0.
     pub layer: Option<i32>,
@@ -279,6 +279,41 @@ pub struct DimensionOptions {
     /// Text shown instead of the measured length (`Dimension#text`); empty = the auto-computed
     /// measurement.
     pub text: String,
+    /// Direction the dimension measures along, like SketchUp's X/Y/Z dimensions; `None` = from
+    /// `p1` to `p2`. The dimension line runs this way and shows the span's component along it.
+    /// Needs an offset vector; only the offset's component perpendicular to this axis places the
+    /// line.
+    pub measure_axis: Option<Point3>,
+}
+
+/// The unit direction a dimension with an offset vector measures along: `measure_axis`, or the
+/// span itself. With an axis this refuses one the span has no length along.
+pub(crate) fn dimension_xaxis(
+    span: Point3,
+    measure_axis: Option<Point3>,
+) -> Result<Point3, SkpWriteError> {
+    let direction = measure_axis.unwrap_or(span);
+    if measure_axis.is_some() && direction.iter().any(|v| !v.is_finite()) {
+        return Err(SkpWriteError::new(
+            "add_dimension measure axis must be finite",
+        ));
+    }
+    let length = direction[0].hypot(direction[1]).hypot(direction[2]);
+    if !length.is_finite() || length == 0.0 {
+        return Err(SkpWriteError::new(if measure_axis.is_some() {
+            "add_dimension measure axis must be nonzero"
+        } else {
+            "add_dimension segment length must be finite and nonzero"
+        }));
+    }
+    let xaxis = direction.map(|v| v / length);
+    if measure_axis.is_some() && span[0] * xaxis[0] + span[1] * xaxis[1] + span[2] * xaxis[2] == 0.0
+    {
+        return Err(SkpWriteError::new(
+            "add_dimension measured length along the axis is zero",
+        ));
+    }
+    Ok(xaxis)
 }
 
 /// Drawing properties for section planes.
@@ -2218,7 +2253,7 @@ impl SkpBuilder {
         p2: Point3,
         offset: f64,
     ) -> Result<(), SkpWriteError> {
-        ArchiveWriter::prepare_dimension(p1, p2, offset, None, "")?;
+        ArchiveWriter::prepare_dimension(p1, p2, offset, None, &DimensionOptions::default())?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         writer.write_dimension(p1, p2, offset, None, &DimensionOptions::default())?;
@@ -2250,7 +2285,7 @@ impl SkpBuilder {
         options: &DimensionOptions,
     ) -> Result<(), SkpWriteError> {
         self.check_layer_handle(options.layer)?;
-        ArchiveWriter::prepare_dimension(p1, p2, 0.0, Some(offset_vector), &options.text)?;
+        ArchiveWriter::prepare_dimension(p1, p2, 0.0, Some(offset_vector), options)?;
         self.ensure_geometry_writer()?;
         let writer = self.geometry_writer.as_mut().expect("ensured above");
         writer.write_dimension(p1, p2, 0.0, Some(offset_vector), options)?;

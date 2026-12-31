@@ -10,7 +10,9 @@ use super::{
     hex_upper, text, GeometryBuilder, RawCamera, RawDefinition, RawDimension, RawPage, RawParsed,
     Result, Tag, TlvNode,
 };
-use crate::model::{constrained_offset_vector, Dimension, EntityId, TextEntity, Vec3};
+use crate::model::{
+    constrained_offset_vector, dimension_axis_direction, Dimension, EntityId, TextEntity, Vec3,
+};
 use crate::scene_build::MAX_EXPANDED_INSTANCES;
 
 // A second, deliberately separate flat-TLV reader from parse_flat: the
@@ -352,9 +354,12 @@ where
     let axis = tlv_find_int(&body, 0x5bd1)
         .filter(|axis| axis.len() == 4)
         .map_or(0, |axis| u32_at(axis, 0));
-    let offset_vector = match (plane_x, normal) {
-        (Some(plane_normal), Some(x)) => constrained_offset_vector(axis, plane_normal, x, offset),
-        _ => None,
+    let (offset_vector, axis_direction) = match (plane_x, normal) {
+        (Some(plane_normal), Some(x)) => (
+            constrained_offset_vector(axis, plane_normal, x, offset),
+            dimension_axis_direction(axis, plane_normal, x),
+        ),
+        _ => (None, None),
     };
     Ok(RawDimension {
         a,
@@ -364,6 +369,7 @@ where
         normal,
         offset_vector,
         axis,
+        axis_direction,
         layer,
         material_id,
         hidden,
@@ -434,6 +440,7 @@ fn public_dimension(d: &RawDimension) -> Dimension {
         normal: d.normal,
         offset_vector: d.offset_vector,
         axis: d.axis,
+        axis_direction: d.axis_direction,
         layer: d.layer.clone(),
         material_id: d.material_id,
     }
