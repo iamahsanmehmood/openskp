@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use openskp::create::*;
-use openskp::{parse_skp, ParseOptions};
+use openskp::create_vff::{create_vff, VffCameraOptions, VffCreateOptions};
+use openskp::{parse_skp, ParseOptions, ViewCamera};
 
 const SQUARE: [Point3; 4] = [
     [0.0, 0.0, 0.0],
@@ -9,6 +10,13 @@ const SQUARE: [Point3; 4] = [
     [100.0, 100.0, 0.0],
     [0.0, 100.0, 0.0],
 ];
+
+fn start_camera(bytes: &[u8]) -> ViewCamera {
+    parse_skp(bytes, &ParseOptions::default())
+        .unwrap()
+        .camera
+        .expect("start camera")
+}
 
 fn two_layer_model() -> (SkpBuilder, i32, i32) {
     let mut b = create();
@@ -402,4 +410,171 @@ fn add_scene_rejects_bad_inputs() {
     assert!(b
         .add_scene("Dup", [0.0, -200.0, 50.0], [0.0, 0.0, 0.0], &def)
         .is_err());
+}
+
+#[test]
+fn set_camera_round_trips_a_perspective_and_a_parallel_view() {
+    let mut b = create();
+    b.add_face(&SQUARE, &FaceOptions::default()).unwrap();
+    b.set_camera(
+        [120.0, -80.0, 60.0],
+        [10.0, 20.0, 5.0],
+        &CameraOptions {
+            fov: 45.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let cam = start_camera(&b.to_bytes().unwrap());
+    assert_eq!(cam.eye, [120.0, -80.0, 60.0]);
+    assert_eq!(cam.target, [10.0, 20.0, 5.0]);
+    assert!(!cam.parallel);
+    assert_eq!(cam.fov, 45.0);
+
+    // The last call wins.
+    b.set_camera(
+        [50.0, 50.0, 500.0],
+        [50.0, 50.0, 0.0],
+        &CameraOptions {
+            up: Some([0.0, 1.0, 0.0]),
+            perspective: false,
+            ortho_height: 240.0,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let cam = start_camera(&b.to_bytes().unwrap());
+    assert_eq!(cam.eye, [50.0, 50.0, 500.0]);
+    assert_eq!(cam.target, [50.0, 50.0, 0.0]);
+    assert_eq!(cam.up, [0.0, 1.0, 0.0]);
+    assert!(cam.parallel);
+    assert_eq!(cam.ortho_height, 240.0);
+}
+
+#[test]
+fn set_camera_has_the_defaults_of_the_2021_writer() {
+    let eye = [90.0, -120.0, 80.0];
+    let target = [10.0, 10.0, 0.0];
+    let mut b = create();
+    b.add_face(&SQUARE, &FaceOptions::default()).unwrap();
+    b.set_camera(eye, target, &CameraOptions::default())
+        .unwrap();
+    let classic = start_camera(&b.to_bytes().unwrap());
+
+    let mut v = create_vff(VffCreateOptions::default()).unwrap();
+    v.add_face(&SQUARE, &Default::default()).unwrap();
+    v.set_camera(eye, target, &VffCameraOptions::default())
+        .unwrap();
+    let vff = start_camera(&v.to_bytes().unwrap());
+
+    assert_eq!(classic.eye, vff.eye);
+    assert_eq!(classic.target, vff.target);
+    for (a, b) in classic.up.iter().zip(&vff.up) {
+        assert!((a - b).abs() < 1e-9);
+    }
+    assert_eq!(classic.parallel, vff.parallel);
+    assert_eq!(classic.fov, vff.fov);
+}
+
+#[test]
+fn set_camera_leaves_the_scenes_as_they_are() {
+    let build = |with_camera: bool| {
+        let (mut b, roof, plan) = two_layer_model();
+        b.add_scene(
+            "Roof",
+            [-200.0, -400.0, 150.0],
+            [50.0, 50.0, 0.0],
+            &SceneOptions {
+                hidden_layers: vec![plan],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        b.add_scene(
+            "Plan",
+            [350.0, 50.0, 1000.0],
+            [350.0, 50.0, 0.0],
+            &SceneOptions {
+                perspective: false,
+                ortho_height: 150.0,
+                hidden_layers: vec![roof],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if with_camera {
+            b.set_camera(
+                [900.0, -900.0, 700.0],
+                [150.0, 50.0, 0.0],
+                &CameraOptions {
+                    fov: 20.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        parse_skp(&b.to_bytes().unwrap(), &ParseOptions::default()).unwrap()
+    };
+    let model = build(true);
+    assert_eq!(model.pages.len(), 2);
+    assert_eq!(model.pages, build(false).pages);
+    let cam = model.camera.unwrap();
+    assert_eq!(cam.eye, [900.0, -900.0, 700.0]);
+    assert_eq!(cam.fov, 20.0);
+}
+
+#[test]
+fn set_camera_changes_only_the_camera_record() {
+    let doc = build_blank_v17();
+    let build = |with_camera: bool| {
+        let mut b = create();
+        b.set_guid("00112233445566778899aabbccddeeff").unwrap();
+        b.add_face(&SQUARE, &FaceOptions::default()).unwrap();
+        if with_camera {
+            b.set_camera(
+                [120.0, -80.0, 60.0],
+                [10.0, 20.0, 5.0],
+                &CameraOptions::default(),
+            )
+            .unwrap();
+        }
+        b.to_bytes().unwrap()
+    };
+    let start = doc.camera_body_offset;
+    let end = start + doc.camera_body_len;
+    let plain = build(false);
+    let changed = build(true);
+    assert_eq!(plain[start..end], doc.data[start..end]);
+    assert_eq!(changed.len(), plain.len());
+    assert_ne!(changed[start..end], plain[start..end]);
+    assert_eq!(changed[..start], plain[..start]);
+    assert_eq!(changed[end..], plain[end..]);
+}
+
+#[test]
+fn set_camera_rejects_bad_inputs_and_keeps_the_last_valid_view() {
+    let mut b = create();
+    b.add_face(&SQUARE, &FaceOptions::default()).unwrap();
+    let def = CameraOptions::default();
+    let (eye, target) = ([0.0, -100.0, 50.0], [0.0, 0.0, 0.0]);
+    b.set_camera(eye, target, &def).unwrap();
+
+    assert!(b
+        .set_camera([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], &def)
+        .is_err());
+    assert!(b.set_camera([f64::NAN, 0.0, 0.0], target, &def).is_err());
+    for bad in [
+        CameraOptions {
+            up: Some([0.0, 100.0, -50.0]),
+            ..def
+        },
+        CameraOptions { fov: 180.0, ..def },
+        CameraOptions {
+            ortho_height: 0.0,
+            ..def
+        },
+    ] {
+        assert!(b.set_camera(eye, target, &bad).is_err());
+    }
+    assert_eq!(start_camera(&b.to_bytes().unwrap()).eye, eye);
 }

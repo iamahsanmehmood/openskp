@@ -176,15 +176,38 @@ pub(super) fn backref_bytes(slot: i32) -> Vec<u8> {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct StoredScene {
-    pub name: String,
+/// A checked camera with its defaults filled in.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StoredCamera {
     pub eye: Point3,
     pub target: Point3,
     pub up: Point3,
     pub perspective: bool,
     pub fov: f64,
     pub ortho_height: f64,
+}
+
+impl StoredCamera {
+    /// Body of the `CCamera` record of a scene or of the model's start view.
+    pub fn body(&self) -> Vec<u8> {
+        pack_camera_body(&CameraBodyParams {
+            eye: self.eye,
+            target: self.target,
+            up: self.up,
+            clip_near: 1.0,
+            clip_far: 1000.0,
+            perspective: self.perspective,
+            fov: self.fov,
+            ortho_height: self.ortho_height,
+            ..CameraBodyParams::default()
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct StoredScene {
+    pub name: String,
+    pub camera: StoredCamera,
     pub hidden_layers: Vec<i32>,
 }
 
@@ -1312,18 +1335,7 @@ impl ArchiveWriter {
             self.write_str("")?;
             self.buf.put_u32(PAGE_CAPTURE_ALL);
             self.scaffold_class_ref(self.ccamera_slot);
-            let body = pack_camera_body(&CameraBodyParams {
-                eye: sc.eye,
-                target: sc.target,
-                up: sc.up,
-                clip_near: 1.0,
-                clip_far: 1000.0,
-                perspective: sc.perspective,
-                fov: sc.fov,
-                ortho_height: sc.ortho_height,
-                ..CameraBodyParams::default()
-            });
-            self.buf.extend_from_slice(&body);
+            self.buf.extend_from_slice(&sc.camera.body());
             self.write_null(); // no thumbnail CDib
             self.buf.push(0);
             self.buf.extend_from_slice(rendering);
