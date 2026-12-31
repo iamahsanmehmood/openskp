@@ -1337,9 +1337,9 @@ def _scrub_vff(
                             if struct.unpack_from("<d", sb, a0)[0] != 0.0:
                                 return struct.pack("<d", 0.0)
                         if st == 0x6598 and (a1 - a0) == 24:
-                            zero_n = struct.pack("<3d", 0.0, 0.0, 1.0)
-                            if sb[a0:a1] != zero_n:
-                                return zero_n
+                            north_y = struct.pack("<3d", 0.0, 1.0, 0.0)  # +Y, north angle 0
+                            if sb[a0:a1] != north_y:
+                                return north_y
                         return None
 
                     res = _splice_tlv(
@@ -2171,12 +2171,12 @@ def _scrub_classic(
                         c_start = rt.pos
                         _city = rt.utf16()
                         _country = rt.utf16()
-                        _lon, _lat, _tz, _na, _dx, _dy = rt.f64s(6)
+                        _lon, _lat, _tz, _nx, _ny, _nz = rt.f64s(6)
                         c_end = rt.pos
                         new_sh = (
                             _encode_utf16_mfc("")
                             + _encode_utf16_mfc("")
-                            + struct.pack("<6d", 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+                            + struct.pack("<6d", 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)  # north +Y
                         )
                         if data[c_start:c_end] != new_sh:
                             edits.append((c_start, c_end, new_sh))
