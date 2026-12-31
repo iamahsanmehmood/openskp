@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — TypeScript: `setCamera` in the classic writer (#1005)
 
-- `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.
+- `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET and Dart.
+
+### Added — Rust: `set_camera` in the classic writer (#1019)
+
+- `create()` can set the model's start camera, the view the file opens with. `SkpBuilder::set_camera(eye, target, &CameraOptions)` has the same options and defaults as the one of `create_vff()`. Scenes keep their own cameras, and files written without the call are unchanged.
 
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 

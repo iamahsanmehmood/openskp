@@ -120,11 +120,12 @@ pub use transforms::{compute_face_uv, face_uv_basis, instance_matrix_to_4x4};
 pub use triangulator::{compute_face_normal, triangulate_face_3d};
 
 pub use create::{
-    create, create_with_model_attributes, ArcOptions, AttributeDict, AttributeValue, CircleOptions,
-    ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions, DimensionOptions,
-    DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
-    InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions, SceneOptions,
-    SectionPlaneOptions, SkpBuilder, SkpWriteError, TextOptions, TextureMaterialOptions,
+    create, create_with_model_attributes, ArcOptions, AttributeDict, AttributeValue, CameraOptions,
+    CircleOptions, ComponentDefinitionBuilder, DefinitionHandle, DefinitionOptions,
+    DimensionOptions, DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions,
+    GuideOptions, ImageOptions, InstanceOptions, LayerOptions, MaterialOptions, PolylineOptions,
+    SceneOptions, SectionPlaneOptions, SkpBuilder, SkpWriteError, TextOptions,
+    TextureMaterialOptions,
 };
 pub use usd_export::{
     export_usd, export_usd_instanced, to_usda, to_usda_instanced, UsdDocument, UsdError, UsdOptions,

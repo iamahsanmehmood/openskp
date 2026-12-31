@@ -53,7 +53,7 @@ use std::sync::OnceLock;
 use archive::{
     archive_uuid, backref_bytes, detect_image_subtype, read_u16_at, shift_ref, write_u32_at,
     ArcCurveParams, ArchiveWriter, AttributeDictList, EdgeFlags, FaceSpec, IdSource, Placement,
-    PutLe, StoredScene, TextureSource, Topology,
+    PutLe, StoredCamera, StoredScene, TextureSource, Topology,
 };
 use blank_document::pack_skfont_body;
 #[doc(hidden)]
@@ -214,6 +214,71 @@ fn patch_style_items(
     }
 }
 
+/// Check a camera and fill in its defaults, for `add_scene` and `set_camera`.
+fn resolve_camera(
+    eye: Point3,
+    target: Point3,
+    options: &CameraOptions,
+) -> Result<StoredCamera, SkpWriteError> {
+    let finite_up = options.up.is_none_or(|u| u.iter().all(|v| v.is_finite()));
+    if !eye.iter().all(|v| v.is_finite())
+        || !target.iter().all(|v| v.is_finite())
+        || !options.fov.is_finite()
+        || !options.ortho_height.is_finite()
+        || !finite_up
+    {
+        return Err(SkpWriteError::new(
+            "scene camera values must be finite numbers",
+        ));
+    }
+    let dx = target[0] - eye[0];
+    let dy = target[1] - eye[1];
+    let dz = target[2] - eye[2];
+    let dlen = (dx * dx + dy * dy + dz * dz).sqrt();
+    if !dlen.is_finite() || dlen <= 0.0 {
+        return Err(SkpWriteError::new("scene camera eye and target coincide"));
+    }
+    let up = match options.up {
+        Some(u) => u,
+        None => {
+            let (nx, ny, nz) = (dx / dlen, dy / dlen, dz / dlen);
+            let (ux, uy, uz) = (-nz * nx, -nz * ny, 1.0 - nz * nz);
+            let ulen = (ux * ux + uy * uy + uz * uz).sqrt();
+            if ulen < 1e-9 {
+                [0.0, 1.0, 0.0]
+            } else {
+                [ux / ulen, uy / ulen, uz / ulen]
+            }
+        }
+    };
+    let ulen = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+    let cx = dy * up[2] - dz * up[1];
+    let cy = dz * up[0] - dx * up[2];
+    let cz = dx * up[1] - dy * up[0];
+    let clen = (cx * cx + cy * cy + cz * cz).sqrt();
+    if clen <= 1e-9 * dlen * ulen.max(1e-300) {
+        return Err(SkpWriteError::new(
+            "scene up vector is zero or parallel to the view direction",
+        ));
+    }
+    if !(options.fov > 0.0 && options.fov < 180.0) {
+        return Err(SkpWriteError::new(
+            "scene field of view must be between 0 and 180 degrees",
+        ));
+    }
+    if options.ortho_height <= 0.0 {
+        return Err(SkpWriteError::new("scene ortho_height must be positive"));
+    }
+    Ok(StoredCamera {
+        eye,
+        target,
+        up,
+        perspective: options.perspective,
+        fov: options.fov,
+        ortho_height: options.ortho_height,
+    })
+}
+
 /// Applies `options` to the blank document prefix using the offsets recorded by `build_blank_v17`.
 fn patch_document_prefix(prefix: &mut [u8], doc: &BlankDocument, options: &DocumentOptions) {
     // the root CComponentBehavior's scale mask
@@ -288,6 +353,31 @@ pub struct SectionPlaneOptions {
     pub layer: Option<i32>,
     pub hidden: bool,
     pub locked: bool,
+}
+
+/// Camera options for [`SkpBuilder::set_camera`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraOptions {
+    /// Camera up vector; `None` = world +Z made orthogonal to the view direction
+    /// (`+Y` when looking straight down).
+    pub up: Option<Point3>,
+    /// `false` for a parallel (orthographic) camera; `true` (default) for perspective.
+    pub perspective: bool,
+    /// Field of view in degrees for a perspective view (default `35.0`).
+    pub fov: f64,
+    /// Visible height in inches for a parallel view (default `200.0`).
+    pub ortho_height: f64,
+}
+
+impl Default for CameraOptions {
+    fn default() -> Self {
+        Self {
+            up: None,
+            perspective: true,
+            fov: 35.0,
+            ortho_height: 200.0,
+        }
+    }
 }
 
 /// Camera and tag-visibility options for [`SkpBuilder::add_scene`].
@@ -753,6 +843,8 @@ pub struct SkpBuilder {
     layer_writer_start: i32,
     layer_count: i32,
     scenes: Vec<StoredScene>,
+    /// `CCamera` body set by `set_camera`; `None` keeps the document's own.
+    camera_body: Option<Vec<u8>>,
 
     definition_writer: Option<ArchiveWriter>,
     definition_writer_start: i32,
@@ -1244,6 +1336,7 @@ impl SkpBuilder {
             layer_writer_start: 0,
             layer_count: 0,
             scenes: Vec::new(),
+            camera_body: None,
             definition_writer: None,
             definition_writer_start: 0,
             definition_count: 0,
@@ -2410,65 +2503,43 @@ impl SkpBuilder {
                 hidden.push(h);
             }
         }
-        let finite_up = options.up.is_none_or(|u| u.iter().all(|v| v.is_finite()));
-        if !eye.iter().all(|v| v.is_finite())
-            || !target.iter().all(|v| v.is_finite())
-            || !options.fov.is_finite()
-            || !options.ortho_height.is_finite()
-            || !finite_up
-        {
-            return Err(SkpWriteError::new(
-                "scene camera values must be finite numbers",
-            ));
-        }
-        let dx = target[0] - eye[0];
-        let dy = target[1] - eye[1];
-        let dz = target[2] - eye[2];
-        let dlen = (dx * dx + dy * dy + dz * dz).sqrt();
-        if !dlen.is_finite() || dlen <= 0.0 {
-            return Err(SkpWriteError::new("scene camera eye and target coincide"));
-        }
-        let up = match options.up {
-            Some(u) => u,
-            None => {
-                let (nx, ny, nz) = (dx / dlen, dy / dlen, dz / dlen);
-                let (ux, uy, uz) = (-nz * nx, -nz * ny, 1.0 - nz * nz);
-                let ulen = (ux * ux + uy * uy + uz * uz).sqrt();
-                if ulen < 1e-9 {
-                    [0.0, 1.0, 0.0]
-                } else {
-                    [ux / ulen, uy / ulen, uz / ulen]
-                }
-            }
-        };
-        let ulen = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
-        let cx = dy * up[2] - dz * up[1];
-        let cy = dz * up[0] - dx * up[2];
-        let cz = dx * up[1] - dy * up[0];
-        let clen = (cx * cx + cy * cy + cz * cz).sqrt();
-        if clen <= 1e-9 * dlen * ulen.max(1e-300) {
-            return Err(SkpWriteError::new(
-                "scene up vector is zero or parallel to the view direction",
-            ));
-        }
-        if !(options.fov > 0.0 && options.fov < 180.0) {
-            return Err(SkpWriteError::new(
-                "scene field of view must be between 0 and 180 degrees",
-            ));
-        }
-        if options.ortho_height <= 0.0 {
-            return Err(SkpWriteError::new("scene ortho_height must be positive"));
-        }
-        self.scenes.push(StoredScene {
-            name: name.to_owned(),
+        let camera = resolve_camera(
             eye,
             target,
-            up,
-            perspective: options.perspective,
-            fov: options.fov,
-            ortho_height: options.ortho_height,
+            &CameraOptions {
+                up: options.up,
+                perspective: options.perspective,
+                fov: options.fov,
+                ortho_height: options.ortho_height,
+            },
+        )?;
+        self.scenes.push(StoredScene {
+            name: name.to_owned(),
+            camera,
             hidden_layers: hidden,
         });
+        Ok(())
+    }
+
+    /// Set the model's start camera: the view the file opens with. Without this call the file
+    /// keeps the blank document's view, which can leave a large model, or one far from the
+    /// origin, out of sight. Same arguments and defaults as `VffBuilder::set_camera`; the last
+    /// call wins. Scenes keep their own cameras.
+    pub fn set_camera(
+        &mut self,
+        eye: Point3,
+        target: Point3,
+        options: &CameraOptions,
+    ) -> Result<(), SkpWriteError> {
+        let body = resolve_camera(eye, target, options)?.body();
+        if body.len() != self.doc.camera_body_len {
+            return Err(SkpWriteError::new(format!(
+                "packed camera body size ({}) does not match the document ({})",
+                body.len(),
+                self.doc.camera_body_len
+            )));
+        }
+        self.camera_body = Some(body);
         Ok(())
     }
 
@@ -2501,6 +2572,10 @@ impl SkpBuilder {
         }
         if let Some(options) = &self.document_options {
             patch_document_prefix(&mut prefix, doc, options);
+        }
+        if let Some(body) = &self.camera_body {
+            prefix[doc.camera_body_offset..doc.camera_body_offset + doc.camera_body_len]
+                .copy_from_slice(body);
         }
 
         let mut tail = data[doc.tail_pos..].to_vec();
