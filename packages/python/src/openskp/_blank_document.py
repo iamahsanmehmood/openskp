@@ -467,9 +467,7 @@ class ClassicDefaults:
     longitude: float = _DEFAULT_LONGITUDE
     latitude: float = _DEFAULT_LATITUDE
     tz_offset: float = _DEFAULT_TZ_OFFSET
-    north_angle: float = 0.0
-    north_dir_x: float = 1.0
-    north_dir_y: float = 0.0
+    north: Point3 = (0.0, 1.0, 0.0)  # unit vector (sin a, cos a, 0)
     display_north: bool = False
     display_on_all_faces: bool = True
     display_on_ground_plane: bool = True
@@ -1067,9 +1065,8 @@ class _BlankArchiveBuilder:
         self._f64(d.longitude)
         self._f64(d.latitude)
         self._f64(d.tz_offset)
-        self._f64(d.north_angle)
-        self._f64(d.north_dir_x)
-        self._f64(d.north_dir_y)
+        for v in d.north:
+            self._f64(v)
         self._u8(1 if d.display_north else 0)
         self._u8(1 if d.display_on_all_faces else 0)
         self._u8(1 if d.display_on_ground_plane else 0)
@@ -2372,17 +2369,17 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                 rcountry = _read_utf16_at(raw, rcity[1])
                 if rcountry is not None and len(rcountry[0]) <= 128 and rcountry[1] + 63 <= len(raw):
                     ep = rcountry[1]
-                    lon, lat, tz, na, nx, ny = struct.unpack_from("<6d", raw, ep)
+                    lon, lat, tz, nx, ny, nz = struct.unpack_from("<6d", raw, ep)
                     f0, f1, f2, f3 = raw[ep + 48 : ep + 52]
                     light, dark = struct.unpack_from("<2I", raw, ep + 52)
                     use_sun = raw[ep + 60]
                     next_u16 = struct.unpack_from("<H", raw, ep + 61)[0]
                     if (
-                        all(math.isfinite(x) for x in (lon, lat, tz, na, nx, ny))
+                        all(math.isfinite(x) for x in (lon, lat, tz, nx, ny, nz))
                         and -180.5 <= lon <= 180.5
                         and -90.5 <= lat <= 90.5
                         and -24.5 <= tz <= 24.5
-                        and 0.99 <= math.hypot(nx, ny) <= 1.01
+                        and 0.99 <= math.hypot(nx, ny, nz) <= 1.01
                         and max(f0, f1, f2, f3, use_sun) <= 1
                         and light <= 100
                         and dark <= 100
@@ -2395,9 +2392,7 @@ def extract_classic_defaults(raw: bytes, model: Optional[object] = None) -> Clas
                         defaults.longitude = lon
                         defaults.latitude = lat
                         defaults.tz_offset = tz
-                        defaults.north_angle = na
-                        defaults.north_dir_x = nx
-                        defaults.north_dir_y = ny
+                        defaults.north = (nx, ny, nz)
                         defaults.display_north = bool(f0)
                         defaults.display_on_all_faces = bool(f1)
                         defaults.display_on_ground_plane = bool(f2)

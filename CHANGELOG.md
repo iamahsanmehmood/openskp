@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: a classic file with a turned north keeps its location and shadow settings (#983)
+
+- The shadow record stores north as one unit vector, `(sin a, cos a, 0)`. Python read it as an angle followed by a 2D vector, so in files from SketchUp 2020 and earlier whose north is turned, `openskp.open_existing` replaced all of the file's shadow settings with the defaults, and `provenance_report` and `openskp info --provenance` did not list the stored location.
+- `openskp.scrub` with `location` wrote the north `(0, 0, 1)`, a vector pointing straight up, into classic and 2021+ files. It now writes `(0, 1, 0)`, north angle 0.
+
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
 - `addArc` and `addCircle` wrote `(0, radius, 0)` as the arc's y axis whatever its direction. That is only right for an arc in the XY plane whose x axis is +X; it is now `normal x xAxis`, as SketchUp stores it. Not yet ported to Python, .NET and Dart; C++ and Rust were already right.
