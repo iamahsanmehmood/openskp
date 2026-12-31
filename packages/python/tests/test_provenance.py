@@ -23,6 +23,7 @@ from openskp import (
 )
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+CPP_FIXTURES = pathlib.Path(__file__).resolve().parents[2] / "cpp" / "tests" / "fixtures"
 PROV_2021 = FIXTURES / "provenance_traces_2021.skp"
 PROV_2017 = FIXTURES / "provenance_traces_2017.skp"
 PROV_CLS_STYLE_2021 = FIXTURES / "provenance_classifications_style_2021.skp"
@@ -377,6 +378,16 @@ def test_vff_multi_save_history_and_classic_real_fixture() -> None:
     assert len(gondola.contributor_records) == 3
     assert len(gondola.classification_paths) == 1
     assert gondola.classification_paths[0].source.entity_name == "IFC 2x3"
+
+
+@pytest.mark.parametrize("version", ["v6", "2017", "2020", "2021"])
+def test_geolocation_of_a_file_whose_north_is_turned(version: str) -> None:
+    # North angle 30 degrees; values as in packages/cpp/tests/shadow_info_test.cpp.
+    report = provenance_report(CPP_FIXTURES / f"sdk_shadow_info_{version}.skp")
+    shadow = next(it.value for it in report.geolocation if it.value["kind"] == "ShadowInfo")
+    assert (shadow["city"], shadow["country"]) == ("\u5317\u4eac", "\u4e2d\u56fd")
+    assert (shadow["latitude"], shadow["longitude"]) == (39.9289, 116.3883)
+    assert shadow["tz_offset"] == 8.0
 
 
 def test_cli_info_provenance_text_and_json(
