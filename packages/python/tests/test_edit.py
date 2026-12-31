@@ -12,6 +12,7 @@ from openskp import SkpFile, edit
 from openskp.create import SkpWriteError, create
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+CPP_FIXTURES = pathlib.Path(__file__).resolve().parents[2] / "cpp" / "tests" / "fixtures"
 SQUARE = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (100.0, 100.0, 0.0), (0.0, 100.0, 0.0)]
 
 
@@ -697,6 +698,24 @@ class TestOpenExisting:
         assert by_mat["TiffLE"].data[:4] == b"II*\x00"
         assert by_mat["TiffBE"].filename == "custom_be.tiff"
         assert by_mat["TiffBE"].data[:4] == b"MM\x00*"
+
+    @pytest.mark.parametrize("version", ["v6", "2017", "2020"])
+    def test_open_existing_preserves_shadow_settings_when_north_is_turned(self, version, tmp_path):
+        import math
+
+        from openskp._blank_document import extract_classic_defaults
+
+        # Values as in packages/cpp/tests/shadow_info_test.cpp.
+        builder, _, _ = edit.open_existing(str(CPP_FIXTURES / f"sdk_shadow_info_{version}.skp"))
+        builder.add_face(SQUARE)
+        got = extract_classic_defaults(builder.to_bytes())
+        assert (got.city, got.country) == ("\u5317\u4eac", "\u4e2d\u56fd")
+        assert (got.latitude, got.longitude, got.tz_offset) == (39.9289, 116.3883, 8.0)
+        assert got.shadow_time == 1794134999
+        assert (got.shadow_light, got.shadow_dark) == (61, 23)
+        assert got.daylight_savings and got.display_north and got.edges_cast_shadows
+        angle = math.radians(30.0)
+        assert got.north == pytest.approx((math.sin(angle), math.cos(angle), 0.0))
 
 
 class TestRealWorldFixtures:

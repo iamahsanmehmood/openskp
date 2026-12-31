@@ -7,9 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed — Python, TypeScript, .NET, Dart and Rust: dimensions with a scalar offset in 2021+ files are no longer constrained to the X axis (#988)
+### Fixed — Python: a classic file with a turned north keeps its location and shadow settings (#983)
 
-- `add_dimension(p1, p2, offset)` of the 2021+ writers saved axis `1`, which measures along the frame's X axis, with a fixed frame X axis of `(1, 0, 0)`. A dimension along Y was therefore saved as one that measures its extent along X, which is 0. They now save axis `0`, as the classic writers do. Dimensions with an offset vector are written as before.
+- The shadow record stores north as one unit vector, `(sin a, cos a, 0)`. Python read it as an angle followed by a 2D vector, so in files from SketchUp 2020 and earlier whose north is turned, `openskp.open_existing` replaced all of the file's shadow settings with the defaults, and `provenance_report` and `openskp info --provenance` did not list the stored location.
+- `openskp.scrub` with `location` wrote the north `(0, 0, 1)`, a vector pointing straight up, into classic and 2021+ files. It now writes `(0, 1, 0)`, north angle 0.
 
 ### Fixed — TypeScript: the classic writer stores the right y axis for arcs (#1006)
 
@@ -34,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Changed results:** a texture or image added from a path stores only its file name (`brick.png`) in the `.skp` file. Until now the whole path was written, for example `C:\Users\<name>\project\brick.png`, so every shared file showed the author's folders. The picture itself was and is embedded, so nothing is lost.
 - `add_texture_material` in the classic writers (Python, .NET, Dart, C++, Rust) and in the 2021+ writers (Python, TypeScript, .NET, Dart, Rust), and `add_image`. A `filename` you pass yourself is stored unchanged, as is the `texturePath` you pass next to image bytes in TypeScript.
 - Files written earlier: `openskp scrub in.skp out.skp` removes the folders.
+
+### Fixed — Python, TypeScript, .NET, Dart and Rust: dimensions with a scalar offset in 2021+ files are no longer constrained to the X axis (#988)
+
+- `add_dimension(p1, p2, offset)` of the 2021+ writers saved axis `1`, which measures along the frame's X axis, with a fixed frame X axis of `(1, 0, 0)`. A dimension along Y was therefore saved as one that measures its extent along X, which is 0. They now save axis `0`, as the classic writers do. Dimensions with an offset vector are written as before.
 
 ### Changed — Web viewer: the villa from the film is the sample model
 
