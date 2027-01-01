@@ -1,10 +1,10 @@
 {
- "crates": 1263,
- "date": "2026-12-31",
+ "crates": 1475,
+ "date": "2027-01-01",
  "github_releases": 845,
- "npm": 266725,
+ "npm": 275901,
  "nuget": 25428,
- "pub_30_days": 1099,
- "pypi": 284098,
- "total": 579458
+ "pub_30_days": 1100,
+ "pypi": 289185,
+ "total": 593934
 }
