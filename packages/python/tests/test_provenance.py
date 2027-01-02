@@ -19,6 +19,7 @@ from openskp import (
     ProvenanceReport,
     ProvenanceSource,
     SkpParseError,
+    provenance,
     provenance_report,
 )
 
@@ -388,6 +389,41 @@ def test_geolocation_of_a_file_whose_north_is_turned(version: str) -> None:
     assert (shadow["city"], shadow["country"]) == ("\u5317\u4eac", "\u4e2d\u56fd")
     assert (shadow["latitude"], shadow["longitude"]) == (39.9289, 116.3883)
     assert shadow["tz_offset"] == 8.0
+
+
+# The scene list of the SketchUp 6 file is not readable, so its scene has no name here.
+@pytest.mark.parametrize(
+    ("version", "scene_name"), [("v6", ""), ("2017", "One"), ("2020", "One"), ("2021", "One")]
+)
+def test_geolocation_lists_the_place_of_a_scene(version: str, scene_name: str) -> None:
+    report = provenance_report(CPP_FIXTURES / f"sdk_shadow_info_{version}.skp")
+    model, scene = report.geolocation
+    assert (model.source.entity_type, model.value["city"]) == ("model", "\u5317\u4eac")
+    assert (scene.source.entity_type, scene.source.entity_name) == ("scene", scene_name)
+    assert scene.value == {
+        "kind": "ShadowInfo",
+        "city": "Sydney",
+        "country": "Australia",
+        "latitude": -33.8688,
+        "longitude": 151.2093,
+        "tz_offset": 10.0,
+        "is_georeferenced": False,
+    }
+
+
+@pytest.mark.parametrize("scenes_readable", [True, False])
+@pytest.mark.parametrize("year", range(2015, 2021))
+def test_geolocation_lists_only_scenes_that_save_their_shadows(
+    year: int, scenes_readable: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The 2015 and 2016 files have a scene "Axes" whose bytes resemble a shadow record.
+    if not scenes_readable:
+        monkeypatch.setattr(provenance, "_read_page_list", lambda data, ar: None)
+    report = provenance_report(CPP_FIXTURES / f"scene_capture_flags_{year}.skp")
+    scenes = [it for it in report.geolocation if it.source.entity_type == "scene"]
+    assert [it.value["city"] for it in scenes] == ["Boulder (CO)"] * 2
+    names = ["ShadowInfo", "ShadowsCamera"] if scenes_readable else ["", ""]
+    assert [it.source.entity_name for it in scenes] == names
 
 
 def test_cli_info_provenance_text_and_json(

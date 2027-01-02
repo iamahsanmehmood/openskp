@@ -79,6 +79,7 @@ from .provenance import (
     _json_safe,
     _parse_xml_attribute_dictionaries,
     _provenance_classic,
+    _read_classic_scene_shadow_infos,
     _scan_classic_styles_and_watermarks,
     provenance_report,
 )
@@ -742,6 +743,24 @@ def _splice_tlv(
 _DELETE_RECORD = b"__OPENSKP_DELETE_TLV_RECORD__"
 
 
+def _clear_9065_place(tag: int, buf: bytes, b0: int, b1: int) -> Optional[bytes]:
+    """Clear the place in a ``9065`` ShadowInfo record, of the model or of a scene."""
+
+    def xform(st: int, sb: bytes, a0: int, a1: int) -> Optional[bytes]:
+        if st in (0x6593, 0x6594) and a1 > a0:
+            return b""
+        if st in (0x6595, 0x6596, 0x6597) and (a1 - a0) == 8:
+            if struct.unpack_from("<d", sb, a0)[0] != 0.0:
+                return struct.pack("<d", 0.0)
+        if st == 0x6598 and (a1 - a0) == 24:
+            north_y = struct.pack("<3d", 0.0, 1.0, 0.0)  # +Y, north angle 0
+            if sb[a0:a1] != north_y:
+                return north_y
+        return None
+
+    return _splice_tlv(buf, b0, b1, xform) if tag == 0x6590 else None
+
+
 def _b336_name(buf: bytes, b0: int, b1: int) -> Optional[str]:
     pos = b0
     while pos + 6 <= b1:
@@ -1330,26 +1349,7 @@ def _scrub_vff(
                     res = _splice_tlv(b, s0, s1, xform_top)
                     return None if res == b[s0:s1] else res
                 if tag_u16 == 0x0204 and "location" in active:  # 0402 -> 9065 ShadowInfo
-                    def xform_9065(st: int, sb: bytes, a0: int, a1: int) -> Optional[bytes]:
-                        if st in (0x6593, 0x6594) and a1 > a0:
-                            return b""
-                        if st in (0x6595, 0x6596, 0x6597) and (a1 - a0) == 8:
-                            if struct.unpack_from("<d", sb, a0)[0] != 0.0:
-                                return struct.pack("<d", 0.0)
-                        if st == 0x6598 and (a1 - a0) == 24:
-                            north_y = struct.pack("<3d", 0.0, 1.0, 0.0)  # +Y, north angle 0
-                            if sb[a0:a1] != north_y:
-                                return north_y
-                        return None
-
-                    res = _splice_tlv(
-                        b,
-                        s0,
-                        s1,
-                        lambda t90, b90, p0, p1: (
-                            _splice_tlv(b90, p0, p1, xform_9065) if t90 == 0x6590 else None
-                        ),
-                    )
+                    res = _splice_tlv(b, s0, s1, _clear_9065_place)
                     return None if res == b[s0:s1] else res
 
                 if tag_u16 == 0x0205 and "paths" in active:  # 0502 classifications -> 8467 -> 8567 path
@@ -1406,12 +1406,14 @@ def _scrub_vff(
                     return None if res == b[s0:s1] else res
 
                 if tag_u16 == 0x0207 and (active & {"warehouse", "plugin-dictionaries", "contributor", "location"}):
-                    if b.find(b"\xb3\x36", s0, s1) < 0:
+                    if "location" not in active and b.find(b"\xb3\x36", s0, s1) < 0:
                         return None
 
                     def xform_4871(pt: int, pb: bytes, p0: int, p1: int) -> Optional[bytes]:
                         if pt == 0x6F54:  # 546F page base wrapping DC05
                             return _splice_d007_dicts(pb, p0, p1, active)
+                        if pt == 0x714E and "location" in active:  # 4E71 -> 9065 ShadowInfo
+                            return _splice_tlv(pb, p0, p1, _clear_9065_place)
                         return None
 
                     res = _splice_tlv(
@@ -2152,6 +2154,11 @@ def _scrub_classic(
 
     # 3. Post-model tail: root CAttributeContainer, CShadowInfo, and CSkpStyle paths
     sh_patched = False
+    no_place = (
+        _encode_utf16_mfc("")
+        + _encode_utf16_mfc("")
+        + struct.pack("<6d", 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)  # north +Y
+    )
     if not ar.root_stopped_early:
         try:
             rt = _R(data, ar.r.pos)
@@ -2173,13 +2180,8 @@ def _scrub_classic(
                         _country = rt.utf16()
                         _lon, _lat, _tz, _nx, _ny, _nz = rt.f64s(6)
                         c_end = rt.pos
-                        new_sh = (
-                            _encode_utf16_mfc("")
-                            + _encode_utf16_mfc("")
-                            + struct.pack("<6d", 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)  # north +Y
-                        )
-                        if data[c_start:c_end] != new_sh:
-                            edits.append((c_start, c_end, new_sh))
+                        if data[c_start:c_end] != no_place:
+                            edits.append((c_start, c_end, no_place))
                         sh_patched = True
         except (LegacyParseError, struct.error, IndexError):
             pass
@@ -2187,6 +2189,9 @@ def _scrub_classic(
         not_removed_reasons[("CShadowInfo", "ShadowInfo")] = (
             "classic CShadowInfo offset could not be verified safely in document tail"
         )
+    if "location" in active:
+        for _scene_name, info in _read_classic_scene_shadow_infos(data, ar):
+            edits.append((info["offset"] + 5, info["end"], no_place))  # after time and DST
 
     if "paths" in active:
         # Patch all saved/working CSkpStyle paths and CWatermark.info_filename entries in the tail

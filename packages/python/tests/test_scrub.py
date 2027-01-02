@@ -21,10 +21,12 @@ from openskp import (
     ScrubResult,
     SkpFile,
     SkpParseError,
+    provenance,
     provenance_report,
     scrub,
 )
 from openskp._blank_document import extract_classic_defaults
+from openskp._core import parse_tlv_recursive
 from openskp._vff_writer.archive import _header_word_offset
 from openskp.scrub import (
     _compress_like_member,
@@ -326,6 +328,83 @@ def test_location_scrub_resets_a_turned_north(version: str, tmp_path: pathlib.Pa
     else:
         north = extract_classic_defaults(out.read_bytes()).north
     assert north == (0.0, 1.0, 0.0)
+
+
+_PLACES = [("\u5317\u4eac", "\u4e2d\u56fd"), ("Sydney", "Australia")]  # of the model, of its scene
+_NO_COORDINATES = struct.pack("<6d", 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)  # longitude to north
+
+
+def _mfc_string(text: str) -> bytes:
+    return b"\xff\xfe\xff" + bytes([len(text)]) + text.encode("utf-16-le")
+
+
+def _tlv_leaves(skp_path: pathlib.Path) -> list[tuple[str, bytes]]:
+    containers = {"F401", "0402", "9065", "0702", "606D", "616D", "4871", "4E71"}
+    data = zipfile.ZipFile(skp_path).read("model.dat")
+
+    def walk(nodes):
+        for node in nodes:
+            if node.children:
+                yield from walk(node.children)
+            else:
+                yield node.tag, bytes(node.payload)
+
+    return list(walk(parse_tlv_recursive(data, 0, len(data), containers)))
+
+
+@pytest.mark.parametrize("version", ["v6", "2017", "2020"])
+def test_location_scrub_clears_scenes_in_classic_files(version: str, tmp_path: pathlib.Path) -> None:
+    src = CPP_FIXTURES / f"sdk_shadow_info_{version}.skp"
+    out = tmp_path / "scrubbed.skp"
+    res = scrub(src, out, remove=["location"])
+    assert [it.value["city"] for it in res.removed] == [city for city, _ in _PLACES]
+    assert provenance_report(out).geolocation == ()
+
+    # Nothing but the two places differs.
+    expected = src.read_bytes()
+    for city, country in _PLACES:
+        names = _mfc_string(city) + _mfc_string(country)
+        assert expected.count(names) == 1
+        at = expected.index(names)
+        after = at + len(names) + len(_NO_COORDINATES)
+        expected = expected[:at] + _mfc_string("") * 2 + _NO_COORDINATES + expected[after:]
+    assert out.read_bytes() == expected
+
+
+def test_location_scrub_clears_scenes_in_2021_files(tmp_path: pathlib.Path) -> None:
+    src = CPP_FIXTURES / "sdk_shadow_info_2021.skp"
+    out = tmp_path / "scrubbed.skp"
+    res = scrub(src, out, remove=["location"])
+    assert [it.value["city"] for it in res.removed] == [city for city, _ in _PLACES]
+    assert provenance_report(out).geolocation == ()
+
+    place = {
+        "9365": b"",
+        "9465": b"",
+        "9565": _NO_COORDINATES[:8],
+        "9665": _NO_COORDINATES[8:16],
+        "9765": _NO_COORDINATES[16:24],
+        "9865": _NO_COORDINATES[24:],
+    }
+    before = _tlv_leaves(src)
+    assert [tag for tag, _ in before].count("9365") == len(_PLACES)
+    assert _tlv_leaves(out) == [(tag, place.get(tag, payload)) for tag, payload in before]
+
+
+@pytest.mark.parametrize("scenes_readable", [True, False])
+@pytest.mark.parametrize("year", [2015, 2020])
+def test_location_scrub_keeps_the_other_scenes(
+    year: int, scenes_readable: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = CPP_FIXTURES / f"scene_capture_flags_{year}.skp"
+    out = tmp_path / "scrubbed.skp"
+    pages = SkpFile.open(src).parse().pages
+    with monkeypatch.context() as patch:
+        if not scenes_readable:
+            patch.setattr(provenance, "_read_page_list", lambda data, ar: None)
+        scrub(src, out, remove=["location"])
+    assert _mfc_string("Boulder (CO)") not in out.read_bytes()
+    assert SkpFile.open(out).parse().pages == pages
 
 
 def test_vff_untouched_zip_entries_and_header_word_exact(tmp_path: pathlib.Path) -> None:

@@ -1699,6 +1699,7 @@ def _read_page_record(r, classes, ver, forced=None):
             _skip_style(r, has_pid)
     if flags & 0x04:
         r.raw(3 if has_pid else 2)
+        page['shadow_info_pos'] = r.pos
         r.u32()                                   # time
         r.u8()
         r.utf16()                                 # city
