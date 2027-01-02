@@ -18,6 +18,7 @@ import os
 import pathlib
 import re
 import struct
+import sys
 import uuid
 import zipfile
 from dataclasses import dataclass
@@ -47,6 +48,7 @@ from .legacy import (
     _READERS,
     _STR_MARKER,
     _STYLE_VALUE_SIZES,
+    _read_page_list,
     _read_page_record,
     _read_tag,
     _scan_pages,
@@ -143,6 +145,7 @@ _VFF_PROV_CONTAINERS = frozenset(
         "606D",
         "616D",
         "4871",
+        "4E71",
         "546F",
     }
 )
@@ -1290,6 +1293,37 @@ def _is_scrubbed_shadow_info(sh: Dict[str, Any], is_georef: bool) -> bool:
     )
 
 
+def _record_shadow_info(
+    info: Optional[Dict[str, Any]],
+    is_georef: bool,
+    records: Tuple[str, str, str],
+    entity_type: str,
+    entity_name: str,
+    items: List[ProvenanceItem],
+    contacts: List[ProvenanceItem],
+    seen_contacts: set,
+) -> None:
+    """Report the place in the ShadowInfo of the model or of a scene.
+
+    *records* names the record itself, its city and its country.
+    """
+    if info is None or _is_scrubbed_shadow_info(info, is_georef):
+        return
+    record, city_record, country_record = records
+    fields = ("city", "country", "latitude", "longitude", "tz_offset")
+    value = {"kind": "ShadowInfo", **{k: info[k] for k in fields}, "is_georeferenced": is_georef}
+    items.append(
+        ProvenanceItem("geolocation", value, ProvenanceSource(record, entity_type, entity_name))
+    )
+    for text, text_record in ((info["city"], city_record), (info["country"], country_record)):
+        _scan_string_for_contacts(
+            text,
+            ProvenanceSource(text_record, entity_type, entity_name),
+            contacts,
+            seen_contacts,
+        )
+
+
 def _read_vff_meta_dat(zf: zipfile.ZipFile) -> Dict[str, Any]:
     """Parse ``meta/meta.dat`` header fields and chronological save history."""
     _validate_zip_entry_size(zf, "meta/meta.dat")
@@ -1718,7 +1752,7 @@ def _scan_vff_container_entities(
 
 
 def _read_vff_shadow_section(el: Any) -> Optional[Dict[str, Any]]:
-    """Parse ``0402 > 9065`` shadow and solar-location record."""
+    """Parse the ``9065`` shadow and solar-location record in ``0402`` or a scene's ``4E71``."""
     n9065 = _find_tag(el.children, "9065")
     if n9065 is None:
         return None
@@ -1803,9 +1837,11 @@ def _read_vff_styles_section(el: Any) -> List[Tuple[str, str, str, str]]:
     return out
 
 
-def _read_vff_scenes_section(el: Any) -> List[Tuple[str, str, Dict[str, Any]]]:
+def _read_vff_scenes_section(
+    el: Any,
+) -> List[Tuple[str, str, Dict[str, Any], Optional[Dict[str, Any]]]]:
     """Parse ``0702 > 606D > 616D > 4871`` scene records."""
-    out: List[Tuple[str, str, Dict[str, Any]]] = []
+    out: List[Tuple[str, str, Dict[str, Any], Optional[Dict[str, Any]]]] = []
     n606d = _find_tag(el.children, "606D")
     n616d = _find_tag(n606d.children, "616D") if n606d is not None else None
     if n616d is None:
@@ -1829,7 +1865,9 @@ def _read_vff_scenes_section(el: Any) -> List[Tuple[str, str, Dict[str, Any]]]:
         pg_dicts: Dict[str, Any] = {}
         if b546f is not None:
             pg_dicts = _extract_d007_dicts_fast(b546f)
-        out.append((pg_name, pg_disp, pg_dicts))
+        n4e71 = _find_tag(pg.children, "4E71")
+        pg_shadow = _read_vff_shadow_section(n4e71) if n4e71 is not None else None
+        out.append((pg_name, pg_disp, pg_dicts, pg_shadow))
     return out
 
 
@@ -2104,7 +2142,7 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
     shadow_info: Optional[Dict[str, Any]] = None
     classification_records: List[Tuple[str, str]] = []
     style_records: List[Tuple[str, str, str, str]] = []
-    scene_records: List[Tuple[str, str, Dict[str, Any]]] = []
+    scene_records: List[Tuple[str, str, Dict[str, Any], Optional[Dict[str, Any]]]] = []
     mat_id_to_folder: Dict[int, Tuple[str, int, Dict[str, Any]]] = {}
     layer_folder_to_name: Dict[str, str] = {}
     layer_records: List[Tuple[str, Dict[str, Any]]] = []
@@ -2502,7 +2540,7 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
             )
 
     # Scenes
-    for pg_name, pg_disp, pg_dicts in scene_records:
+    for pg_name, pg_disp, pg_dicts, _pg_shadow in scene_records:
         if pg_name:
             _scan_string_for_contacts(
                 pg_name,
@@ -2539,31 +2577,22 @@ def _provenance_vff(skp_path: pathlib.Path, header: bytes) -> ProvenanceReport:
     # ShadowInfo + root model dictionaries (GeoReference, GSU_ContributorsInfo, 3DWarehouse, plugins)
     georef_dict = root_dicts.get("GeoReference")
     is_georef = bool(georef_dict.get("UsesGeoReferencing")) if isinstance(georef_dict, dict) else False
-    if shadow_info is not None and not _is_scrubbed_shadow_info(shadow_info, is_georef):
-        sh_val = dict(shadow_info)
-        sh_val["is_georeferenced"] = is_georef
-        sh_src = ProvenanceSource("model.dat > 0402 > 9065", "model")
-        items.append(
-            ProvenanceItem(
-                "geolocation",
-                {"kind": "ShadowInfo", **sh_val},
-                sh_src,
-            )
+    places = [("model.dat > 0402 > 9065", "model", "", shadow_info)]
+    places += [
+        ("model.dat > 0702 > 606D > 616D > 4871 > 4E71 > 9065", "scene", pg_name, pg_shadow)
+        for pg_name, _pg_disp, _pg_dicts, pg_shadow in scene_records
+    ]
+    for record, etype, ename, info in places:
+        _record_shadow_info(
+            info,
+            is_georef,
+            (record, f"{record} > 9365", f"{record} > 9465"),
+            etype,
+            ename,
+            items,
+            contacts,
+            seen_contacts,
         )
-        if shadow_info["city"]:
-            _scan_string_for_contacts(
-                shadow_info["city"],
-                ProvenanceSource("model.dat > 0402 > 9065 > 9365", "model"),
-                contacts,
-                seen_contacts,
-            )
-        if shadow_info["country"]:
-            _scan_string_for_contacts(
-                shadow_info["country"],
-                ProvenanceSource("model.dat > 0402 > 9065 > 9465", "model"),
-                contacts,
-                seen_contacts,
-            )
 
     if root_dicts:
         _record_attribute_dictionaries(
@@ -2764,6 +2793,9 @@ def _parse_classic_shadow_at(data: bytes, pos: int) -> Optional[Dict[str, Any]]:
             and -25.0 <= tz <= 25.0
         ):
             return None
+        # Other bytes read as numbers, such as the axes of a scene.
+        if any(0.0 < abs(v) < sys.float_info.min for v in (lon, lat, tz)):
+            return None
         # North is one unit vector, (sin a, cos a, 0). Any direction is accepted: files
         # scrubbed with openskp 1.11.0 or older hold (0, 0, 1).
         nx, ny, nz = r.f64s(3)
@@ -2771,6 +2803,7 @@ def _parse_classic_shadow_at(data: bytes, pos: int) -> Optional[Dict[str, Any]]:
             return None
         return {
             "offset": pos,
+            "end": r.pos,
             "city": city,
             "country": country,
             "latitude": lat,
@@ -2816,6 +2849,30 @@ def _read_classic_shadow_info(data: bytes, ar: _Archive) -> Optional[Dict[str, A
                 return cand
         pos = idx + 1
     return None
+
+
+def _read_classic_scene_shadow_infos(
+    data: bytes, ar: _Archive
+) -> List[Tuple[str, Dict[str, Any]]]:
+    """``(scene name, shadow info)`` of each scene that saves its shadows.
+
+    When the scene list is not readable, the shadow records in it are found by
+    their own structure, and the names are empty.
+    """
+    pages = _read_page_list(data, ar)
+    if pages is not None:
+        found = [
+            (pg["name"], _parse_classic_shadow_at(data, pg["shadow_info_pos"]))
+            for pg in pages
+            if "shadow_info_pos" in pg
+        ]
+    else:
+        start = data.find(b"CViewPage", ar.r.pos)
+        found = [
+            ("", _parse_classic_shadow_at(data, m.start() - 5))
+            for m in re.compile(re.escape(_STR_MARKER)).finditer(data, start)
+        ]
+    return [(name, info) for name, info in found if info is not None]
 
 
 def _scan_classic_styles_and_watermarks(
@@ -3563,39 +3620,23 @@ def _provenance_classic(
     # ShadowInfo + premodel attribute dictionaries
     georef_dict = premodel_dicts.get("GeoReference")
     is_georef = bool(georef_dict.get("UsesGeoReferencing")) if isinstance(georef_dict, dict) else False
-    sh_info = _read_classic_shadow_info(data, ar)
-    if sh_info is not None and not _is_scrubbed_shadow_info(sh_info, is_georef):
-        sh_off = sh_info["offset"]
-        sh_src = ProvenanceSource(f"CShadowInfo @{sh_off:#06x}", "model")
-        items.append(
-            ProvenanceItem(
-                "geolocation",
-                {
-                    "kind": "ShadowInfo",
-                    "city": sh_info["city"],
-                    "country": sh_info["country"],
-                    "latitude": sh_info["latitude"],
-                    "longitude": sh_info["longitude"],
-                    "tz_offset": sh_info["tz_offset"],
-                    "is_georeferenced": is_georef,
-                },
-                sh_src,
-            )
+    places = [("CShadowInfo", "model", "", _read_classic_shadow_info(data, ar))]
+    places += [
+        ("CViewPage > CShadowInfo", "scene", sname, info)
+        for sname, info in _read_classic_scene_shadow_infos(data, ar)
+    ]
+    for record, etype, ename, info in places:
+        at = f"@{info['offset']:#06x}" if info is not None else ""
+        _record_shadow_info(
+            info,
+            is_georef,
+            (f"{record} {at}", f"{record}.City {at}", f"{record}.Country {at}"),
+            etype,
+            ename,
+            items,
+            contacts,
+            seen_contacts,
         )
-        if sh_info["city"]:
-            _scan_string_for_contacts(
-                sh_info["city"],
-                ProvenanceSource(f"CShadowInfo.City @{sh_off:#06x}", "model"),
-                contacts,
-                seen_contacts,
-            )
-        if sh_info["country"]:
-            _scan_string_for_contacts(
-                sh_info["country"],
-                ProvenanceSource(f"CShadowInfo.Country @{sh_off:#06x}", "model"),
-                contacts,
-                seen_contacts,
-            )
 
     if premodel_dicts:
         _record_attribute_dictionaries(

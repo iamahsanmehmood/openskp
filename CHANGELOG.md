@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — Python: `scrub` clears the place of scenes too (#1030)
+
+- `scrub(..., remove=["location"])` left the city, country, latitude, longitude, time zone and north angle in scenes that save their shadow settings. They are now cleared as in the model, in classic and 2021+ files. Times, light and dark stay.
+- `provenance_report` lists the place of each of these scenes, with the scene as the source.
+
 ### Added — TypeScript: `setCamera` in the classic writer (#1005)
 
 - `create()` can set the model's start camera, the view the file opens with. `setCamera(eye, target, up?, options?)` takes the same arguments and defaults as the one of `createVff()`; the camera record it writes is byte for byte the one of C++'s `set_camera`. Scenes keep their own cameras, and files written without the call are unchanged. Not yet ported to Python, .NET, Dart and Rust.
